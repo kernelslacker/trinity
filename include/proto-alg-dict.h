@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 
 #include "kernel/socket.h"
 #ifdef USE_IF_ALG
@@ -44,6 +45,13 @@ const char **alg_dict_names(enum alg_dict_type type, unsigned int *count);
  */
 void alg_static_fallback_get(enum alg_dict_type type,
 			     const char *const **arr, unsigned int *count);
+
+/*
+ * Whether af_alg_restrict leaves the caller any name of @type to bind:
+ * at 1, rng's allowlist is empty, and aead's holds only a name a caller
+ * with the capabilities may bind.
+ */
+bool alg_type_bindable(enum alg_dict_type type);
 
 struct sockaddr_alg;
 

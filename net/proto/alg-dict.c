@@ -362,6 +362,11 @@ void init_alg_template_dict(void)
 		af_alg_restrict);
 }
 
+bool alg_type_bindable(enum alg_dict_type type)
+{
+	return af_alg_restrict == 0 || allowed_names(type) != 0;
+}
+
 const char **alg_dict_names(enum alg_dict_type type, unsigned int *count)
 {
 	if (type >= ALG_DICT_NR_TYPES) {

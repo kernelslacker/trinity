@@ -435,7 +435,15 @@ static void alg_socket_setup(int fd)
 	memset(&sa, 0, sizeof(sa));
 	sa.salg_family = AF_ALG;
 
-	idx = rnd_modulo_u32(ARRAY_SIZE(setup_types));
+	/*
+	 * af_alg_restrict=1 leaves the caller no name of some types to bind
+	 * (rng's for anyone, aead's for all but a root run's parent): draw
+	 * such a type again seven times in eight, keeping the eighth for the
+	 * refusal.
+	 */
+	do {
+		idx = rnd_modulo_u32(ARRAY_SIZE(setup_types));
+	} while (!alg_type_bindable(setup_types[idx].type) && !ONE_IN(8));
 	pick_alg(setup_types[idx].type, setup_types[idx].str, &sa);
 
 	if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) == -1)

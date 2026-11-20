@@ -304,6 +304,11 @@ LDFLAGS		+= -Wl,--wrap=accept_unblocker_fire
 # other path goes to the real call.
 LDFLAGS		+= -Wl,--wrap=fopen
 
+# bind() seam: alg_restrict_test.c wraps bind() so a test can see the
+# address an AF_ALG socket setup binds, failing the call as a refusal
+# would; unarmed, every bind goes to the real call.
+LDFLAGS		+= -Wl,--wrap=bind
+
 # ASAN target: `make -C tests ASAN=1` swaps in the ASAN knobs for the
 # integration path.  -Og +
 # -ggdb3 mirror the top-level `make asan` recipe so a failing

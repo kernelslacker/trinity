@@ -3,9 +3,10 @@
  * (crypto/af_alg.c): at 1, the default since v7.3, bind() refuses with
  * -ENOENT, before the lookup, any name off its type's allowlist, and the
  * privileged names on it to a caller without CAP_NET_ADMIN in init_user_ns
- * or CAP_SYS_ADMIN, so most names drawn must be ones the caller may bind,
- * a few others keeping the refusal.  At 0, or on a kernel without the knob,
- * the draws spread over the whole dictionary.
+ * or CAP_SYS_ADMIN, so most names drawn, and most a socket setup binds,
+ * must be ones the caller may bind, a few others keeping the refusal.  At
+ * 0, or on a kernel without the knob, the draws spread over the whole
+ * dictionary.
  */
 
 #include <errno.h>
@@ -16,6 +17,7 @@
 #include <linux/if_alg.h>
 
 #include "debug.h"		/* BUG */
+#include "net.h"		/* proto_alg */
 #include "pids.h"		/* cached_pid, mainpid */
 #include "proto-alg-dict.h"
 #include "uid.h"		/* orig_uid */
@@ -40,6 +42,23 @@ FILE *__wrap_fopen(const char *path, const char *mode)
 		return NULL;
 	}
 	return fmemopen((void *) restrict_value, strlen(restrict_value), "r");
+}
+
+/* While set, bind() records the address it is handed and fails as a
+ * refusal would, with no socket behind it. */
+static bool capture_bind;
+static struct sockaddr_alg bound;
+
+int __real_bind(int fd, const struct sockaddr *addr, socklen_t len);
+int __wrap_bind(int fd, const struct sockaddr *addr, socklen_t len);
+int __wrap_bind(int fd, const struct sockaddr *addr, socklen_t len)
+{
+	if (!capture_bind)
+		return __real_bind(fd, addr, len);
+	memset(&bound, 0, sizeof(bound));
+	memcpy(&bound, addr, len < sizeof(bound) ? len : sizeof(bound));
+	errno = ENOENT;
+	return -1;
 }
 
 struct allow {
@@ -126,6 +145,26 @@ static void check_mostly_allowed(enum alg_dict_type type, const char *type_str,
 		BUG("alg: af_alg_restrict=1 never meets a name it refuses");
 }
 
+/* Run ALG_ROUNDS socket setups, most of whose binds, if not all,
+ * af_alg_restrict=1 must let the caller make. */
+static void check_setups_mostly_allowed(bool privileged)
+{
+	unsigned int i, n = 0;
+
+	capture_bind = true;
+	for (i = 0; i < ALG_ROUNDS; i++) {
+		proto_alg.socket_setup(-1);
+		if (bind_allowed(&bound, privileged))
+			n++;
+	}
+	capture_bind = false;
+
+	if (n < ALG_ROUNDS * 7 / 10)
+		BUG("alg: af_alg_restrict=1 refuses most socket setups");
+	if (n == ALG_ROUNDS)
+		BUG("alg: af_alg_restrict=1 never refuses a socket setup");
+}
+
 static void read_restrict(const char *value)
 {
 	restrict_value = value;
@@ -146,11 +185,13 @@ void alg_restrict_self_check(void)
 	check_mostly_allowed(ALG_DICT_HASH, "hash", true);
 	check_mostly_allowed(ALG_DICT_SKCIPHER, "skcipher", true);
 	check_mostly_allowed(ALG_DICT_AEAD, "aead", true);
+	check_setups_mostly_allowed(true);
 
 	/* Every child drops them. */
 	cached_pid = mainpid + 1;
 	check_mostly_allowed(ALG_DICT_HASH, "hash", false);
 	check_mostly_allowed(ALG_DICT_SKCIPHER, "skcipher", false);
+	check_setups_mostly_allowed(false);
 
 	/* So does a parent not run as root. */
 	orig_uid = 1;
