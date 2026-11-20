@@ -304,11 +304,13 @@ LDFLAGS		+= -Wl,--wrap=accept_unblocker_fire
 # other path goes to the real call.
 LDFLAGS		+= -Wl,--wrap=fopen
 
-# bind() and setsockopt() seam: alg_restrict_test.c wraps both so a
-# test can see the address an AF_ALG socket setup binds, failing the call
-# as a refusal would or letting it pass, and the key it sets after;
+# AF_ALG socket setup seam: alg_restrict_test.c wraps bind(),
+# setsockopt(), accept4(), sendmsg() and recvmsg() so a test can see the
+# address a setup binds, failing the call as a refusal would or letting
+# it pass, the key it sets after, and the operation it sends the op fd;
 # unarmed, every call goes to the real one.
-LDFLAGS		+= -Wl,--wrap=bind -Wl,--wrap=setsockopt
+LDFLAGS		+= -Wl,--wrap=bind -Wl,--wrap=setsockopt -Wl,--wrap=accept4 \
+		   -Wl,--wrap=sendmsg -Wl,--wrap=recvmsg
 
 # ASAN target: `make -C tests ASAN=1` swaps in the ASAN knobs for the
 # integration path.  -Og +

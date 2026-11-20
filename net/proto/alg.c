@@ -8,6 +8,7 @@
 #include "arch.h"
 #include "random.h"
 #include "net.h"
+#include "pids.h"	/* mainpid, mypid */
 #include "proto-alg-dict.h"
 #include "rnd.h"
 #include "sanitise.h"	/* get_random_key_serial */
@@ -349,27 +350,30 @@ static unsigned int build_authenc_key(unsigned char *buf, unsigned int cap)
  * take, three to a row, repeated where one takes fewer: xts takes two of
  * its cipher's keys, des 8 bytes, des3_ede 24, and an adiantum its
  * xchacha's 32.  hmac takes a key of any length, the other hashes none,
- * and cbc(paes) a protected key no random bytes make.
+ * and cbc(paes) a protected key no random bytes make.  And the one IV
+ * length af_alg_sendmsg() takes for each cipher, its ivsize: adiantum's
+ * and hctr2's tweak is 32 bytes, and ecb takes none.
  */
 static const struct alg_sizes {
 	const char *name;
 	unsigned char keylens[3];
+	unsigned char ivsize;
 } alg_sizes[] = {
-	{ "adiantum(xchacha12,aes)",	{ 32, 32, 32 } },
-	{ "adiantum(xchacha20,aes)",	{ 32, 32, 32 } },
-	{ "hctr2(aes)",			{ 16, 24, 32 } },
-	{ "xts(aes)",			{ 32, 48, 64 } },
-	{ "xts(camellia)",		{ 32, 48, 64 } },
-	{ "xts(serpent)",		{ 32, 48, 64 } },
-	{ "xts(twofish)",		{ 32, 48, 64 } },
-	{ "cbc(aes)",			{ 16, 24, 32 } },
-	{ "ctr(aes)",			{ 16, 24, 32 } },
-	{ "ecb(aes)",			{ 16, 24, 32 } },
-	{ "cbc(des)",			{ 8, 8, 8 } },
-	{ "ecb(des)",			{ 8, 8, 8 } },
-	{ "cbc(des3_ede)",		{ 24, 24, 24 } },
-	{ "ccm(aes)",			{ 16, 24, 32 } },
-	{ "cmac(aes)",			{ 16, 24, 32 } },
+	{ "adiantum(xchacha12,aes)",	{ 32, 32, 32 },	32 },
+	{ "adiantum(xchacha20,aes)",	{ 32, 32, 32 },	32 },
+	{ "hctr2(aes)",			{ 16, 24, 32 },	32 },
+	{ "xts(aes)",			{ 32, 48, 64 },	16 },
+	{ "xts(camellia)",		{ 32, 48, 64 },	16 },
+	{ "xts(serpent)",		{ 32, 48, 64 },	16 },
+	{ "xts(twofish)",		{ 32, 48, 64 },	16 },
+	{ "cbc(aes)",			{ 16, 24, 32 },	16 },
+	{ "ctr(aes)",			{ 16, 24, 32 },	16 },
+	{ "ecb(aes)",			{ 16, 24, 32 },	0 },
+	{ "cbc(des)",			{ 8, 8, 8 },	8 },
+	{ "ecb(des)",			{ 8, 8, 8 },	0 },
+	{ "cbc(des3_ede)",		{ 24, 24, 24 },	8 },
+	{ "ccm(aes)",			{ 16, 24, 32 },	16 },
+	{ "cmac(aes)",			{ 16, 24, 32 },	0 },
 };
 
 static const struct alg_sizes *alg_sizes_of(const char *name)
@@ -380,6 +384,103 @@ static const struct alg_sizes *alg_sizes_of(const char *name)
 		if (strcmp(alg_sizes[i].name, name) == 0)
 			return &alg_sizes[i];
 	return NULL;
+}
+
+/*
+ * Lengths an operation's input comes in: none, a byte, either side of the
+ * 16-byte block most allowlisted ciphers work in (xts, adiantum and hctr2
+ * take nothing shorter), and up to a page.
+ */
+static const unsigned int alg_op_lens[] = {
+	0, 1, 8, 15, 16, 17, 32, 64, 256, 4096,
+};
+
+/*
+ * One operation on the op fd a child's socket setup accepted: a sendmsg
+ * of random input, carrying a cipher's ALG_SET_OP, ALG_SET_IV and, for an
+ * AEAD, ALG_SET_AEAD_ASSOCLEN, then a recvmsg of what it makes.  Fifteen
+ * IVs in sixteen are of the ivsize alg_sizes[] lists, the only length
+ * af_alg_sendmsg() takes, and a cipher it does not list gets one of a
+ * common length.  MSG_DONTWAIT keeps either call from sleeping on a full
+ * or an empty queue.
+ */
+static void alg_run_op(int fd, const struct sockaddr_alg *sa,
+		       const struct alg_sizes *sizes,
+		       unsigned char *buf, unsigned int buflen)
+{
+	static const unsigned char ivlens[] = { 0, 8, 12, 16, 24, 32 };
+	union {
+		struct cmsghdr align;
+		unsigned char buf[CMSG_SPACE(sizeof(uint32_t)) * 2 +
+				  CMSG_SPACE(sizeof(struct af_alg_iv) + 64)];
+	} control;
+	bool aead = strcmp((const char *) sa->salg_type, "aead") == 0;
+	struct cmsghdr *cmsg;
+	struct af_alg_iv *iv;
+	struct msghdr msg;
+	struct iovec iov;
+	unsigned int len, ivlen;
+	size_t controllen = 0;
+	uint32_t word;
+
+	len = RAND_ARRAY(alg_op_lens);
+	if (len > buflen)
+		len = buflen;
+	generate_rand_bytes(buf, len);
+
+	memset(&msg, 0, sizeof(msg));
+	iov.iov_base = buf;
+	iov.iov_len = len;
+	msg.msg_iov = &iov;
+	msg.msg_iovlen = 1;
+
+	if (aead || strcmp((const char *) sa->salg_type, "skcipher") == 0) {
+		memset(&control, 0, sizeof(control));
+
+		cmsg = (struct cmsghdr *) control.buf;
+		cmsg->cmsg_level = SOL_ALG;
+		cmsg->cmsg_type = ALG_SET_OP;
+		cmsg->cmsg_len = CMSG_LEN(sizeof(word));
+		if (ONE_IN(16))
+			word = rand32();
+		else
+			word = RAND_BOOL() ? ALG_OP_ENCRYPT : ALG_OP_DECRYPT;
+		memcpy(CMSG_DATA(cmsg), &word, sizeof(word));
+		controllen += CMSG_SPACE(sizeof(word));
+
+		ivlen = sizes != NULL ? sizes->ivsize : RAND_ARRAY(ivlens);
+		if (ONE_IN(16))
+			ivlen++;
+		cmsg = (struct cmsghdr *) (control.buf + controllen);
+		cmsg->cmsg_level = SOL_ALG;
+		cmsg->cmsg_type = ALG_SET_IV;
+		cmsg->cmsg_len = CMSG_LEN(sizeof(*iv) + ivlen);
+		iv = (struct af_alg_iv *) CMSG_DATA(cmsg);
+		iv->ivlen = ivlen;
+		generate_rand_bytes(iv->iv, ivlen);
+		controllen += CMSG_SPACE(sizeof(*iv) + ivlen);
+
+		if (aead) {
+			cmsg = (struct cmsghdr *) (control.buf + controllen);
+			cmsg->cmsg_level = SOL_ALG;
+			cmsg->cmsg_type = ALG_SET_AEAD_ASSOCLEN;
+			cmsg->cmsg_len = CMSG_LEN(sizeof(word));
+			word = ONE_IN(16) ? rand32() : rnd_modulo_u32(len + 1);
+			memcpy(CMSG_DATA(cmsg), &word, sizeof(word));
+			controllen += CMSG_SPACE(sizeof(word));
+		}
+
+		msg.msg_control = control.buf;
+		msg.msg_controllen = controllen;
+	}
+
+	(void) sendmsg(fd, &msg, MSG_DONTWAIT | (ONE_IN(8) ? MSG_MORE : 0));
+
+	memset(&msg, 0, sizeof(msg));
+	iov.iov_len = buflen;
+	msg.msg_iov = &iov;
+	msg.msg_iovlen = 1;
+	(void) recvmsg(fd, &msg, MSG_DONTWAIT);
 }
 
 static void alg_setsockopt(struct sockopt *so, __unused__ struct socket_triplet *triplet)
@@ -450,7 +551,7 @@ static void alg_setsockopt(struct sockopt *so, __unused__ struct socket_triplet 
  * 1. bind() with a random algorithm type and name
  * 2. setsockopt(ALG_SET_KEY) to set a key on the parent fd
  * 3. accept() to get a child fd for crypto operations
- * 4. Close the child fd — we just want to exercise the kernel path
+ * 4. In a child process, run one operation on it; then close it
  */
 #define KEY_BUF_BYTES 4096
 
@@ -488,6 +589,8 @@ static void alg_socket_setup(int fd)
 	if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) == -1)
 		return;
 
+	sizes = alg_sizes_of((const char *) sa.salg_name);
+
 	/*
 	 * An authenc-family transform, named here, takes its key as a
 	 * blob seven times in eight, and one in alg_sizes[] a key of a
@@ -503,7 +606,6 @@ static void alg_socket_setup(int fd)
 	    !ONE_IN(8))
 		keylen = build_authenc_key(key, sizeof(key));
 	if (keylen == 0) {
-		sizes = alg_sizes_of((const char *) sa.salg_name);
 		if (sizes != NULL && !ONE_IN(8)) {
 			keylen = sizes->keylens[
 				rnd_modulo_u32(ARRAY_SIZE(sizes->keylens))];
@@ -538,9 +640,13 @@ static void alg_socket_setup(int fd)
 	if (child_fd == -1)
 		return;
 
-	/* The child fd is where sendmsg/recvmsg would happen.
-	 * We close it here — the fuzzer will exercise the parent
-	 * fd via random setsockopt/sendmsg calls independently. */
+	/*
+	 * The parent closes it untouched: it never fuzzes, and before v7.2
+	 * an async implementation's recvmsg waits uninterruptibly in
+	 * crypto_wait_req(), which there would hold up the whole run.
+	 */
+	if (mypid() != mainpid)
+		alg_run_op(child_fd, &sa, sizes, key, sizeof(key));
 	close(child_fd);
 }
 

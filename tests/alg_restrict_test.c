@@ -7,14 +7,19 @@
  * must be ones the caller may bind, a few others keeping the refusal.  At
  * 0, or on a kernel without the knob, the draws spread over the whole
  * dictionary.  A key set on a keyed transform the lists name must mostly
- * be of a length it takes, or every operation on it fails with -ENOKEY.
+ * be of a length it takes, or every operation on it fails with -ENOKEY,
+ * and a child, never the parent, runs one operation on the op fd its
+ * setup accepts, encrypting or decrypting with an IV of the ivsize
+ * af_alg_sendmsg() holds the cipher to.
  */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <linux/if_alg.h>
 
 #include "debug.h"		/* BUG */
@@ -47,8 +52,9 @@ FILE *__wrap_fopen(const char *path, const char *mode)
 
 /* While set, bind() records the address it is handed and fails as a
  * refusal would, or succeeds while bind_takes is set, with no socket
- * behind it either way; and setsockopt() records the length of the key
- * an ALG_SET_KEY sets. */
+ * behind it either way; setsockopt() records the length of the key an
+ * ALG_SET_KEY sets; and accept4() hands out a /dev/null fd for the op
+ * fd, whose sendmsg() and recvmsg() land in last_op. */
 static bool capture_bind;
 static bool bind_takes;
 static struct sockaddr_alg bound;
@@ -66,6 +72,69 @@ int __wrap_bind(int fd, const struct sockaddr *addr, socklen_t len)
 	if (bind_takes)
 		return 0;
 	errno = ENOENT;
+	return -1;
+}
+
+/* What the op fd the accept4() wrapper hands out was last sent, and
+ * whether a read followed. */
+static struct {
+	bool sent;
+	bool received;
+	bool op_set;
+	bool iv_set;
+	int send_flags;
+	int recv_flags;
+	unsigned int op;
+	unsigned int ivlen;
+} last_op;
+
+int __real_accept4(int fd, struct sockaddr *addr, socklen_t *len, int flags);
+int __wrap_accept4(int fd, struct sockaddr *addr, socklen_t *len, int flags);
+int __wrap_accept4(int fd, struct sockaddr *addr, socklen_t *len, int flags)
+{
+	if (!capture_bind)
+		return __real_accept4(fd, addr, len, flags);
+	return open("/dev/null", O_RDONLY | O_CLOEXEC);
+}
+
+ssize_t __real_sendmsg(int fd, const struct msghdr *msg, int flags);
+ssize_t __wrap_sendmsg(int fd, const struct msghdr *msg, int flags);
+ssize_t __wrap_sendmsg(int fd, const struct msghdr *msg, int flags)
+{
+	struct cmsghdr *cmsg;
+	ssize_t len = 0;
+	size_t i;
+
+	if (!capture_bind)
+		return __real_sendmsg(fd, msg, flags);
+	last_op.sent = true;
+	last_op.send_flags = flags;
+	for (cmsg = CMSG_FIRSTHDR(msg); cmsg != NULL;
+	     cmsg = CMSG_NXTHDR((struct msghdr *) msg, cmsg)) {
+		if (cmsg->cmsg_level != SOL_ALG)
+			continue;
+		if (cmsg->cmsg_type == ALG_SET_OP) {
+			last_op.op_set = true;
+			memcpy(&last_op.op, CMSG_DATA(cmsg), sizeof(last_op.op));
+		} else if (cmsg->cmsg_type == ALG_SET_IV) {
+			last_op.iv_set = true;
+			memcpy(&last_op.ivlen, CMSG_DATA(cmsg), sizeof(last_op.ivlen));
+		}
+	}
+	for (i = 0; i < msg->msg_iovlen; i++)
+		len += msg->msg_iov[i].iov_len;
+	return len;
+}
+
+ssize_t __real_recvmsg(int fd, struct msghdr *msg, int flags);
+ssize_t __wrap_recvmsg(int fd, struct msghdr *msg, int flags);
+ssize_t __wrap_recvmsg(int fd, struct msghdr *msg, int flags)
+{
+	if (!capture_bind)
+		return __real_recvmsg(fd, msg, flags);
+	last_op.received = true;
+	last_op.recv_flags = flags;
+	errno = EAGAIN;
 	return -1;
 }
 
@@ -118,27 +187,40 @@ static const struct allow aead_allow[] = {
  * camellia and twofish keys are 16, 24 or 32 bytes, xts takes two of its
  * cipher's (serpent's any even length up to 64), des 8 bytes, des3_ede
  * 24, and an adiantum its xchacha's 32.  hmac takes a key of any length,
- * and the other hashes none. */
+ * and the other hashes none.  And the IV each cipher's ivsize demands:
+ * adiantum's and hctr2's tweak is 32 bytes, ecb takes none. */
 static const struct {
 	const char *name;
 	unsigned int keylens[3];
+	unsigned int ivsize;
 } keyed[] = {
-	{ "adiantum(xchacha12,aes)", { 32 } },
-	{ "adiantum(xchacha20,aes)", { 32 } },
-	{ "hctr2(aes)", { 16, 24, 32 } },
-	{ "xts(aes)", { 32, 48, 64 } },
-	{ "xts(camellia)", { 32, 48, 64 } },
-	{ "xts(serpent)", { 32, 48, 64 } },
-	{ "xts(twofish)", { 32, 48, 64 } },
-	{ "cbc(aes)", { 16, 24, 32 } },
-	{ "ctr(aes)", { 16, 24, 32 } },
-	{ "ecb(aes)", { 16, 24, 32 } },
-	{ "cbc(des)", { 8 } },
-	{ "ecb(des)", { 8 } },
-	{ "cbc(des3_ede)", { 24 } },
-	{ "ccm(aes)", { 16, 24, 32 } },
+	{ "adiantum(xchacha12,aes)", { 32 }, 32 },
+	{ "adiantum(xchacha20,aes)", { 32 }, 32 },
+	{ "hctr2(aes)", { 16, 24, 32 }, 32 },
+	{ "xts(aes)", { 32, 48, 64 }, 16 },
+	{ "xts(camellia)", { 32, 48, 64 }, 16 },
+	{ "xts(serpent)", { 32, 48, 64 }, 16 },
+	{ "xts(twofish)", { 32, 48, 64 }, 16 },
+	{ "cbc(aes)", { 16, 24, 32 }, 16 },
+	{ "ctr(aes)", { 16, 24, 32 }, 16 },
+	{ "ecb(aes)", { 16, 24, 32 }, 0 },
+	{ "cbc(des)", { 8 }, 8 },
+	{ "ecb(des)", { 8 }, 0 },
+	{ "cbc(des3_ede)", { 24 }, 8 },
+	{ "ccm(aes)", { 16, 24, 32 }, 16 },
 	{ "cmac(aes)", { 16, 24, 32 } },
 };
+
+/* keyed[]'s row for @name, ARRAY_SIZE(keyed) for none. */
+static unsigned int keyed_row(const unsigned char *name)
+{
+	unsigned int j;
+
+	for (j = 0; j < ARRAY_SIZE(keyed); j++)
+		if (strcmp((const char *) name, keyed[j].name) == 0)
+			break;
+	return j;
+}
 
 /* af_alg_check_restriction() at 1: whether bind() takes @sa from a caller
  * with or without the capabilities. */
@@ -229,9 +311,7 @@ static void check_keys_mostly_fit(void)
 		proto_alg.socket_setup(-1);
 		if (!key_set)
 			continue;
-		for (j = 0; j < ARRAY_SIZE(keyed); j++)
-			if (strcmp((const char *) bound.salg_name, keyed[j].name) == 0)
-				break;
+		j = keyed_row(bound.salg_name);
 		if (j == ARRAY_SIZE(keyed))
 			continue;
 		set++;
@@ -250,6 +330,58 @@ static void check_keys_mostly_fit(void)
 		BUG("alg: most keys set on a keyed transform are of a length it refuses");
 	if (fit == set)
 		BUG("alg: no key set is of a length its transform refuses");
+}
+
+/* Run ALG_ROUNDS socket setups whose binds succeed.  In a child, most of
+ * those on a cipher in keyed[], if not all, must send the op fd one
+ * operation, encrypting or decrypting, with an IV of the cipher's ivsize,
+ * and read back what it makes, waiting neither time; the parent sends
+ * none. */
+static void check_ops(bool child)
+{
+	unsigned int i, j, ciphers = 0, fit = 0, enc = 0, dec = 0;
+
+	capture_bind = true;
+	bind_takes = true;
+	for (i = 0; i < ALG_ROUNDS; i++) {
+		memset(&last_op, 0, sizeof(last_op));
+		proto_alg.socket_setup(-1);
+		if (!child) {
+			if (last_op.sent || last_op.received)
+				BUG("alg: the parent runs an operation");
+			continue;
+		}
+		if (strcmp((const char *) bound.salg_type, "skcipher") != 0)
+			continue;
+		j = keyed_row(bound.salg_name);
+		if (j == ARRAY_SIZE(keyed))
+			continue;
+		ciphers++;
+		if (!last_op.sent || !last_op.received ||
+		    !(last_op.send_flags & MSG_DONTWAIT) ||
+		    !(last_op.recv_flags & MSG_DONTWAIT) ||
+		    !last_op.op_set || !last_op.iv_set ||
+		    last_op.ivlen != keyed[j].ivsize)
+			continue;
+		fit++;
+		if (last_op.op == ALG_OP_ENCRYPT)
+			enc++;
+		else if (last_op.op == ALG_OP_DECRYPT)
+			dec++;
+	}
+	bind_takes = false;
+	capture_bind = false;
+
+	if (!child)
+		return;
+	if (ciphers == 0)
+		BUG("alg: no setup bound a keyed cipher");
+	if (fit < ciphers * 3 / 4)
+		BUG("alg: most ciphers set up get no operation with an IV they take");
+	if (fit == ciphers)
+		BUG("alg: no operation sent has an IV its cipher refuses");
+	if (enc == 0 || dec == 0)
+		BUG("alg: operations only ever encrypt, or only decrypt");
 }
 
 static void read_restrict(const char *value)
@@ -274,12 +406,14 @@ void alg_restrict_self_check(void)
 	check_mostly_allowed(ALG_DICT_AEAD, "aead", true);
 	check_setups_mostly_allowed(true);
 	check_keys_mostly_fit();
+	check_ops(false);
 
 	/* Every child drops them. */
 	cached_pid = mainpid + 1;
 	check_mostly_allowed(ALG_DICT_HASH, "hash", false);
 	check_mostly_allowed(ALG_DICT_SKCIPHER, "skcipher", false);
 	check_setups_mostly_allowed(false);
+	check_ops(true);
 
 	/* So does a parent not run as root. */
 	orig_uid = 1;
