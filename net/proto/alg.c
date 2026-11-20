@@ -344,6 +344,44 @@ static unsigned int build_authenc_key(unsigned char *buf, unsigned int cap)
 	return len;
 }
 
+/*
+ * The key lengths the keyed transforms on the af_alg_restrict allowlists
+ * take, three to a row, repeated where one takes fewer: xts takes two of
+ * its cipher's keys, des 8 bytes, des3_ede 24, and an adiantum its
+ * xchacha's 32.  hmac takes a key of any length, the other hashes none,
+ * and cbc(paes) a protected key no random bytes make.
+ */
+static const struct alg_sizes {
+	const char *name;
+	unsigned char keylens[3];
+} alg_sizes[] = {
+	{ "adiantum(xchacha12,aes)",	{ 32, 32, 32 } },
+	{ "adiantum(xchacha20,aes)",	{ 32, 32, 32 } },
+	{ "hctr2(aes)",			{ 16, 24, 32 } },
+	{ "xts(aes)",			{ 32, 48, 64 } },
+	{ "xts(camellia)",		{ 32, 48, 64 } },
+	{ "xts(serpent)",		{ 32, 48, 64 } },
+	{ "xts(twofish)",		{ 32, 48, 64 } },
+	{ "cbc(aes)",			{ 16, 24, 32 } },
+	{ "ctr(aes)",			{ 16, 24, 32 } },
+	{ "ecb(aes)",			{ 16, 24, 32 } },
+	{ "cbc(des)",			{ 8, 8, 8 } },
+	{ "ecb(des)",			{ 8, 8, 8 } },
+	{ "cbc(des3_ede)",		{ 24, 24, 24 } },
+	{ "ccm(aes)",			{ 16, 24, 32 } },
+	{ "cmac(aes)",			{ 16, 24, 32 } },
+};
+
+static const struct alg_sizes *alg_sizes_of(const char *name)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(alg_sizes); i++)
+		if (strcmp(alg_sizes[i].name, name) == 0)
+			return &alg_sizes[i];
+	return NULL;
+}
+
 static void alg_setsockopt(struct sockopt *so, __unused__ struct socket_triplet *triplet)
 {
 	unsigned int len, fill;
@@ -427,6 +465,7 @@ static void alg_socket_setup(int fd)
 		{ ALG_DICT_AEAD,	"aead"		},
 		{ ALG_DICT_RNG,		"rng"		},
 	};
+	const struct alg_sizes *sizes;
 	struct sockaddr_alg sa;
 	unsigned char key[KEY_BUF_BYTES];
 	int child_fd;
@@ -451,7 +490,8 @@ static void alg_socket_setup(int fd)
 
 	/*
 	 * An authenc-family transform, named here, takes its key as a
-	 * blob seven times in eight.  Otherwise pick a keylen: keep the
+	 * blob seven times in eight, and one in alg_sizes[] a key of a
+	 * length it takes as often.  Otherwise pick a keylen: keep the
 	 * existing valid-key path (16..47) the majority of the time so the
 	 * lifecycle coverage doesn't regress; the remaining slice rotates
 	 * through alg_boundary_keylens[] to stress the per-alg setkey
@@ -463,7 +503,11 @@ static void alg_socket_setup(int fd)
 	    !ONE_IN(8))
 		keylen = build_authenc_key(key, sizeof(key));
 	if (keylen == 0) {
-		if (rnd_modulo_u32(10) < 7) {
+		sizes = alg_sizes_of((const char *) sa.salg_name);
+		if (sizes != NULL && !ONE_IN(8)) {
+			keylen = sizes->keylens[
+				rnd_modulo_u32(ARRAY_SIZE(sizes->keylens))];
+		} else if (rnd_modulo_u32(10) < 7) {
 			keylen = rnd_modulo_u32(32) + 16;	/* 16..47 valid */
 		} else {
 			keylen = alg_boundary_keylens[

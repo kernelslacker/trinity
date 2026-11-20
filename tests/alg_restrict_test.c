@@ -6,7 +6,8 @@
  * or CAP_SYS_ADMIN, so most names drawn, and most a socket setup binds,
  * must be ones the caller may bind, a few others keeping the refusal.  At
  * 0, or on a kernel without the knob, the draws spread over the whole
- * dictionary.
+ * dictionary.  A key set on a keyed transform the lists name must mostly
+ * be of a length it takes, or every operation on it fails with -ENOKEY.
  */
 
 #include <errno.h>
@@ -45,9 +46,14 @@ FILE *__wrap_fopen(const char *path, const char *mode)
 }
 
 /* While set, bind() records the address it is handed and fails as a
- * refusal would, with no socket behind it. */
+ * refusal would, or succeeds while bind_takes is set, with no socket
+ * behind it either way; and setsockopt() records the length of the key
+ * an ALG_SET_KEY sets. */
 static bool capture_bind;
+static bool bind_takes;
 static struct sockaddr_alg bound;
+static bool key_set;
+static unsigned int set_keylen;
 
 int __real_bind(int fd, const struct sockaddr *addr, socklen_t len);
 int __wrap_bind(int fd, const struct sockaddr *addr, socklen_t len);
@@ -57,8 +63,26 @@ int __wrap_bind(int fd, const struct sockaddr *addr, socklen_t len)
 		return __real_bind(fd, addr, len);
 	memset(&bound, 0, sizeof(bound));
 	memcpy(&bound, addr, len < sizeof(bound) ? len : sizeof(bound));
+	if (bind_takes)
+		return 0;
 	errno = ENOENT;
 	return -1;
+}
+
+int __real_setsockopt(int fd, int level, int optname, const void *optval,
+		      socklen_t optlen);
+int __wrap_setsockopt(int fd, int level, int optname, const void *optval,
+		      socklen_t optlen);
+int __wrap_setsockopt(int fd, int level, int optname, const void *optval,
+		      socklen_t optlen)
+{
+	if (!capture_bind)
+		return __real_setsockopt(fd, level, optname, optval, optlen);
+	if (level == SOL_ALG && optname == ALG_SET_KEY) {
+		key_set = true;
+		set_keylen = optlen;
+	}
+	return 0;
 }
 
 struct allow {
@@ -88,6 +112,32 @@ static const struct allow skcipher_allow[] = {
 static const struct allow aead_allow[] = {
 	{ "ccm(aes)" },
 	{ NULL },
+};
+
+/* The key lengths the keyed transforms on the allowlists take: aes,
+ * camellia and twofish keys are 16, 24 or 32 bytes, xts takes two of its
+ * cipher's (serpent's any even length up to 64), des 8 bytes, des3_ede
+ * 24, and an adiantum its xchacha's 32.  hmac takes a key of any length,
+ * and the other hashes none. */
+static const struct {
+	const char *name;
+	unsigned int keylens[3];
+} keyed[] = {
+	{ "adiantum(xchacha12,aes)", { 32 } },
+	{ "adiantum(xchacha20,aes)", { 32 } },
+	{ "hctr2(aes)", { 16, 24, 32 } },
+	{ "xts(aes)", { 32, 48, 64 } },
+	{ "xts(camellia)", { 32, 48, 64 } },
+	{ "xts(serpent)", { 32, 48, 64 } },
+	{ "xts(twofish)", { 32, 48, 64 } },
+	{ "cbc(aes)", { 16, 24, 32 } },
+	{ "ctr(aes)", { 16, 24, 32 } },
+	{ "ecb(aes)", { 16, 24, 32 } },
+	{ "cbc(des)", { 8 } },
+	{ "ecb(des)", { 8 } },
+	{ "cbc(des3_ede)", { 24 } },
+	{ "ccm(aes)", { 16, 24, 32 } },
+	{ "cmac(aes)", { 16, 24, 32 } },
 };
 
 /* af_alg_check_restriction() at 1: whether bind() takes @sa from a caller
@@ -165,6 +215,43 @@ static void check_setups_mostly_allowed(bool privileged)
 		BUG("alg: af_alg_restrict=1 never refuses a socket setup");
 }
 
+/* Run ALG_ROUNDS socket setups whose binds succeed: most of the keys
+ * set on a transform in keyed[], if not all, must be of a length it
+ * takes. */
+static void check_keys_mostly_fit(void)
+{
+	unsigned int i, j, k, set = 0, fit = 0;
+
+	capture_bind = true;
+	bind_takes = true;
+	for (i = 0; i < ALG_ROUNDS; i++) {
+		key_set = false;
+		proto_alg.socket_setup(-1);
+		if (!key_set)
+			continue;
+		for (j = 0; j < ARRAY_SIZE(keyed); j++)
+			if (strcmp((const char *) bound.salg_name, keyed[j].name) == 0)
+				break;
+		if (j == ARRAY_SIZE(keyed))
+			continue;
+		set++;
+		for (k = 0; k < ARRAY_SIZE(keyed[j].keylens); k++)
+			if (set_keylen == keyed[j].keylens[k])
+				break;
+		if (k < ARRAY_SIZE(keyed[j].keylens))
+			fit++;
+	}
+	bind_takes = false;
+	capture_bind = false;
+
+	if (set == 0)
+		BUG("alg: no key set on a keyed transform");
+	if (fit < set * 3 / 4)
+		BUG("alg: most keys set on a keyed transform are of a length it refuses");
+	if (fit == set)
+		BUG("alg: no key set is of a length its transform refuses");
+}
+
 static void read_restrict(const char *value)
 {
 	restrict_value = value;
@@ -186,6 +273,7 @@ void alg_restrict_self_check(void)
 	check_mostly_allowed(ALG_DICT_SKCIPHER, "skcipher", true);
 	check_mostly_allowed(ALG_DICT_AEAD, "aead", true);
 	check_setups_mostly_allowed(true);
+	check_keys_mostly_fit();
 
 	/* Every child drops them. */
 	cached_pid = mainpid + 1;
