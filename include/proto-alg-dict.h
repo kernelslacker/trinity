@@ -8,9 +8,10 @@
  * Runtime algorithm dictionary for AF_ALG fuzzing.
  *
  * Built once in the parent at startup by parsing /proc/crypto and merging
- * the result with the static fallback arrays in net/proto/alg.c.  The
- * dictionary is read-only post-init and inherited by every child via COW,
- * so no locking or shm placement is required.
+ * the result with the static fallback arrays in net/proto/alg.c, with
+ * /proc/sys/crypto/af_alg_restrict read alongside.  The dictionary is
+ * read-only post-init and inherited by every child via COW, so no locking
+ * or shm placement is required.
  *
  * The 7 buckets correspond to the salg_type strings used in
  * alg_gen_sockaddr(): aead/hash/rng/skcipher/akcipher/kpp/sig.
@@ -51,7 +52,8 @@ struct sockaddr_alg;
  * a random algorithm name from the dict bucket for `type`, falling back
  * to the static fallback array if the dict bucket is empty.  Never emits
  * a NULL salg_name; if both the dict and the fallback are empty the
- * salg_name field is left untouched.
+ * salg_name field is left untouched.  At af_alg_restrict=1 most draws
+ * take a name from the allowlist bind() holds the caller to.
  */
 void pick_alg(enum alg_dict_type type, const char *type_str,
 	      struct sockaddr_alg *alg);

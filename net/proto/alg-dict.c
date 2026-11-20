@@ -2,10 +2,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "pids.h"			/* mainpid, mypid */
 #include "proto-alg-dict.h"
 #include "random.h"
 #include "trinity.h"
 #include "rnd.h"
+#include "uid.h"			/* orig_uid */
 #include "utils-macros.h"		/* ARRAY_SIZE */
 
 #ifdef USE_IF_ALG
@@ -21,6 +23,77 @@ struct alg_name_list {
 
 static struct alg_name_list dict[ALG_DICT_NR_TYPES];
 static bool dict_from_proc;
+
+/*
+ * crypto/af_alg.c's af_alg_restrict, read at init, 0 on a kernel without
+ * it.  At 1, the default since v7.3, bind() refuses with -ENOENT, before
+ * it looks the name up, any name off its type's allowlist; at 2, socket()
+ * is refused.
+ */
+static int af_alg_restrict;
+
+/*
+ * The allowlists of crypto/algif_hash.c, algif_skcipher.c and
+ * algif_aead.c (algif_rng.c's is empty): any caller may bind the names in
+ * .anyone, and only one with CAP_NET_ADMIN in init_user_ns or
+ * CAP_SYS_ADMIN those in .privileged.
+ */
+static const char *const hash_anyone[] = { "hmac(sha512)", "sha1" };
+static const char *const hash_privileged[] = {
+	"cmac(aes)", "hmac(md5)", "hmac(sha1)", "hmac(sha224)",
+	"hmac(sha256)", "hmac(sha384)", "md4", "md5",
+	"sha224", "sha256", "sha384", "sha512",
+};
+static const char *const skcipher_anyone[] = {
+	"adiantum(xchacha12,aes)", "adiantum(xchacha20,aes)", "hctr2(aes)",
+	"xts(aes)", "xts(camellia)", "xts(serpent)", "xts(twofish)",
+};
+static const char *const skcipher_privileged[] = {
+	"cbc(aes)", "cbc(des)", "cbc(des3_ede)", "cbc(paes)",
+	"ctr(aes)", "ecb(aes)", "ecb(des)",
+};
+static const char *const aead_privileged[] = { "ccm(aes)" };
+
+static const struct {
+	const char *const *anyone;
+	unsigned int nr_anyone;
+	const char *const *privileged;
+	unsigned int nr_privileged;
+} allowlists[ALG_DICT_NR_TYPES] = {
+	[ALG_DICT_HASH] = {
+		.anyone = hash_anyone,
+		.nr_anyone = ARRAY_SIZE(hash_anyone),
+		.privileged = hash_privileged,
+		.nr_privileged = ARRAY_SIZE(hash_privileged),
+	},
+	[ALG_DICT_SKCIPHER] = {
+		.anyone = skcipher_anyone,
+		.nr_anyone = ARRAY_SIZE(skcipher_anyone),
+		.privileged = skcipher_privileged,
+		.nr_privileged = ARRAY_SIZE(skcipher_privileged),
+	},
+	[ALG_DICT_AEAD] = {
+		.privileged = aead_privileged,
+		.nr_privileged = ARRAY_SIZE(aead_privileged),
+	},
+};
+
+/*
+ * How many names of @type the allowlist lets the caller bind at
+ * af_alg_restrict=1, 0 at any other setting.  The privileged ones count
+ * only in a root run's parent: every child drops all of its capabilities.
+ */
+static unsigned int allowed_names(enum alg_dict_type type)
+{
+	unsigned int n;
+
+	if (af_alg_restrict != 1 || type >= ALG_DICT_NR_TYPES)
+		return 0;
+	n = allowlists[type].nr_anyone;
+	if (orig_uid == 0 && mypid() == mainpid)
+		n += allowlists[type].nr_privileged;
+	return n;
+}
 
 /* Map kernel /proc/crypto "type :" string to an alg_dict_type bucket.
  * Returns ALG_DICT_NR_TYPES (sentinel) for unknown types — caller skips. */
@@ -258,13 +331,26 @@ static void apply_bias(void)
 	}
 }
 
+static void read_af_alg_restrict(void)
+{
+	FILE *f = fopen("/proc/sys/crypto/af_alg_restrict", "re");
+
+	af_alg_restrict = 0;
+	if (f == NULL)
+		return;
+	if (fscanf(f, "%d", &af_alg_restrict) != 1)
+		af_alg_restrict = 0;
+	fclose(f);
+}
+
 void init_alg_template_dict(void)
 {
 	parse_proc_crypto();
 	merge_static_fallback();
 	apply_bias();
+	read_af_alg_restrict();
 
-	output(1, "alg dict: %u aead, %u hash, %u rng, %u skcipher, %u akcipher, %u kpp, %u sig (from %s)\n",
+	output(1, "alg dict: %u aead, %u hash, %u rng, %u skcipher, %u akcipher, %u kpp, %u sig (from %s), af_alg_restrict %d\n",
 		dict[ALG_DICT_AEAD].count,
 		dict[ALG_DICT_HASH].count,
 		dict[ALG_DICT_RNG].count,
@@ -272,7 +358,8 @@ void init_alg_template_dict(void)
 		dict[ALG_DICT_AKCIPHER].count,
 		dict[ALG_DICT_KPP].count,
 		dict[ALG_DICT_SIG].count,
-		dict_from_proc ? "/proc/crypto+fallback" : "fallback only");
+		dict_from_proc ? "/proc/crypto+fallback" : "fallback only",
+		af_alg_restrict);
 }
 
 const char **alg_dict_names(enum alg_dict_type type, unsigned int *count)
@@ -373,6 +460,10 @@ static void pick_alg_torture(struct sockaddr_alg *alg)
  * empty (init never ran), drop back to the static array directly so
  * we never emit a NULL salg_name.
  *
+ * At af_alg_restrict=1 bind() looks up no name off the allowlist, so
+ * seven draws in eight take one the caller may bind, where there is one,
+ * and the rest draw as below, for the refusal.
+ *
  * 1-in-4 calls divert to the torture path: salg_name is drawn from a
  * curated table of parser-corner inputs and salg_type rotates
  * independently across all af_alg_type buckets plus a few kernel-
@@ -383,26 +474,33 @@ void pick_alg(enum alg_dict_type type, const char *type_str,
 {
 	const char **names;
 	const char *pick = NULL;
-	unsigned int n;
+	unsigned int n, i;
 
-	if (ONE_IN(4)) {
+	n = allowed_names(type);
+	if (n != 0 && !ONE_IN(8)) {
+		i = rnd_modulo_u32(n);
+		if (i < allowlists[type].nr_anyone)
+			pick = allowlists[type].anyone[i];
+		else
+			pick = allowlists[type].privileged[i - allowlists[type].nr_anyone];
+	} else if (ONE_IN(4)) {
 		pick_alg_torture(alg);
 		return;
+	} else {
+		names = alg_dict_names(type, &n);
+		if (n == 0) {
+			const char *const *fallback;
+
+			alg_static_fallback_get(type, &fallback, &n);
+			if (n != 0)
+				pick = fallback[rnd_modulo_u32(n)];
+		} else {
+			pick = names[rnd_modulo_u32(n)];
+		}
 	}
 
 	strncpy((char *)alg->salg_type, type_str, sizeof(alg->salg_type) - 1);
 	alg->salg_type[sizeof(alg->salg_type) - 1] = '\0';
-
-	names = alg_dict_names(type, &n);
-	if (n == 0) {
-		const char *const *fallback;
-
-		alg_static_fallback_get(type, &fallback, &n);
-		if (n != 0)
-			pick = fallback[rnd_modulo_u32(n)];
-	} else {
-		pick = names[rnd_modulo_u32(n)];
-	}
 
 	if (pick != NULL) {
 		strncpy((char *)alg->salg_name, pick,

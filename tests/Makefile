@@ -299,6 +299,11 @@ LDFLAGS		+= -Wl,--wrap=ebpf_gen_program
 # unblocker_test.c fires the real connector through __real_.
 LDFLAGS		+= -Wl,--wrap=accept_unblocker_fire
 
+# sysctl seam: alg_restrict_test.c wraps fopen() so a test can say what
+# /proc/sys/crypto/af_alg_restrict reads as, or that it is missing; every
+# other path goes to the real call.
+LDFLAGS		+= -Wl,--wrap=fopen
+
 # ASAN target: `make -C tests ASAN=1` swaps in the ASAN knobs for the
 # integration path.  -Og +
 # -ggdb3 mirror the top-level `make asan` recipe so a failing
@@ -711,6 +716,11 @@ FAKE_SRCS	+= alg_sockaddr_test.c
 # alg_sockopt_test.c holds the key serials the AF_ALG option builder of the
 # net/proto/alg.c linked above draws to ones lookup_user_key() can find.
 FAKE_SRCS	+= alg_sockopt_test.c
+
+# alg_restrict_test.c holds the names the AF_ALG dictionary of the
+# net/proto/alg-dict.c linked above draws to the allowlists bind() takes
+# under each af_alg_restrict setting, read through the fopen() wrapper.
+FAKE_SRCS	+= alg_restrict_test.c
 
 # net/proto/can.c brings the AF_CAN sockaddr generator, whose ifindex
 # can_sockaddr_test.c holds to the one raw_bind() and bcm_connect() take
