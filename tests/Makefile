@@ -595,7 +595,8 @@ KCOV_PERSIST_SRCS := \
 # the ACK oracle's sampling and rdma_nldev_test.c the RDMA nldev requests.
 NETLINK_SRCS	:= $(wildcard $(TOP)/net/netlink/*.c \
 			      $(TOP)/net/netlink/genl/*.c \
-			      $(TOP)/net/netlink/nfnl/*.c)
+			      $(TOP)/net/netlink/nfnl/*.c \
+			      $(TOP)/net/netlink/tc/*.c)
 
 FAKE_SRCS	:= \
 	fake_rng.c \

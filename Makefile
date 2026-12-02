@@ -190,6 +190,7 @@ SRCS		:= $(sort $(wildcard args/*.c)) \
 		   $(sort $(wildcard net/netlink/*.c)) \
 		   $(sort $(wildcard net/netlink/genl/*.c)) \
 		   $(sort $(wildcard net/netlink/nfnl/*.c)) \
+		   $(sort $(wildcard net/netlink/tc/*.c)) \
 		   $(sort $(wildcard net/proto/*.c)) \
 		   $(sort $(wildcard objects/*.c)) \
 		   $(sort $(wildcard persist/*.c)) \
