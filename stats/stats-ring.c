@@ -366,8 +366,8 @@ static void stats_publish_locked(void)
  * include/stats_ring_opclock_limits.h (pulled in via stats_ring.h) --
  * see that header for the full rationale.
  *
- * Per-slot cross-drain state.  Allocated once (calloc) on first entry
- * to stats_ring_drain_all(); sized to max_children at that point.
+ * Per-slot cross-drain state.  Allocated once on first entry to
+ * stats_ring_drain_all(); sized to max_children at that point.
  * Single-writer (parent main loop), no locking needed.
  */
 static struct opclock_slot *opclock_slots;
@@ -386,9 +386,12 @@ void stats_ring_drain_all(void)
 	now_ms = (unsigned long)now.tv_sec * 1000UL +
 		 (unsigned long)now.tv_nsec / 1000000UL;
 
-	/* One-time allocation of cross-drain per-slot state. */
+	/* One-time allocation of cross-drain per-slot state.  zmalloc()
+	 * exits on failure: a stand-in zeroed for each drain would judge
+	 * every reading against a prev of 0 and pass any count up to the
+	 * ceiling, the guard off without a word. */
 	if (opclock_slots == NULL)
-		opclock_slots = calloc(max_children, sizeof(*opclock_slots));
+		opclock_slots = zmalloc(max_children * sizeof(*opclock_slots));
 
 	for_each_child(i) {
 		struct childdata *child;
@@ -438,9 +441,7 @@ void stats_ring_drain_all(void)
 			unsigned long slot_ops =
 				__atomic_load_n(&ring->lossless_op_count,
 						__ATOMIC_RELAXED);
-			struct opclock_slot fallback = { 0 };
-			struct opclock_slot *st = (opclock_slots != NULL)
-						  ? &opclock_slots[i] : &fallback;
+			struct opclock_slot *st = &opclock_slots[i];
 			enum opclock_verdict v;
 
 			lossless_total += opclock_slot_observe(st, slot_ops,
