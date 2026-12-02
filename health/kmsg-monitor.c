@@ -22,6 +22,7 @@
 
 #include "kcov.h"		/* kcov_shm */
 #include "kmsg-monitor.h"
+#include "pids.h"		/* mainpid */
 #include "pre_crash_ring.h"
 #include "stats.h"
 #include "trinity.h"
@@ -389,12 +390,15 @@ static void __attribute__((noreturn)) kmsg_helper_main(void)
 
 	/*
 	 * If the parent dies unexpectedly, get SIGTERM'd so we don't end
-	 * up reparented to init burning CPU reading /dev/kmsg forever.
-	 * Race: the parent might already be gone between fork() return
-	 * and this prctl; detect that by re-checking getppid().
+	 * up reparented burning CPU reading /dev/kmsg forever.  Race: the
+	 * parent might already be gone between fork() return and this
+	 * prctl; detect that by asking whether our parent is still
+	 * mainpid.  Not "is it pid 1": a trinity that is its container's
+	 * init would never start the monitor, and a helper reparented to
+	 * a subreaper would run on.
 	 */
 	(void)prctl(PR_SET_PDEATHSIG, SIGTERM);
-	if (getppid() == 1)
+	if (getppid() != mainpid)
 		_exit(0);
 
 	(void)prctl(PR_SET_NAME, (unsigned long)taskname);
