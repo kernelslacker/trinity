@@ -151,6 +151,15 @@ static const struct path_rule deny_rules[] = {
 	{ "/proc/sys/kernel/unknown_nmi_panic",     MATCH_EXACT, "panic" },
 	{ "/proc/sys/kernel/max_rcu_stall_to_panic", MATCH_EXACT, "panic" },
 	{ "/proc/sys/kernel/print-fatal-signals",   MATCH_EXACT, "panic" },
+	/*
+	 * The same triggers outside kernel/: panic_on_oom, which a write
+	 * of 1 or 2 turns on for the next OOM a fuzzing run provokes,
+	 * panic_on_unrecoverable_memory_failure, and XFS's panic_mask.
+	 * The /proc/sys/vm/ and /proc/sys/fs/ allow prefixes would shadow
+	 * them; see prefilter_rules[].
+	 */
+	{ "/proc/sys/vm/panic_",          MATCH_PREFIX, "panic" },
+	{ "/proc/sys/fs/xfs/panic_mask",  MATCH_EXACT,  "panic" },
 
 	/*
 	 * watchdog — same failure mode as the panic class: mutating any of
@@ -214,6 +223,15 @@ static const struct path_rule deny_rules[] = {
 	{ "/proc/sys/fs/inotify/",            MATCH_PREFIX, "fs-global" },
 	{ "/proc/sys/fs/epoll/",              MATCH_PREFIX, "fs-global" },
 	{ "/proc/sys/fs/fanotify/",           MATCH_PREFIX, "fs-global" },
+
+	/*
+	 * binfmt_misc — register has the kernel run an interpreter of the
+	 * writer's choosing for every matching binary on the host, and
+	 * status or a handler's own node removes or disables the handlers
+	 * the host relies on; each outlasts the run.  Under the
+	 * /proc/sys/fs/ allow prefix, so see prefilter_rules[].
+	 */
+	{ "/proc/sys/fs/binfmt_misc/", MATCH_PREFIX, "binfmt" },
 
 	/*
 	 * kexec — a mutated crashkernel image or load-limit is either an
@@ -319,6 +337,12 @@ static const struct path_rule prefilter_rules[] = {
 	{ "/proc/sys/fs/inotify/",            MATCH_PREFIX, "fs-global" },
 	{ "/proc/sys/fs/epoll/",              MATCH_PREFIX, "fs-global" },
 	{ "/proc/sys/fs/fanotify/",           MATCH_PREFIX, "fs-global" },
+
+	/* The panic triggers and binfmt_misc under the vm and fs allow
+	 * prefixes, as described in deny_rules[]. */
+	{ "/proc/sys/vm/panic_",              MATCH_PREFIX, "panic" },
+	{ "/proc/sys/fs/xfs/panic_mask",      MATCH_EXACT,  "panic" },
+	{ "/proc/sys/fs/binfmt_misc/",        MATCH_PREFIX, "binfmt" },
 };
 
 /*
