@@ -32,6 +32,8 @@
  * composite values that reach every flag bit, not just bits 0-2.
  * BPF_F_TOKEN_FD (bit 16) is excluded here because the token-fd arm
  * in sanitise_bpf_map_create handles it with dedicated logic below.
+ * BPF_F_PATH_FD (bit 14) is no map's: it is BPF_OBJ_PIN's and
+ * BPF_OBJ_GET's file_flags bit.
  */
 static const unsigned long bpf_map_create_flags[] = {
 	BPF_F_NO_PREALLOC,
@@ -48,10 +50,10 @@ static const unsigned long bpf_map_create_flags[] = {
 	BPF_F_PRESERVE_ELEMS,
 	BPF_F_INNER_MAP,
 	BPF_F_LINK,
-	BPF_F_PATH_FD,
 	BPF_F_VTYPE_BTF_OBJ_FD,
 	BPF_F_SEGV_ON_FAULT,
 	BPF_F_NO_USER_CONV,
+	BPF_F_RB_OVERWRITE,
 };
 
 /*

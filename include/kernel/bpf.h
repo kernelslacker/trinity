@@ -303,6 +303,9 @@ struct bpf_common_attr {
 #ifndef BPF_F_NO_USER_CONV
 # define BPF_F_NO_USER_CONV		(1U << 18)
 #endif
+#ifndef HAVE_BPF_F_RB_OVERWRITE
+#define BPF_F_RB_OVERWRITE		(1U << 19)
+#endif
 /* Map-update flags that may be absent on older build hosts */
 #ifndef HAVE_BPF_F_LOCK
 #define BPF_F_LOCK			4

@@ -645,6 +645,9 @@ check_enum_member linux/bpf.h BPF_TRACE_KPROBE_SESSION \
 # value, which always define.
 check_enum_member linux/bpf.h BPF_F_LOCK BPF_F_CPU BPF_F_ALL_CPUS
 
+# BPF_F_RB_OVERWRITE, a ring buffer's map_create flag, added in 6.19-rc1.
+check_enum_member linux/bpf.h BPF_F_RB_OVERWRITE
+
 # link_create.uprobe_multi.flags' PATH_FD bit, a member of the anonymous
 # uprobe_multi flags enum, added in 7.2-rc1 with the path_fd member.
 check_enum_member linux/bpf.h BPF_F_UPROBE_MULTI_PATH_FD
