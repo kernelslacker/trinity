@@ -20,11 +20,13 @@
  * Periodic sanity walker.  Recovers the lock word in two failure
  * modes: a scribbled word whose reserved bits got smeared by a
  * stray fuzz write (force_bust_lock + bump shm-wide counter), and a
- * cleanly-encoded lock held by a dead pid (released via unlock()).
+ * cleanly-encoded lock whose holder is gone, its pid dead or reissued
+ * (released by a CAS on the sampled word).
  */
 static bool check_lock(lock_t *lk)
 {
 	unsigned long s;
+	unsigned long stored_start;
 	pid_t pid;
 
 	if (lk == NULL)
@@ -54,57 +56,43 @@ static bool check_lock(lock_t *lk)
 
 	/* LOCKED + owner <= 0 is a corrupt encoding: pid 0 is the kernel
 	 * swapper, -1 is the kill-all sentinel, and negative pids cannot
-	 * own anything.  pid_alive() defensively logs and returns true for
-	 * all three (see pids.c), so without this gate the lock sits
-	 * forever — no live process can ever release it, and the dead-pid
-	 * branch below never fires.  Treat as scribbled: force-clear and
-	 * bump the same counter as the LOCK_RESERVED_DIRTY recovery, since
-	 * both paths recover an impossible lock word with no live owner. */
+	 * own anything, so no process will ever release it.  Treat as
+	 * scribbled: force-clear and bump the same counter as the
+	 * LOCK_RESERVED_DIRTY recovery, since both paths recover an
+	 * impossible lock word with no live owner. */
 	if (pid <= 0) {
 		force_bust_lock(lk);
 		parent_stats.lock_word_scribbled++;
 		return true;
 	}
 
-	if (pid_alive(pid) == false) {
-		unsigned long stored_start;
+	/* Judge the holder by its owner_start_time fingerprint, not by
+	 * whether its pid answers: once the pid is reissued a liveness
+	 * probe says alive on every pass, and the parent's lock() spin,
+	 * which calls nothing else, would wait forever on a lock no
+	 * process will release.  pidstat_identity_gone() says gone for a
+	 * pid with no task, a zombie, or a task whose start_time differs
+	 * from the stamped one, and when /proc could not say only if
+	 * kill(pid, 0) says ESRCH or the holder is a child of ours that
+	 * has exited.  A lock that recorded no usable start_time (a
+	 * holder between its CAS and its stamp, or one whose own /proc
+	 * read failed) has no fingerprint to compare, so a task that is
+	 * still there is its holder.  It decides for
+	 * try_release_dead_holder() and force_bust_lock() as well.  Only
+	 * a holder writes a start time, so a live one always reads as
+	 * itself (see owner_start_time in include/locks.h). */
+	stored_start = __atomic_load_n(&lk->owner_start_time, __ATOMIC_ACQUIRE);
+	if (!pidstat_identity_gone(pid, stored_start))
+		return false;
 
-		/* Recycle race: between pid_alive returning ESRCH and our CAS
-		 * below, the pid could be reissued to a new process that re-
-		 * acquires this lock.  The state word might still match `s` if
-		 * the new owner happens to encode identically, so gate the CAS
-		 * on the owner_start_time fingerprint: pidstat_identity_gone()
-		 * says gone for a pid with no task, a zombie, or a task whose
-		 * start_time differs from the sampled one, and when /proc
-		 * could not say only if kill(pid, 0) says ESRCH or the holder
-		 * is a child of ours that has exited.  A lock that recorded
-		 * no usable start_time has no fingerprint to compare, so a
-		 * task that is still there is its holder.  It decides for
-		 * try_release_dead_holder() and force_bust_lock() as well.
-		 *
-		 * pid_alive() returns false only for a task that is gone or
-		 * dying.  A probe that fails for any other reason (a refused
-		 * kill(), a /proc it cannot open) counts as alive. */
-		stored_start = __atomic_load_n(&lk->owner_start_time, __ATOMIC_ACQUIRE);
-		if (!pidstat_identity_gone(pid, stored_start)) {
-			/* A live task with the same fingerprint, or /proc could
-			 * not say and a task still holds the pid: cannot
-			 * safely release.  The first is the rare
-			 * same-fingerprint recycle race documented above;
-			 * defer to the next tick either way. */
-			return false;
-		}
-
-		debugf("Found a lock held by dead pid %d. Freeing.\n", pid);
-		/* A lost CAS is progress too: someone else updated the word,
-		 * and the holder is gone either way.  The fingerprint goes
-		 * first, as in unlock(). */
-		__atomic_store_n(&lk->owner_start_time, 0, __ATOMIC_RELAXED);
-		__atomic_compare_exchange_n(&lk->state, &s, 0, 0,
-					    __ATOMIC_RELEASE, __ATOMIC_RELAXED);
-		return true;
-	}
-	return false;
+	debugf("Found a lock held by dead pid %d. Freeing.\n", pid);
+	/* A lost CAS is progress too: someone else updated the word, and
+	 * the holder is gone either way.  The fingerprint goes first, as
+	 * in unlock(). */
+	__atomic_store_n(&lk->owner_start_time, 0, __ATOMIC_RELAXED);
+	__atomic_compare_exchange_n(&lk->state, &s, 0, 0,
+				    __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+	return true;
 }
 
 /* Return true if any lock was found held by a dead owner and repaired. */
@@ -121,7 +109,7 @@ bool check_all_locks(void)
 	/* check_parent_pid (child.c) is the only taker; held briefly on the
 	 * EXIT_REPARENT_PROBLEM fatal path.  A second child entering reparent
 	 * recovery while the first died mid-update would otherwise spin until
-	 * the in-primitive pid_alive recovery fires.  Same shm struct as
+	 * the in-primitive dead-holder recovery fires.  Same shm struct as
 	 * syscalltable_lock above — no NULL gate needed. */
 	ret |= check_lock(&shm->buglock);
 
@@ -266,7 +254,7 @@ bool trylock(lock_t *lk)
 	 *
 	 * Single CAS still sets state and owner together, so a death
 	 * after this point leaves the lock cleanly held by us, and the
-	 * next check_lock pid_alive scan will release it. */
+	 * next check_lock scan will release it. */
 	if (LOCK_STATE(current) != UNLOCKED)
 		return false;
 
@@ -346,8 +334,8 @@ void lock(lock_t *lk)
 		/* The parent can call lock() while reporting stuck-syscall
 		 * state.  If a child holds the target lock and the parent
 		 * blocks here, the parent will never reach check_lock() to
-		 * recover the dead-owner case.  Run an explicit owner-liveness
-		 * check while spinning in the parent.
+		 * recover the dead-owner case.  Run an explicit owner check
+		 * while spinning in the parent.
 		 */
 		if (pid == mainpid) {
 			check_lock(lk);
@@ -439,7 +427,7 @@ void force_bust_lock(lock_t *lk)
 	pid_t owner;
 
 	/* Scribbled reserved bits: the encoded state and owner are both
-	 * untrustworthy, so the pid_alive gate below cannot help.  Clear
+	 * untrustworthy, so the fingerprint gate below cannot help.  Clear
 	 * the whole word back to a known-good zero unconditionally; ABA
 	 * via a fresh acquirer racing us just gets clobbered (acceptable
 	 * -- the alternative is leaving the scribble in place for the
