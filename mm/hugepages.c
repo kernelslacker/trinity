@@ -27,10 +27,13 @@ static unsigned int nr_huge_shifts;
 static bool huge_shifts_probed;
 
 /*
- * Total hugetlbfs pool for the kernel's default huge page size,
- * including any overcommit budget.  Zero means MAP_HUGETLB is
- * guaranteed to fail with -ENOMEM, so there is no point burning
- * fuzz cycles on picking a specific size encoding.
+ * Total hugetlbfs pool over every huge page size, overcommit budgets
+ * included.  Zero means MAP_HUGETLB is guaranteed to fail with -ENOMEM
+ * whatever size it asks for, so there is no point burning fuzz cycles
+ * on picking a specific size encoding.  /proc/sys/vm's counts cover
+ * the default size alone, so a host that provisions only another size
+ * (1 GB pages, say) would read as having none; they stand in only where
+ * /sys/kernel/mm/hugepages/ lists no size.
  */
 static unsigned long hugetlb_pool_total;
 
@@ -98,10 +101,18 @@ static void probe_thp_pmd_size(void)
 	add_huge_shift(shift);
 }
 
-static void probe_hugetlb_pool(void)
+/* The pages and overcommit budget of the size whose sysfs dir is @name. */
+static unsigned long size_pool(const char *name)
 {
-	hugetlb_pool_total = read_ulong_file("/proc/sys/vm/nr_hugepages")
-			   + read_ulong_file("/proc/sys/vm/nr_overcommit_hugepages");
+	char path[320];
+	unsigned long pages;
+
+	snprintf(path, sizeof(path), "/sys/kernel/mm/hugepages/%s/nr_hugepages",
+		 name);
+	pages = read_ulong_file(path);
+	snprintf(path, sizeof(path),
+		 "/sys/kernel/mm/hugepages/%s/nr_overcommit_hugepages", name);
+	return pages + read_ulong_file(path);
 }
 
 static void probe_huge_shifts(void)
@@ -130,6 +141,7 @@ static void probe_huge_shifts(void)
 				shift++;
 
 			add_huge_shift(shift);
+			hugetlb_pool_total += size_pool(de->d_name);
 		}
 		closedir(d);
 	}
@@ -137,10 +149,12 @@ static void probe_huge_shifts(void)
 	if (nr_huge_shifts == 0) {
 		for (i = 0; i < ARRAY_SIZE(default_huge_shifts); i++)
 			add_huge_shift(default_huge_shifts[i]);
+		hugetlb_pool_total =
+			read_ulong_file("/proc/sys/vm/nr_hugepages") +
+			read_ulong_file("/proc/sys/vm/nr_overcommit_hugepages");
 	}
 
 	probe_thp_pmd_size();
-	probe_hugetlb_pool();
 }
 
 unsigned long pick_random_huge_size_encoding(void)
