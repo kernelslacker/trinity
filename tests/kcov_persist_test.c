@@ -750,6 +750,32 @@ static void check_refusal_forensics(const char *dir)
 		BUG("kcov persist: cannot remove the forensics cache");
 }
 
+/* A refusal whose edges_found reads below the last good save's, as a
+ * scribble can leave it, says by how much, not a wrapped count. */
+static void check_refusal_negative_delta(const char *dir)
+{
+	char path[PATH_MAX];
+	unsigned long last_good;
+
+	snprintf(path, sizeof(path), "%s/behind", dir);
+	reset_state();
+	fill_state();
+	last_good = good_edges;
+	good_save(path);
+
+	/* A warm-load floor above the bitmap refuses the save. */
+	kcov_shm->coverage.edges_warm_loaded = last_good * 2;
+	kcov_shm->coverage.edges_found = last_good - 2;
+	fake_output_log[0] = '\0';
+	if (kcov_bitmap_save_file(path))
+		BUG("kcov persist: a bitmap below its warm-load floor was saved");
+	expect(strstr(fake_output_log, "(edges_found -2)") != NULL,
+	       "refusal delta", "a count below the last good save printed wrapped");
+
+	if (unlink(path) != 0)
+		BUG("kcov persist: cannot remove the behind cache");
+}
+
 static void check_refusal_pacing(const char *dir)
 {
 	char path[PATH_MAX];
@@ -841,6 +867,7 @@ void kcov_persist_self_check(void)
 		run_scenario(&scenarios[i], img, variant);
 	check_save_failures(dir);
 	check_refusal_forensics(dir);
+	check_refusal_negative_delta(dir);
 	check_refusal_pacing(dir);
 
 	free(img);

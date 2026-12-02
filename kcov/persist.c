@@ -506,8 +506,10 @@ static void kcov_bitmap_report_refusal_delta(const unsigned char *cur,
 		}
 	}
 
-	output(0, "kcov-bitmap: refusal delta since the last good save (edges_found +%lu): cleared %lu bits in %lu bytes (%lu now zero) over %lu pages, offsets 0x%zx..0x%zx; gained %lu bits\n",
-	       edges_now - kcov_bitmap_last_good_edges, cleared_bits,
+	/* Signed: on this path edges_found may be a scribble that reads
+	 * below the last good count. */
+	output(0, "kcov-bitmap: refusal delta since the last good save (edges_found %+ld): cleared %lu bits in %lu bytes (%lu now zero) over %lu pages, offsets 0x%zx..0x%zx; gained %lu bits\n",
+	       (long)edges_now - (long)kcov_bitmap_last_good_edges, cleared_bits,
 	       cleared_bytes, zeroed_bytes, pages, first, last, gained_bits);
 }
 
