@@ -1,8 +1,8 @@
 #!/bin/bash
 
-HEADER="include/version.h"
 SCRIPT_DIR="${0%/*}"
 ROOT="${SCRIPT_DIR}/.."
+HEADER="${ROOT}/include/version.h"
 
 GIT=$(which git 2>/dev/null)
 DEVEL=$(grep -c '^VERSION.*pre' "$ROOT/Makefile")
@@ -17,11 +17,12 @@ if [ -z "$VER" ]; then
 fi
 
 # GIT_HASH: short SHA with -dirty suffix when the tree has uncommitted
-# changes.  Falls back to "unknown" for tarball builds without .git.
+# changes, untracked files that are not ignored among them.  Falls back to
+# "unknown" for tarball builds without .git.
 GIT_HASH="unknown"
 if [ -n "${GIT}" ] && [ -d "${ROOT}/.git" ]; then
   GIT_HASH=$(${GIT} -C "${ROOT}" rev-parse --short=12 HEAD 2>/dev/null || echo "unknown")
-  if ! ${GIT} -C "${ROOT}" diff --quiet HEAD 2>/dev/null; then
+  if [ -n "$(${GIT} -C "${ROOT}" status --porcelain 2>/dev/null)" ]; then
     GIT_HASH="${GIT_HASH}-dirty"
   fi
 fi
