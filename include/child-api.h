@@ -603,4 +603,3 @@ const char *procfs_writer_allow_policy_summary(void);
  * being admitted.  Sampled at emit time; --dangerous is set during
  * option parsing before fork_children so the value is stable. */
 const char *procfs_writer_mode_summary(void);
-const char *slab_target_name(unsigned int idx);
