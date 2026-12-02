@@ -1062,9 +1062,9 @@ static bool redqueen_reexec_step(struct childdata *child,
 	struct syscallentry *entry;
 	unsigned long saved_a[6];
 	unsigned long saved_retval, saved_post_state;
-	int saved_errno_post;
+	int saved_errno_post, saved_rettype;
 	unsigned int saved_flags;
-	bool saved_kernel_entered;
+	bool saved_kernel_entered, saved_validator_rejected;
 	bool ok;
 
 	/* Per-window cap.  Reset to a fresh window
@@ -1147,9 +1147,12 @@ static bool redqueen_reexec_step(struct childdata *child,
 	 * retval, not the re-exec's.  The drain's next entry reads the
 	 * parent's REEXEC_OK out of flags in the gate above, and the
 	 * dispatch wrapper counts the parent as completed off
-	 * kernel_entered.  nr / do32bit are NOT in the snapshot set:
-	 * redqueen always dispatches the same (nr, do32) as the parent, so
-	 * those fields stay invariant across the helper. */
+	 * kernel_entered.  The re-exec's generate_syscall_args() and pin
+	 * rewrite rettype, and its dispatch_step() clears or sets
+	 * validator_rejected, so both go back too.  nr / do32bit are NOT
+	 * in the snapshot set: redqueen always dispatches the same
+	 * (nr, do32) as the parent, so those fields stay invariant across
+	 * the helper. */
 	saved_a[0] = rec->a1;
 	saved_a[1] = rec->a2;
 	saved_a[2] = rec->a3;
@@ -1161,6 +1164,8 @@ static bool redqueen_reexec_step(struct childdata *child,
 	saved_errno_post = rec->errno_post;
 	saved_flags = rec->flags;
 	saved_kernel_entered = rec->kernel_entered;
+	saved_rettype = rec->rettype;
+	saved_validator_rejected = rec->validator_rejected;
 
 	/* Coherent re-publishes around the re-exec dispatch state.  Same
 	 * (nr, do32bit) as the parent so those don't need re-publication,
@@ -1348,6 +1353,8 @@ static bool redqueen_reexec_step(struct childdata *child,
 	rec->errno_post = saved_errno_post;
 	rec->flags = saved_flags;
 	rec->kernel_entered = saved_kernel_entered;
+	rec->rettype = saved_rettype;
+	rec->validator_rejected = saved_validator_rejected;
 	srec_publish_end(rec);
 
 	return ok;
