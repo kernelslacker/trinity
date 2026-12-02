@@ -38,8 +38,8 @@ struct map {
 	 *               the registration silently and the bitmap bits the
 	 *               oversize tail claimed survive past the munmap that
 	 *               released their VA.  Equals size for non-clamped
-	 *               mappings (alloc_zero_map() ANON, try_alloc_zero_map()
-	 *               HUGETLB).  A zero value is treated as "not set" by
+	 *               mappings (try_alloc_zero_map()'s anonymous ones,
+	 *               HUGETLB included).  A zero value is treated as "not set" by
 	 *               map_destructor_shared() which falls back to size --
 	 *               that keeps legacy callsites that pre-date this field
 	 *               working unchanged, but is a fragile fallback: any new

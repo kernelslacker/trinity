@@ -20,13 +20,20 @@
 #include "utils.h"
 
 #include "kernel/mman.h"
-static void alloc_zero_map(unsigned long size, int prot, int flags, const char *name)
+/*
+ * Map @size bytes of anonymous memory and file the mapping in the global
+ * ANON pool.  False when that fails, with nothing left behind and errno
+ * saying why: the MAP_32BIT twins and the 2 MiB HUGETLB maps take that,
+ * as their window can be short and huge pages may be missing.
+ */
+static bool try_alloc_zero_map(unsigned long size, int prot, int flags, const char *name)
 {
 	struct object *new;
 	int mmap_flags = MAP_ANONYMOUS | flags;
+	int err;
 
 	if (size == 0)
-		return;
+		return false;
 
 	/*
 	 * Exercise the eager-fault mmap path on a small subset of the
@@ -40,8 +47,8 @@ static void alloc_zero_map(unsigned long size, int prot, int flags, const char *
 
 	new = alloc_object();
 	if (new == NULL) {
-		outputerr("alloc_object failure for OBJ_MMAP_ANON\n");
-		exit(EXIT_FAILURE);
+		errno = ENOMEM;
+		return false;
 	}
 	new->map.size = size;
 	/*
@@ -60,48 +67,9 @@ static void alloc_zero_map(unsigned long size, int prot, int flags, const char *
 	new->map.owns_vma = true;
 	new->map.ptr = mmap(NULL, size, prot, mmap_flags, -1, 0);
 	if (new->map.ptr == MAP_FAILED) {
-		outputerr("mmap failure:%s\n", strerror(errno));
-		exit(EXIT_FAILURE);
-	}
-	track_shared_region((unsigned long)new->map.ptr, size);
-
-	new->map.name = alloc_shared_str(80);
-	if (new->map.name == NULL) {
-		outputerr("alloc_shared_str failure for OBJ_MMAP_ANON name\n");
-		exit(EXIT_FAILURE);
-	}
-	snprintf(new->map.name, 80, "anon(%s)", name);
-
-	add_object(new, OBJ_GLOBAL, OBJ_MMAP_ANON);
-}
-
-/*
- * Like alloc_zero_map, but returns false instead of exiting on mmap failure.
- * Used for MAP_HUGETLB mappings which may not be available, and for the
- * MAP_32BIT twins, whose window can be short.
- */
-static bool try_alloc_zero_map(unsigned long size, int prot, int flags, const char *name)
-{
-	struct object *new;
-
-	if (size == 0)
-		return false;
-
-	new = alloc_object();
-	if (new == NULL)
-		return false;
-	new->map.size = size;
-	/* See alloc_zero_map() above for why tracked_size is set
-	 * explicitly rather than relying on the destructor's fallback. */
-	new->map.tracked_size = size;
-	new->map.prot = prot;
-	new->map.flags = flags;
-	new->map.fd = -1;
-	new->map.type = INITIAL_ANON;
-	new->map.owns_vma = true;
-	new->map.ptr = mmap(NULL, size, prot, MAP_ANONYMOUS | flags, -1, 0);
-	if (new->map.ptr == MAP_FAILED) {
+		err = errno;
 		tracked_free_now(new);
+		errno = err;
 		return false;
 	}
 	track_shared_region((unsigned long)new->map.ptr, size);
@@ -118,12 +86,25 @@ static bool try_alloc_zero_map(unsigned long size, int prot, int flags, const ch
 		untrack_shared_region((unsigned long)new->map.ptr, size);
 		munmap(new->map.ptr, new->map.size);
 		tracked_free_now(new);
+		errno = ENOMEM;
 		return false;
 	}
 	snprintf(new->map.name, 80, "anon(%s)", name);
 	add_object(new, OBJ_GLOBAL, OBJ_MMAP_ANON);
 
 	return true;
+}
+
+/* An initial mapping every run needs: failing to make one ends the run. */
+static void alloc_zero_map(unsigned long size, int prot, int flags, const char *name)
+{
+	if (size == 0)
+		return;
+	if (!try_alloc_zero_map(size, prot, flags, name)) {
+		outputerr("Cannot map %lu bytes for the initial %s mapping: %s\n",
+			  size, name, strerror(errno));
+		exit(EXIT_FAILURE);
+	}
 }
 
 unsigned long mapping_sizes[NR_MAPPING_SIZES] = {
