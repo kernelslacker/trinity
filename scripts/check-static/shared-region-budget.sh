@@ -25,6 +25,9 @@
 
 set -u
 
+# shellcheck source=lib.sh
+source "$(dirname "$0")/lib.sh"
+
 NAME="shared-region-budget"
 ROOT="${REPO_ROOT:-$(pwd)}"
 
@@ -37,13 +40,17 @@ if [ -z "$MAX" ] || [ "$MAX" -le 0 ]; then
 	exit 1
 fi
 
-# Count distinct call sites of the two producer functions across the
-# tree (excluding utils/shared_mem.c where the functions are defined
-# and the bookkeeping happens, and headers where declarations live).
-sites=$(grep -rEn '\b(alloc_shared(_pool)?|track_shared_region)[[:space:]]*\(' "$ROOT" \
-	--include='*.c' --include='*.h' 2>/dev/null \
-	| grep -v '/utils/shared_mem\.c:' \
-	| grep -v '/include/' \
+cd "$ROOT" || { echo "FAIL: $NAME: cannot enter $ROOT"; exit 1; }
+files=$(list_c_sources) || { echo "FAIL: $NAME: cannot list the sources"; exit 1; }
+
+# Count distinct call sites of the two producer functions in the
+# production .c files: not utils/shared_mem.c, where the functions are
+# defined and the bookkeeping happens, nor tests/, whose fakes register
+# nothing in a run, nor headers, where declarations live.
+sites=$(printf '%s\n' "$files" \
+	| grep -E '\.c$' \
+	| grep -vE '^(tests/|utils/shared_mem\.c$)' \
+	| xargs -r grep -HEn '\b(alloc_shared(_pool)?|track_shared_region)[[:space:]]*\(' 2>/dev/null \
 	| grep -vE '^[^:]+:[0-9]+:[[:space:]]*(\*|/\*|//)' \
 	| wc -l)
 
