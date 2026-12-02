@@ -5,8 +5,8 @@ Fuzzer intelligence layer for Trinity. Collects constants the kernel compares sy
 ## Key design decisions
 
 1. **Lock-free consumption** — `cmp_hints_try_get_ex()` does a lockless ACQUIRE load on `pool->count` then indexes into `entries[]`. Torn reads from concurrent LRU eviction yield either the pre- or post-eviction value, both valid.
-5. **Chaos mode** — every 8th window (~12.5%) suppresses hint injection to let random-arg generation explore invalid-combination space.
-7. **Corruption defense** — every pool accessor checks `cmp_hints_pool_corrupted()`: validates `count <= CAP`, probes canary sentinels flanking the pool (before entries[], after entries[], after lock). Stomped pool is latched corrupted to prevent OOB access; wild-write detection bumps per-channel counters for forensics.
+2. **Chaos mode** — every 8th window (~12.5%) suppresses hint injection to let random-arg generation explore invalid-combination space.
+3. **Corruption defense** — every pool accessor checks `cmp_hints_pool_corrupted()`: validates `count <= CAP`, probes canary sentinels flanking the pool (before entries[], after entries[], after lock). Stomped pool is latched corrupted to prevent OOB access; wild-write detection bumps per-channel counters for forensics.
 
 ## Integration points
 
@@ -22,4 +22,4 @@ Fuzzer intelligence layer for Trinity. Collects constants the kernel compares sy
 ## Areas of attention
 
 1. **Largest files** — The hypothesis store's responsibilities (inference, state machine, picker, derive, credit outcomes, live inject) sit one per `hyp-*.c` lane file; `cmp_hyp_derive_value()` keeps the kind switch and the census tail, with the EXACT and BOUNDARY ladders in `derive_exact()` / `derive_boundary()`. `cmp_hints_collect()` is still a ~735-line function: its per-record loop stays whole on purpose, and only the once-per-call scan setup lives apart, in `cmp_attribution_prestage()`. The post-loop counter flush stays inline: it publishes thirteen same-typed accumulators that the loop increments by name, so a helper would take them as a long positional list or need a struct that rewrites every increment in the loop.
-3. **Timespec-pin safety depends on `range_readable_user()`** (`cmp_field_match_timespec()` in collect.c) — checks VMA readability before dereferencing the dispatch-time buffer; a missed page-fault race is recovered through the sigsetjmp point in health/signals-fault-handler.c.
+2. **Timespec-pin safety depends on `range_readable_user()`** (`cmp_field_match_timespec()` in collect.c) — checks VMA readability before dereferencing the dispatch-time buffer; a missed page-fault race is recovered through the sigsetjmp point in health/signals-fault-handler.c.

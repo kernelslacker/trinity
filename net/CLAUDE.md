@@ -37,19 +37,19 @@ shared struct-of-callbacks pattern).
 
 ## Key design decisions
 
-2. **Registry-of-tables pattern repeated at 3 layers.** Address
+1. **Registry-of-tables pattern repeated at 3 layers.** Address
    families (`net_protocols[]`), generic-netlink families
    (`netlink/genl/`), and
    netfilter-netlink subsystems (`netlink/nfnl/`) all use the same shape: a small header file
    declares `{cmd, name}` and `{attr, kind, size}` tables per unit,
    and a central file resolves/dispatches by ID at runtime.
-3. **Attribute shapes are policy-mirrored, not random.** Per-family/
+2. **Attribute shapes are policy-mirrored, not random.** Per-family/
    per-subsystem `nla_attr_spec`/similar tables are sized and typed to
    match the kernel's own `nla_policy` tables exactly (comments cite
    the kernel source function), so generated messages pass the
    attribute-policy gate and reach the command's real parser instead
    of bouncing off `-EINVAL` at the TLV-validation layer.
-4. **Conditional compilation keyed on target kernel headers.**
+3. **Conditional compilation keyed on target kernel headers.**
    `__has_include(<linux/X.h>)` gates each genl family's `extern`
    declaration and registry entry (netlink/genl/families.c), and
    `USE_*` build flags gate whole protocol families in
@@ -89,7 +89,7 @@ shared struct-of-callbacks pattern).
 
 ## Areas of attention
 
-2. **The eBPF generator's three tiers are three TUs** —
+1. **The eBPF generator's three tiers are three TUs** —
    `bpf/ebpf.c` (120) holds the fill-into-buffer core and the tier
    pick; valid-program synthesis (`ebpf-tier1.c`), boundary-case
    synthesis (`ebpf-tier2.c`) and pure-chaos corruption

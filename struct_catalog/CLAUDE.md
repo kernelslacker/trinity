@@ -60,12 +60,12 @@ lives in `args/struct_fill.c`, `args/struct_mutate.c`, `args/struct_validate.c`,
    `args/scrub.c` — those files declare the functions whose *prototypes* live
    in `struct_catalog.h` and call back into this directory's lookup/resolve
    API.
-5. **Hard-fail over silent drop.** Every capacity limit in the registry path
+2. **Hard-fail over silent drop.** Every capacity limit in the registry path
    (`SLOT_POOL_MAX`, `DISCRIM_VARIANTS_PER_SLOT_MAX`, catalog holes, slot-shape
    violations) is a `BUG()` at init, not a graceful degrade — a
    misconfiguration is treated as a build-time-class error surfaced at first
    run rather than a silently wrong fuzzing target.
-6. **Config-driven catalog shape.** Optional kernel features (`USE_BPF`,
+3. **Config-driven catalog shape.** Optional kernel features (`USE_BPF`,
    `USE_SCTP`, `USE_TCP_REPAIR_OPT`) gate both catalog entries and their
    `SC_X` enum slots identically, so a disabled feature can't leave a
    dangling reference; `struct_catalog-internal.h` mirrors the same guards on

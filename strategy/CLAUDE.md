@@ -7,34 +7,34 @@ rescue, anti-prior bias, frontier-weighted picking) to break the fleet out of st
 
 ## Key design decisions
 
-3. **Discounted UCB1 (D-UCB)** — `recent_pulls_x1000[]`/`recent_reward_x1000[]` are EMA-decayed
+1. **Discounted UCB1 (D-UCB)** — `recent_pulls_x1000[]`/`recent_reward_x1000[]` are EMA-decayed
    (alpha=0.05, ~13.5-window half-life) rather than lifetime sums, so the picker tracks
    non-stationary kernel-coverage yield (easy edges mined out early, late-run degradation)
    instead of a stale 2024-mean. Exploit term normalized by max observed mean-reward across arms
    to stay comparable to the sqrt(ln N/n) explore term.
-4. **Plateau hypothesis classifier (5 rules)** — driven from a per-plateau entry snapshot diffed
+2. **Plateau hypothesis classifier (5 rules)** — driven from a per-plateau entry snapshot diffed
    against the current tick (`plateau_snapshot_capture/delta`), not tick-over-tick, so rules
    requiring sustained signal don't race noisy per-tick deltas.
-5. **Plateau Intervention Mode (PIM) rotation** — round-robins among 4 modes (RRC_BIASED,
+3. **Plateau Intervention Mode (PIM) rotation** — round-robins among 4 modes (RRC_BIASED,
    ANTI_PRIOR, COVERAGE_FRONTIER, UNIFORM_RANDOM) via a fetch-add counter that only advances
    during plateau windows, so a fresh plateau resumes where the last left off. PIM_COVERAGE_FRONTIER
    is skip-substituted with PIM_UNIFORM_RANDOM when `frontier_max_weight_cached == 0` (deep
    plateau, empty rings) — a real run showed the frontier slot demoting childops via the canary
    gate with zero payoff in that state.
-6. **Anti-prior accept gate** — precomputed per-syscall acceptance weights (`ANTI_PRIOR_MAX_BOOST
+4. **Anti-prior accept gate** — precomputed per-syscall acceptance weights (`ANTI_PRIOR_MAX_BOOST
    = 8`) invert the picker's learned call-count distribution during an intervention window: cold
    syscalls (few calls) get boosted acceptance, hot syscalls get suppressed, capped so a single
    "genuinely broken in this kernel" syscall can't be boosted to monopolize the rotation.
-8. **Frontier decay ring** — `FRONTIER_DECAY_WINDOWS` (=8, power-of-two, statically asserted)
+5. **Frontier decay ring** — `FRONTIER_DECAY_WINDOWS` (=8, power-of-two, statically asserted)
    slots per syscall; `frontier_window_advance()` clears-then-publishes (age out the retiring
    slot under a CAS loop before bumping the visible slot index) specifically to avoid a
    documented underflow bug where the old bump-then-clear order could wrap the cached sum to
    near-UINT32_MAX and blow up the frontier roulette wheel.
-9. **CMP-novelty bloom** — independent per-(syscall, arch) 1024-bit two-hash bloom (separate from
+6. **CMP-novelty bloom** — independent per-(syscall, arch) 1024-bit two-hash bloom (separate from
    cmp_hints' own dedup bloom) with lazy per-entry decay keyed to a global window counter; feeds
    a bandit reward term (`cmp_term`) so arms that surface novel comparison constants (even
    without an immediate PC-edge win) get partial credit.
-10. **Many features are SHADOW_ONLY-gated and unwired** — saturation-cooldown
+7. **Many features are SHADOW_ONLY-gated and unwired** — saturation-cooldown
     (`frontier_satcool_spare`), LIVE-regime cooldown discriminator (`frontier_live_cool_spare`),
     floored-barren demote, group-antilock damper, cost-pool selector, and context-pool
     classifier all default OFF and compute-but-don't-act under SHADOW_ONLY, accumulating shadow
