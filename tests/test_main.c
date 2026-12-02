@@ -78,6 +78,7 @@ void frontier_cold_weight_self_check(void);
 void frontier_cool_self_check(void);
 void plateau_snapshot_self_check(void);
 void picker_ctx_self_check(void);
+void random_step_entry_self_check(void);
 void stats_render_self_check(void);
 void shutdown_wait_self_check(void);
 void reap_fault_beacon_self_check(void);
@@ -760,6 +761,11 @@ int main(int argc, char **argv)
 	printf("  chain_bias_self_check ... ");
 	fflush(stdout);
 	chain_bias_self_check();
+	printf("OK\n");
+
+	printf("  random_step_entry_self_check ... ");
+	fflush(stdout);
+	random_step_entry_self_check();
 	printf("OK\n");
 
 	printf("  rlimits_self_check ... ");

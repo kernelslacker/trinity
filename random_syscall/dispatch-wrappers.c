@@ -52,8 +52,15 @@ bool random_syscall_step(struct childdata *child,
 	 * it into one randomly-chosen arg slot of this call, overwriting
 	 * whatever the generator produced.  Done after generate_syscall_args
 	 * so the substituted value is what the kernel actually sees, and
-	 * before output_syscall_prefix so the trace reflects the real call. */
+	 * before output_syscall_prefix so the trace reflects the real call.
+	 * rec sits in shared childdata, so a stray write while the args
+	 * were built can have moved rec->nr off the table: dispatch_step()
+	 * dereferences the entry, so refuse the call instead.  What its
+	 * args allocated stays allocated, as handle_syscall_ret(), which
+	 * frees them, needs the entry too. */
 	entry = get_syscall_entry(rec->nr, rec->do32bit);
+	if (entry == NULL)
+		return FAIL;
 	apply_chain_substitution(rec, entry, have_substitute, substitute_retval);
 
 	ok = dispatch_step(child, entry, found_new, new_cmp_out,
