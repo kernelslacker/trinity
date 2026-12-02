@@ -350,10 +350,8 @@ static void syscall_ret_post_phase(struct syscallrecord *rec,
 			 * calling child's picker-context stamp so a
 			 * context-specific errno distribution cannot
 			 * poison the INIT-slice histogram the picker
-			 * consumes.  Fall back to PICKER_CTX_INIT if
-			 * this_child() is unavailable. */
-			struct childdata *ccx = this_child();
-			unsigned int ctx = ccx != NULL ? ccx->context_id : PICKER_CTX_INIT;
+			 * consumes. */
+			unsigned int ctx = picker_ctx_of(this_child());
 
 			__atomic_add_fetch(&kcov_shm->errno_state.per_syscall_errno[call][ctx][bucket],
 					   1, __ATOMIC_RELAXED);

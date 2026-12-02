@@ -222,15 +222,12 @@ static void kcov_account_new_edge(struct kcov_child *kc, unsigned int nr,
 	 * kcov_collect(), keyed by the same picker-context stamp. */
 	/* Per-child staging bump for per_syscall_edges[nr][ctx][do32].
 	 * Sibling of kcov_collect()'s per_syscall_calls bump, same
-	 * staging + batched-flush model and the same ctx <
-	 * PICKER_NCTX bounds check for the scribble-recovery
-	 * gate. */
+	 * staging + batched-flush model; ctx is picker_ctx_of()'s. */
 	{
 		struct childdata *cceg = this_child();
 
 		if (cceg != NULL &&
-		    kcov_local_stats_plausible(cceg->local_stats) &&
-		    ctx < PICKER_NCTX) {
+		    kcov_local_stats_plausible(cceg->local_stats)) {
 			cceg->local_stats->per_syscall_edges[nr][ctx][do32 ? 1 : 0]++;
 		}
 	}
@@ -509,12 +506,10 @@ static void kcov_account_per_syscall(struct kcov_child *kc, unsigned int nr,
 	/* Route per-syscall attribution through the calling
 	 * child's picker-context stamp so an INIT-user call and
 	 * a would-be user-namespace call cannot cross-contaminate
-	 * each other's evidence.  Fall back to PICKER_CTX_INIT if
-	 * this_child() is unavailable (defensive; kcov_collect
-	 * runs inside the per-child KCOV bracket so it should
-	 * always be reachable). */
-	struct childdata *ccx = this_child();
-	unsigned int ctx = ccx != NULL ? ccx->context_id : PICKER_CTX_INIT;
+	 * each other's evidence.  picker_ctx_of() holds a scribbled
+	 * stamp to the axis, so the staged stores below cannot
+	 * run into adjacent local_stats fields. */
+	unsigned int ctx = picker_ctx_of(this_child());
 
 	/* Per-child staging bump for per_syscall_calls[nr][ctx][do32].
 	 * Formerly a per-call relaxed atomic on the shared kcov_shm
@@ -525,18 +520,13 @@ static void kcov_account_per_syscall(struct kcov_child *kc, unsigned int nr,
 	 * pre-existing reader (per_syscall_calls_total() and the
 	 * frontier / cold-skip / warm-reserve callers above it, the
 	 * kcov_diag dump and the persist priors emitter) keeps
-	 * reading from the same array.  ctx is bounds-checked here
-	 * even though generate_child_context stamps it in-range,
-	 * because a wild kernel store through a fuzzed syscall arg
-	 * could scribble context_id and turn the staged store into
-	 * an OOB write into adjacent local_stats fields.  do32 is a
-	 * bool so the ternary keeps the index in {0, 1}. */
+	 * reading from the same array.  do32 is a bool so the
+	 * ternary keeps the index in {0, 1}. */
 	{
 		struct childdata *ccps = this_child();
 
 		if (ccps != NULL &&
-		    kcov_local_stats_plausible(ccps->local_stats) &&
-		    ctx < PICKER_NCTX) {
+		    kcov_local_stats_plausible(ccps->local_stats)) {
 			ccps->local_stats->per_syscall_calls[nr][ctx][do32 ? 1 : 0]++;
 		}
 	}

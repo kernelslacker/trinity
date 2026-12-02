@@ -255,8 +255,7 @@ void frontier_record_new_edge(unsigned int nr)
 	if (nr >= MAX_NR_SYSCALL)
 		return;
 
-	frontier_record_productive(nr, cc != NULL ? cc->context_id :
-						    PICKER_CTX_INIT);
+	frontier_record_productive(nr, picker_ctx_of(cc));
 
 	/* RedQueen-source PC-edge attribution.  When the call that produced
 	 * this new edge was a replay of a corpus entry whose args were
@@ -321,18 +320,14 @@ void frontier_record_new_edge(unsigned int nr)
  */
 void frontier_record_transition_edge(unsigned int nr)
 {
-	struct childdata *cc = this_child();
-
 	if (nr >= MAX_NR_SYSCALL)
 		return;
 
-	frontier_record_productive(nr, cc != NULL ? cc->context_id :
-						    PICKER_CTX_INIT);
+	frontier_record_productive(nr, picker_ctx_of(this_child()));
 }
 
 unsigned long frontier_recent_count(unsigned int nr)
 {
-	struct childdata *cc;
 	unsigned int ctx;
 
 	if (nr >= MAX_NR_SYSCALL)
@@ -344,8 +339,7 @@ unsigned long frontier_recent_count(unsigned int nr)
 	 * under.  this_child() is unavailable only from a handful of
 	 * parent-side stats paths where INIT is the safe default (and
 	 * the only context that any writer touches at baseline anyway). */
-	cc = this_child();
-	ctx = cc != NULL ? cc->context_id : PICKER_CTX_INIT;
+	ctx = picker_ctx_of(this_child());
 	return __atomic_load_n(&shm->frontier_recent_count_cached[nr][ctx],
 			       __ATOMIC_RELAXED);
 }
@@ -523,8 +517,7 @@ void context_regular_suppressed_shadow(unsigned int syscallnr, bool do32)
 	enum frontier_spare_reason reason;
 	unsigned long calls_total, edges_total;
 	unsigned long eperm, success;
-	struct childdata *cc = this_child();
-	unsigned int ctx = cc != NULL ? cc->context_id : PICKER_CTX_INIT;
+	unsigned int ctx = picker_ctx_of(this_child());
 
 	mode = __atomic_load_n(&context_pool_mode, __ATOMIC_RELAXED);
 	if (mode == CONTEXT_POOL_MODE_OFF)

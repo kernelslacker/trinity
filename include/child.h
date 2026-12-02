@@ -254,8 +254,9 @@ struct childdata {
 	 * every pick, so the field is byte-identical to a would-be
 	 * zero-initialised slot and every reader (strategy-frontier.c,
 	 * strategy-plateau.c, kcov/collect.c, dispatch/syscall-return.c)
-	 * indexes the INIT slice of its per-context storage with it.
-	 * Owner-only, no cross-process coherence needed. */
+	 * indexes the INIT slice of its per-context storage with it,
+	 * read through picker_ctx_of().  Owner-only, no cross-process
+	 * coherence needed. */
 	enum picker_context context_id;
 
 	/* FD leak instrumentation: count fds created and closed by
@@ -884,6 +885,23 @@ struct childdata {
 	 * already in the rec's own first cacheline. */
 	struct syscallrecord syscall;
 } __attribute__((aligned(64)));
+
+/*
+ * @child's picker-context stamp as an index into the [PICKER_NCTX]
+ * storage: PICKER_CTX_INIT outside a child (NULL) or for a stamp off the
+ * axis.  context_id lives in shared childdata, which a wild kernel store
+ * through a fuzzed syscall arg can scribble, and an unchecked stamp
+ * would index another syscall's row or run past the array.
+ */
+static inline unsigned int picker_ctx_of(const struct childdata *child)
+{
+	unsigned int ctx;
+
+	if (child == NULL)
+		return PICKER_CTX_INIT;
+	ctx = __atomic_load_n(&child->context_id, __ATOMIC_RELAXED);
+	return ctx < PICKER_NCTX ? ctx : PICKER_CTX_INIT;
+}
 
 /*
  * Compute the adaptive iteration count for an opt-in childop.  Reads

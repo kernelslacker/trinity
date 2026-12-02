@@ -1539,6 +1539,10 @@ FAKE_SRCS	+= frontier_cool_test.c
 PARENT_SRCS	+= $(TOP)/strategy/strategy-plateau.c
 FAKE_SRCS	+= plateau_snapshot_test.c
 
+# picker_ctx_test.c holds the anti-prior and wall-lever gates in
+# strategy-plateau.c to the picker-context stamp's bound.
+FAKE_SRCS	+= picker_ctx_test.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

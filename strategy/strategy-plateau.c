@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "child.h"		/* this_child(), struct childdata */
+#include "child.h"		/* this_child(), picker_ctx_of() */
 #include "kcov.h"
 #include "rnd.h"
 #include "shm.h"
@@ -490,7 +490,6 @@ bool plateau_anti_prior_active(void)
 
 bool plateau_anti_prior_accept(unsigned int nr)
 {
-	struct childdata *cc;
 	unsigned int ctx;
 	unsigned long baseline;
 	uint8_t weight;
@@ -498,8 +497,7 @@ bool plateau_anti_prior_accept(unsigned int nr)
 	if (nr >= MAX_NR_SYSCALL)
 		return true;
 
-	cc = this_child();
-	ctx = cc != NULL ? cc->context_id : PICKER_CTX_INIT;
+	ctx = picker_ctx_of(this_child());
 
 	baseline = __atomic_load_n(&shm->plateau_anti_prior_baseline_calls,
 				   __ATOMIC_RELAXED);
@@ -696,7 +694,6 @@ void plateau_anti_prior_refresh_baseline(void)
 
 bool wall_lever_should_suppress_shadow(unsigned int nr)
 {
-	struct childdata *cc;
 	unsigned int ctx;
 	unsigned long baseline;
 
@@ -714,8 +711,7 @@ bool wall_lever_should_suppress_shadow(unsigned int nr)
 				   __ATOMIC_RELAXED);
 	if (baseline == 0)
 		return false;
-	cc = this_child();
-	ctx = cc != NULL ? cc->context_id : PICKER_CTX_INIT;
+	ctx = picker_ctx_of(this_child());
 	/* Keyed by the caller's picker-context stamp; wall_lever_refresh_
 	 * baseline mirrors the same suppress verdict into every context
 	 * slice so under baseline INIT-only operation this is byte-
