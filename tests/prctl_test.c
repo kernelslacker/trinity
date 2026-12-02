@@ -118,10 +118,13 @@ static const struct {
 #endif
 	{ PR_GET_AUXV, 0xc },
 	{ PR_CAP_AMBIENT, 0xc },
+	/* arg2 PR_CFI_BRANCH_LANDING_PADS, which is 0. */
+	{ PR_GET_CFI, 0xd },
 };
 
 /* Every draw of those options leaves its checked slots zero, and
- * PR_CAP_AMBIENT's CLEAR_ALL arg3 as well. */
+ * PR_CAP_AMBIENT's CLEAR_ALL arg3 as well.  PR_GET_CFI writes through
+ * arg3, so it does not ride the RedQueen re-exec gate. */
 static void zero_slot_cases(void)
 {
 	static struct syscallrecord rec;
@@ -143,6 +146,9 @@ static void zero_slot_cases(void)
 			if (zero_slots[o].option == PR_CAP_AMBIENT &&
 			    rec.a2 == PR_CAP_AMBIENT_CLEAR_ALL && rec.a3 != 0)
 				BUG("prctl: a PR_CAP_AMBIENT_CLEAR_ALL draw left arg3 set");
+			if (zero_slots[o].option == PR_GET_CFI &&
+			    (rec.flags & REEXEC_OK))
+				BUG("prctl: PR_GET_CFI, which writes through arg3, rides the re-exec gate");
 			free((void *) rec.post_state);
 		}
 	}

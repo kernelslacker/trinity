@@ -652,6 +652,15 @@ static struct sock_fprog *sanitise_prctl_option(struct syscallrecord *rec,
 		rec->a3 = RAND_ARRAY(cfi_ops);
 		break;
 
+	case PR_GET_CFI:
+		/* The state lands in the unsigned long arg3 points at; a
+		 * non-zero arg4 or arg5 is refused. */
+		rec->a2 = PR_CFI_BRANCH_LANDING_PADS;
+		avoid_shared_buffer_out(&rec->a3, sizeof(unsigned long));
+		rec->a4 = 0;
+		rec->a5 = 0;
+		break;
+
 	case PR_SET_TIMERSLACK:
 		/* 0 means "use task default 50us"; values >0 set slack ns. */
 		rec->a2 = RAND_RANGE(0, 1000000);
@@ -848,7 +857,7 @@ static struct sock_fprog *sanitise_prctl_option(struct syscallrecord *rec,
  * buffer, PR_SET_MM prctl_mm_map struct, PR_SET_VMA name
  * pointer, PR_SET_SECCOMP sock_fprog + bpf heap arm,
  * PR_GET_AUXV auxv out-buffer, PR_GET_TID_ADDRESS /
- * PR_GET_SHADOW_STACK_STATUS unsigned-long out-slot, and the
+ * PR_GET_SHADOW_STACK_STATUS / PR_GET_CFI unsigned-long out-slot, and the
  * PR_GET_PDEATHSIG / PR_GET_UNALIGN / PR_GET_FPEMU /
  * PR_GET_FPEXC / PR_GET_TSC / PR_GET_ENDIAN /
  * PR_GET_CHILD_SUBREAPER family whose arg2 the sanitise arm
@@ -911,8 +920,8 @@ static void prctl_mark_reexec_ok(struct syscallrecord *rec, int option)
 	 * return slot; nothing user-visible outside that slot changes.
 	 * The PR_GET_* arms excluded above (PDEATHSIG / UNALIGN / FPEMU
 	 * / FPEXC / TSC / ENDIAN / CHILD_SUBREAPER / NAME / TID_ADDRESS
-	 * / SHADOW_STACK_STATUS / AUXV) all write via arg2 or a wider
-	 * out-buffer and are not in this list.
+	 * / SHADOW_STACK_STATUS / AUXV / CFI) all write via arg2, arg3
+	 * or a wider out-buffer and are not in this list.
 	 */
 	case PR_GET_DUMPABLE:
 	case PR_GET_KEEPCAPS:
@@ -933,7 +942,6 @@ static void prctl_mark_reexec_ok(struct syscallrecord *rec, int option)
 	case PR_CAPBSET_READ:
 	case PR_GET_MDWE:
 	case PR_GET_MEMORY_MERGE:
-	case PR_GET_CFI:
 	case PR_RISCV_V_GET_CONTROL:
 	case PR_PPC_GET_DEXCR:
 		rec->flags |= REEXEC_OK;
