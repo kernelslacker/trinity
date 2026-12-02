@@ -415,9 +415,10 @@ mapped into the parent's user namespace also arrives as the overflow
 uid and is ignored.
 
 Only the parent acts on these.  A forked child keeps the parent's
-handler until `mask_signals_child()` replaces it, and the parent's own
-SIGTERM to a canary slot child carries a trusted uid in a root run, so
-the handler checks `getpid()` against `mainpid`.  `mypid()` would not
+handler until `mask_signals_child()` replaces it, and a stop signal
+that reaches it there, from an operator signalling every trinity
+process, carries a trusted uid, so the handler checks `getpid()`
+against `mainpid`.  `mypid()` would not
 do: `cached_pid` still holds the parent's pid until the child reaches
 `set_child_cache()`.
 

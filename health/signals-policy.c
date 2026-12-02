@@ -25,8 +25,9 @@ volatile sig_atomic_t xcpu_pending;
  * Parent SIGINT/SIGTERM: parent_stop_reason() decides, and panic()
  * stamps the reason for main_loop to act on.  Only the parent's own pid
  * may act: a forked child keeps this handler until mask_signals_child()
- * replaces it, and the parent's SIGTERM to a canary slot child can carry
- * a uid parent_stop_reason() trusts.  getpid(), not mypid(): cached_pid
+ * replaces it, and a stop signal that reaches it there, from an operator
+ * signalling every trinity process, carries a uid parent_stop_reason()
+ * trusts.  getpid(), not mypid(): cached_pid
  * still holds the parent's pid in a child that has not reached
  * set_child_cache() yet.
  */
