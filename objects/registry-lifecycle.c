@@ -549,9 +549,11 @@ static void __prune_objects(struct childdata *child, enum objecttype type, enum 
 	 * Take n once: destroy_object() decrements num_entries via swap-
 	 * with-last, but we sample over the original index space.  Slots
 	 * beyond the shrunken num_entries are NULLed by __destroy_object,
-	 * so the obj == NULL skip absorbs them.  Duplicate picks land on
-	 * the same idx with probability ~expected_kills/n (~10%); a
-	 * duplicate finds NULL on the second visit and is silently skipped.
+	 * so the obj == NULL skip absorbs them.  A pick of an index already
+	 * visited (~expected_kills/n, ~10%) mostly finds the object the
+	 * swap moved in from the tail and destroys that, which serves as
+	 * well as any other victim; only one past the shrunken count finds
+	 * NULL.
 	 */
 	n = head->num_entries;
 
