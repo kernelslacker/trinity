@@ -2,6 +2,13 @@
 
 #include <linux/prctl.h>
 
+#ifndef PR_MCE_KILL_CLEAR
+#define PR_MCE_KILL_CLEAR	0
+#define PR_MCE_KILL_SET		1
+#define PR_MCE_KILL_LATE	0
+#define PR_MCE_KILL_EARLY	1
+#define PR_MCE_KILL_DEFAULT	2
+#endif
 #ifndef PR_MCE_KILL_GET
 #define PR_MCE_KILL_GET 34
 #endif

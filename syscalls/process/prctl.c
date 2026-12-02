@@ -414,6 +414,28 @@ static void sanitise_timer_create_restore_ids(struct syscallrecord *rec)
 	rec->a5 = 0;
 }
 
+static void sanitise_mce_kill(struct syscallrecord *rec)
+{
+	/*
+	 * CLEAR takes arg3 0 and SET one of LATE, EARLY or DEFAULT;
+	 * arg4 and arg5 must be zero.  2 is an out-of-range command,
+	 * to keep the kernel's -EINVAL reject path covered.
+	 */
+	static const unsigned long mce_kill_cmds[] = {
+		PR_MCE_KILL_CLEAR, PR_MCE_KILL_SET, 2,
+	};
+	static const unsigned long mce_kill_policies[] = {
+		PR_MCE_KILL_LATE, PR_MCE_KILL_EARLY, PR_MCE_KILL_DEFAULT,
+	};
+
+	rec->a2 = RAND_ARRAY(mce_kill_cmds);
+	rec->a3 = (rec->a2 == PR_MCE_KILL_SET)
+		? RAND_ARRAY(mce_kill_policies)
+		: 0;
+	rec->a4 = 0;
+	rec->a5 = 0;
+}
+
 static void sanitise_set_thp_disable(struct syscallrecord *rec)
 {
 	/*
@@ -472,6 +494,10 @@ static struct sock_fprog *sanitise_prctl_option(struct syscallrecord *rec,
 	case PR_SET_PDEATHSIG:
 		rec->a2 = RAND_RANGE(0, _NSIG);
 		rec->a3 = rec->a4 = rec->a5 = 0;
+		break;
+
+	case PR_MCE_KILL:
+		sanitise_mce_kill(rec);
 		break;
 
 	case PR_SET_SYSCALL_USER_DISPATCH:

@@ -1553,6 +1553,10 @@ FAKE_SRCS	+= kmsg_follow_test.c
 # __real_kill_pid(): the rest of the binary sees fake_parent.c's.
 FAKE_SRCS	+= kill_pid_test.c
 
+# prctl_test.c holds syscalls/process/prctl.c's per-option arms to models
+# of the kernel's checks.
+FAKE_SRCS	+= prctl_test.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.
