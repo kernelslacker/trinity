@@ -451,11 +451,21 @@ bool get_map_handle(struct map_handle *h)
 		if (!map_size_in_range(obj, type, scope))
 			continue;
 
+		/* The map body can be stomped like its size: a ptr outside
+		 * the user VA band the destructors hold it to names no
+		 * mapping, and one near the top would wrap the compat sum
+		 * below, handing a compat call a high address whose low 32
+		 * bits name another VMA. */
+		if ((uintptr_t) obj->map.ptr < 0x10000UL ||
+		    (uintptr_t) obj->map.ptr >= 0x800000000000UL)
+			continue;
+
 		/* Its extent may hold anything; see struct map's holed. */
 		if (obj->map.holed)
 			continue;
 
-		/* The size check above caps the sum well short of a wrap. */
+		/* The band and size checks above keep the sum short of a
+		 * wrap. */
 		if (compat && (unsigned long) obj->map.ptr + obj->map.size >
 			      (1UL << 32)) {
 			if (pick == NULL) {

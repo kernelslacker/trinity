@@ -2,7 +2,9 @@
  * Self-check for get_map_handle()'s pick for a compat call, whose kernel
  * reads an address slot as its low 32 bits: it is handed a mapping that
  * lies wholly below 4 GiB whenever the pool holds one, and another only
- * when the pool holds none, while a native call draws from them all.
+ * when the pool holds none, while a native call draws from them all.  An
+ * entry whose pointer lies outside the user address range, which only a
+ * stray write leaves, goes to neither.
  */
 
 #include <stdbool.h>
@@ -22,6 +24,8 @@ extern struct childdata *fake_this_child;			/* fake_shm.c */
 #define LOW_MAP		0x40000000UL
 /* Starts below 4 GiB and ends past it. */
 #define STRADDLE_MAP	((1UL << 32) - 4 * 4096UL)
+/* Eight pages short of the top: a 16-page size wraps its end below 4 GiB. */
+#define WRAP_MAP	(0UL - 8 * 4096UL)
 #define DRAWS		256
 
 static struct objhead anon_pool;
@@ -102,6 +106,12 @@ void maps_pick_self_check(void)
 	fill_anon_pool(HIGH_MAP, HIGH_MAP + MB(1));
 	if (maps_drawn(true) != 3)
 		BUG("maps pick: a compat call with no mapping below 4 GiB was not handed the others");
+
+	fill_anon_pool(WRAP_MAP, LOW_MAP);
+	if (maps_drawn(true) != 2)
+		BUG("maps pick: a compat call was handed a mapping whose end wraps below 4 GiB");
+	if (maps_drawn(false) != 2)
+		BUG("maps pick: a mapping outside the user address range was handed out");
 
 	fake_this_child = NULL;
 	fake_get_objhead = NULL;
