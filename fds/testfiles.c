@@ -21,7 +21,6 @@
 #include "uid.h"
 #include "utils.h"
 
-#define MAX_TESTFILES 4
 #define MAX_TESTFILE_FDS 20
 
 /*

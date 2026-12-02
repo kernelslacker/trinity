@@ -1,5 +1,8 @@
 #pragma once
 
+/* How many trinity-testfile<N> the pool makes, N counting from 1. */
+#define MAX_TESTFILES 4
+
 int get_rand_testfile_fd(void);
 
 /* The absolute directory the pool made trinity-testfile<N> in, to build a

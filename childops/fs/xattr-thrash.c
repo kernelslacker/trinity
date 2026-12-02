@@ -24,12 +24,6 @@
 #include "testfile.h"
 #include "utils.h"
 
-/* Number of trinity-testfile? files we open private fds onto.  Matches
- * the MAX_TESTFILES bound in fds/testfiles.c so every testfile shows up
- * in our pool and cross-process contention concentrates on the same
- * inodes the rest of the fuzzer touches. */
-#define NR_XATTR_FDS	4
-
 /* Hard cap on inner iterations: small enough that even worst-case xattr
  * storage pressure on the test fs completes well under the 1-second
  * alarm. */
@@ -79,7 +73,7 @@ static unsigned int xattr_thrash_iter_setup_fds(struct xattr_slot *slots)
 	unsigned int opened = 0;
 	unsigned int i;
 
-	for (i = 0; i < NR_XATTR_FDS; i++) {
+	for (i = 0; i < MAX_TESTFILES; i++) {
 		int fd = open_one(1 + i);
 
 		if (fd < 0)
@@ -266,7 +260,7 @@ static void xattr_thrash_iter_teardown_fds(struct xattr_slot *slots,
 
 bool xattr_thrash(struct childdata *child)
 {
-	struct xattr_slot slots[NR_XATTR_FDS];
+	struct xattr_slot slots[MAX_TESTFILES];
 	struct timespec start;
 	unsigned int opened;
 	unsigned int iter;
