@@ -7,10 +7,13 @@
 # format string in stats_rotation_event_emit() and the end-of-run record as
 # a plain literal in stats_rotation_event_close(), so a field added to or
 # dropped from either reshapes the stream with no compile or test failure.
-# The "key": names are read out of both and diffed against the [rotation]
-# and [terminal] baseline sections in both directions.  Trinity's output is
-# never consulted; the live records are cross-checked against the same
-# baseline by the opt-in scripts/check-runtime-json-output.sh.
+# The "key": names are read out of both in emission order, a repeat kept,
+# and compared with the [rotation] and [terminal] baseline sections as
+# lists: a field added, dropped or moved fails, and a key emitted twice
+# fails whatever the baseline says, since a JSON reader keeps only one of
+# the pair.  Trinity's output is never consulted; the live records are
+# cross-checked against the same baseline by the opt-in
+# scripts/check-runtime-json-output.sh.
 #
 # To regenerate after an intentional field change:
 #   scripts/check-static/stats-rotation-jsonl-schema.sh --regen
@@ -70,7 +73,7 @@ def parse_sections(path):
 
 def literal_keys(text):
     # In the C source every field appears as \"KEY\":.
-    return sorted(set(re.findall(r'\\"([A-Za-z_][A-Za-z0-9_]*)\\":', text)))
+    return re.findall(r'\\"([A-Za-z_][A-Za-z0-9_]*)\\":', text)
 
 
 with open(source_path) as f:
@@ -104,16 +107,21 @@ fields = {
 for section, keys in fields.items():
     if not keys:
         fail(f"no field names found for [{section}] in the source")
+    repeated = sorted(k for k in set(keys) if keys.count(k) > 1)
+    if repeated:
+        fail(f"[{section}] emits a field more than once: "
+             f"{', '.join(repeated)}")
 
 if mode == "regen":
     lines = [
         "# stats-rotation-jsonl-schema.baseline",
         "#",
         "# Field names for rotation-event JSONL records emitted by",
-        "# stats/rotation_event.c: [rotation] from the snprintf format string",
-        "# in stats_rotation_event_emit(), [terminal] from the end-of-run",
-        "# literal in stats_rotation_event_close().  A quick dry-run rarely",
-        "# produces live rotation events, so both come from the source.",
+        "# stats/rotation_event.c, in emission order: [rotation] from the",
+        "# snprintf format string in stats_rotation_event_emit(), [terminal]",
+        "# from the end-of-run literal in stats_rotation_event_close().  A",
+        "# quick dry-run rarely produces live rotation events, so both come",
+        "# from the source.",
         "#",
         "# Regenerate after a field-name change with:",
         "#   scripts/check-static/stats-rotation-jsonl-schema.sh --regen",
@@ -138,16 +146,20 @@ if not os.path.exists(baseline_path):
 sections = parse_sections(baseline_path)
 problems = []
 for section, keys in fields.items():
-    source = set(keys)
-    baseline = set(sections.get(section, []))
-    added = ", ".join(sorted(source - baseline))
-    removed = ", ".join(sorted(baseline - source))
+    baseline = sections.get(section, [])
+    if keys == baseline:
+        continue
+    added = ", ".join(sorted(set(keys) - set(baseline)))
+    removed = ", ".join(sorted(set(baseline) - set(keys)))
     if added:
         problems.append(f"[{section}] source fields not in the baseline "
                         f"(new field?): {added}")
     if removed:
         problems.append(f"[{section}] baseline fields not in the source "
                         f"(removed field?): {removed}")
+    if not added and not removed:
+        problems.append(f"[{section}] fields in another order than the "
+                        f"baseline (moved field?)")
 if problems:
     print(f"FAIL: {name}: rotation-event fields drifted from {baseline_rel}",
           file=sys.stderr)

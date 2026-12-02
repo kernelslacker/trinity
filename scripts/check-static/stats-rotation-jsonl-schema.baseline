@@ -1,38 +1,39 @@
 # stats-rotation-jsonl-schema.baseline
 #
 # Field names for rotation-event JSONL records emitted by
-# stats/rotation_event.c: [rotation] from the snprintf format string
-# in stats_rotation_event_emit(), [terminal] from the end-of-run
-# literal in stats_rotation_event_close().  A quick dry-run rarely
-# produces live rotation events, so both come from the source.
+# stats/rotation_event.c, in emission order: [rotation] from the
+# snprintf format string in stats_rotation_event_emit(), [terminal]
+# from the end-of-run literal in stats_rotation_event_close().  A
+# quick dry-run rarely produces live rotation events, so both come
+# from the source.
 #
 # Regenerate after a field-name change with:
 #   scripts/check-static/stats-rotation-jsonl-schema.sh --regen
 # and commit the diff alongside the code change.
 
 [rotation]
-cmp_wins_in_window
-distinct_edges_now
-op_count_end
-op_count_start
-pc_edge_calls_in_window
-pc_edges_in_window
-pim_mode
-pim_mode_name
-plateau_active
-selection_reason_next
-selection_reason_next_name
-selection_reason_prev
-selection_reason_prev_name
+t_close_mono_ns
 start_mono_ns
-strategy_next
-strategy_next_name
+op_count_start
+op_count_end
+syscalls_in_window
 strategy_prev
 strategy_prev_name
-syscalls_in_window
-t_close_mono_ns
+strategy_next
+strategy_next_name
+selection_reason_prev
+selection_reason_prev_name
+selection_reason_next
+selection_reason_next_name
+pim_mode
+pim_mode_name
+pc_edge_calls_in_window
+pc_edges_in_window
+cmp_wins_in_window
 warn_fires_in_window
 was_chaos
+plateau_active
+distinct_edges_now
 
 [terminal]
 type

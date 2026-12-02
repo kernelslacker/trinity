@@ -371,12 +371,14 @@ update this section to match `ls scripts/check-static/*.sh`.)
   JSONL records.  `stats/rotation_event.c` writes the rotation record from
   one `snprintf()` format string in `stats_rotation_event_emit()` and the
   end-of-run record as a plain literal in `stats_rotation_event_close()`;
-  the `"key":` names read out of each must equal the `[rotation]` and
-  `[terminal]` sections of `stats-rotation-jsonl-schema.baseline`, in both
-  directions, so a field added or dropped without regenerating the
-  baseline trips the check.  An extractor that stops finding either
-  record or its keys is an error, not a pass.  Regenerate with `--regen`
-  (both sections come from the source) and review the baseline diff.
+  the `"key":` names read out of each, in emission order, must equal the
+  `[rotation]` and `[terminal]` sections of
+  `stats-rotation-jsonl-schema.baseline` as lists, so a field added,
+  dropped or moved without regenerating the baseline trips the check, and
+  a key emitted twice fails whatever the baseline holds.  An extractor
+  that stops finding either record or its keys is an error, not a pass.
+  Regenerate with `--regen` (both sections come from the source) and
+  review the baseline diff.
 - `stats-ring-op-clock-atomic`: every access to `lossless_op_count`
   in production `.c` files (excluding `tests/`) must be lexically
   inside an `__atomic_` call on the same source line.  The parent
