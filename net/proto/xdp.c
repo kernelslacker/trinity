@@ -97,9 +97,11 @@ static void xdp_socket_setup(int fd)
 		goto out_unmap_umem;
 
 	/* 5. mmap each ring — these will likely fail without a real
-	 * netdev, but we exercise the kernel mmap paths regardless. */
+	 * netdev, but we exercise the kernel mmap paths regardless.  The
+	 * RX and TX rings carry a struct xdp_desc per entry, the fill and
+	 * completion rings a __u64 address. */
 	if (xdp_ring_mmap_size(offsets.rx.desc, XDP_RING_SIZE,
-			       sizeof(__u64), &map_sz)) {
+			       sizeof(struct xdp_desc), &map_sz)) {
 		map = mmap(NULL, map_sz, PROT_READ | PROT_WRITE,
 			   MAP_SHARED | MAP_POPULATE, fd, XDP_PGOFF_RX_RING);
 		if (map != MAP_FAILED)
@@ -107,7 +109,7 @@ static void xdp_socket_setup(int fd)
 	}
 
 	if (xdp_ring_mmap_size(offsets.tx.desc, XDP_RING_SIZE,
-			       sizeof(__u64), &map_sz)) {
+			       sizeof(struct xdp_desc), &map_sz)) {
 		map = mmap(NULL, map_sz, PROT_READ | PROT_WRITE,
 			   MAP_SHARED | MAP_POPULATE, fd, XDP_PGOFF_TX_RING);
 		if (map != MAP_FAILED)
