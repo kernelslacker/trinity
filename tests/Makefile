@@ -417,9 +417,10 @@ REAL_SRCS	:= \
 # the ioctl post handler asks.  ioctls/efault_cache.c brings the probe
 # nsfs_test.c checks the group is kept out of; fake_ioctls.c registers the
 # groups with it.
-# syscalls/process/prctl.c, syscalls/sched/sched_getscheduler.c,
-# syscalls/sched/sched_getaffinity.c, syscalls/cred/getgroups.c,
-# syscalls/fs/getcwd.c and syscalls/socket/recv.c bring syscall_prctl,
+# syscalls/process/prctl.c (its per-option arms in prctl-arms.c),
+# syscalls/sched/sched_getscheduler.c, syscalls/sched/sched_getaffinity.c,
+# syscalls/cred/getgroups.c, syscalls/fs/getcwd.c and
+# syscalls/socket/recv.c bring syscall_prctl,
 # syscall_sched_getscheduler, syscall_sched_getaffinity,
 # syscall_getgroups, syscall_getcwd and the recv family, whose post
 # handlers post_oracle_test.c drives (prctl, sched_getaffinity, getgroups,
@@ -509,6 +510,7 @@ PARENT_SRCS	:= \
 	$(TOP)/ioctls/ioctl-arg.c \
 	$(TOP)/syscalls/ioctl.c \
 	$(TOP)/syscalls/process/prctl.c \
+	$(TOP)/syscalls/process/prctl-arms.c \
 	$(TOP)/syscalls/sched/sched_getscheduler.c \
 	$(TOP)/syscalls/sched/sched_getaffinity.c \
 	$(TOP)/syscalls/cred/getgroups.c \
@@ -1553,8 +1555,9 @@ FAKE_SRCS	+= kmsg_follow_test.c
 # __real_kill_pid(): the rest of the binary sees fake_parent.c's.
 FAKE_SRCS	+= kill_pid_test.c
 
-# prctl_test.c holds syscalls/process/prctl.c's per-option arms to models
-# of the kernel's checks.
+# prctl_test.c holds prctl's per-option arms (syscalls/process/prctl-arms.c)
+# to models of the kernel's checks, and its .vet_final hook to what they
+# built.
 FAKE_SRCS	+= prctl_test.c
 
 # Objects for REAL sources land under build/real/ (mirroring the

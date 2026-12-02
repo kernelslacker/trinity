@@ -162,3 +162,8 @@
 #define PR_PAC_SET_ENABLED_KEYS		60
 #define PR_PAC_GET_ENABLED_KEYS		61
 #endif
+/* ARM SME vector length (added in 5.18) */
+#ifndef PR_SME_SET_VL
+#define PR_SME_SET_VL			63
+#define PR_SME_GET_VL			64
+#endif

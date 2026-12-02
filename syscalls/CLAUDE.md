@@ -188,7 +188,8 @@ literals `tables/` copies into shared memory.
    `io_uring/io_uring_register-payloads.c`, `fs/fcntl.c`) each exceed 800
    LOC and embed their own opcode/option dispatch tables** (`sockopt_table[]` in
    `setsockopt.c`, PMU sysfs enumeration in
-   `perf_event_open-pmu-discovery.c`) — effectively small sub-interpreters
+   `perf_event_open-pmu-discovery.c`, prctl's per-option arms carved into
+   `process/prctl-arms.c`) — effectively small sub-interpreters
    living inside a single syscall's TU. Changes to kernel-side opcode/option
    sets require hand-syncing these tables; there is no generation from
    kernel headers.
