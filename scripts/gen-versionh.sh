@@ -9,7 +9,7 @@ DEVEL=$(grep -c '^VERSION.*pre' "$ROOT/Makefile")
 
 # VERSION: git describe in DEVEL mode if available, else the Makefile constant.
 VER=""
-if [ "$DEVEL" == "1" ] && [ -n "${GIT}" ] && [ -d "${ROOT}/.git" ]; then
+if [ "$DEVEL" == "1" ] && [ -n "${GIT}" ] && [ -e "${ROOT}/.git" ]; then
   VER=$(${GIT} -C "${ROOT}" describe --always)
 fi
 if [ -z "$VER" ]; then
@@ -20,7 +20,7 @@ fi
 # changes, untracked files that are not ignored among them.  Falls back to
 # "unknown" for tarball builds without .git.
 GIT_HASH="unknown"
-if [ -n "${GIT}" ] && [ -d "${ROOT}/.git" ]; then
+if [ -n "${GIT}" ] && [ -e "${ROOT}/.git" ]; then
   GIT_HASH=$(${GIT} -C "${ROOT}" rev-parse --short=12 HEAD 2>/dev/null || echo "unknown")
   if [ -n "$(${GIT} -C "${ROOT}" status --porcelain 2>/dev/null)" ]; then
     GIT_HASH="${GIT_HASH}-dirty"
