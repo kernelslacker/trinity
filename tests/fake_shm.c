@@ -63,9 +63,10 @@ void track_shared_region(unsigned long addr, unsigned long size)
 	(void)addr; (void)size;
 }
 
-void untrack_shared_region(unsigned long addr, unsigned long size)
+bool untrack_shared_region(unsigned long addr, unsigned long size)
 {
 	(void)addr; (void)size;
+	return false;
 }
 
 /* What range_overlaps_shared() and shared_region_size_for() answer.

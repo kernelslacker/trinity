@@ -582,8 +582,14 @@ void kcov_cleanup_child(struct kcov_child *kc)
  *      region tracker; tearing the tracker entry down after munmap lets
  *      a concurrent range_overlaps_shared() check see "still rejecting"
  *      for a now-freed mapping, the unsafe direction (see the contract
- *      in include/utils.h).  After the new mmap we re-register so the
- *      sanitisers protect the fresh address too.
+ *      in include/utils-mem.h).  After the new mmap we re-register so
+ *      the sanitisers protect the fresh address too.  The old buffer is
+ *      unmapped only when the untrack finds it: kc sits in shared
+ *      childdata, where a wild kernel store can leave the slot naming
+ *      any other mapping, while the tracker is the child's own record
+ *      of the buffer it mapped.  A buffer the slot no longer names
+ *      stays mapped, which costs its pages; a blind munmap() would
+ *      tear down whatever the slot named.
  *
  * Returns true on success with kc->fd / kc->trace_buf (or the cmp pair)
  * now pointing at the rebuilt slot.  Returns false on any underlying
@@ -626,10 +632,9 @@ bool kcov_recover_fd(struct kcov_child *kc, bool is_cmp)
 	 * dup most often lands on it: then there is no old fd to close. */
 	new_fd = fd_relocate_high(new_fd);
 
-	if (*buf_slot != NULL) {
-		untrack_shared_region((unsigned long)*buf_slot, buf_bytes);
+	if (*buf_slot != NULL &&
+	    untrack_shared_region((unsigned long)*buf_slot, buf_bytes))
 		munmap(*buf_slot, buf_bytes);
-	}
 	if (*fd_slot >= 0 && *fd_slot != new_fd)
 		close(*fd_slot);
 

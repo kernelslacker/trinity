@@ -371,14 +371,14 @@ void track_shared_region_tagged(unsigned long addr, unsigned long size,
  * must be unregistered the same way; otherwise the tail would only
  * ever grow.
  *
- * A miss returns silently rather than BUG()ing: a caller may
+ * A miss returns false rather than BUG()ing: a caller may
  * legitimately untrack a region whose original track call was a no-op
  * (e.g. size==0), or whose addr+size pair doesn't exactly match a
  * registration (the slot allocator is exact-match only).  Silent miss
  * is the same shape as Linux's __ClearPageReserved on a non-Reserved
  * page -- the inverse of a "best effort" registration is best effort.
  */
-void untrack_shared_region(unsigned long addr, unsigned long size)
+bool untrack_shared_region(unsigned long addr, unsigned long size)
 {
 	unsigned int i;
 
@@ -390,7 +390,7 @@ void untrack_shared_region(unsigned long addr, unsigned long size)
 		tracked_size_unmark(size);
 		shared_regions[i] = shared_regions[nr_shared_regions - 1];
 		nr_shared_regions--;
-		return;
+		return true;
 	}
 
 	for (i = 0; i < nr_shared_regions_overflow; i++) {
@@ -402,8 +402,9 @@ void untrack_shared_region(unsigned long addr, unsigned long size)
 		shared_regions_overflow[i] =
 			shared_regions_overflow[nr_shared_regions_overflow - 1];
 		nr_shared_regions_overflow--;
-		return;
+		return true;
 	}
+	return false;
 }
 
 /*

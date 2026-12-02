@@ -253,9 +253,11 @@ bool kcov_registration_still_present(unsigned long addr, unsigned long size,
  * and munmap sees the now-permissive gate against a still-valid
  * mapping rather than the still-rejecting gate against a freed one
  * (the unsafe direction).  A miss returns silently -- intentional, see
- * the rationale in utils.c.
+ * the rationale in utils/shared_mem.c.  Returns whether a registration
+ * was removed, for a caller holding an address a stray write may have
+ * replaced.
  */
-void untrack_shared_region(unsigned long addr, unsigned long size);
+bool untrack_shared_region(unsigned long addr, unsigned long size);
 void register_loaded_image_segments(void);
 /*
  * Whether [addr, addr + len) touches any page of a segment of trinity's
