@@ -66,6 +66,12 @@
 #ifndef PR_CAP_AMBIENT
 #define PR_CAP_AMBIENT		47
 #endif
+#ifndef PR_CAP_AMBIENT_IS_SET
+#define PR_CAP_AMBIENT_IS_SET		1
+#define PR_CAP_AMBIENT_RAISE		2
+#define PR_CAP_AMBIENT_LOWER		3
+#define PR_CAP_AMBIENT_CLEAR_ALL	4
+#endif
 
 #ifndef PR_SVE_SET_VL
 #define PR_SVE_SET_VL		50 
@@ -150,4 +156,9 @@
 #endif
 #ifndef PR_GET_AUXV
 #define PR_GET_AUXV			0x41555856
+#endif
+/* ARM pointer authentication (added in 5.8) */
+#ifndef PR_PAC_SET_ENABLED_KEYS
+#define PR_PAC_SET_ENABLED_KEYS		60
+#define PR_PAC_GET_ENABLED_KEYS		61
 #endif

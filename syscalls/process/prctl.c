@@ -30,11 +30,6 @@
 
 #include "kernel/prctl.h"
 #include "kernel/seccomp.h"
-/* ARM pointer authentication (added in 5.8) */
-#ifndef PR_PAC_SET_ENABLED_KEYS
-#define PR_PAC_SET_ENABLED_KEYS		60
-#define PR_PAC_GET_ENABLED_KEYS		61
-#endif
 /* ARM SME vector length (added in 5.18) */
 #ifndef PR_SME_SET_VL
 #define PR_SME_SET_VL			63
@@ -327,6 +322,10 @@ static void sanitise_set_tagged_addr_ctrl(struct syscallrecord *rec)
 		PR_TAGGED_ADDR_ENABLE | (PR_PMLEN_MASK & (7UL << 24)),
 	};
 	rec->a2 = tagged_addr_flags[rnd_modulo_u32(ARRAY_SIZE(tagged_addr_flags))];
+	/* prctl() refuses a non-zero arg3 to arg5. */
+	rec->a3 = 0;
+	rec->a4 = 0;
+	rec->a5 = 0;
 }
 #endif
 
@@ -353,6 +352,9 @@ static void sanitise_get_auxv(struct syscallrecord *rec)
 	if (rec->a3 == 0 || rec->a3 > page_size)
 		rec->a3 = page_size;
 	avoid_shared_buffer_out(&rec->a2, rec->a3);
+	/* prctl() refuses a non-zero arg4 or arg5. */
+	rec->a4 = 0;
+	rec->a5 = 0;
 }
 
 static void sanitise_sched_core(struct syscallrecord *rec)
@@ -634,8 +636,15 @@ static struct sock_fprog *sanitise_prctl_option(struct syscallrecord *rec,
 		break;
 
 	case PR_CAP_AMBIENT:
-		rec->a2 = RAND_RANGE(1, 4);
-		rec->a3 = RAND_ARRAY(cap_values);
+		/* cap_task_prctl() refuses a non-zero arg4 or arg5, and
+		 * arg3 too for CLEAR_ALL. */
+		rec->a2 = RAND_RANGE(PR_CAP_AMBIENT_IS_SET,
+				     PR_CAP_AMBIENT_CLEAR_ALL);
+		rec->a3 = (rec->a2 == PR_CAP_AMBIENT_CLEAR_ALL)
+			? 0
+			: RAND_ARRAY(cap_values);
+		rec->a4 = 0;
+		rec->a5 = 0;
 		break;
 
 	case PR_SET_CFI:
@@ -731,6 +740,50 @@ static struct sock_fprog *sanitise_prctl_option(struct syscallrecord *rec,
 	case PR_GET_TID_ADDRESS:
 	case PR_GET_SHADOW_STACK_STATUS:
 		avoid_shared_buffer_out(&rec->a2, sizeof(unsigned long));
+		/* PR_GET_SHADOW_STACK_STATUS refuses a non-zero arg3 to
+		 * arg5; PR_GET_TID_ADDRESS reads none of them. */
+		rec->a3 = 0;
+		rec->a4 = 0;
+		rec->a5 = 0;
+		break;
+
+	case PR_MCE_KILL_GET:
+	case PR_GET_NO_NEW_PRIVS:
+	case PR_PAC_GET_ENABLED_KEYS:
+	case PR_GET_TAGGED_ADDR_CTRL:
+	case PR_GET_MEMORY_MERGE:
+		/* Each refuses a non-zero arg2 to arg5. */
+		rec->a2 = 0;
+		rec->a3 = 0;
+		rec->a4 = 0;
+		rec->a5 = 0;
+		break;
+
+	case PR_GET_SPECULATION_CTRL:
+		/* arg2 names the mitigation: STORE_BYPASS, INDIRECT_BRANCH
+		 * or L1D_FLUSH, and 3 none, which the kernel answers
+		 * -ENODEV; a non-zero arg3 to arg5 is refused. */
+		rec->a2 = rnd_modulo_u32(4);
+		rec->a3 = 0;
+		rec->a4 = 0;
+		rec->a5 = 0;
+		break;
+
+	case PR_SET_MEMORY_MERGE:
+		/* arg2 enables merging or turns it off; a non-zero arg3 to
+		 * arg5 is refused. */
+		rec->a2 = RAND_BOOL();
+		rec->a3 = 0;
+		rec->a4 = 0;
+		rec->a5 = 0;
+		break;
+
+	case PR_LOCK_SHADOW_STACK_STATUS:
+		/* arg2 is the features to lock; a non-zero arg3 to arg5 is
+		 * refused. */
+		rec->a3 = 0;
+		rec->a4 = 0;
+		rec->a5 = 0;
 		break;
 
 	case PR_GET_AUXV:

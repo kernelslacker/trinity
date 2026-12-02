@@ -97,6 +97,57 @@ static void mce_kill_cases(void)
 		BUG("prctl: PR_MCE_KILL never sent a CLEAR or a SET the kernel takes");
 }
 
+/* Options whose case in kernel/sys.c or cap_task_prctl() refuses a
+ * non-zero trailing slot: the slots the sanitiser must leave zero, bit 0
+ * for arg2 to bit 3 for arg5. */
+static const struct {
+	int option;
+	unsigned int zero;
+} zero_slots[] = {
+	{ PR_MCE_KILL_GET, 0xf },
+	{ PR_GET_NO_NEW_PRIVS, 0xf },
+	{ PR_PAC_GET_ENABLED_KEYS, 0xf },
+	{ PR_GET_TAGGED_ADDR_CTRL, 0xf },
+	{ PR_GET_MEMORY_MERGE, 0xf },
+	{ PR_SET_MEMORY_MERGE, 0xe },
+	{ PR_LOCK_SHADOW_STACK_STATUS, 0xe },
+	{ PR_GET_SHADOW_STACK_STATUS, 0xe },
+	{ PR_GET_SPECULATION_CTRL, 0xe },
+#ifdef PR_TAGGED_ADDR_ENABLE
+	{ PR_SET_TAGGED_ADDR_CTRL, 0xe },
+#endif
+	{ PR_GET_AUXV, 0xc },
+	{ PR_CAP_AMBIENT, 0xc },
+};
+
+/* Every draw of those options leaves its checked slots zero, and
+ * PR_CAP_AMBIENT's CLEAR_ALL arg3 as well. */
+static void zero_slot_cases(void)
+{
+	static struct syscallrecord rec;
+	unsigned long slot[4];
+	unsigned int o, i, k;
+
+	for (o = 0; o < ARRAY_SIZE(zero_slots); o++) {
+		for (i = 0; i < DRAWS / 8; i++) {
+			draw(&rec, zero_slots[o].option, false);
+			slot[0] = rec.a2;
+			slot[1] = rec.a3;
+			slot[2] = rec.a4;
+			slot[3] = rec.a5;
+			for (k = 0; k < 4; k++) {
+				if (((zero_slots[o].zero >> k) & 1) &&
+				    slot[k] != 0)
+					BUG("prctl: a draw left a slot its option refuses non-zero");
+			}
+			if (zero_slots[o].option == PR_CAP_AMBIENT &&
+			    rec.a2 == PR_CAP_AMBIENT_CLEAR_ALL && rec.a3 != 0)
+				BUG("prctl: a PR_CAP_AMBIENT_CLEAR_ALL draw left arg3 set");
+			free((void *) rec.post_state);
+		}
+	}
+}
+
 /* A PR_SET_MM_MAP struct holding this process's bounds as the kernel
  * keeps them, which it takes: each pair in order, brk where brk(0) puts
  * it, and the code and the command line each holding what lies in them;
@@ -397,6 +448,7 @@ void prctl_self_check(void)
 	/* PR_SET_PTRACER, drawn on the way, names a pid. */
 	fake_pid_draws = true;
 	mce_kill_cases();
+	zero_slot_cases();
 	set_mm_cases();
 	set_mm_rewrites_refused();
 	set_vma_cases();
