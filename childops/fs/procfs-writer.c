@@ -113,11 +113,9 @@ static void mark_inaccessible(const struct discovered_entry *e)
  * scripts/check-static/procfs-writer-allow-deny-overlap.sh pins those
  * overlaps: a new one is a reviewed change, not a surprise.
  *
- * The old deny table listed a handful of exact paths and quietly missed
- * newer siblings (e.g. hardlockup_all_cpu_backtrace, panic_on_warn,
- * kexec_load_limit_*, core_pattern, modules_disabled, subtree_control).
- * A class/prefix table catches whole families as the kernel grows and,
- * unlike the old table, still admits the write-fuzz targets that share
+ * A class or prefix rule catches a family's new siblings as the kernel
+ * grows them (hardlockup_all_cpu_backtrace beside the other hardlockup_
+ * knobs, say), while still admitting the write-fuzz targets that share
  * an ancestor with a denied node (e.g. /proc/sys/kernel/keys/ children
  * are not denied, only /proc/sys/kernel/{panic,watchdog,...}).
  *

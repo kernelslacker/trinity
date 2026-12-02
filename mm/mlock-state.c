@@ -30,10 +30,9 @@ static __thread struct mlock_ring_entry mlock_ring[MLOCK_RING_SIZE];
 static __thread unsigned int mlock_ring_head;
 
 /*
- * Lazy-load the memlock cap once per child.  Calling getrlimit on
- * every mlock would show up in syscall-generation hot-path profiles
- * the same way libc rand() did before the rnd.h split displaced it.
- * RLIM_INFINITY surfaces as ULONG_MAX so the clamp short-circuits.
+ * Lazy-load the memlock cap once per child: a getrlimit on every mlock
+ * would show up in syscall-generation hot-path profiles.  RLIM_INFINITY
+ * surfaces as ULONG_MAX so the clamp short-circuits.
  */
 static void ensure_memlock_cache(void)
 {
