@@ -3,7 +3,10 @@
 	 unsigned long, arg4, unsigned long, arg5)
  */
 
+#include <fcntl.h>
 #include <signal.h>
+#include <stdlib.h>
+#include <unistd.h>
 #include <linux/const.h>
 #include <linux/capability.h>
 #include <linux/filter.h>
@@ -11,6 +14,7 @@
 #include <linux/seccomp.h>
 #endif
 #include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <string.h>
 
 #include "deferred-free.h"
@@ -168,6 +172,9 @@ struct prctl_post_state {
 	/* A PR_FUTEX_HASH draw of SET_SLOTS with zero slots, the one call
 	 * vet_final_prctl() lets reach the global hash. */
 	bool global_hash;
+	/* The struct a PR_SET_MM_MAP draw filled with the mm's bounds, the
+	 * one vet_final_prctl() lets that sub-op read. */
+	unsigned long mm_map;
 };
 
 #ifdef USE_SECCOMP
@@ -414,6 +421,97 @@ static void sanitise_timer_create_restore_ids(struct syscallrecord *rec)
 	rec->a5 = 0;
 }
 
+/*
+ * The bounds prctl_set_mm_map() overwrites, as the kernel holds them now:
+ * /proc/self/stat's startcode, endcode and startstack (fields 26 to 28)
+ * and start_data to env_end (45 to 51), and the brk that brk(0) returns.
+ * False when the line cannot be read or is another task's.
+ */
+static bool current_mm_map(struct prctl_mm_map *map)
+{
+	unsigned long field[52];
+	char buf[2048], *tok, *save;
+	unsigned int n = 3;
+	ssize_t len;
+	int fd;
+
+	fd = TEMP_FAILURE_RETRY(open("/proc/self/stat", O_RDONLY | O_CLOEXEC));
+	if (fd < 0)
+		return false;
+	len = TEMP_FAILURE_RETRY(read(fd, buf, sizeof(buf) - 1));
+	close(fd);
+	if (len <= 0)
+		return false;
+	buf[len] = '\0';
+
+	/* The comm field may hold ')' and spaces: field 3 starts after the
+	 * last ')'. */
+	tok = strrchr(buf, ')');
+	if (tok == NULL || strtol(buf, NULL, 10) != getpid())
+		return false;
+	for (tok = strtok_r(tok + 1, " ", &save);
+	     tok != NULL && n < ARRAY_SIZE(field);
+	     tok = strtok_r(NULL, " ", &save))
+		field[n++] = strtoul(tok, NULL, 10);
+	if (n < ARRAY_SIZE(field))
+		return false;
+
+	memset(map, 0, sizeof(*map));
+	map->start_code = field[26];
+	map->end_code = field[27];
+	map->start_stack = field[28];
+	map->start_data = field[45];
+	map->end_data = field[46];
+	map->start_brk = field[47];
+	map->brk = syscall(SYS_brk, 0);
+	map->arg_start = field[48];
+	map->arg_end = field[49];
+	map->env_start = field[50];
+	map->env_end = field[51];
+	map->exe_fd = (__u32) -1;
+	return true;
+}
+
+static void sanitise_set_mm(struct syscallrecord *rec)
+{
+	/*
+	 * prctl_set_mm() tests CAP_SYS_RESOURCE in the initial namespace,
+	 * which no child holds, for every sub-op but MAP and MAP_SIZE,
+	 * which CONFIG_CHECKPOINT_RESTORE dispatches first; arg5 must be
+	 * zero, and arg4 too for the rest.  A MAP that lands rewrites the
+	 * mm's code, data, brk, stack, arg and env bounds, and a moved brk
+	 * lets a later brk shrink unmap whatever lies above it, so MAP gets
+	 * the bounds the mm has now.  One MAP in 16 swaps the code bounds,
+	 * which validate_prctl_map_addr() refuses.
+	 */
+	unsigned int dice = rnd_modulo_u32(4);
+	struct prctl_mm_map *map;
+
+	rec->a4 = 0;
+	rec->a5 = 0;
+	if (dice == 0) {
+		rec->a2 = RAND_RANGE(PR_SET_MM_START_CODE, PR_SET_MM_EXE_FILE);
+		return;
+	}
+	if (dice > 1) {
+		map = get_writable_address(sizeof(*map));
+		if (map != NULL && current_mm_map(map)) {
+			if (ONE_IN(16)) {
+				__u64 code = map->start_code;
+
+				map->start_code = map->end_code;
+				map->end_code = code;
+			}
+			rec->a2 = PR_SET_MM_MAP;
+			rec->a3 = (unsigned long) map;
+			rec->a4 = sizeof(*map);
+			return;
+		}
+	}
+	rec->a2 = PR_SET_MM_MAP_SIZE;
+	rec->a3 = (unsigned long) get_writable_address(sizeof(unsigned int));
+}
+
 static void sanitise_mce_kill(struct syscallrecord *rec)
 {
 	/*
@@ -498,6 +596,10 @@ static struct sock_fprog *sanitise_prctl_option(struct syscallrecord *rec,
 
 	case PR_MCE_KILL:
 		sanitise_mce_kill(rec);
+		break;
+
+	case PR_SET_MM:
+		sanitise_set_mm(rec);
 		break;
 
 	case PR_SET_SYSCALL_USER_DISPATCH:
@@ -750,6 +852,8 @@ static void sanitise_prctl(struct syscallrecord *rec)
 	 * outside the listed set on the success path is a corruption shape
 	 * worth catching (a -errno leak, a sign-extension tear, a torn read
 	 * of the source field, or a dispatch into the wrong getter).
+	 * PR_SET_MM's snap has no post-handler work; it carries a MAP draw's
+	 * struct for vet_final_prctl().
 	 * Options with no post-handler work skip the snap entirely -- their
 	 * post path is empty and a sibling-induced flip into them simply
 	 * returns early on snap == NULL.  The magic stamp and the
@@ -759,6 +863,7 @@ static void sanitise_prctl(struct syscallrecord *rec)
 	 */
 	switch (option) {
 	case PR_FUTEX_HASH:
+	case PR_SET_MM:
 	case PR_SET_SECCOMP:
 	case PR_SET_NO_NEW_PRIVS:
 	case PR_SET_NAME:
@@ -787,6 +892,8 @@ static void sanitise_prctl(struct syscallrecord *rec)
 		snap->global_hash = option == PR_FUTEX_HASH &&
 				    rec->a2 == PR_FUTEX_HASH_SET_SLOTS &&
 				    (unsigned int) rec->a3 == 0;
+		snap->mm_map = (option == PR_SET_MM &&
+				rec->a2 == PR_SET_MM_MAP) ? rec->a3 : 0;
 		if (option == PR_SET_NAME && rec->a2 != 0) {
 			const unsigned char *src =
 				(const unsigned char *) rec->a2;
@@ -818,11 +925,14 @@ static void sanitise_prctl(struct syscallrecord *rec)
 /*
  * The sanitiser draws the option from prctl_opts, which leaves out
  * PR_SET_MDWE, and draws a PR_FUTEX_HASH_SET_SLOTS of zero slots, which
- * pins the mm to the global hash for good, one time in 256.  Chain
- * substitution and a RedQueen pin write after it, so hold the final slots
- * to an option it draws, and to a zero slot count only where its snapshot
- * says it drew one.  The kernel reads the option as an int and the slot
- * count as an unsigned int.
+ * pins the mm to the global hash for good, one time in 256.  A
+ * PR_SET_MM_MAP rewrites the mm's bounds from the struct arg3 points at,
+ * which the sanitiser fills with the ones it has.  Chain substitution and
+ * a RedQueen pin write after it, so hold the final slots to an option it
+ * draws, to a zero slot count only where its snapshot says it drew one,
+ * and to a MAP only on the struct the snapshot names: read from anywhere
+ * else, it could move brk.  The kernel reads the option, and
+ * PR_SET_MM's sub-op, as an int and the slot count as an unsigned int.
  */
 static int vet_final_prctl(struct syscallrecord *rec,
 			   const struct syscallentry *entry)
@@ -830,6 +940,7 @@ static int vet_final_prctl(struct syscallrecord *rec,
 	const struct prctl_post_state *snap =
 		(const struct prctl_post_state *) rec->post_state;
 	int option = (int) rec->a1;
+	bool global_hash, mm_map;
 	unsigned int i;
 
 	for (i = 0; i < NR_PRCTL_OPTS; i++) {
@@ -839,11 +950,17 @@ static int vet_final_prctl(struct syscallrecord *rec,
 	if (i == NR_PRCTL_OPTS)
 		goto refuse;
 
-	if (option != PR_FUTEX_HASH || rec->a2 != PR_FUTEX_HASH_SET_SLOTS ||
-	    rec->a4 != 0 || (unsigned int) rec->a3 != 0)
+	global_hash = option == PR_FUTEX_HASH &&
+		      rec->a2 == PR_FUTEX_HASH_SET_SLOTS &&
+		      rec->a4 == 0 && (unsigned int) rec->a3 == 0;
+	mm_map = option == PR_SET_MM && (int) rec->a2 == PR_SET_MM_MAP;
+	if (!global_hash && !mm_map)
 		return 0;
-	if (!is_corrupt_ptr_shape(snap) && post_state_is_owned(snap) &&
-	    snap->magic == PRCTL_POST_STATE_MAGIC && snap->global_hash)
+	if (is_corrupt_ptr_shape(snap) || !post_state_is_owned(snap) ||
+	    snap->magic != PRCTL_POST_STATE_MAGIC)
+		goto refuse;
+	if (global_hash ? snap->global_hash :
+	    (snap->mm_map != 0 && snap->mm_map == rec->a3))
 		return 0;
 
 refuse:
