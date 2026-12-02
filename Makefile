@@ -4,7 +4,10 @@ DESTDIR ?=
 PREFIX ?= /usr/local
 NR_CPUS := $(shell grep -c ^processor /proc/cpuinfo)
 
-ifeq ($(CC),)
+# make's built-in CC is cc, so $(CC) is never empty: ask whether anyone
+# chose a compiler, and default to gcc as configure does, which also has
+# CROSS_COMPILE prefix gcc.
+ifeq ($(origin CC),default)
 CC := gcc
 endif
 CC := $(CROSS_COMPILE)$(CC)
