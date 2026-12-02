@@ -18,6 +18,9 @@
 
 set -u
 
+# shellcheck source=lib.sh
+source "$(dirname "$0")/lib.sh"
+
 NAME="syscall-metadata"
 ROOT="${REPO_ROOT:-$(pwd)}"
 
@@ -25,11 +28,13 @@ ROOT="${REPO_ROOT:-$(pwd)}"
 # bracketed by `struct syscallentry syscall_<name> = {` ... `};`,
 # collect the set of ARG_RANGE argument indices from .argtype and the
 # set of indices for which .arg_params[N].range.low and .range.hi are
-# declared.  Flag any ARG_RANGE index missing either bound.
+# declared.  Flag any ARG_RANGE index missing either bound.  Comments
+# are stripped first: a commented-out ARG_RANGE arm is no range, and a
+# bound named only in a comment is no bound.
 
 problems=$(
 	find "$ROOT/syscalls" -name '*.c' -print | sort | while IFS= read -r srcfile; do
-		awk -v file="${srcfile#"$ROOT"/}" '
+		strip_c_comments "$srcfile" | awk -v file="${srcfile#"$ROOT"/}" '
 		function flush(   i, idx, missing) {
 			for (idx in range_args) {
 				missing = ""
@@ -90,7 +95,7 @@ problems=$(
 		END {
 			if (in_entry) flush()
 		}
-		' "$srcfile"
+		'
 	done
 )
 
