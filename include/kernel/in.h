@@ -4,6 +4,8 @@
 
 #ifndef IP_MULTICAST_ALL
 #define IP_MULTICAST_ALL		49
+#endif
+#ifndef IP_UNICAST_IF
 #define IP_UNICAST_IF		50
 #endif
 #ifndef IP_LOCAL_PORT_RANGE
@@ -25,12 +27,6 @@
 #define MCAST_JOIN_SOURCE_GROUP  46
 #define MCAST_LEAVE_SOURCE_GROUP 47
 #define MCAST_MSFILTER           48
-#endif
-#ifndef IP_MULTICAST_ALL
-#define IP_MULTICAST_ALL         49
-#endif
-#ifndef IP_UNICAST_IF
-#define IP_UNICAST_IF            50
 #endif
 
 #ifndef IPPROTO_MH
