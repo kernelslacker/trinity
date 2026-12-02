@@ -2,14 +2,14 @@
 
 ## Files
 
-**Bulk (235 of the 357 non-arch files are under 200 LOC): pure descriptor pattern.**
+**Bulk (most files are under 200 lines): pure descriptor pattern.**
 A `struct syscallentry syscall_X = { ... }` initializer with `.name`,
 `.num_args`, `.argtype[6]`, `.argname[6]`, `.group`, `.rettype`, optional
 `.flags`, and optionally a `static void sanitise_X(struct syscallrecord *rec)`
 wired via `.sanitise`. Examples at the simple end:
-- `fs/mount/pivot_root.c` (14 lines) — no sanitise at all, pure declarative: 2 args
+- `fs/mount/pivot_root.c` — no sanitise at all, pure declarative: 2 args
   (`ARG_PATHNAME`), `GROUP_VFS_MOUNT`, `NEEDS_ROOT` flag.
-- `fs/path/access.c` (83 lines) — one `sanitise_access()` that repoints the pathname
+- `fs/path/access.c` — one `sanitise_access()` that repoints the pathname
   arg at a real trinity-testfile inode 50% of the time, `REEXEC_SANITISE_OK`
   flag opting into CMP RedQueen re-exec.
 
@@ -21,14 +21,14 @@ literals `tables/` copies into shared memory.
 ## Key design decisions
 
 1. **The descriptor is the whole contract.** `struct syscallentry` (defined
-   once in `include/syscall.h:548`, not here) is what every file in this
+   once in `include/syscall.h`, not here) is what every file in this
    directory populates: `.argtype[6]` (an `enum argtype` — `ARG_FD`,
    `ARG_PATHNAME`, `ARG_STRUCT_PTR_IN/OUT/INOUT`, `ARG_LIST`, `ARG_RANGE`,
    typed-fd variants like `ARG_FD_BPF_MAP`, etc.) drives generic argument
    generation with zero per-syscall code; `.sanitise` is an escape hatch for
    syscalls whose args need semantic coupling (a length that must match a
    buffer, a command opcode that gates which union member is valid).
-2. **Sanitise is optional and additive, not mandatory.** 84 files rely
+2. **Sanitise is optional and additive, not mandatory.** Many files rely
    entirely on the generic `argtype[]`-driven generator (`pivot_root.c`); the rest
    layer a `sanitise_X()` on top that mutates `rec->aN` after generic
    generation has already populated it (see `access.c`'s comment on why it
@@ -120,7 +120,7 @@ literals `tables/` copies into shared memory.
    key serials instead of dead-on-arrival random integers — the same
    producer/consumer object-pool pattern recurs for fds, mount IDs, and
    BPF map/prog fds across the directory.
-6. **Arch conditionality is file-selection, not `#ifdef` fan-out.** Arch-only
+5. **Arch conditionality is file-selection, not `#ifdef` fan-out.** Arch-only
    syscalls (`ioperm`, `iopl`, `modify_ldt`, `arch_prctl`, `vm86`/`vm86old`
    under `x86/`; `riscv_hwprobe` and `riscv_flush_icache` under `riscv/`,
    which also carry an in-file `__riscv_xlen == 64` guard)
@@ -165,18 +165,18 @@ literals `tables/` copies into shared memory.
 ## Areas of attention
 
 1. **Security-sensitive descriptors carry the most custom logic.**
-   `process/execve.c` (473 lines) fabricates argv/envp arrays with a
+   `process/execve.c` fabricates argv/envp arrays with a
    post-state snapshot to survive sibling-stomp between syscall return and
-   post handling; `process/ptrace.c` (410 lines) tracks a 34-request
+   post handling; `process/ptrace.c` tracks a 34-request
    allocation matrix (only 6 of 34 `PTRACE_*` ops allocate a freeable
    buffer) behind a magic-cookie-guarded `post_state`; `keyctl/keyctl.c`
-   (655 lines) and its sibling `add_key.c`/`request_key.c` share a live
+   and its sibling `add_key.c`/`request_key.c` share a live
    key-serial object pool, which keeps out every keyring a child does not
    own, since fuzzed REVOKE, CLEAR and INVALIDATE calls draw from it;
-   `bpf.c` (609 lines, `#ifdef USE_BPF`) builds both classic and eBPF
+   `bpf.c` (`#ifdef USE_BPF`) builds both classic and eBPF
    programs and drives
    `BPF_PROG_LOAD`/`BPF_MAP_CREATE`-shaped `union bpf_attr` payloads.
-   `fs/mount/mount.c` (567 lines) maintains its own sacrificial-mount-path pool
+   `fs/mount/mount.c` maintains its own sacrificial-mount-path pool
    under trinity's tmp dir: `make_sacrificial_mount_paths()` (the `.init`
    hook of both mount and move_mount, sweeping dead runs' dirs with
    `sweep_dead_pid_dirs()` first), an atexit
