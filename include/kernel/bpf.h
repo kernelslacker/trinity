@@ -7,9 +7,13 @@
  * HAVE_<SYMBOL>; the fallback below exists only where the header lacks the
  * member, so it never shadows the real one.  <linux/bpf.h> is still
  * included first so a probe that misfires cannot put a macro ahead of the
- * enum bodies, whatever the consumer's include order.  The map flags
- * further down are macros upstream, so their plain #ifndef guards behave;
- * BPF_F_LOCK is an enum member and is probed like the rest.
+ * enum bodies, whatever the consumer's include order.  The map-update
+ * flags BPF_F_LOCK, BPF_F_CPU and BPF_F_ALL_CPUS are enum members and are
+ * probed like the rest.  So are the BPF_MAP_CREATE flags, members of an
+ * anonymous enum (BPF_F_LINK alone also has a macro of its name), but
+ * their plain #ifndef fallbacks further down always define, shadowing
+ * each member with a macro of the same value: harmless while the values
+ * match upstream's.
  */
 #include <linux/bpf.h>
 
