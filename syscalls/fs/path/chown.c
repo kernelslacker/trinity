@@ -10,15 +10,6 @@
 #include "sanitise.h"
 #include "trinity.h"
 
-/*
- * Mirrors the MAX_TESTFILES bound in fds/testfiles.c so we land inside
- * the same trinity-testfile<N> inodes the rest of the path-pinned
- * sanitisers (chmod, utime, utimensat, xattr-thrash, ...) touch;
- * cross-process contention concentrates on the same per-inode i_rwsem /
- * notify_change / setattr path.
- */
-#define NR_TESTFILES 4
-
 static void sanitise_chown(struct syscallrecord *rec)
 {
 	char *path;

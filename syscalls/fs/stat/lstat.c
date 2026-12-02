@@ -12,14 +12,6 @@
 #include "trinity.h"
 
 /*
- * Mirrors the MAX_TESTFILES bound in fds/testfiles.c so we land inside
- * the same trinity-testfile<N> inodes the rest of the path-pinned
- * sanitisers (chmod, utime, stat, ...) touch; cross-process contention
- * concentrates on the same per-inode i_rwsem / getattr path.
- */
-#define NR_TESTFILES 4
-
-/*
  * On-success write footprint of the two syscalls below is either
  * struct __old_kernel_stat (~32 bytes, packed 7 shorts + 4 ints/longs)
  * or struct stat64 (well over a hundred bytes).  Poison a conservative

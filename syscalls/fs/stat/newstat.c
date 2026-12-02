@@ -45,14 +45,6 @@ struct newstat_post_state {
 	char filename[PATH_MAX];
 };
 
-/*
- * Mirrors the MAX_TESTFILES bound in fds/testfiles.c so the pin lands
- * on an existing trinity-owned inode and concentrates cross-process
- * contention on the same per-inode i_rwsem / getattr path the other
- * path-pinned sanitisers already target.
- */
-#define NR_TESTFILES 4
-
 static void sanitise_newstat(struct syscallrecord *rec)
 {
 	struct newstat_post_state *snap;

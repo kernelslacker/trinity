@@ -55,8 +55,6 @@ struct syscallentry syscall_fchown16 = {
  *  On error, -1 is returned and errno is set to indicate the error.
  */
 
-#define NR_TESTFILES 4		/* mirror fds/testfiles.c */
-
 static void sanitise_fchownat(struct syscallrecord *rec)
 {
 	char *path;

@@ -23,14 +23,6 @@
 #include "kernel/fcntl.h"
 #include "kernel/fs.h"
 #include "kernel/unistd.h"
-/*
- * Mirrors the MAX_TESTFILES bound in fds/testfiles.c so we land inside
- * the same trinity-testfile<N> inodes the rest of the path-pinned
- * sanitisers (chmod, utime, utimensat, xattr-thrash, ...) touch;
- * cross-process contention concentrates on the same per-inode i_rwsem /
- * vfs_fileattr_get path.
- */
-#define NR_TESTFILES 4
 
 #ifdef SYS_file_getattr
 #define HAVE_SYS_FILE_GETATTR 1

@@ -11,15 +11,6 @@
 #include "sanitise.h"
 #include "trinity.h"
 
-/*
- * Mirrors the MAX_TESTFILES bound in fds/testfiles.c so we land inside
- * the same trinity-testfile<N> inodes the rest of the path-pinned
- * sanitisers (chmod, chown, utime, utimensat, xattr-thrash, ...) touch;
- * cross-process contention concentrates on the same per-inode i_rwsem /
- * inode_permission / ->permission path.
- */
-#define NR_TESTFILES 4
-
 static unsigned long access_modes[] = {
 	F_OK, R_OK, W_OK, X_OK,
 	R_OK | W_OK,

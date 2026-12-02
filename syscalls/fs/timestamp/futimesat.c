@@ -16,8 +16,6 @@
 #define NEAR_NOW_SEC	1700000000L
 #define FAR_FUTURE_SEC	4000000000L
 
-#define NR_TESTFILES 4		/* mirror fds/testfiles.c */
-
 static void fill_valid_tv(struct timeval *tv, int bucket)
 {
 	switch (bucket) {

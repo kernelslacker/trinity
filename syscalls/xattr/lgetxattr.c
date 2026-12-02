@@ -44,15 +44,6 @@ struct lgetxattr_post_state {
 #endif
 
 /*
- * Mirrors the MAX_TESTFILES bound in fds/testfiles.c so we land inside
- * the same trinity-testfile<N> inodes the rest of the fuzzer touches
- * (xattr-thrash, fremovexattr, lremovexattr, llistxattr);
- * cross-process contention concentrates on the same per-inode i_xattrs
- * rwsem.
- */
-#define LGETXATTR_NR_TESTFILES	4
-
-/*
  * Curated name we plant ahead of the trinity-dispatched lgetxattr.
  * Matches planted_xattr_name in fremovexattr / lremovexattr /
  * llistxattr so a single round of testfile xattrs is shared across

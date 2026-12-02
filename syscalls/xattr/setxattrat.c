@@ -21,15 +21,6 @@
 #include "kernel/fcntl.h"
 #endif
 
-/*
- * Mirrors the MAX_TESTFILES bound in fds/testfiles.c so the pinned
- * arm lands inside the same trinity-testfile<N> inodes the rest of
- * the fuzzer (xattr-thrash, fremovexattr, lremovexattr, llistxattr)
- * touches; cross-process contention concentrates on the same per-inode
- * i_xattrs rwsem.
- */
-#define NR_TESTFILES 4
-
 static unsigned long setxattrat_at_flags[] = {
 	AT_SYMLINK_NOFOLLOW, AT_EMPTY_PATH,
 };

@@ -11,13 +11,6 @@
 #include "trinity.h"
 
 #include "kernel/fcntl.h"
-/*
- * Mirrors the MAX_TESTFILES bound in fds/testfiles.c so we land inside
- * the same trinity-testfile<N> inodes the rest of the path-pinned
- * sanitisers touch; cross-process contention concentrates on the same
- * per-inode permission / inode_permission path.
- */
-#define NR_TESTFILES 4
 
 static unsigned long access_modes[] = {
 	F_OK, R_OK, W_OK, X_OK,

@@ -13,13 +13,6 @@
 
 #include "kernel/fcntl.h"
 #include "kernel/stat.h"
-/*
- * Mirrors the MAX_TESTFILES bound in fds/testfiles.c so we land inside
- * the same trinity-testfile<N> inodes the rest of the fuzzer
- * (xattr-family pins, ...) touches; cross-process contention
- * concentrates on the same set of real inodes.
- */
-#define NR_TESTFILES 4
 
 #define NEAR_NOW_SEC	1700000000L
 #define FAR_FUTURE_SEC	4000000000L

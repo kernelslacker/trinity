@@ -509,14 +509,6 @@ struct syscallentry syscall_listxattr = {
 #endif
 
 /*
- * Mirrors the MAX_TESTFILES bound in fds/testfiles.c so we land inside
- * the same trinity-testfile<N> inodes the rest of the fuzzer touches
- * (xattr-thrash, fremovexattr, lremovexattr); cross-process contention
- * concentrates on the same per-inode i_xattrs rwsem.
- */
-#define LLISTXATTR_NR_TESTFILES	4
-
-/*
  * Curated name we plant ahead of the trinity-dispatched llistxattr.
  * user.* requires no privilege, is supported on every Linux fs that
  * carries xattrs, and matches the planted_xattr_name lremovexattr /

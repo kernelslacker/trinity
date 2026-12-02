@@ -7,15 +7,6 @@
 #include "sanitise.h"
 #include "trinity.h"
 
-/*
- * Mirrors the MAX_TESTFILES bound in fds/testfiles.c so we land inside
- * the same trinity-testfile<N> inodes the rest of the path-pinned
- * sanitisers (xattr-thrash, removexattrat, ...) touch;
- * cross-process contention concentrates on the same per-inode
- * i_mutex / timestamp-update path.
- */
-#define NR_TESTFILES 4
-
 static void sanitise_utime(struct syscallrecord *rec)
 {
 	char *path;

@@ -18,15 +18,6 @@
 #include "utils.h"
 
 /*
- * Mirrors the MAX_TESTFILES bound in fds/testfiles.c so we land inside
- * the same trinity-testfile<N> inodes the rest of the path-pinned
- * sanitisers (chmod, utime, stat, lstat, statfs, ...) touch;
- * cross-process contention concentrates on the same per-inode i_rwsem /
- * getattr path.
- */
-#define NR_TESTFILES 4
-
-/*
  * Snapshot of the two newlstat input args plus the poison seed read by
  * the post oracle, captured at sanitise time and consumed by the post
  * handler.  Lives in rec->post_state, a slot the syscall ABI does not

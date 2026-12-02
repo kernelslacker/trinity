@@ -11,15 +11,6 @@
 #include "utils.h"
 
 /*
- * Mirrors the MAX_TESTFILES bound in fds/testfiles.c so we land inside
- * the same trinity-testfile<N> inodes the rest of the path-pinned
- * sanitisers (access, chmod, chown, utime, utimensat, xattr-thrash, ...)
- * touch; cross-process contention concentrates on the same per-inode
- * i_rwsem / notify_change / setattr path.
- */
-#define NR_TESTFILES 4
-
-/*
  * Snapshot of the testfile pin captured at sanitise time and consumed
  * by post_truncate.  Lives in rec->post_state, a slot the syscall ABI
  * does not expose, so a sibling syscall scribbling rec->a1 between the

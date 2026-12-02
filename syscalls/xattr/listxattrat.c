@@ -21,14 +21,6 @@
 
 #include "kernel/fcntl.h"
 #include "kernel/unistd.h"
-/*
- * Mirrors the MAX_TESTFILES bound in fds/testfiles.c so we land inside
- * the same trinity-testfile<N> inodes the rest of the xattr-family
- * (getxattr, lgetxattr, fgetxattr, getxattrat, fremovexattr,
- * lremovexattr, llistxattr, listxattr) touches; cross-process contention
- * concentrates on the same per-inode i_xattrs rwsem.
- */
-#define LISTXATTRAT_NR_TESTFILES	4
 
 /*
  * Curated name we plant ahead of the trinity-dispatched listxattrat.

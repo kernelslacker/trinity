@@ -34,14 +34,6 @@ static void post_inotify_add_watch(struct syscallrecord *rec)
 	inotify_rm_watch((int) rec->a1, (int) ret);
 }
 
-/*
- * Mirrors the MAX_TESTFILES bound in fds/testfiles.c so we land inside
- * the same trinity-testfile<N> inodes the rest of the path-pinned
- * sanitisers (xattr-family, utime/utimensat, ...) touch; cross-process
- * contention concentrates on the same set of real inodes.
- */
-#define NR_TESTFILES 4
-
 static void sanitise_inotify_add_watch(struct syscallrecord *rec)
 {
 	char *path;

@@ -28,13 +28,6 @@ struct syscallentry syscall_fchmod = {
  * On error, -1 is returned and errno is set to indicate the error.
  */
 
-/*
- * Mirrors the MAX_TESTFILES bound in fds/testfiles.c so we land inside
- * the same trinity-testfile<N> inodes the other path-pinned sanitisers
- * (chmod, utime, utimensat, ...) touch.
- */
-#define NR_TESTFILES 4
-
 static void sanitise_fchmodat(struct syscallrecord *rec)
 {
 	char *path;

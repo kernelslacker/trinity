@@ -23,12 +23,6 @@
 #include "utils.h"
 
 #include "kernel/fcntl.h"
-/*
- * Mirrors the MAX_TESTFILES bound in fds/testfiles.c so the pin lands
- * inside the same trinity-testfile<N> inodes the rest of the path-pinned
- * sanitisers (chmod, stat, utime, xattr-thrash, ...) touch.
- */
-#define NR_TESTFILES 4
 
 /*
  * Access-mode enum: exactly one of O_RDONLY/O_WRONLY/O_RDWR occupies the
