@@ -379,6 +379,11 @@ void kill_all_kids(void)
 			continue;
 		}
 
+		/* A slot without a pidstat fd is judged and signalled by
+		 * number.  The number cannot have been reused: a child we
+		 * have not reaped keeps its pid even as a zombie, and every
+		 * reap clears the slot in reap_child() in the same step, so
+		 * an occupied slot names a child of ours not yet reaped. */
 		if (pid_alive(pid) == true) {
 			kill_pid(pid);
 			children_seen++;
