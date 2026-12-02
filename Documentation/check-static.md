@@ -346,6 +346,11 @@ update this section to match `ls scripts/check-static/*.sh`.)
   handlers, discovered from the `sa_handler`/`sa_sigaction` assignments in
   `health/signals-policy.c` and checked in `health/signals-policy.c`,
   `signals-fault-handler.c`, `signals-async-safe.c` and `signals-precrash.c`.
+- `srcs-glob-coverage`: every directory holding a `.c` file must be one
+  the Makefile builds, through a `$(wildcard <dir>/*.c)` in `SRCS` or the
+  arch syscall directories `SYSCALLS_ARCH` names; `tests/` builds from its
+  own Makefile.  A `.c` dropped into a new directory, or at the top of the
+  tree, is otherwise left out of the build without a word.
 - `srec-no-lock-around-publish`: flag any `lock(&...->lock)`
   immediately preceding a `srec_publish_begin(...)` or any
   `unlock(&...->lock)` immediately following a `srec_publish_end(...)`
