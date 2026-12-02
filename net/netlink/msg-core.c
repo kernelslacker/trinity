@@ -482,9 +482,22 @@ static size_t build_one_nlmsg(unsigned char *msg, size_t offset, size_t buflen,
 		case 1: nlh->nlmsg_len = NLMSG_HDRLEN - 1; break;
 		case 2: nlh->nlmsg_len = (offset - msg_start) * 2; break;
 		case 3: nlh->nlmsg_len = rand32(); break;
-		case 4: /* understate by K — leave K trailing bytes for the next NLMSG_NEXT walk */
-			nlh->nlmsg_len = (offset - msg_start) - RAND_RANGE(NLMSG_HDRLEN, 64);
+		case 4: {
+			/* Understate by K, leaving K trailing bytes for the
+			 * next NLMSG_NEXT step, which takes them for a header
+			 * only when K >= NLMSG_HDRLEN; the length left needs a
+			 * header's worth too.  A message too short for both
+			 * gets case 1's length rather than a wrapped one. */
+			size_t len = offset - msg_start;
+			size_t hdr = NLMSG_HDRLEN;
+
+			if (len >= 2 * hdr)
+				nlh->nlmsg_len = len - RAND_RANGE(hdr,
+					len - hdr < 64 ? len - hdr : 64);
+			else
+				nlh->nlmsg_len = NLMSG_HDRLEN - 1;
 			break;
+		}
 		}
 	} else {
 		nlh->nlmsg_len = offset - msg_start;
