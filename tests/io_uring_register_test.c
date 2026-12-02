@@ -48,6 +48,9 @@ static bool draw(struct syscallrecord *rec, unsigned long opcode)
 	return i < DRAWS;
 }
 
+/* Draws of FILES_UPDATE, of one to eight fds each, about 140 fds. */
+#define FILES_UPDATE_DRAWS	32
+
 /* Draws of BUFFERS_UPDATE: the extended format comes in half of them,
  * and with one to eight descriptors each about 2000 descriptors in all. */
 #define UPDATE_DRAWS	512
@@ -77,13 +80,15 @@ static bool desc_registers(const struct trinity_io_uring_regbuf_desc *d)
 /* BUFFERS_UPDATE sends iovecs, or with IORING_RSRC_UPDATE_EXTENDED in the
  * update's flags descriptors, nearly all of which the kernel takes, of
  * every type, each DMABUF one naming a pooled dma-buf; FILES_UPDATE2
- * refuses any flag. */
+ * refuses any flag, and its fd array skips a slot now and then, a tag
+ * here and there beside one. */
 static void rsrc_update_cases(void)
 {
 	const struct trinity_io_uring_regbuf_desc *descs;
 	const struct trinity_io_uring_rsrc_update2 *up;
 	unsigned int iovecs = 0, extended = 0, n_descs = 0, taken = 0;
 	unsigned int types = 0, i, j;
+	unsigned int skips = 0, tagged = 0;
 	bool dmabuf_seen = false;
 	struct syscallrecord rec;
 
@@ -128,9 +133,26 @@ static void rsrc_update_cases(void)
 			BUG("io_uring_register: FILES_UPDATE2 was never drawn");
 		free((void *) rec.post_state);
 		up = (const struct trinity_io_uring_rsrc_update2 *) rec.a3;
-		if (up != NULL && up->flags != 0)
+		if (up == NULL)
+			continue;
+		if (up->flags != 0)
 			BUG("io_uring_register: FILES_UPDATE2 carries a flag");
+		for (j = 0; j < up->nr; j++) {
+			const int *fds = (const int *)(unsigned long) up->data;
+			const __u64 *tags = (const __u64 *)(unsigned long) up->tags;
+
+			if (fds != NULL && fds[j] == IORING_REGISTER_FILES_SKIP)
+				skips++;
+			else if (fds != NULL && fds[j] < -1)
+				BUG("io_uring_register: FILES_UPDATE2's fd array holds a stray value");
+			if (tags != NULL && tags[j] != 0)
+				tagged++;
+		}
 	}
+	if (skips == 0)
+		BUG("io_uring_register: FILES_UPDATE2 never skips a slot");
+	if (tagged == 0)
+		BUG("io_uring_register: FILES_UPDATE2 never tags a slot");
 }
 
 /* ZCRX_CTRL draws, about three in sixteen of them ADD_AREA, half of whose
@@ -183,7 +205,7 @@ void io_uring_register_self_check(void)
 	const struct arglist *ops = &syscall_io_uring_register.arg_params[1].list;
 	const struct io_uring_rsrc_update *up;
 	struct syscallrecord rec;
-	unsigned int i;
+	unsigned int i, n, skips = 0;
 
 	/* The pool is made once per process: take it as an earlier suite
 	 * left it. */
@@ -209,17 +231,26 @@ void io_uring_register_self_check(void)
 
 	/* FILES_UPDATE's arg is a struct io_uring_rsrc_update whose data
 	 * holds the nr_args fds __io_sqe_files_update() swaps in, and whose
-	 * resv it reads as the update's flags, which must be 0. */
-	if (!draw(&rec, IORING_REGISTER_FILES_UPDATE))
-		BUG("io_uring_register: FILES_UPDATE was never drawn");
-	free((void *) rec.post_state);
-	up = (const struct io_uring_rsrc_update *) rec.a3;
-	if (up == NULL || up->resv != 0 || up->data == 0 || rec.a4 == 0)
-		BUG("io_uring_register: FILES_UPDATE got no update of an fd array");
-	for (i = 0; i < rec.a4; i++) {
-		if (((const int *)(unsigned long) up->data)[i] < -1)
-			BUG("io_uring_register: FILES_UPDATE's fd array holds a stray value");
+	 * resv it reads as the update's flags, which must be 0.  Now and then
+	 * an fd is IORING_REGISTER_FILES_SKIP, which leaves its slot be. */
+	for (n = 0; n < FILES_UPDATE_DRAWS; n++) {
+		if (!draw(&rec, IORING_REGISTER_FILES_UPDATE))
+			BUG("io_uring_register: FILES_UPDATE was never drawn");
+		free((void *) rec.post_state);
+		up = (const struct io_uring_rsrc_update *) rec.a3;
+		if (up == NULL || up->resv != 0 || up->data == 0 || rec.a4 == 0)
+			BUG("io_uring_register: FILES_UPDATE got no update of an fd array");
+		for (i = 0; i < rec.a4; i++) {
+			int fd = ((const int *)(unsigned long) up->data)[i];
+
+			if (fd == IORING_REGISTER_FILES_SKIP)
+				skips++;
+			else if (fd < -1)
+				BUG("io_uring_register: FILES_UPDATE's fd array holds a stray value");
+		}
 	}
+	if (skips == 0)
+		BUG("io_uring_register: FILES_UPDATE never skips a slot");
 
 	/* The picker, not only a chain substitution onto the opcode slot,
 	 * reaches each opcode the slot lists. */

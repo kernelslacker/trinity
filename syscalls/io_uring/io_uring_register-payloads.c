@@ -58,8 +58,12 @@ struct ioring_register_payload ioring_reg_buffers_payload(unsigned int opcode)
  * skip -1 returns and protected fds -- a protected fd installed into a
  * ring can outlive the reroll_protected_fd_arg gate on later dup/close
  * paths.  On reroll exhaustion fall back to -1 for that slot.
+ *
+ * An update's array (@skips) also carries IORING_REGISTER_FILES_SKIP in
+ * about one slot in six, which __io_sqe_files_update() passes over,
+ * leaving the installed file; a registration takes it for a bad fd.
  */
-static int *files_fd_array(unsigned int nr)
+static int *files_fd_array(unsigned int nr, bool skips)
 {
 	unsigned int i;
 	int *buf;
@@ -70,6 +74,10 @@ static int *files_fd_array(unsigned int nr)
 			int fd = -1;
 			int tries;
 
+			if (skips && ONE_IN(6)) {
+				buf[i] = IORING_REGISTER_FILES_SKIP;
+				continue;
+			}
 			if ((rnd_modulo_u32(4)) == 0) {
 				buf[i] = -1;
 				continue;
@@ -101,7 +109,7 @@ struct ioring_register_payload ioring_reg_files_payload(unsigned int opcode)
 		return p;
 
 	nr = 1 + (rnd_modulo_u32(16));
-	p.arg = (unsigned long) files_fd_array(nr);
+	p.arg = (unsigned long) files_fd_array(nr, false);
 	p.nr = nr;
 	p.len = nr * sizeof(int);
 	return p;
@@ -124,7 +132,7 @@ struct ioring_register_payload ioring_reg_files_update_payload(void)
 	if (u) {
 		memset(u, 0, sizeof(*u));
 		u->offset = rnd_modulo_u32(8);
-		u->data = (__u64)(unsigned long) files_fd_array(nr);
+		u->data = (__u64)(unsigned long) files_fd_array(nr, true);
 	}
 	p.arg = (unsigned long) u;
 	p.nr = nr;
@@ -693,7 +701,10 @@ static struct trinity_io_uring_regbuf_desc *regbuf_descs(unsigned int nr)
  * data/tags split as the *2 register pair; offset selects the slot to
  * start updating at, nr is the count.  resv2 must be zero, and so must
  * flags but for BUFFERS_UPDATE's IORING_RSRC_UPDATE_EXTENDED, which half
- * of its updates carry, with descriptors in data instead of iovecs.
+ * of its updates carry, with descriptors in data instead of iovecs.  A
+ * file update's fds come from files_fd_array(), skips among them, and
+ * about one in sixteen gets a tag: kept with a real fd, while beside a
+ * skip or a -1 it is -EINVAL, which ends the update at that slot.
  */
 struct ioring_register_payload ioring_reg_rsrc_update_payload(unsigned int opcode)
 {
@@ -701,17 +712,13 @@ struct ioring_register_payload ioring_reg_rsrc_update_payload(unsigned int opcod
 	struct trinity_io_uring_rsrc_update2 *u;
 	void *data_buf;
 	void *tags_buf;
-	size_t data_sz;
 	unsigned int nr = 1 + (rnd_modulo_u32(8));
 	bool extended = false;
 
 	u = (struct trinity_io_uring_rsrc_update2 *)
 		get_writable_struct(sizeof(*u));
 	if (opcode == IORING_REGISTER_FILES_UPDATE2) {
-		data_sz = nr * sizeof(int);
-		data_buf = get_writable_struct(data_sz);
-		if (data_buf)
-			memset(data_buf, 0xff, data_sz);
+		data_buf = files_fd_array(nr, true);
 	} else if (RAND_BOOL()) {
 		data_buf = regbuf_descs(nr);
 		extended = true;
@@ -719,8 +726,17 @@ struct ioring_register_payload ioring_reg_rsrc_update_payload(unsigned int opcod
 		data_buf = alloc_iovec(nr, IOV_KERNEL_WRITE);
 	}
 	tags_buf = get_writable_struct(nr * sizeof(__u64));
-	if (tags_buf)
+	if (tags_buf) {
 		memset(tags_buf, 0, nr * sizeof(__u64));
+		if (opcode == IORING_REGISTER_FILES_UPDATE2) {
+			__u64 *tags = tags_buf;
+			unsigned int i;
+
+			for (i = 0; i < nr; i++)
+				if (ONE_IN(16))
+					tags[i] = rnd_u64() | 1;
+		}
+	}
 	if (u) {
 		memset(u, 0, sizeof(*u));
 		u->offset = rnd_u32() & 0xf;
