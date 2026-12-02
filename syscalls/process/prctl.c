@@ -13,6 +13,7 @@
 #ifdef USE_SECCOMP
 #include <linux/seccomp.h>
 #endif
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <string.h>
@@ -175,6 +176,10 @@ struct prctl_post_state {
 	/* The struct a PR_SET_MM_MAP draw filled with the mm's bounds, the
 	 * one vet_final_prctl() lets that sub-op read. */
 	unsigned long mm_map;
+	/* The range a PR_SET_VMA draw named, empty for none: the pages
+	 * vet_final_prctl() holds a rewrite to. */
+	unsigned long vma_start;
+	unsigned long vma_len;
 };
 
 #ifdef USE_SECCOMP
@@ -512,6 +517,60 @@ static void sanitise_set_mm(struct syscallrecord *rec)
 	rec->a3 = (unsigned long) get_writable_address(sizeof(unsigned int));
 }
 
+/* strndup_user()'s limit on a VMA name, its NUL included. */
+#define ANON_NAME_MAX	80
+
+static void sanitise_set_vma(struct syscallrecord *rec)
+{
+	/*
+	 * set_anon_vma_name() names a page-aligned range of anonymous VMAs
+	 * (-EBADF on a file mapping, -ENOMEM on a hole) with a printable
+	 * name under 80 bytes but for \ ` $ [ ], or clears it given NULL.
+	 * heap_bounds_init() takes any writable private "[anon:...]" VMA
+	 * for an allocator's, so only a shared pool mapping is named; with
+	 * none to hand, or none a compat call reaches, the range is empty,
+	 * which the kernel takes and acts on nothing.  1 is an out-of-range
+	 * sub-op, and one name in 16 holds a character the kernel refuses,
+	 * to keep its -EINVAL paths covered.
+	 */
+	static const char refused[] = "\\`$[]";
+	struct map *map = get_map();
+	unsigned int len, i;
+	bool shared;
+	char *name;
+
+	rec->a2 = ONE_IN(16) ? 1 : PR_SET_VMA_ANON_NAME;
+	rec->a3 = 0;
+	rec->a4 = 0;
+	shared = map != NULL && map->type != MMAPED_FILE &&
+		 (map->flags & MAP_SHARED) && !map->holed &&
+		 map->size >= page_size &&
+		 (!rec->do32bit ||
+		  (unsigned long) map->ptr + map->size <= (1UL << 32));
+	if (shared) {
+		unsigned long pages = map->size / page_size;
+		unsigned long first = rnd_modulo_u64(pages);
+
+		rec->a3 = (unsigned long) map->ptr + first * page_size;
+		rec->a4 = (1 + rnd_modulo_u64(pages - first)) * page_size;
+	}
+
+	name = ONE_IN(4) ? NULL : get_writable_address(ANON_NAME_MAX);
+	rec->a5 = (unsigned long) name;
+	if (name == NULL)
+		return;
+	len = rnd_modulo_u32(ANON_NAME_MAX);
+	for (i = 0; i < len; i++) {
+		do
+			name[i] = RAND_RANGE(0x20, 0x7e);
+		while (strchr(refused, name[i]) != NULL);
+	}
+	if (len != 0 && ONE_IN(16))
+		name[rnd_modulo_u32(len)] =
+			refused[rnd_modulo_u32(sizeof(refused) - 1)];
+	name[len] = '\0';
+}
+
 static void sanitise_mce_kill(struct syscallrecord *rec)
 {
 	/*
@@ -600,6 +659,10 @@ static struct sock_fprog *sanitise_prctl_option(struct syscallrecord *rec,
 
 	case PR_SET_MM:
 		sanitise_set_mm(rec);
+		break;
+
+	case PR_SET_VMA:
+		sanitise_set_vma(rec);
 		break;
 
 	case PR_SET_SYSCALL_USER_DISPATCH:
@@ -729,7 +792,7 @@ static struct sock_fprog *sanitise_prctl_option(struct syscallrecord *rec,
  * that consumes this bit -- the syscall entry lacks the static
  * REEXEC_SANITISE_OK because prctl multiplexes to pointer /
  * heap-carrying arms (PR_SET_NAME / PR_GET_NAME 16-byte comm
- * buffer, PR_SET_MM prctl_mm_map struct, PR_SET_VMA path
+ * buffer, PR_SET_MM prctl_mm_map struct, PR_SET_VMA name
  * pointer, PR_SET_SECCOMP sock_fprog + bpf heap arm,
  * PR_GET_AUXV auxv out-buffer, PR_GET_TID_ADDRESS /
  * PR_GET_SHADOW_STACK_STATUS unsigned-long out-slot, and the
@@ -852,8 +915,9 @@ static void sanitise_prctl(struct syscallrecord *rec)
 	 * outside the listed set on the success path is a corruption shape
 	 * worth catching (a -errno leak, a sign-extension tear, a torn read
 	 * of the source field, or a dispatch into the wrong getter).
-	 * PR_SET_MM's snap has no post-handler work; it carries a MAP draw's
-	 * struct for vet_final_prctl().
+	 * The PR_SET_MM and PR_SET_VMA snaps have no post-handler work; they
+	 * carry a MAP draw's struct and the range a draw named for
+	 * vet_final_prctl().
 	 * Options with no post-handler work skip the snap entirely -- their
 	 * post path is empty and a sibling-induced flip into them simply
 	 * returns early on snap == NULL.  The magic stamp and the
@@ -864,6 +928,7 @@ static void sanitise_prctl(struct syscallrecord *rec)
 	switch (option) {
 	case PR_FUTEX_HASH:
 	case PR_SET_MM:
+	case PR_SET_VMA:
 	case PR_SET_SECCOMP:
 	case PR_SET_NO_NEW_PRIVS:
 	case PR_SET_NAME:
@@ -894,6 +959,8 @@ static void sanitise_prctl(struct syscallrecord *rec)
 				    (unsigned int) rec->a3 == 0;
 		snap->mm_map = (option == PR_SET_MM &&
 				rec->a2 == PR_SET_MM_MAP) ? rec->a3 : 0;
+		snap->vma_start = option == PR_SET_VMA ? rec->a3 : 0;
+		snap->vma_len = option == PR_SET_VMA ? rec->a4 : 0;
 		if (option == PR_SET_NAME && rec->a2 != 0) {
 			const unsigned char *src =
 				(const unsigned char *) rec->a2;
@@ -927,11 +994,15 @@ static void sanitise_prctl(struct syscallrecord *rec)
  * PR_SET_MDWE, and draws a PR_FUTEX_HASH_SET_SLOTS of zero slots, which
  * pins the mm to the global hash for good, one time in 256.  A
  * PR_SET_MM_MAP rewrites the mm's bounds from the struct arg3 points at,
- * which the sanitiser fills with the ones it has.  Chain substitution and
+ * which the sanitiser fills with the ones it has, and it names only the
+ * pages of a shared pool mapping with PR_SET_VMA.  Chain substitution and
  * a RedQueen pin write after it, so hold the final slots to an option it
  * draws, to a zero slot count only where its snapshot says it drew one,
- * and to a MAP only on the struct the snapshot names: read from anywhere
- * else, it could move brk.  The kernel reads the option, and
+ * to a MAP only on the struct the snapshot names, since read from
+ * anywhere else it could move brk, and to a PR_SET_VMA acting on pages
+ * only within the range its draw named, since anywhere else it could
+ * label a private mapping or clear an allocator's label, both of which
+ * heap_bounds_init() reads.  The kernel reads the option, and
  * PR_SET_MM's sub-op, as an int and the slot count as an unsigned int.
  */
 static int vet_final_prctl(struct syscallrecord *rec,
@@ -940,7 +1011,8 @@ static int vet_final_prctl(struct syscallrecord *rec,
 	const struct prctl_post_state *snap =
 		(const struct prctl_post_state *) rec->post_state;
 	int option = (int) rec->a1;
-	bool global_hash, mm_map;
+	bool global_hash, mm_map, vma, held;
+	struct page_span pages;
 	unsigned int i;
 
 	for (i = 0; i < NR_PRCTL_OPTS; i++) {
@@ -954,13 +1026,21 @@ static int vet_final_prctl(struct syscallrecord *rec,
 		      rec->a2 == PR_FUTEX_HASH_SET_SLOTS &&
 		      rec->a4 == 0 && (unsigned int) rec->a3 == 0;
 	mm_map = option == PR_SET_MM && (int) rec->a2 == PR_SET_MM_MAP;
-	if (!global_hash && !mm_map)
+	vma = option == PR_SET_VMA &&
+	      map_range_pages(rec->a3, rec->a4, rec->do32bit, false, &pages);
+	if (!global_hash && !mm_map && !vma)
 		return 0;
 	if (is_corrupt_ptr_shape(snap) || !post_state_is_owned(snap) ||
 	    snap->magic != PRCTL_POST_STATE_MAGIC)
 		goto refuse;
-	if (global_hash ? snap->global_hash :
-	    (snap->mm_map != 0 && snap->mm_map == rec->a3))
+	if (global_hash)
+		held = snap->global_hash;
+	else if (mm_map)
+		held = snap->mm_map != 0 && snap->mm_map == rec->a3;
+	else
+		held = page_span_inside(&pages, snap->vma_start,
+					snap->vma_len);
+	if (held)
 		return 0;
 
 refuse:

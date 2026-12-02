@@ -41,7 +41,8 @@ static unsigned long heap_end;
  * tcmalloc -- every well-behaved allocator labels its anonymous
  * mappings via prctl(PR_SET_VMA_ANON_NAME), which shows up in
  * /proc/self/maps as "[anon:NAME]" after the inode column.  Trinity
- * itself does not label any of its scratch mappings, so an
+ * labels none of its private scratch mappings (prctl's PR_SET_VMA
+ * arm names only shared ones, which the perms test drops), so an
  * "[anon:*]" tag in the pre-fork snapshot identifies a region whose
  * contents must not be overwritten by a fuzzed kernel-write
  * argument (the alternative is a write into glibc / libasan chunk
@@ -206,9 +207,10 @@ void heap_bounds_init(void)
 		 * prctl(PR_SET_VMA_ANON_NAME) -- glibc malloc tags its
 		 * mmap'd arenas, libasan tags its primary / secondary
 		 * allocator and shadow reservations, similarly for
-		 * scudo / jemalloc / tcmalloc.  Trinity never labels
-		 * its own anonymous mappings, so any "[anon:*]" line
-		 * in the snapshot belongs to a non-trinity allocator.
+		 * scudo / jemalloc / tcmalloc.  Trinity labels only
+		 * shared anonymous mappings (prctl's PR_SET_VMA arm),
+		 * which the perms test above drops, so any "[anon:*]"
+		 * line here belongs to a non-trinity allocator.
 		 * Trinity's BSS, stack, vdso, vvar, file-backed
 		 * mappings and unlabeled scratch regions are filtered
 		 * out by the perms / label tests above.

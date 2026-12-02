@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -18,26 +19,31 @@
 #include "arg_coupling.h"	/* validate_arg_coupling */
 #include "debug.h"		/* BUG */
 #include "kernel/prctl.h"
+#include "maps.h"		/* struct map, CHILD_ANON, MMAPED_FILE */
+#include "objects.h"		/* struct object */
 #include "prctl_seccomp.h"	/* free_prctl_seccomp_program */
 #include "sanitise.h"		/* writable pool */
 #include "syscall.h"		/* struct syscallrecord */
 #include "syscalls/syscalls.h"	/* syscall_prctl */
 
 extern bool fake_pid_draws;	/* dup_pool_test.c */
+extern struct map *fake_map_drawn;	/* post_oracle_test.c */
 
 #define JUNK	0x5a5a5a5a5a5aUL
 
 /* Draws of each option to judge its arm by. */
 #define DRAWS	256
 
-/* Run prctl's sanitiser until it draws @option. */
-static void draw(struct syscallrecord *rec, int option)
+/* Run prctl's sanitiser until it draws @option, on a compat call for
+ * @compat. */
+static void draw(struct syscallrecord *rec, int option, bool compat)
 {
 	unsigned int tries;
 
 	for (tries = 0; tries < (1u << 20); tries++) {
 		memset(rec, 0, sizeof(*rec));
 		rec->entry = &syscall_prctl;
+		rec->do32bit = compat;
 		rec->a2 = rec->a3 = rec->a4 = rec->a5 = JUNK;
 		syscall_prctl.sanitise(rec);
 		if (rec->a1 == (unsigned long) option)
@@ -74,7 +80,7 @@ static void mce_kill_cases(void)
 	unsigned int i, cleared = 0, set = 0;
 
 	for (i = 0; i < DRAWS; i++) {
-		draw(&rec, PR_MCE_KILL);
+		draw(&rec, PR_MCE_KILL, false);
 		if (mce_kill_takes(&rec)) {
 			if (rec.a2 == PR_MCE_KILL_CLEAR)
 				cleared++;
@@ -124,7 +130,7 @@ static void set_mm_cases(void)
 	unsigned int i, maps = 0;
 
 	for (i = 0; i < DRAWS; i++) {
-		draw(&rec, PR_SET_MM);
+		draw(&rec, PR_SET_MM, false);
 		if (rec.a5 != 0)
 			BUG("prctl: a PR_SET_MM draw left arg5 set");
 		switch (rec.a2) {
@@ -167,7 +173,7 @@ static void set_mm_cases(void)
 static void draw_set_mm(struct syscallrecord *rec, unsigned long sub_op)
 {
 	for (;;) {
-		draw(rec, PR_SET_MM);
+		draw(rec, PR_SET_MM, false);
 		if (rec->a2 == sub_op)
 			return;
 		free((void *) rec->post_state);
@@ -204,7 +210,7 @@ static void set_mm_rewrites_refused(void)
 		BUG("prctl: a sub-op the kernel reads as PR_SET_MM_MAP was passed");
 	free((void *) rec.post_state);
 
-	draw(&rec, PR_MCE_KILL);
+	draw(&rec, PR_MCE_KILL, false);
 	rec.a1 = PR_SET_MM;
 	rec.a2 = PR_SET_MM_MAP;
 	rec.a3 = (unsigned long) copy;
@@ -212,6 +218,171 @@ static void set_mm_rewrites_refused(void)
 	rec.a5 = 0;
 	if (validate_arg_coupling(&rec, rec.entry) == 0)
 		BUG("prctl: another option rewritten to a PR_SET_MM_MAP was passed");
+	free((void *) rec.post_state);
+}
+
+/* The pool mapping get_map() hands the sanitiser, at an address nothing
+ * maps: no call it builds is sent. */
+#define VMA_MAP		0x7e0000000000UL
+#define VMA_PAGES	8UL
+static struct object vma_obj;
+
+static void vma_pool_mapping(int flags, unsigned char type, bool holed)
+{
+	memset(&vma_obj, 0, sizeof(vma_obj));
+	vma_obj.map.ptr = (void *) VMA_MAP;
+	vma_obj.map.size = VMA_PAGES * page_size;
+	vma_obj.map.tracked_size = vma_obj.map.size;
+	vma_obj.map.flags = flags;
+	vma_obj.map.type = type;
+	vma_obj.map.holed = holed;
+	fake_map_drawn = &vma_obj.map;
+}
+
+/* set_anon_vma_name()'s check of a name: printable ASCII but \ ` $ [ ],
+ * ending within the 80 bytes strndup_user() takes. */
+static bool anon_name_takes(const char *name)
+{
+	unsigned int i;
+
+	for (i = 0; i < 80; i++) {
+		if (name[i] == '\0')
+			return true;
+		if (name[i] < 0x20 || name[i] > 0x7e ||
+		    strchr("\\`$[]", name[i]) != NULL)
+			return false;
+	}
+	return false;
+}
+
+/* Whether a PR_SET_VMA draw names any pages, which must lie in the pool
+ * mapping and start on a page; an empty range the kernel takes and acts
+ * on nothing. */
+static bool vma_range_named(const struct syscallrecord *rec)
+{
+	if (rec->a4 == 0)
+		return false;
+	if ((rec->a3 & (page_size - 1)) != 0 ||
+	    (rec->a4 & (page_size - 1)) != 0 || rec->a3 < VMA_MAP ||
+	    rec->a3 + rec->a4 > VMA_MAP + VMA_PAGES * page_size)
+		BUG("prctl: a PR_SET_VMA draw named pages outside the pool mapping");
+	return true;
+}
+
+/* A PR_SET_VMA draw names pages of a shared anonymous pool mapping with
+ * a name the kernel takes, or clears it; the arm's probes are the one
+ * out-of-range sub-op and a name ending in time but holding a character
+ * the kernel refuses. */
+static void set_vma_cases(void)
+{
+	static struct syscallrecord rec;
+	unsigned int i, named = 0, taken = 0, cleared = 0;
+
+	vma_pool_mapping(MAP_SHARED | MAP_ANONYMOUS, CHILD_ANON, false);
+	for (i = 0; i < DRAWS; i++) {
+		draw(&rec, PR_SET_VMA, false);
+		if (rec.a2 != PR_SET_VMA_ANON_NAME && rec.a2 != 1)
+			BUG("prctl: a PR_SET_VMA draw sent a sub-op past the probe");
+		if (vma_range_named(&rec))
+			named++;
+		if (rec.a5 == 0) {
+			cleared++;
+		} else if (anon_name_takes((const char *) rec.a5)) {
+			taken++;
+		} else if (memchr((const char *) rec.a5, '\0', 80) == NULL) {
+			BUG("prctl: a PR_SET_VMA name runs past what strndup_user() takes");
+		}
+		free((void *) rec.post_state);
+	}
+	if (named == 0 || taken == 0 || cleared == 0)
+		BUG("prctl: PR_SET_VMA never named pages, sent a name the kernel takes, or cleared one");
+}
+
+/* heap_bounds_init() takes any writable private "[anon:...]" VMA for an
+ * allocator's, so a private mapping is never named, nor a file mapping,
+ * whose name the kernel refuses, nor a holed one, nor one past the
+ * 32 bits a compat call reaches, nor anything with no mapping drawn. */
+static void set_vma_unnamed_cases(void)
+{
+	static const struct {
+		int flags;
+		unsigned char type;
+		bool holed, compat;
+	} pools[] = {
+		{ MAP_PRIVATE | MAP_ANONYMOUS, CHILD_ANON, false, false },
+		{ MAP_SHARED, MMAPED_FILE, false, false },
+		{ MAP_SHARED | MAP_ANONYMOUS, CHILD_ANON, true, false },
+		{ MAP_SHARED | MAP_ANONYMOUS, CHILD_ANON, false, true },
+	};
+	static struct syscallrecord rec;
+	unsigned int p, i;
+
+	for (p = 0; p <= ARRAY_SIZE(pools); p++) {
+		if (p < ARRAY_SIZE(pools))
+			vma_pool_mapping(pools[p].flags, pools[p].type,
+					 pools[p].holed);
+		else
+			fake_map_drawn = NULL;
+		for (i = 0; i < DRAWS / 4; i++) {
+			draw(&rec, PR_SET_VMA,
+			     p < ARRAY_SIZE(pools) && pools[p].compat);
+			if (vma_range_named(&rec))
+				BUG("prctl: PR_SET_VMA named pages of a mapping it must leave alone");
+			free((void *) rec.post_state);
+		}
+	}
+	fake_map_drawn = NULL;
+}
+
+/* vet_final_prctl() holds a rewritten PR_SET_VMA to the pages its draw
+ * named, and one with none, or another option rewritten to it, to an
+ * empty range. */
+static void set_vma_rewrites_refused(void)
+{
+	static struct syscallrecord rec;
+	unsigned long end = VMA_MAP + VMA_PAGES * page_size;
+
+	vma_pool_mapping(MAP_SHARED | MAP_ANONYMOUS, CHILD_ANON, false);
+	for (;;) {
+		draw(&rec, PR_SET_VMA, false);
+		if (rec.a4 != 0)
+			break;
+		free((void *) rec.post_state);
+	}
+	if (validate_arg_coupling(&rec, rec.entry) != 0)
+		BUG("prctl: the PR_SET_VMA the sanitiser built was refused");
+	rec.a4 = page_size;
+	if (validate_arg_coupling(&rec, rec.entry) != 0)
+		BUG("prctl: a PR_SET_VMA cut to a page of its range was refused");
+	rec.a3 = end;
+	if (validate_arg_coupling(&rec, rec.entry) == 0)
+		BUG("prctl: a PR_SET_VMA moved past its mapping was passed");
+	rec.a3 = VMA_MAP;
+	rec.a4 = end - VMA_MAP + page_size;
+	if (validate_arg_coupling(&rec, rec.entry) == 0)
+		BUG("prctl: a PR_SET_VMA grown past its mapping was passed");
+	free((void *) rec.post_state);
+
+	fake_map_drawn = NULL;
+	draw(&rec, PR_SET_VMA, false);
+	if (validate_arg_coupling(&rec, rec.entry) != 0)
+		BUG("prctl: a PR_SET_VMA with an empty range was refused");
+	rec.a3 = VMA_MAP;
+	rec.a4 = page_size;
+	if (validate_arg_coupling(&rec, rec.entry) == 0)
+		BUG("prctl: a PR_SET_VMA drawn empty and rewritten to name pages was passed");
+	free((void *) rec.post_state);
+
+	draw(&rec, PR_MCE_KILL, false);
+	rec.a1 = PR_SET_VMA;
+	rec.a2 = PR_SET_VMA_ANON_NAME;
+	rec.a3 = VMA_MAP;
+	rec.a4 = 0;
+	if (validate_arg_coupling(&rec, rec.entry) != 0)
+		BUG("prctl: another option rewritten to an empty PR_SET_VMA was refused");
+	rec.a4 = page_size;
+	if (validate_arg_coupling(&rec, rec.entry) == 0)
+		BUG("prctl: another option rewritten to a PR_SET_VMA naming pages was passed");
 	free((void *) rec.post_state);
 }
 
@@ -228,5 +399,8 @@ void prctl_self_check(void)
 	mce_kill_cases();
 	set_mm_cases();
 	set_mm_rewrites_refused();
+	set_vma_cases();
+	set_vma_unnamed_cases();
+	set_vma_rewrites_refused();
 	fake_pid_draws = false;
 }
