@@ -95,10 +95,10 @@ void create_shm(void)
  * fuzz loop reads as starting state: the debug flag mirror so
  * children observe --debug, the per-childop adaptive-budget
  * multipliers at unity so adapt_budget() has a sane baseline to
- * ratchet from, and the run's start_time tick that downstream
- * elapsed-time accounting (rate-limited logs, plateau windows)
- * subtracts from.  Bundled first because every subsequent phase
- * assumes these scalars are populated.
+ * ratchet from, and the run's start: start_time, the wall-clock
+ * moment the end-of-run report prints the run as begun at, and
+ * start_mono_ns, which elapsed time is measured from.  Bundled first
+ * because every subsequent phase assumes these scalars are populated.
  */
 static void init_shm_debug_start(void)
 {
