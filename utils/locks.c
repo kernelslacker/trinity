@@ -97,7 +97,9 @@ static bool check_lock(lock_t *lk)
 
 		debugf("Found a lock held by dead pid %d. Freeing.\n", pid);
 		/* A lost CAS is progress too: someone else updated the word,
-		 * and the holder is gone either way. */
+		 * and the holder is gone either way.  The fingerprint goes
+		 * first, as in unlock(). */
+		__atomic_store_n(&lk->owner_start_time, 0, __ATOMIC_RELAXED);
 		__atomic_compare_exchange_n(&lk->state, &s, 0, 0,
 					    __ATOMIC_RELEASE, __ATOMIC_RELAXED);
 		return true;
@@ -268,16 +270,12 @@ bool trylock(lock_t *lk)
 	if (LOCK_STATE(current) != UNLOCKED)
 		return false;
 
-	/* Pre-stamp our start_time so a force_bust_lock() running
-	 * immediately after our CAS sees a value that matches the new
-	 * owner pid in the state word.  Two-store protocol: a racing
-	 * loser writes here too and may stomp us, so we re-stamp after
-	 * winning the CAS below to clobber any racing loser's value.
-	 * See the comment on owner_start_time in include/locks.h for the
-	 * residual race window. */
-	__atomic_store_n(&lk->owner_start_time, cached_start_time,
-			 __ATOMIC_RELAXED);
-
+	/* Only the winner stamps its start_time, after the CAS: a loser
+	 * that stamped could land after the winner and leave a live
+	 * holder reading as a recycled pid.  Until the stamp lands the
+	 * field holds the 0 the last release left, so recovery judges
+	 * the new holder by liveness (see owner_start_time in
+	 * include/locks.h). */
 	won = __atomic_compare_exchange_n(&lk->state, &current, desired,
 					  0, __ATOMIC_ACQUIRE,
 					  __ATOMIC_RELAXED);
@@ -322,8 +320,9 @@ static void try_release_dead_holder(lock_t *lk)
 	/* Either the holder is gone or its pid was recycled.  Try to release
 	 * ONLY if the state word hasn't changed since we sampled -- a CAS to
 	 * 0 with the sampled state as expected, so a fresh acquirer who
-	 * CAS'd in between (and therefore wrote a new owner_start_time)
-	 * doesn't get clobbered. */
+	 * CAS'd in between doesn't get clobbered.  The fingerprint goes
+	 * first, as in unlock(). */
+	__atomic_store_n(&lk->owner_start_time, 0, __ATOMIC_RELAXED);
 	__atomic_compare_exchange_n(&lk->state, &sampled, 0,
 				    0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
 }
@@ -393,8 +392,12 @@ void unlock(lock_t *lk)
 		__atomic_fetch_add(&shm->stats.diag.lock_held_scribble, 1,
 				   __ATOMIC_RELAXED);
 
-	/* Single store clears both lock state and owner atomically.
+	/* The fingerprint is cleared first: the release store below
+	 * publishes the 0 to the next acquirer, which holds the lock with
+	 * no fingerprint until it stamps its own, rather than with ours.
+	 * Single store clears both lock state and owner atomically.
 	 * No torn unlock state possible. */
+	__atomic_store_n(&lk->owner_start_time, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&lk->state, 0, __ATOMIC_RELEASE);
 }
 
@@ -442,6 +445,7 @@ void force_bust_lock(lock_t *lk)
 	 * -- the alternative is leaving the scribble in place for the
 	 * next acquirer to inherit). */
 	if (LOCK_RESERVED_DIRTY(s)) {
+		__atomic_store_n(&lk->owner_start_time, 0, __ATOMIC_RELAXED);
 		__atomic_store_n(&lk->state, 0, __ATOMIC_RELEASE);
 		return;
 	}
@@ -462,6 +466,7 @@ void force_bust_lock(lock_t *lk)
 		return;
 	}
 
+	__atomic_store_n(&lk->owner_start_time, 0, __ATOMIC_RELAXED);
 	__atomic_compare_exchange_n(&lk->state, &s, 0,
 				    0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
 }

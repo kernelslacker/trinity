@@ -17,25 +17,22 @@
 struct lock_struct {
 	unsigned long state;
 	/* /proc/<owner>/stat field 22 (start_time, jiffies since boot) of
-	 * the process that currently holds the lock, stamped by trylock()
-	 * before its CAS so force_bust_lock() can distinguish "original
-	 * owner still alive" from "owner died and the pid was recycled to
-	 * a new process".  Without this fingerprint, a long fuzz run that
-	 * recycles a dead lock-owner's pid onto a fresh child keeps the
-	 * bust refused forever and the lock stuck.  Stale across releases
-	 * (unlock() does not zero this -- the next acquire overwrites it).
-	 * An owner whose own /proc read failed stamps 0 or
-	 * PID_START_TIME_UNKNOWN; recovery has no fingerprint to compare
-	 * then, and goes by whether the owner's task is still there.
+	 * the process that currently holds the lock, so recovery can tell
+	 * "original owner still alive" from "owner died and the pid was
+	 * recycled to a new process".  Without this fingerprint, a long
+	 * fuzz run that recycles a dead lock-owner's pid onto a fresh
+	 * child keeps the bust refused forever and the lock stuck.  0, or
+	 * PID_START_TIME_UNKNOWN from an owner whose own /proc read
+	 * failed, is no fingerprint: recovery then goes by whether the
+	 * owner's task is still there.
 	 *
-	 * Concurrent racing acquirers may stomp each other's pre-CAS
-	 * writes; the winner re-stamps after its CAS to narrow the
-	 * window.  A loser's write landing after the winner's re-stamp
-	 * can still leave the field inconsistent with state for a few
-	 * instructions, so a spurious bust under heavy contention is
-	 * possible but bounded by the race window -- accepted as the
-	 * lesser evil against the permanent stuck-lock failure mode this
-	 * field exists to fix. */
+	 * Only the holder writes a start time, the winning trylock()
+	 * right after its CAS.  Every release writes 0 first, ahead of
+	 * the release store or CAS on state that publishes it, so a new
+	 * holder between its CAS and its stamp has no fingerprint and is
+	 * judged by liveness, never by another process's start time.  A
+	 * recovery whose CAS loses to a fresh acquirer may zero that
+	 * acquirer's stamp: that only takes the fingerprint away. */
 	unsigned long owner_start_time;
 	/* Set once per lock by the load-path scribble diagnostic so a
 	 * persistently-corrupted word does not flood the log on every
