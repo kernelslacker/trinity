@@ -4,11 +4,15 @@
  * lies wholly below 4 GiB whenever the pool holds one, and another only
  * when the pool holds none, while a native call draws from them all.  An
  * entry whose pointer lies outside the user address range, which only a
- * stray write leaves, goes to neither.
+ * stray write leaves, goes to neither.  And retire_holed_map(), which
+ * marks a borrowed clone's global source holed, passes over a global
+ * pool slot a stray write left naming no object.
  */
 
 #include <stdbool.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "arch.h"		/* page_size */
 #include "child.h"
@@ -16,6 +20,7 @@
 #include "fake_objects.h"	/* fake_get_objhead */
 #include "maps.h"
 #include "objects.h"
+#include "utils.h"		/* waitpid_eintr */
 
 extern unsigned long fake_heap_start, fake_heap_size;		/* fake_shm.c */
 extern struct childdata *fake_this_child;			/* fake_shm.c */
@@ -84,6 +89,53 @@ static unsigned int maps_drawn(bool compat)
 	return seen;
 }
 
+static struct objhead global_anon_pool;
+
+static struct objhead *the_global_anon_pool(enum obj_scope scope,
+					    enum objecttype type)
+{
+	if (scope == OBJ_GLOBAL && type == OBJ_MMAP_ANON)
+		return &global_anon_pool;
+	return NULL;
+}
+
+/*
+ * Retire a borrowed clone of a global mapping whose pool holds, ahead of
+ * the source, a slot a stray write pointed at a sub-page address: the
+ * source is marked holed and the bad slot is not read.  In a child, as a
+ * read of the slot faults.
+ */
+static void retire_skips_a_stray_global_slot(void)
+{
+	struct object *clone = &store.objs[0];
+	struct object *source = &store.objs[1];
+	int status;
+	pid_t pid;
+
+	fill_anon_pool(LOW_MAP, LOW_MAP);
+	clone->map.owns_vma = false;
+	store.array[0] = (struct object *) 0x1d8UL;
+	global_anon_pool.array = store.array;
+	global_anon_pool.num_entries = 2;
+	global_anon_pool.array_capacity = 2;
+	fake_get_objhead = the_global_anon_pool;
+
+	pid = fork();
+	if (pid < 0)
+		BUG("maps retire: fork failed");
+	if (pid == 0) {
+		/* OBJ_NONE names no pool, so the clone leaves none. */
+		retire_holed_map(&clone->map, OBJ_NONE, 0, 0);
+		_exit(source->map.holed ? 0 : 1);
+	}
+	if (waitpid_eintr(pid, &status, 0) != pid || !WIFEXITED(status))
+		BUG("maps retire: the global source walk read a slot naming no object");
+	if (WEXITSTATUS(status) != 0)
+		BUG("maps retire: a borrowed clone's global source was not marked holed");
+
+	fake_get_objhead = the_anon_pool;
+}
+
 void maps_pick_self_check(void);
 void maps_pick_self_check(void)
 {
@@ -112,6 +164,8 @@ void maps_pick_self_check(void)
 		BUG("maps pick: a compat call was handed a mapping whose end wraps below 4 GiB");
 	if (maps_drawn(false) != 2)
 		BUG("maps pick: a mapping outside the user address range was handed out");
+
+	retire_skips_a_stray_global_slot();
 
 	fake_this_child = NULL;
 	fake_get_objhead = NULL;

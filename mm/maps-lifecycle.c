@@ -136,6 +136,18 @@ void retire_holed_map(struct map *map, enum objecttype type,
 			if (head == NULL || head->array == NULL)
 				continue;
 			for_each_obj(head, obj, idx) {
+				/* Same scribble defence as the sibling pool
+				 * walks: a stray write can leave a slot naming
+				 * no object of the pool's type. */
+				if (!objpool_check(obj, pools[i])) {
+					struct childdata *cc = this_child();
+
+					log_self_corrupt_culprit(
+						"mm:retire-holed:objpool",
+						(unsigned long)obj,
+						cc != NULL ? &cc->syscall : NULL);
+					continue;
+				}
 				if (obj->map.ptr == map->ptr)
 					obj->map.holed = true;
 			}

@@ -1572,6 +1572,8 @@ static void munmap_retires_what_it_holed(struct syscallentry *entry)
 	pool_obj.map.owns_vma = false;
 
 	memset(&retire_global, 0, sizeof(retire_global));
+	/* Stamped with its pool's type, as add_object() stamps an entry. */
+	retire_global.obj_type = OBJ_MMAP_ANON;
 	retire_global.map.ptr = (void *) POOL_MAP;
 	fake_get_objhead = retire_pools;
 	mrec = mm_call(entry);
