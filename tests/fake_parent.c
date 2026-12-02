@@ -87,6 +87,7 @@ pid_t fake_kill_probe_pid;
 int fake_kill_probe_errno;
 bool fake_kill_probe_once;
 unsigned int fake_kill_probes;
+unsigned int fake_group_kills;
 unsigned int fake_sleeps;
 void (*fake_sleep_hook)(void);
 char fake_output_log[8192];
@@ -159,6 +160,7 @@ void fake_parent_reset(void)
 	fake_kill_probe_pid = 0;
 	fake_kill_probe_errno = 0;
 	fake_kill_probes = 0;
+	fake_group_kills = 0;
 	fake_output_log[0] = '\0';
 	fake_stray_ring_init = 0;
 	fake_clock_running = false;
@@ -316,6 +318,12 @@ int __real_kill(pid_t pid, int sig);
 int __wrap_kill(pid_t pid, int sig);
 int __wrap_kill(pid_t pid, int sig)
 {
+	/* A signal for a process group, or for every process the caller
+	 * may signal, would reach whatever else runs on the host. */
+	if (pid <= 0 && sig != 0) {
+		fake_group_kills++;
+		return 0;
+	}
 	if (sig == 0) {
 		fake_kill_probes++;
 		if (fake_kill_probe_errno != 0 && pid == fake_kill_probe_pid) {

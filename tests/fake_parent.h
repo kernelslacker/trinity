@@ -53,7 +53,7 @@ extern pid_t fake_killed_pid;
 
 /* While fake_kill_probe_errno is non-zero, kill(fake_kill_probe_pid, 0)
  * fails with it instead of probing; every other kill() goes to the real
- * call.  With fake_kill_probe_once set, that failure disarms the probe,
+ * call, but for the group signals below.  With fake_kill_probe_once set, that failure disarms the probe,
  * so the next one is real.  fake_kill_probes counts the signal-0 probes
  * of any pid.  fake_parent_reset() disarms the probe and clears the
  * count. */
@@ -61,6 +61,11 @@ extern pid_t fake_kill_probe_pid;
 extern int fake_kill_probe_errno;
 extern bool fake_kill_probe_once;
 extern unsigned int fake_kill_probes;
+
+/* kill() of a pid of 0 or below with a signal is never sent: it would
+ * reach a process group, or every process, on the host.  This counts
+ * them.  fake_parent_reset() clears it. */
+extern unsigned int fake_group_kills;
 
 /* Everything output() was asked to print since the last reset. */
 extern char fake_output_log[];

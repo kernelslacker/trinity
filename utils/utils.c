@@ -72,6 +72,17 @@ void kill_pid(pid_t pid)
 		syslogf("tried to kill_pid 0!\n");
 		return;
 	}
+	/*
+	 * Below -1, kill() signals a process group, which for a root parent
+	 * can be anyone's.  The parent alone writes pids[], but a stray write
+	 * that lands after shm_is_corrupt() checked the slots and before the
+	 * watchdog loads one gets here.
+	 */
+	if (!pid_is_valid(pid)) {
+		show_backtrace();
+		syslogf("kill_pid refused invalid pid %d\n", pid);
+		return;
+	}
 
 	/*
 	 * Refuse to SIGKILL ourselves.  A wrapper run was observed dying

@@ -1543,6 +1543,10 @@ FAKE_SRCS	+= plateau_snapshot_test.c
 # strategy-plateau.c to the picker-context stamp's bound.
 FAKE_SRCS	+= picker_ctx_test.c
 
+# kill_pid_test.c holds utils/utils.c's kill_pid() to valid pids, through
+# __real_kill_pid(): the rest of the binary sees fake_parent.c's.
+FAKE_SRCS	+= kill_pid_test.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.
