@@ -6075,6 +6075,8 @@ static void io_submit_iocbpp_follows_abi(bool compat)
 	fake_this_child = NULL;
 }
 
+extern bool fake_pid_draws;	/* dup_pool_test.c */
+
 /* prctl's sanitiser run until it draws @option, a PR_FUTEX_HASH as a
  * SET_SLOTS whose slot count is zero or not as @zero_slots says. */
 static void prctl_drawn(struct syscallrecord *r, int option, bool zero_slots)
@@ -6107,6 +6109,8 @@ static void prctl_irreversible_states_held(void)
 	static struct syscallrecord call;
 	unsigned int n;
 
+	/* A draw may be PR_SET_PTRACER, which names a pid. */
+	fake_pid_draws = true;
 	for (n = 0; n < 2000; n++) {
 		memset(&call, 0, sizeof(call));
 		call.entry = &syscall_prctl;
@@ -6152,6 +6156,7 @@ static void prctl_irreversible_states_held(void)
 		BUG("prctl: a zero slot count whose snapshot is not owned was passed");
 	post_state_disowned = NULL;
 	free((void *) call.post_state);
+	fake_pid_draws = false;
 }
 
 void arg_coupling_self_check(void);

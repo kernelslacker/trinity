@@ -31,6 +31,7 @@
 #include "utils-macros.h"	/* ARRAY_SIZE */
 
 extern bool fake_socket_fd_none;	/* post_oracle_test.c */
+extern bool fake_pid_draws;	/* dup_pool_test.c */
 
 /* Bit (argnum - 1) is set for each slot generic_sanitise() generated. */
 static unsigned int filled;
@@ -241,9 +242,11 @@ static void real_entries_own_what_they_write(void)
 	unsigned int e, i, k;
 
 	/* No pools, so a sanitiser that draws from one takes its empty-pool
-	 * arm, and no socket, so one that asks for a socket's fd gets -1. */
+	 * arm, no socket, so one that asks for a socket's fd gets -1, and a
+	 * pid one draws (prctl's PR_SET_PTRACER) is the test's own. */
 	fake_get_objhead = fake_no_objhead;
 	fake_socket_fd_none = true;
+	fake_pid_draws = true;
 
 	for (e = 0; e < ARRAY_SIZE(owner_entry); e++) {
 		struct syscallentry *entry = owner_entry[e];
@@ -282,6 +285,7 @@ static void real_entries_own_what_they_write(void)
 		}
 	}
 
+	fake_pid_draws = false;
 	fake_socket_fd_none = false;
 	fake_get_objhead = NULL;
 }

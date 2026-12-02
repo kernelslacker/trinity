@@ -6,6 +6,14 @@
 #define PR_MCE_KILL_GET 34
 #endif
 
+/* Yama's: security/yama/yama_lsm.c. */
+#ifndef PR_SET_PTRACER
+#define PR_SET_PTRACER		0x59616d61
+#endif
+#ifndef PR_SET_PTRACER_ANY
+#define PR_SET_PTRACER_ANY	((unsigned long)-1)
+#endif
+
 #ifndef PR_SET_MM
 #define PR_SET_MM               35
 #endif

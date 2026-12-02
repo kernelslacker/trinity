@@ -113,6 +113,7 @@ static unsigned long prctl_opts[] = {
 	PR_RISCV_V_SET_CONTROL, PR_RISCV_V_GET_CONTROL, PR_RISCV_SET_ICACHE_FLUSH_CTX,
 	PR_PPC_GET_DEXCR, PR_PPC_SET_DEXCR,
 	PR_SET_VMA, PR_GET_AUXV,
+	PR_SET_PTRACER,
 };
 #define NR_PRCTL_OPTS ARRAY_SIZE(prctl_opts)
 
@@ -565,6 +566,19 @@ static struct sock_fprog *sanitise_prctl_option(struct syscallrecord *rec,
 		sanitise_set_thp_disable(rec);
 		break;
 
+	case PR_SET_PTRACER:
+		/* yama_task_prctl(): 0 drops the caller's ptracer, ANY (or a
+		 * 32-bit -1) lets any process trace it, and a pid names the
+		 * one, -EINVAL for a pid with no task; arg3 to arg5 are
+		 * ignored, and without Yama the call is -EINVAL. */
+		switch (rnd_modulo_u32(4)) {
+		case 0:	rec->a2 = 0; break;
+		case 1:	rec->a2 = PR_SET_PTRACER_ANY; break;
+		case 2:	rec->a2 = get_pid(); break;
+		default: rec->a2 = rnd_u32(); break;
+		}
+		break;
+
 	default:
 		break;
 	}
@@ -647,6 +661,7 @@ static void prctl_mark_reexec_ok(struct syscallrecord *rec, int option)
 	case PR_RISCV_V_SET_CONTROL:
 	case PR_RISCV_SET_ICACHE_FLUSH_CTX:
 	case PR_PPC_SET_DEXCR:
+	case PR_SET_PTRACER:
 	/*
 	 * Retval-only GETs.  Kernel returns the value via the syscall
 	 * return slot; nothing user-visible outside that slot changes.

@@ -52,6 +52,7 @@ extern int fake_cgroup_fd;		/* fake_fds.c */
 extern int (*fake_get_rand_bpf_map_fd_of_types)(const unsigned int *map_types,
 						unsigned int n_types);	/* fake_fds.c */
 extern int fake_socket_fd;		/* fake_fds.c */
+extern bool fake_pid_draws;		/* dup_pool_test.c */
 int entry_check_status(struct syscallentry *entry);	/* sanitiser_owned_mask_test.c */
 
 #ifdef USE_BPF
@@ -2274,6 +2275,8 @@ static void prctl_set_seccomp_hands_a_program(void)
 	const struct sock_fprog *prog;
 	unsigned int tries;
 
+	/* A draw may be PR_SET_PTRACER, which names a pid. */
+	fake_pid_draws = true;
 	for (tries = 0; tries < 4096; tries++) {
 		memset(&rec, 0, sizeof(rec));
 		rec.entry = &syscall_prctl;
@@ -2282,6 +2285,7 @@ static void prctl_set_seccomp_hands_a_program(void)
 			break;
 		free((void *) rec.post_state);
 	}
+	fake_pid_draws = false;
 	check("the sanitiser never drew PR_SET_SECCOMP", "prctl seccomp",
 	      rec.a1 == PR_SET_SECCOMP);
 	prog = (const struct sock_fprog *) rec.a3;
@@ -2406,6 +2410,8 @@ static void installed_filters_mark_the_child(void)
 		      "seccomp install", seccomp_own_filter == (retvals[r] == 0));
 	}
 #ifdef USE_SECCOMP
+	/* A draw may be PR_SET_PTRACER, which names a pid. */
+	fake_pid_draws = true;
 	for (r = 0; r < ARRAY_SIZE(retvals); r++) {
 		seccomp_own_filter = false;
 		for (tries = 0; tries < 4096; tries++) {
@@ -2424,6 +2430,7 @@ static void installed_filters_mark_the_child(void)
 		check("prctl(PR_SET_SECCOMP) marked the child by what the kernel answered",
 		      "seccomp install", seccomp_own_filter == (retvals[r] == 0));
 	}
+	fake_pid_draws = false;
 #endif
 	seccomp_own_filter = false;
 }

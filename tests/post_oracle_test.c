@@ -203,6 +203,8 @@ static void expect(const char *what, unsigned int got, unsigned int want)
 	failed++;
 }
 
+extern bool fake_pid_draws;	/* dup_pool_test.c */
+
 /* The out-param the kernel writes through arg2. */
 static unsigned int *out;
 
@@ -213,12 +215,16 @@ static struct syscallrecord *prctl_rec(int option, unsigned long arg2)
 	static struct syscallrecord rec;
 	unsigned int tries;
 
+	/* A draw may be PR_SET_PTRACER, which names a pid. */
+	fake_pid_draws = true;
 	for (tries = 0; tries < 4096; tries++) {
 		memset(&rec, 0, sizeof(rec));
 		rec.a2 = arg2;
 		syscall_prctl.sanitise(&rec);
-		if (rec.a1 == (unsigned long) option)
+		if (rec.a1 == (unsigned long) option) {
+			fake_pid_draws = false;
 			return &rec;
+		}
 		free_prctl_seccomp_program(&rec);
 		free((void *) rec.post_state);
 	}
@@ -914,7 +920,6 @@ static void getcpu_spliced(void)
 
 extern bool (*fake_syscall)(long number, const unsigned long a[6],
 			    long *ret);	/* landlock_test.c */
-extern bool fake_pid_draws;	/* dup_pool_test.c */
 
 /* capget answering with a set the call before it did not see, as a task's
  * set reads once it has moved between the two. */
