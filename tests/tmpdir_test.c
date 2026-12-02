@@ -3,7 +3,8 @@
  * only a dir we own, and sweep_dead_pid_dirs() removes dead pids' dirs,
  * bind's and mount's names alike (unlinking sockets), and nothing else.
  * change_tmp_dir() points trinity_tmpdir_abs() at a private tmp/ for the
- * rest of the test run.
+ * rest of the test run, after refusing, in a child, a tmp that is a
+ * symlink to another directory.
  */
 
 #include <dirent.h>
@@ -101,6 +102,53 @@ static void remove_tree(int parent, const char *name)
 		BUG("tmpdir sweep: cleanup failed");
 }
 
+/*
+ * A tmp symlink planted in the launch directory: change_tmp_dir() must
+ * neither chmod its target nor move into it.  In a child, so the test
+ * keeps its cwd and the tmp/ it uses below.
+ */
+static void symlinked_tmp_refused(void)
+{
+	char base[] = "/tmp/trinity-tmpdir-link.XXXXXX";
+	struct stat st;
+	int status;
+	pid_t pid;
+
+	if (mkdtemp(base) == NULL)
+		BUG("tmpdir link: cannot make the test dir");
+	pid = fork();
+	if (pid < 0)
+		BUG("tmpdir link: fork failed");
+	if (pid == 0) {
+		if (chdir(base) != 0 || mkdir("target", 0700) != 0 ||
+		    symlink("target", "tmp") != 0)
+			_exit(3);
+		change_tmp_dir();
+		if (lstat("tmp", &st) != 0)
+			_exit(2);	/* moved into the target */
+		if (stat("target", &st) != 0 || (st.st_mode & 07777) != 0700)
+			_exit(1);	/* chmod'ed the target */
+		_exit(0);
+	}
+	if (waitpid_eintr(pid, &status, 0) != pid || !WIFEXITED(status) ||
+	    WEXITSTATUS(status) == 3)
+		BUG("tmpdir link: cannot set up the symlinked tmp");
+	if (WEXITSTATUS(status) == 1)
+		BUG("tmpdir link: a tmp symlink's target was chmod'ed");
+	if (WEXITSTATUS(status) == 2)
+		BUG("tmpdir link: moved into a tmp symlink's target");
+
+	{
+		char path[sizeof(base) + 8];
+
+		snprintf(path, sizeof(path), "%s/tmp", base);
+		unlink(path);
+		snprintf(path, sizeof(path), "%s/target", base);
+		rmdir(path);
+		rmdir(base);
+	}
+}
+
 void tmpdir_self_check(void);
 void tmpdir_self_check(void)
 {
@@ -110,6 +158,8 @@ void tmpdir_self_check(void)
 	char junk_sock[40], slot0[32], slot1[32], slotx[32], slot1x[32];
 	pid_t pid;
 	int cwd;
+
+	symlinked_tmp_refused();
 
 	cwd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	if (cwd < 0 || mkdtemp(base) == NULL || chdir(base) != 0 ||

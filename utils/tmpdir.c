@@ -37,28 +37,42 @@ const char *trinity_tmpdir_abs(void)
 /*
  * just in case we're not using the test.sh harness, we
  * change to the tmp dir if it exists.
+ *
+ * tmp sits in whatever directory trinity was started from, so a run
+ * takes it only as a directory, not a symlink, that the euid owns:
+ * chmod() and chdir() follow a link, and a root run would make the
+ * link's target world-writable and work in it.  Everything goes through
+ * one O_NOFOLLOW fd, so the name cannot be swapped between the checks
+ * and the fchmod() and fchdir().
  */
 void change_tmp_dir(void)
 {
 	struct stat sb;
-	const char tmpdir[]="tmp/";
-	int ret;
+	int fd;
 
-	/* Check if it exists, bail early if it doesn't */
-	ret = (lstat(tmpdir, &sb));
-	if (ret == -1)
-		return;
-
-	/* Just in case a previous run screwed the perms. */
-	ret = chmod(tmpdir, 0777);
-	if (ret == -1)
-		output(0, "Couldn't chmod %s to 0777.\n", tmpdir);
-
-	ret = chdir(tmpdir);
-	if (ret == -1) {
-		output(0, "Couldn't change to %s\n", tmpdir);
+	/* A tmp that does not exist is no error: the run works where it is. */
+	fd = open("tmp", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0) {
+		if (errno != ENOENT)
+			output(0, "Not using tmp/: %s\n", strerror(errno));
 		return;
 	}
+	if (fstat(fd, &sb) != 0 || sb.st_uid != geteuid()) {
+		output(0, "Not using tmp/: it is not a directory we own\n");
+		close(fd);
+		return;
+	}
+
+	/* Just in case a previous run screwed the perms. */
+	if (fchmod(fd, 0777) == -1)
+		output(0, "Couldn't chmod tmp/ to 0777.\n");
+
+	if (fchdir(fd) == -1) {
+		output(0, "Couldn't change to tmp/\n");
+		close(fd);
+		return;
+	}
+	close(fd);
 
 	/* Resolve tmp/ to an absolute path so the per-child crash log
 	 * redirect in health/signals-precrash.c lands in the right
