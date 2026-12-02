@@ -55,10 +55,10 @@ void init_abort_msg_capture(void)
 
 /*
  * Capture glibc's __abort_msg directly into the per-pid bug log via
- * raw syscall.  The shared stderr memfd is fork-shared and races
- * between siblings; __abort_msg is per-process (glibc mmap()s it in
- * the abort()ing child's own address space) and race-free.
- * See Documentation/signals.md.
+ * raw syscall.  The copy glibc wrote to fd 2 sits in the stderr memfd,
+ * which the child's fuzzed calls can reach and its extra-fork
+ * grandchildren share; __abort_msg is in the abort()ing process's own
+ * address space, out of reach of both.  See Documentation/signals.md.
  *
  * Async-signal-safe: raw SYS_write and strnlen only, no allocation,
  * no locale, no lock.  m->size is treated as advisory and capped at
@@ -199,13 +199,16 @@ int trinity_buglog_dir_fd(void)
  * into it, then dup2 it onto STDERR_FILENO so the in-handler
  * backtrace + siginfo writes below land in the same on-disk file.
  *
+ * Returns 0, or the errno of the failed open: the caller notes that on
+ * the fault beacon, the one place the parent will read it.
+ *
  * Carries no_sanitize for parity with child_fault_handler -- not
  * strictly required (no childdata deref here), but matches the
  * attribute every other extracted helper carries so ASAN behaviour
  * is uniform across the post-extraction handler.
  */
 __attribute__((no_sanitize("address")))
-void open_buglog_and_drain_stderr(int sig)
+int open_buglog_and_drain_stderr(int sig)
 {
 	int bug_fd = -1;
 
@@ -217,14 +220,10 @@ void open_buglog_and_drain_stderr(int sig)
 	if (bug_fd >= 0) {
 		/*
 		 * Capture __abort_msg directly into the per-pid bug
-		 * log BEFORE the shared-memfd drain.  The memfd is
-		 * fork-shared (one struct file, one offset) so the
-		 * writev() that glibc's __libc_message emitted to
-		 * STDERR_FILENO almost certainly raced with a sibling
-		 * child's drain.  __abort_msg lives in this child's
-		 * private address space and has no such race -- read
-		 * it now while we are guaranteed exclusive access to
-		 * our own per-pid bug_fd.  See
+		 * log BEFORE the memfd drain: what glibc's
+		 * __libc_message wrote to STDERR_FILENO may not have
+		 * survived there, while __abort_msg lives in this
+		 * process's own address space.  See
 		 * capture_abort_msg_to_buglog() above for the full
 		 * rationale and the raw-syscall justification.
 		 */
@@ -260,23 +259,13 @@ void open_buglog_and_drain_stderr(int sig)
 		}
 		dup2(bug_fd, STDERR_FILENO);
 		close(bug_fd);
-	} else {
-		/*
-		 * Buglog open failed (e.g. /tmp full, stripped mode bits
-		 * from a fuzzed umask run before our umask(0) reset, or a
-		 * namespace fault on the path).  Write a BUGLOG-FAIL reason
-		 * marker to STDERR_FILENO -- still the pre-dup2 stderr memfd
-		 * at this point -- so the parent's memfd drain at reap time
-		 * surfaces the open failure as the explanation for why the
-		 * per-pid bug log is absent from the archive.  The parent's
-		 * dump_child_fault_beacon() will annotate the FAULT! line;
-		 * classify_child_buglog() (called from the reap path after the
-		 * child exits) will increment the no-buglog counter.  write() is on the
-		 * POSIX 2024 §2.4.3 async-signal-safe list.
-		 */
-		static const char fail_marker[] =
-			"BUGLOG-FAIL: buglog open() failed -- no per-pid log\n";
-		(void)syscall(SYS_write, STDERR_FILENO,
-			      fail_marker, sizeof(fail_marker) - 1);
+		return 0;
 	}
+	/*
+	 * Buglog open failed (e.g. /tmp full, or a namespace fault on the
+	 * path).  STDERR_FILENO stays the child's own stderr memfd, which
+	 * nothing outside the child reads, so a marker written there would
+	 * die with it: hand the errno back for the beacon instead.
+	 */
+	return errno != 0 ? errno : -1;
 }

@@ -12,22 +12,21 @@ narratives explaining *why* each piece is shaped the way it is.
 the per-pid bug log via raw `syscall(SYS_write, ...)`, bypassing libc
 stdio and `STDERR_FILENO` entirely.
 
-Why not just write to `STDERR_FILENO` after `dup2`?  Because every child
-inherits the SAME underlying `struct file` for the stderr memfd via
-`fork`: one offset, one inode.  Concurrent `writev()`s from N children's
-`glibc malloc_printerr -> __libc_message` paths race with each other AND
-with sibling SIGABRT handlers' `lseek(0)+read` drain blocks.  Most
-messages are overwritten before the originator drains, or attributed to
-the wrong bug log when a sibling's `lseek` mutates the shared offset
-mid-drain.  Empirical capture rate sat at ~13-15% regardless of pool
-size.
+Why not rely on the copy glibc's `malloc_printerr -> __libc_message`
+writes to `STDERR_FILENO`, which the handler drains from the stderr
+memfd?  Each child makes its own memfd in `init_child()`, but fd 2 is
+still reachable from the child's fuzzed calls before the abort -- a
+write, an `lseek()`, an `ftruncate()`, or a close the protected-fd
+registry cannot see, an io_uring one, say -- and the child's extra-fork
+grandchildren inherit the same open file, one offset, so the text may
+not be where the drain looks for it.
 
 `__abort_msg`, on the other hand, is per-process: glibc's
 `__libc_message` `mmap()`s the backing buffer in the abort()ing child's
-own address space and populates it before raising SIGABRT.  No sharing
-across fork, no race, no offset state.  Writing it directly into the
-per-pid `bug_fd` -- which the handler just `open()`ed for this specific
-child with `O_APPEND` -- sidesteps the shared-memfd path entirely.
+own address space and populates it before raising SIGABRT.  Nothing done
+to fd 2 reaches it, and it has no offset state.  Writing it directly
+into the per-pid `bug_fd` -- which the handler just `open()`ed for this
+specific child with `O_APPEND` -- sidesteps the memfd entirely.
 
 Async-signal-safe throughout:
 
@@ -302,10 +301,14 @@ materialise the NUL holes as real bytes on tmpfs and produce multi-GB
 bug logs (log-DoS).
 
 `__abort_msg` capture (see the first section above) runs BEFORE this
-drain: the memfd is fork-shared and its offset almost certainly raced
-with a sibling's drain, but `__abort_msg` lives in this child's private
-address space and has no such race.  Read it while we are guaranteed
-exclusive access to our own per-pid `bug_fd`.
+drain: what glibc wrote to fd 2 may not have survived in the memfd,
+while `__abort_msg` lives in this child's private address space.
+
+If neither open of the bug log works, nothing is drained and
+`STDERR_FILENO` stays the child's own memfd, which no other process
+reads, so what the handler writes afterwards dies with the child.  The
+handler notes the open's errno on the fault beacon instead, and
+`classify_child_buglog()` prints it beside the "no bug log" line.
 
 ## Guard-page attribution (`CONFIG_GUARD_SHARED`)
 

@@ -191,8 +191,9 @@ void write_signal_delivery_state(const void *ctxp)
  * backtrace() itself is pre-warmed at parent_init_signals() so
  * libgcc_s.so.1 is COW-inherited and the unwinder needs no dlopen at
  * signal time.  Single write() -- on the POSIX safe list -- for the
- * whole block so per-frame text cannot interleave with a sibling
- * worker's write onto the shared stderr memfd.
+ * whole block so per-frame text cannot interleave with another
+ * process's write onto the same file: an extra-fork grandchild shares
+ * its child's stderr memfd.
  *
  * USE_BACKTRACE_UNSAFE is an off-by-default developer knob that
  * additionally emits the pretty symbolised form via

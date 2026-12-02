@@ -80,6 +80,7 @@ struct child_fault_beacon {
 	int32_t signo;			/* signal number (SIGSEGV / SIGBUS / SIGILL / SIGABRT) */
 	int32_t sig_code;		/* siginfo_t.si_code (kernel: SEGV_MAPERR &c; userspace-sent: SI_USER &c) */
 	int32_t last_syscall_nr;	/* in-flight syscall.nr if state was PREP/BEFORE/GOING_AWAY, else -1 */
+	int32_t buglog_errno;		/* why the bug log's open() failed after the stamp, else 0 */
 	void *fault_addr;		/* siginfo_t.si_addr (fault address) */
 	void *fault_ip;			/* ucontext PC at fault; NULL on archs without an extractor */
 	void *fault_sp;			/* ucontext SP at fault; NULL on archs without an extractor */

@@ -144,6 +144,7 @@ void stamp_fault_beacon(int sig, siginfo_t *info, void *ctx)
 		local.fault_sp = fault_beacon_extract_sp(ctx);
 		local.op_nr = me->op_nr;
 		local.last_syscall_nr = snr;
+		local.buglog_errno = 0;
 		*beacon = local;
 		/* Release-store seals every preceding plain store
 		 * into view of any parent that acquire-loads
@@ -151,6 +152,22 @@ void stamp_fault_beacon(int sig, siginfo_t *info, void *ctx)
 		__atomic_store_n(&beacon->written, 1U,
 				 __ATOMIC_RELEASE);
 	}
+}
+
+/*
+ * Record on the beacon why the bug log would not open, for
+ * classify_child_buglog() to report: everything the handler writes from
+ * here on lands in the child's own stderr memfd, which dies with it.
+ * The same tracked-region gate as stamp_fault_beacon(); the parent reads
+ * the field after the child's exit, which orders this store into view.
+ */
+static void note_buglog_errno(int err)
+{
+	struct childdata *me = this_child();
+
+	if (me != NULL &&
+	    range_in_tracked_shared((unsigned long)me, sizeof(struct childdata)))
+		me->fault_beacon.buglog_errno = err;
 }
 
 #ifdef CONFIG_GUARD_SHARED
@@ -550,16 +567,22 @@ void child_fault_handler(int sig, siginfo_t *info, void *ctx)
 	 * buglog_path[] was pre-formatted in init_stderr_memfd() to
 	 * keep snprintf() out of this handler.  open / lseek / read /
 	 * write / dup2 / close are all on the POSIX 2024 §2.4.3
-	 * async-signal-safe list.  Silent no-op on stderr_memfd == -1
-	 * (memfd_create() failed); open() failure emits a BUGLOG-FAIL
-	 * marker to the stderr memfd for parent-side accounting.
+	 * async-signal-safe list.  The drain is a silent no-op on
+	 * stderr_memfd == -1 (memfd_create() failed); a failed open is
+	 * noted on the beacon, as nothing the parent reads would carry it.
 	 */
-	open_buglog_and_drain_stderr(sig);
+	{
+		int err = open_buglog_and_drain_stderr(sig);
+
+		if (err != 0)
+			note_buglog_errno(err);
+	}
 skip_buglog:
 	/*
 	 * Phase sentinel: written to STDERR_FILENO (the per-pid buglog
 	 * after open_buglog_and_drain_stderr, /dev/null for extrafork
-	 * grandchildren, or the stderr memfd when buglog open failed).
+	 * grandchildren, or the child's own stderr memfd, read by no one,
+	 * when the buglog open failed).
 	 * A partial log that ends mid-phase identifies which write stage
 	 * re-faulted.  write() is on the POSIX 2024 §2.4.3 safe list.
 	 */

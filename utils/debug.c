@@ -577,14 +577,23 @@ void classify_child_buglog(struct childdata *child, pid_t pid)
 		return;
 
 	if (access(logpath, F_OK) != 0) {
-		/* No log file at all. */
+		/* No log file at all.  The handler notes on the beacon why
+		 * its open failed; with no errno there, the child died
+		 * between the stamp and the open, or the file went since. */
+		int32_t err = child->fault_beacon.buglog_errno;
+
 		no_buglog_beacons++;
-		outputerr("FAULT!:  (no bug log at %s -- open() failed in child "
-			  "or pre-stamp death; "
-			  "no_log: %u/%u)\n",
-			  logpath,
-			  no_buglog_beacons,
-			  total_beacon_dumps);
+		if (err != 0)
+			outputerr("FAULT!:  (no bug log at %s -- its open() "
+				  "failed in the child: %s; no_log: %u/%u)\n",
+				  logpath, strerror(err),
+				  no_buglog_beacons, total_beacon_dumps);
+		else
+			outputerr("FAULT!:  (no bug log at %s -- no open() "
+				  "failure noted: death before the open, or "
+				  "the log was removed; no_log: %u/%u)\n",
+				  logpath,
+				  no_buglog_beacons, total_beacon_dumps);
 		return;
 	}
 

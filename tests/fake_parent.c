@@ -435,9 +435,10 @@ bool range_in_tracked_shared(unsigned long addr, unsigned long len)
 	return false;
 }
 
-void open_buglog_and_drain_stderr(int sig)
+int open_buglog_and_drain_stderr(int sig)
 {
 	(void)sig;
+	return 0;
 }
 
 void pre_crash_ring_reset(struct pre_crash_ring *ring)

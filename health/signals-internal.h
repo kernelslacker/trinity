@@ -105,7 +105,7 @@ void *fault_beacon_extract_sp(const void *ctx);
 /* signals-precrash.c exports                                          */
 /* ------------------------------------------------------------------ */
 
-void open_buglog_and_drain_stderr(int sig);
+int open_buglog_and_drain_stderr(int sig);
 
 /* ------------------------------------------------------------------ */
 /* signals-fault-handler.c exports (SA_SIGINFO handler signatures)    */
