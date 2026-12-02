@@ -4,6 +4,10 @@
  * trinity-inodes-<pid> under trinity_tmpdir_abs() when one of our children
  * made it, without following the links inside, and leaves alone a symlink
  * planted under the name and a dir a uid our children do not run as owns.
+ * And the spewer itself, run in a child: it works only in a dir of its
+ * own, never through a symlink planted under the name, and unlinks only
+ * names it made, never one whose create failed because something
+ * already held it.
  */
 
 #include <fcntl.h>
@@ -11,12 +15,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
-#include "child-api.h"		/* inode_spewer_reap */
+#include "child.h"		/* struct childdata */
+#include "child-api.h"		/* inode_spewer, inode_spewer_reap */
 #include "debug.h"		/* BUG */
+#include "pids.h"		/* cached_pid */
 #include "tmpdir.h"
 #include "uid.h"		/* orig_uid, nobody_uid */
+#include "utils.h"		/* waitpid_eintr */
 
 #define PLANTED	100001		/* a symlink to ../victim */
 #define OURS	100002		/* a dir one of our children made */
@@ -40,6 +48,62 @@ static void make_spew_dir(pid_t pid)
 	    symlinkat("../../victim/file", fd, "2") != 0)
 		BUG("inode spewer reap: cannot fill a spew dir");
 	close(fd);
+}
+
+/* Names the spewer's counter reaches early, planted ahead of it: the odd
+ * ones, so a link's dst can be planted while its src is free. */
+#define NR_PLANTED	256
+#define SPEW_CALLS	200
+
+/*
+ * Plant files under the odd names among the first 2 * NR_PLANTED the
+ * spewer's counter reaches, in @plant_dir under tmp/, run the spewer
+ * SPEW_CALLS times in a child, and count the planted files left.  With
+ * @link, trinity-inodes-<pid> is a symlink to @plant_dir; otherwise
+ * @plant_dir is that dir, made by us.
+ */
+static void spewer_leaves_planted(const char *plant_dir, bool link,
+				  const char *why)
+{
+	int status;
+	pid_t pid;
+
+	pid = fork();
+	if (pid < 0)
+		BUG("inode spewer: fork failed");
+	if (pid == 0) {
+		struct childdata *child = calloc(1, sizeof(*child));
+		char name[32];
+		int dfd, i, kept = 0;
+
+		cached_pid = getpid();
+		snprintf(name, sizeof(name), "trinity-inodes-%d", (int) cached_pid);
+		if (child == NULL || mkdirat(tmpfd, link ? plant_dir : name, 0700) != 0 ||
+		    (link && symlinkat(plant_dir, tmpfd, name) != 0))
+			_exit(2);
+		dfd = openat(tmpfd, link ? plant_dir : name,
+			     O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+		if (dfd < 0)
+			_exit(2);
+		for (i = 0; i < NR_PLANTED; i++) {
+			snprintf(name, sizeof(name), "%d", 2 * i + 1);
+			if (mknodat(dfd, name, S_IFREG | 0600, 0) != 0)
+				_exit(2);
+		}
+		for (i = 0; i < SPEW_CALLS; i++)
+			inode_spewer(child);
+		for (i = 0; i < NR_PLANTED; i++) {
+			snprintf(name, sizeof(name), "%d", 2 * i + 1);
+			if (faccessat(dfd, name, F_OK, AT_SYMLINK_NOFOLLOW) == 0)
+				kept++;
+		}
+		_exit(kept == NR_PLANTED ? 0 : 1);
+	}
+	if (waitpid_eintr(pid, &status, 0) != pid || !WIFEXITED(status) ||
+	    WEXITSTATUS(status) == 2)
+		BUG("inode spewer: cannot run the spewer over planted names");
+	if (WEXITSTATUS(status) != 0)
+		BUG(why);
 }
 
 static int remove_entry(const char *path, const struct stat *sb, int type,
@@ -95,6 +159,11 @@ void inode_spewer_self_check(void)
 	snprintf(name, sizeof(name), "trinity-inodes-%d/0", THEIRS);
 	if (faccessat(tmpfd, name, F_OK, 0) != 0)
 		BUG("inode spewer reap: emptied a dir our children do not own");
+
+	spewer_leaves_planted("planted-target", true,
+			      "inode spewer: spewed through a symlink planted under its dir's name");
+	spewer_leaves_planted(NULL, false,
+			      "inode spewer: unlinked a name it did not make");
 
 	orig_uid = saved_uid;
 	nobody_uid = saved_nobody_uid;

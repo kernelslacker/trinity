@@ -37,12 +37,51 @@
 static unsigned long file_counter;
 static bool spew_dir_created;
 
-static void ensure_spew_dir(char *dir, size_t len)
+/* This process's spew dir, held open between calls; see spew_dir(). */
+static int spew_dirfd = -1;
+static dev_t spew_dev;
+static ino_t spew_ino;
+
+/*
+ * The fd of this process's spew dir, trinity-inodes-<pid>/ in tmp/, made
+ * if it is missing, or -1.  tmp/ is world-writable, so the name may be a
+ * planted symlink or another user's directory: only a directory this
+ * euid owns is taken (make_scratch_dir()), opened O_NOFOLLOW, and every
+ * file below is made, linked and unlinked relative to the fd, so a name
+ * swapped in tmp/ after the check redirects nothing.  The fd is kept for
+ * the next call, but a fuzzed close() or dup2() can take its number in
+ * between, so it is used only while fstat() finds the directory it
+ * opened; a number that names something else now is left to its owner.
+ */
+static int spew_dir(void)
 {
-	snprintf(dir, len, "%s/trinity-inodes-%d",
+	char path[PATH_MAX + 32];
+	struct stat st;
+	int fd;
+
+	if (spew_dirfd >= 0) {
+		if (fstat(spew_dirfd, &st) == 0 && st.st_dev == spew_dev &&
+		    st.st_ino == spew_ino)
+			return spew_dirfd;
+		spew_dirfd = -1;
+	}
+
+	snprintf(path, sizeof(path), "%s/trinity-inodes-%d",
 		 trinity_tmpdir_abs(), mypid());
-	(void)mkdir(dir, 0700);
+	if (make_scratch_dir(path) != NULL)
+		return -1;
+	fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0)
+		return -1;
+	if (fstat(fd, &st) != 0 || st.st_uid != geteuid()) {
+		close(fd);
+		return -1;
+	}
+	spew_dev = st.st_dev;
+	spew_ino = st.st_ino;
 	spew_dir_created = true;
+	spew_dirfd = fd;
+	return fd;
 }
 
 static unsigned long pick_file_size(void)
@@ -64,18 +103,19 @@ static unsigned long pick_file_size(void)
  */
 static unsigned long do_create_and_destroy(void)
 {
-	char spew_dir[PATH_MAX + 32];
-	char path[PATH_MAX + 64];
-	int fd;
+	char path[32];
+	int dfd, fd;
 	unsigned long size;
 	unsigned long direct_calls = 0;
 	bool unlinked = false;
 
-	ensure_spew_dir(spew_dir, sizeof(spew_dir));
+	dfd = spew_dir();
+	if (dfd < 0)
+		return 0;
 
-	snprintf(path, sizeof(path), "%s/%lu", spew_dir, file_counter++);
+	snprintf(path, sizeof(path), "%lu", file_counter++);
 
-	fd = open(path, O_CREAT | O_RDWR | O_EXCL, 0600);
+	fd = openat(dfd, path, O_CREAT | O_RDWR | O_EXCL, 0600);
 	direct_calls++;
 	if (fd < 0)
 		return direct_calls;	/* non-fatal */
@@ -126,7 +166,7 @@ static unsigned long do_create_and_destroy(void)
 	 * list cleanup path when the fd is finally closed.
 	 */
 	if (ONE_IN(10)) {
-		(void)unlink(path);
+		(void)unlinkat(dfd, path, 0);
 		unlinked = true;
 		direct_calls++;
 	}
@@ -136,7 +176,7 @@ static unsigned long do_create_and_destroy(void)
 
 	/* Unlink if we didn't already. */
 	if (!unlinked) {
-		(void)unlink(path);
+		(void)unlinkat(dfd, path, 0);
 		direct_calls++;
 	}
 
@@ -150,40 +190,52 @@ static unsigned long do_create_and_destroy(void)
  */
 static unsigned long do_batch_spew(void)
 {
-	char spew_dir[PATH_MAX + 32];
-	char paths[32][PATH_MAX + 64];
+	char paths[32][32];
+	bool created[32];
 	unsigned int i, count;
 	unsigned long direct_calls = 0;
+	int dfd;
 
-	ensure_spew_dir(spew_dir, sizeof(spew_dir));
+	dfd = spew_dir();
+	if (dfd < 0)
+		return 0;
 
 	count = 4 + rnd_modulo_u32(28);
 
 	for (i = 0; i < count; i++) {
 		int fd;
 
-		snprintf(paths[i], sizeof(paths[i]), "%s/%lu",
-			 spew_dir, file_counter++);
+		snprintf(paths[i], sizeof(paths[i]), "%lu", file_counter++);
 
-		fd = open(paths[i], O_CREAT | O_RDWR | O_EXCL, 0600);
+		fd = openat(dfd, paths[i], O_CREAT | O_RDWR | O_EXCL, 0600);
 		direct_calls++;
+		created[i] = fd >= 0;
 		if (fd >= 0) {
 			close(fd);
 			direct_calls++;
 		}
 	}
 
-	/* Unlink in random order for extra churn. */
+	/* Unlink in random order for extra churn.  The created flags move
+	 * with their names: a name whose O_EXCL open failed belongs to
+	 * whatever already held it, a file a killed earlier run with this
+	 * pid left, say, and is not ours to unlink. */
 	for (i = 0; i < count; i++) {
 		unsigned int j = rnd_modulo_u32(count);
-		char tmp[PATH_MAX + 64];
+		char tmp[sizeof(paths[0])];
+		bool was = created[i];
+
 		memcpy(tmp, paths[i], sizeof(tmp));
 		memcpy(paths[i], paths[j], sizeof(paths[i]));
 		memcpy(paths[j], tmp, sizeof(tmp));
+		created[i] = created[j];
+		created[j] = was;
 	}
 
 	for (i = 0; i < count; i++) {
-		(void)unlink(paths[i]);
+		if (!created[i])
+			continue;
+		(void)unlinkat(dfd, paths[i], 0);
 		direct_calls++;
 	}
 
@@ -197,16 +249,18 @@ static unsigned long do_batch_spew(void)
  */
 static unsigned long do_mkdir_rmdir(void)
 {
-	char spew_dir[PATH_MAX + 32];
-	char path[PATH_MAX + 64];
+	char path[32];
 	unsigned long direct_calls = 0;
+	int dfd;
 
-	ensure_spew_dir(spew_dir, sizeof(spew_dir));
+	dfd = spew_dir();
+	if (dfd < 0)
+		return 0;
 
-	snprintf(path, sizeof(path), "%s/d%lu", spew_dir, file_counter++);
+	snprintf(path, sizeof(path), "d%lu", file_counter++);
 
-	if (mkdir(path, 0700) == 0) {
-		(void)rmdir(path);
+	if (mkdirat(dfd, path, 0700) == 0) {
+		(void)unlinkat(dfd, path, AT_REMOVEDIR);
 		direct_calls++;
 	}
 	direct_calls++;
@@ -220,33 +274,44 @@ static unsigned long do_mkdir_rmdir(void)
  */
 static unsigned long do_link_dance(void)
 {
-	char spew_dir[PATH_MAX + 32];
-	char src[PATH_MAX + 64], dst[PATH_MAX + 64];
-	int fd, ret __unused__;
+	char src[32], dst[32], target[PATH_MAX + 64];
+	int dfd, fd, ret;
 	unsigned long direct_calls = 0;
 
-	ensure_spew_dir(spew_dir, sizeof(spew_dir));
+	dfd = spew_dir();
+	if (dfd < 0)
+		return 0;
 
-	snprintf(src, sizeof(src), "%s/%lu", spew_dir, file_counter++);
+	snprintf(src, sizeof(src), "%lu", file_counter++);
 
-	fd = open(src, O_CREAT | O_RDWR | O_EXCL, 0600);
+	fd = openat(dfd, src, O_CREAT | O_RDWR | O_EXCL, 0600);
 	direct_calls++;
 	if (fd < 0)
 		return direct_calls;
 	close(fd);
 	direct_calls++;
 
-	snprintf(dst, sizeof(dst), "%s/%lu", spew_dir, file_counter++);
+	snprintf(dst, sizeof(dst), "%lu", file_counter++);
 
-	if (RAND_BOOL())
-		ret = link(src, dst);
-	else
-		ret = symlink(src, dst);
+	if (RAND_BOOL()) {
+		ret = linkat(dfd, src, dfd, dst, 0);
+	} else {
+		/* The absolute path a symlink names, as long as it ever was,
+		 * so the target still outgrows an inline symlink. */
+		snprintf(target, sizeof(target), "%s/trinity-inodes-%d/%s",
+			 trinity_tmpdir_abs(), mypid(), src);
+		ret = symlinkat(target, dfd, dst);
+	}
 	direct_calls++;
 
-	(void)unlink(dst);
-	(void)unlink(src);
-	direct_calls += 2;
+	/* A link that failed made no dst: the name, if anything holds it,
+	 * is not ours to unlink. */
+	if (ret == 0) {
+		(void)unlinkat(dfd, dst, 0);
+		direct_calls++;
+	}
+	(void)unlinkat(dfd, src, 0);
+	direct_calls++;
 
 	return direct_calls;
 }
