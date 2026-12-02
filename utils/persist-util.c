@@ -7,6 +7,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <libgen.h>
 #include <limits.h>
 #include <signal.h>
@@ -19,6 +20,23 @@
 #include <unistd.h>
 
 #include "persist-util.h"
+
+/*
+ * A save killed before its rename leaves its staging file behind for a
+ * later run with the same pid to meet, and anyone who can write the
+ * cache directory can plant a symlink under the name: O_CREAT|O_TRUNC
+ * would follow it, truncating and filling whatever it names, and the
+ * rename would then put the link in place of <path>.  So the name goes
+ * first (unlink() removes a link, not its target), and O_EXCL refuses
+ * one planted between the unlink and the open, which fails the save.
+ */
+int persist_open_staging(const char *tmppath)
+{
+	if (unlink(tmppath) != 0 && errno != ENOENT)
+		return -1;
+	return open(tmppath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+		    0644);
+}
 
 void persist_sweep_stale_tmp(const char *path)
 {

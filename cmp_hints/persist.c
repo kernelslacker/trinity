@@ -267,7 +267,7 @@ bool cmp_hints_save_file(const char *path)
 		return false;
 	}
 
-	fd = open(tmppath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	fd = persist_open_staging(tmppath);
 	if (fd < 0) {
 		free(payload);
 		return false;

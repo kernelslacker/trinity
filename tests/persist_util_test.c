@@ -3,9 +3,12 @@
  * missing component of a path 0755 whatever the umask, restores the umask
  * and the path, takes a path that exists already, and refuses one through
  * a file or ending at one.  Then persist_cache_dir() and
- * persist_default_path(), which build on it.
+ * persist_default_path(), which build on it, and persist_open_staging(),
+ * which must make its staging file afresh, never through a symlink
+ * planted at the name.
  */
 
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -111,6 +114,53 @@ static void default_path_self_check(const char *base)
 	rmdir(cache);
 }
 
+/* The bytes of @path, which must hold exactly @want. */
+static bool file_holds(const char *path, const char *want)
+{
+	char buf[16];
+	ssize_t n;
+	int fd;
+
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	n = read(fd, buf, sizeof(buf));
+	close(fd);
+	return n == (ssize_t) strlen(want) && memcmp(buf, want, n) == 0;
+}
+
+/*
+ * A staging name holding a symlink to another file, as a cache directory
+ * anyone else can write may: the save's bytes go to a new file of its
+ * own, and the link's target is left as it was.
+ */
+static void staging_open_self_check(const char *base)
+{
+	char victim[PATH_MAX], tmp[PATH_MAX];
+	struct stat st;
+	int fd;
+
+	snprintf(victim, sizeof(victim), "%s/victim", base);
+	snprintf(tmp, sizeof(tmp), "%s/state.tmp.1", base);
+	fd = open(victim, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+	if (fd < 0 || write(fd, "keep", 4) != 4 || close(fd) != 0 ||
+	    symlink(victim, tmp) != 0)
+		BUG("persist util: cannot plant the staging link");
+
+	fd = persist_open_staging(tmp);
+	if (fd < 0)
+		BUG("persist util: no staging file over a planted link");
+	if (write(fd, "new", 3) != 3 || close(fd) != 0)
+		BUG("persist util: cannot write the staging file");
+	if (!file_holds(victim, "keep"))
+		BUG("persist util: the staging open wrote through a planted link");
+	if (lstat(tmp, &st) != 0 || !S_ISREG(st.st_mode) ||
+	    !file_holds(tmp, "new"))
+		BUG("persist util: the staging file is not a file of its own");
+	unlink(tmp);
+	unlink(victim);
+}
+
 void persist_util_self_check(void)
 {
 	char base[] = "/tmp/trinity-persist-util-test.XXXXXX";
@@ -160,5 +210,6 @@ void persist_util_self_check(void)
 	rmdir(sub);
 
 	default_path_self_check(base);
+	staging_open_self_check(base);
 	rmdir(base);
 }

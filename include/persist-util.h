@@ -6,6 +6,13 @@
 void persist_sweep_stale_tmp(const char *path);
 
 /*
+ * Open for writing the staging file @tmppath, "<path>.tmp.<pid>", that a
+ * save renames over <path>, as a new file: never through whatever the name
+ * holds already.  Returns the fd, or -1 with errno set.
+ */
+int persist_open_staging(const char *tmppath);
+
+/*
  * mkdir -p @dir, each component 0755 whatever the umask.  @dir is written
  * while the components are walked and restored before the return.
  * Returns 0 once the whole path exists, or -1 with errno set.

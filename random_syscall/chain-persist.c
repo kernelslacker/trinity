@@ -191,15 +191,15 @@ bool chain_corpus_save_file(const char *path)
 
 	/* Per-pid tmp suffix so racing savers (a periodic and a shutdown
 	 * save landing in the same tick, or two independent operators)
-	 * cannot open the same .tmp file with O_TRUNC and interleave
-	 * writes into a corrupt blob.  Atomic rename still gives the final
-	 * file all-or-nothing semantics. */
+	 * cannot write the same .tmp file and interleave writes into a
+	 * corrupt blob.  Atomic rename still gives the final file
+	 * all-or-nothing semantics. */
 	ret = snprintf(tmppath, sizeof(tmppath), "%s.tmp.%d",
 		       path, (int)getpid());
 	if (ret < 0 || (size_t)ret >= sizeof(tmppath))
 		return false;
 
-	fd = open(tmppath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	fd = persist_open_staging(tmppath);
 	if (fd < 0)
 		return false;
 

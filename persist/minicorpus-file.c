@@ -151,14 +151,14 @@ bool minicorpus_save_file(const char *path)
 	}
 
 	/* Per-pid tmp suffix so a periodic save and the on-shutdown save
-	 * can't open the same .tmp file with O_TRUNC and interleave their
-	 * writes into a corrupt blob.  The atomic rename still gives the
-	 * final on-disk file all-or-nothing semantics. */
+	 * can't write the same .tmp file and interleave their writes into
+	 * a corrupt blob.  The atomic rename still gives the final on-disk
+	 * file all-or-nothing semantics. */
 	ret = snprintf(tmppath, sizeof(tmppath), "%s.tmp.%d", path, (int)mypid());
 	if (ret < 0 || (size_t)ret >= sizeof(tmppath))
 		return false;
 
-	fd = open(tmppath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	fd = persist_open_staging(tmppath);
 	if (fd < 0)
 		return false;
 

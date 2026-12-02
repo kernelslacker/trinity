@@ -690,7 +690,7 @@ static bool kcov_bitmap_write_file(const char *path,
 	if (ret < 0 || (size_t)ret >= sizeof(tmppath))
 		return false;
 
-	fd = open(tmppath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	fd = persist_open_staging(tmppath);
 	if (fd < 0)
 		return false;
 
