@@ -52,10 +52,13 @@ static long syscall32(unsigned int call,
 	long __res = 0;
 
 #if defined(DO_32_SYSCALL)
+	bool succeeded = __atomic_load_n(&shm->syscalls32_succeeded,
+					 __ATOMIC_RELAXED) != 0;
+
 	/* If we have CONFIG_IA32_EMULATION unset, we will segfault.
 	 * Detect this case, and force 64-bit only.
 	 */
-	if (__atomic_load_n(&shm->syscalls32_succeeded, __ATOMIC_RELAXED) == false) {
+	if (!succeeded) {
 		if (__atomic_load_n(&shm->syscalls32_attempted, __ATOMIC_RELAXED) >= (max_children * 2)) {
 			unsigned int i;
 			bool did_disable = false;
@@ -101,7 +104,12 @@ static long syscall32(unsigned int call,
 		__res = -1;
 	}
 
-	__atomic_store_n(&shm->syscalls32_succeeded, true, __ATOMIC_RELAXED);
+	/* Only a call that found the flag clear sets it: storing the same
+	 * value again would still take its line exclusive on every compat
+	 * call in every child, and children load mapped_ring from that line
+	 * on the io_uring path. */
+	if (!succeeded)
+		__atomic_store_n(&shm->syscalls32_succeeded, true, __ATOMIC_RELAXED);
 
 #else
 	#error Implement 32-on-64 syscall macro for this architecture.
