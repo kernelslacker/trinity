@@ -36,22 +36,25 @@ for _t,n in re.findall(r'\bstruct\s+(\w+_stats)\s+(\w+)\s*(?:__attribute__\(\(al
 PYEOF
 }
 
+# A write in tests/ proves nothing about a run: the fakes there bump
+# counters to check what renders them.
 _has_writer() {
 	grep -rlE "shm->stats\.$1\b|offsetof\(struct stats_s, *$1\.|parent_stats\.$1\b" \
 		--include=*.c --include=*.h . 2>/dev/null \
-		| grep -v '^\./stats/\|^\./include/stats' | head -1
+		| grep -v '^\./stats/\|^\./include/stats\|^\./tests/' | head -1
 }
 
 # Self-test: the detector must accept the offsetof form.  A plain
 # "shm->stats.X." grep reports the live procfs_writer group as dead, because
-# it records through a computed pointer built from offsetof().
+# it records through a computed pointer built from offsetof().  A missing
+# fixture fails too: the gate cannot vouch for its detector without one.
 if ! grep -rq 'offsetof(struct stats_s, *procfs_writer\.' --include=*.c childops/ 2>/dev/null; then
-	echo "SKIP: $NAME: offsetof self-test fixture is gone (procfs_writer)"
-else
-	if [ -z "$(_has_writer procfs_writer)" ]; then
-		echo "FAIL: $NAME: self-test: offsetof-form writer not detected (detector broken)"
-		exit 1
-	fi
+	echo "FAIL: $NAME: offsetof self-test fixture is gone (procfs_writer): point the self-test at another offsetof writer"
+	exit 1
+fi
+if [ -z "$(_has_writer procfs_writer)" ]; then
+	echo "FAIL: $NAME: self-test: offsetof-form writer not detected (detector broken)"
+	exit 1
 fi
 
 groups="$(_groups include/stats.h)"

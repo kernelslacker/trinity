@@ -131,14 +131,16 @@ update this section to match `ls scripts/check-static/*.sh`.)
   flat members and every leaf of the nested `stats/subsys/*.h` structs --
   must have a `STAT_FIELD*()` descriptor row, a consumer read (a producer
   write does not count) or an allowlist entry naming its bespoke walker.
-  Catches a counter that is written and then never surfaced.
+  A read in `tests/` does not count either.  Catches a counter that is
+  written and then never surfaced.
 
 - `stats-group-has-producer`: the complement -- every group in
   `struct stats_s` must be written by something outside `stats/`.  A group
   with a descriptor and no writer renders as an all-zero object forever, and
   a consumer cannot tell "ran, found nothing" from "was deleted".  Counts
-  writers in the direct, `offsetof()` and `parent_stats` forms; self-tests
-  the `offsetof()` form, which a naive grep misses.
+  writers in the direct, `offsetof()` and `parent_stats` forms, none in
+  `tests/`; self-tests the `offsetof()` form, which a naive grep misses,
+  and fails when the self-test's fixture is gone.
 
 - `shim-symbol-single-value`: a uapi fallback symbol -- one guarded by
   `#ifndef SYM` anywhere in the tree, or by `#ifndef HAVE_SYM`, the guard of

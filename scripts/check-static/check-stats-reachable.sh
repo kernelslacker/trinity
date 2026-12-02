@@ -122,7 +122,9 @@ HFILES_NORM="$TMP/hfiles_norm.txt"
 # Keeping these separate prevents a widened scan from suppressing findings:
 # widening HFILES_POP adds candidates (correct direction); widening the
 # exclusion set exempts them from flagging (opposite direction).
-find "$ROOT" -name '*.c' -type f -print0 > "$CFILES"
+# tests/ reads counters to check what renders them, which proves
+# nothing about a run, so it is no evidence of reachability.
+find "$ROOT" -path "$ROOT/tests" -prune -o -name '*.c' -type f -print0 > "$CFILES"
 find "$ROOT" -name '*.h' -type f > "$HFILES_POP"
 find "$SUBSYS_DIR" "$ROOT/include" -name '*.h' -type f > "$HFILES_EXCL"
 
