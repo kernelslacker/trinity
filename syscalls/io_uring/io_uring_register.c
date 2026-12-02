@@ -197,57 +197,15 @@ struct io_uring_register_post_state {
 	unsigned int nr_update;
 };
 
-static void sanitise_io_uring_register(struct syscallrecord *rec)
+/*
+ * The payload @opcode takes, the modifier already masked off; a resource
+ * update also hands back, in @nr_update, the entry count its struct names.
+ */
+static struct ioring_register_payload
+ioring_register_payload(unsigned int opcode, struct io_uringobj *ring,
+			unsigned int *nr_update)
 {
-	struct io_uring_register_post_state *snap;
 	struct ioring_register_payload p;
-	struct io_uringobj *ring;
-	unsigned int opcode;
-	/*
-	 * Per-opcode user-buffer length at rec->a3, set in the dispatch
-	 * switch below.  0 means the opcode takes no arg and the trailing
-	 * avoid_shared_buffer_inout() relocation is skipped.  Opcodes whose
-	 * exact size is not modelled fall through to page_size, mirroring
-	 * the previous unconditional behaviour but only for the modeled-
-	 * unknown fallback.
-	 */
-	unsigned long arg_len = 0;
-	unsigned int nr_update = UINT_MAX;
-
-	rec->a2 = pick_io_uring_register_opcode();
-
-	ring = get_io_uring_ring();
-	if (ring != NULL)
-		rec->a1 = ring->fd;
-
-	/*
-	 * 15% of the time, override into the kernel's blind fd == -1
-	 * registration path (io_uring_register_blind).  Three opcodes are
-	 * only reachable that way: SEND_MSG_RING, RESTRICTIONS (task-scoped
-	 * via io_register_restrictions_task), BPF_FILTER (task-scoped via
-	 * io_register_bpf_filter_task).  QUERY is also a blind opcode but
-	 * is reachable via the real-fd path too, so it isn't in the pool.
-	 * The override only fires when the real-fd path was actually in
-	 * play (ring != NULL); the remaining 85% keep the existing
-	 * real-fd dispatch intact.  Done as a re-roll after
-	 * pick_io_uring_register_opcode() returns rather than a new picker
-	 * entry so the override stays decoupled from the picker tables.
-	 */
-	if (ring != NULL && (rnd_modulo_u32(100)) < 15) {
-		static const unsigned long blind_opcodes[] = {
-			IORING_REGISTER_SEND_MSG_RING,
-			IORING_REGISTER_RESTRICTIONS,
-			IORING_REGISTER_BPF_FILTER,
-		};
-		rec->a1 = (unsigned long) -1U;
-		rec->a2 = blind_opcodes[rnd_modulo_u32(ARRAY_SIZE(blind_opcodes))];
-	}
-
-	/*
-	 * The kernel masks the modifier off before it dispatches, so a
-	 * modifier draw takes its base opcode's payload.
-	 */
-	opcode = rec->a2 & ~IORING_REGISTER_USE_REGISTERED_RING;
 
 	switch (opcode) {
 	case IORING_REGISTER_BUFFERS:
@@ -342,7 +300,7 @@ static void sanitise_io_uring_register(struct syscallrecord *rec)
 	case IORING_REGISTER_BUFFERS_UPDATE:
 		p = ioring_reg_rsrc_update_payload(opcode);
 		if (p.arg != 0)
-			nr_update = ((struct trinity_io_uring_rsrc_update2 *) p.arg)->nr;
+			*nr_update = ((struct trinity_io_uring_rsrc_update2 *) p.arg)->nr;
 		break;
 
 	case IORING_REGISTER_QUERY:
@@ -373,6 +331,63 @@ static void sanitise_io_uring_register(struct syscallrecord *rec)
 		p = ioring_reg_default_payload();
 		break;
 	}
+
+	return p;
+}
+
+static void sanitise_io_uring_register(struct syscallrecord *rec)
+{
+	struct io_uring_register_post_state *snap;
+	struct ioring_register_payload p;
+	struct io_uringobj *ring;
+	unsigned int opcode;
+	/*
+	 * Per-opcode user-buffer length at rec->a3, set in the dispatch
+	 * switch below.  0 means the opcode takes no arg and the trailing
+	 * avoid_shared_buffer_inout() relocation is skipped.  Opcodes whose
+	 * exact size is not modelled fall through to page_size, mirroring
+	 * the previous unconditional behaviour but only for the modeled-
+	 * unknown fallback.
+	 */
+	unsigned long arg_len = 0;
+	unsigned int nr_update = UINT_MAX;
+
+	rec->a2 = pick_io_uring_register_opcode();
+
+	ring = get_io_uring_ring();
+	if (ring != NULL)
+		rec->a1 = ring->fd;
+
+	/*
+	 * 15% of the time, override into the kernel's blind fd == -1
+	 * registration path (io_uring_register_blind).  Three opcodes are
+	 * only reachable that way: SEND_MSG_RING, RESTRICTIONS (task-scoped
+	 * via io_register_restrictions_task), BPF_FILTER (task-scoped via
+	 * io_register_bpf_filter_task).  QUERY is also a blind opcode but
+	 * is reachable via the real-fd path too, so it isn't in the pool.
+	 * The override only fires when the real-fd path was actually in
+	 * play (ring != NULL); the remaining 85% keep the existing
+	 * real-fd dispatch intact.  Done as a re-roll after
+	 * pick_io_uring_register_opcode() returns rather than a new picker
+	 * entry so the override stays decoupled from the picker tables.
+	 */
+	if (ring != NULL && (rnd_modulo_u32(100)) < 15) {
+		static const unsigned long blind_opcodes[] = {
+			IORING_REGISTER_SEND_MSG_RING,
+			IORING_REGISTER_RESTRICTIONS,
+			IORING_REGISTER_BPF_FILTER,
+		};
+		rec->a1 = (unsigned long) -1U;
+		rec->a2 = blind_opcodes[rnd_modulo_u32(ARRAY_SIZE(blind_opcodes))];
+	}
+
+	/*
+	 * The kernel masks the modifier off before it dispatches, so a
+	 * modifier draw takes its base opcode's payload.
+	 */
+	opcode = rec->a2 & ~IORING_REGISTER_USE_REGISTERED_RING;
+
+	p = ioring_register_payload(opcode, ring, &nr_update);
 
 	rec->a3 = p.arg;
 	rec->a4 = p.nr;
