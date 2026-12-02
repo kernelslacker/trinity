@@ -445,11 +445,6 @@ void pre_crash_ring_reset(struct pre_crash_ring *ring)
 	(void)ring;
 }
 
-void kmsg_monitor_note_reaped(pid_t pid, int status)
-{
-	(void)pid; (void)status;
-}
-
 void __wrap_dump_pid_stack(int pid);
 void __wrap_dump_pid_stack(int pid)
 {

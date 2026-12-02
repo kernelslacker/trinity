@@ -218,6 +218,102 @@ static void trim_body(char *body)
 }
 
 /*
+ * Hold @body as the next record of the run that a "cut here" line
+ * started.  A run that outgrows the bound with no trigger is dropped:
+ * whatever it led up to is not coming.
+ */
+static void kmsg_hold(struct kmsg_follow *st, const char *body)
+{
+	if (st->held == KMSG_HOLD_MAX_RECORDS) {
+		st->held = 0;
+		return;
+	}
+	snprintf(st->hold[st->held], sizeof(st->hold[st->held]), "%s", body);
+	st->held++;
+}
+
+void kmsg_follow_record(struct kmsg_follow *st, const char *body,
+			pre_crash_emit_fn emit)
+{
+	bool match = line_matches_trigger(body);
+	unsigned int i;
+
+	/*
+	 * A record that fires a trigger while a follow window is already
+	 * open is a continuation of the same kernel event -- e.g. the
+	 * "Oops:" record dumpstack.c prints one record after the x86-64
+	 * page-fault "BUG: unable to handle page fault" that opened this
+	 * window.  Emit it for context but do NOT re-count, re-dump, or
+	 * re-arm: counting it double-counts one event (kmsg_warn_fires +2)
+	 * and re-fires pre_crash_ring_dump_all.
+	 */
+	if (match && st->follow_remaining > 0) {
+		emit("KMSG: %s\n", body);
+		st->follow_remaining--;
+		return;
+	}
+
+	if (match) {
+		enum kmsg_event_kind kind = KMSG_EVENT_UNKNOWN;
+
+		/* The held records lead up to this trigger, so they decide
+		 * the kind first: a WARN()'s message ("refcount_t: underflow;
+		 * use-after-free.", "Tried to split an unsplittable folio")
+		 * names the event better than the generic banner after it,
+		 * and is no trigger itself. */
+		for (i = 0; i < st->held && kind == KMSG_EVENT_UNKNOWN; i++)
+			kind = classify_kmsg_event(st->hold[i]);
+		if (kind == KMSG_EVENT_UNKNOWN)
+			kind = classify_kmsg_event(body);
+
+		/* Flat WARN-fires bump for the chaos-mode V2 cohort
+		 * attribution at bandit window close.  Any classified
+		 * event counts -- the bucketing into chaos-on vs
+		 * chaos-off cohorts happens in bandit_record_pull where
+		 * the per-window delta lands.  UNKNOWN means the
+		 * trigger ladder matched but the structured classifier
+		 * did not recognise it, so it is not a real signal --
+		 * leave the counter alone in that case.  kcov_shm is a
+		 * MAP_SHARED region; the atomic from the helper process
+		 * lands in the same memory the parent and fuzz children
+		 * read. */
+		if (kind != KMSG_EVENT_UNKNOWN && kcov_shm != NULL)
+			__atomic_fetch_add(&kcov_shm->kmsg.kmsg_warn_fires,
+					   1UL, __ATOMIC_RELAXED);
+
+		for (i = 0; i < st->held; i++)
+			emit("KMSG: %s\n", st->hold[i]);
+		st->held = 0;
+		emit("KMSG: {event:%d, banner:\"%s\"}\n", (int)kind, body);
+		/* dump pre-crash context for the event-detection
+		 * postmortem.  Route through the helper's emitter so the
+		 * per-slot dump lines land on its own tagged stream
+		 * alongside the KMSG: banner above; outputerr would
+		 * split-stream them to raw stderr with no "[kmsg] "
+		 * prefix, defeating the helper's single-stream
+		 * self-identifying output. */
+		if (kind != KMSG_EVENT_UNKNOWN && kind != KMSG_RCU)
+			pre_crash_ring_dump_all(emit);
+		st->follow_remaining = KMSG_FOLLOW_MAX_RECORDS;
+		return;
+	}
+
+	if (st->follow_remaining > 0) {
+		emit("KMSG: %s\n", body);
+		st->follow_remaining--;
+		return;
+	}
+
+	/* No window open: a "cut here" line starts a new run of held
+	 * records, replacing one that never met its trigger. */
+	if (strstr(body, "[ cut here ]") != NULL)
+		st->held = 0;
+	else if (st->held == 0)
+		return;
+	kmsg_hold(st, body);
+}
+
+/*
  * Helper-side output: emit a "[kmsg] " prefixed line on the same
  * stdout/stderr fd the parent uses.  output() would dispatch via
  * find_childno() which returns CHILD_NOT_FOUND for the helper (it is
@@ -253,10 +349,10 @@ static void kmsg_sigterm_handler(int sig)
  */
 static void __attribute__((noreturn)) kmsg_helper_main(void)
 {
+	static struct kmsg_follow follow;
 	int fd;
 	char buf[KMSG_BUFSIZE];
 	struct pollfd pfd;
-	unsigned int follow_remaining = 0;
 	unsigned int read_errors = 0;
 	struct sigaction sa;
 	const char taskname[13] = "trinity-kmsg";
@@ -327,7 +423,6 @@ static void __attribute__((noreturn)) kmsg_helper_main(void)
 	while (!kmsg_stop_flag) {
 		ssize_t n;
 		char *body;
-		bool match;
 		int rc;
 
 		rc = poll(&pfd, 1, KMSG_POLL_TIMEOUT_MS);
@@ -385,58 +480,7 @@ static void __attribute__((noreturn)) kmsg_helper_main(void)
 		if (*body == '\0')
 			continue;
 
-		match = line_matches_trigger(body);
-
-		/*
-		 * A record that fires a trigger while a follow window is
-		 * already open is a continuation of the same kernel event --
-		 * e.g. the "Tried to split an unsplittable folio" message that
-		 * arrives one record after its own WARNING: banner opened this
-		 * window.  Emit it for context but do NOT re-count, re-dump, or
-		 * re-arm: counting it double-counts one event (kmsg_warn_fires
-		 * +2, both KMSG_WARN and KMSG_MM_CORRUPT bumped) and re-fires
-		 * pre_crash_ring_dump_all.
-		 */
-		if (match && follow_remaining > 0) {
-			kmsg_emit("KMSG: %s\n", body);
-			follow_remaining--;
-			continue;
-		}
-
-		if (match) {
-			enum kmsg_event_kind kind = classify_kmsg_event(body);
-
-			/* Flat WARN-fires bump for the chaos-mode V2 cohort
-			 * attribution at bandit window close.  Any classified
-			 * event counts -- the bucketing into chaos-on vs
-			 * chaos-off cohorts happens in bandit_record_pull where
-			 * the per-window delta lands.  UNKNOWN means the
-			 * trigger ladder matched but the structured classifier
-			 * did not recognise it, so it is not a real signal --
-			 * leave the counter alone in that case.  kcov_shm is a
-			 * MAP_SHARED region; the atomic from the helper process
-			 * lands in the same memory the parent and fuzz children
-			 * read. */
-			if (kind != KMSG_EVENT_UNKNOWN && kcov_shm != NULL)
-				__atomic_fetch_add(&kcov_shm->kmsg.kmsg_warn_fires,
-						   1UL, __ATOMIC_RELAXED);
-
-			kmsg_emit("KMSG: {event:%d, banner:\"%s\"}\n",
-				(int)kind, body);
-			/* dump pre-crash context for the event-detection
-			 * postmortem.  Route through kmsg_emit so the per-slot
-			 * dump lines land on the helper's own tagged stream
-			 * alongside the KMSG: banner above; outputerr would
-			 * split-stream them to raw stderr with no "[kmsg] "
-			 * prefix, defeating the helper's single-stream
-			 * self-identifying output. */
-			if (kind != KMSG_EVENT_UNKNOWN && kind != KMSG_RCU)
-				pre_crash_ring_dump_all(kmsg_emit);
-			follow_remaining = KMSG_FOLLOW_MAX_RECORDS;
-		} else if (follow_remaining > 0) {
-			kmsg_emit("KMSG: %s\n", body);
-			follow_remaining--;
-		}
+		kmsg_follow_record(&follow, body, kmsg_emit);
 	}
 
 	close(fd);

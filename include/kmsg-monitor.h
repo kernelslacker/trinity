@@ -2,6 +2,8 @@
 
 #include <sys/types.h>
 
+#include "pre_crash_ring.h"	/* pre_crash_emit_fn */
+
 /*
  * Structured tag for a /dev/kmsg report that kmsg-monitor noticed.
  * Emitted alongside the raw banner string so downstream log parsers
@@ -24,6 +26,33 @@ enum kmsg_event_kind {
 	KMSG_WARN_BAD_UNLOCK,	/* lockdep bad-unlock-balance */
 	KMSG_WARN_HELD_LOCK_FREED, /* lockdep held-lock-freed */
 };
+
+/*
+ * On x86-64, arm64, riscv and the other __WARN_FLAGS arches a WARN()
+ * prints its "cut here" line and its message before __warn()'s
+ * "WARNING:" banner, each its own record (lib/bug.c __report_bug();
+ * kernel/panic.c __warn_printk() where the bug table holds no format),
+ * so the message arrives before any trigger has fired.  The records
+ * after a "cut here" line are held, this many at most, cut to this
+ * length, until the next trigger fires.
+ */
+#define KMSG_HOLD_MAX_RECORDS	8
+#define KMSG_HOLD_RECORD_LEN	1024
+
+/* What the helper carries from one /dev/kmsg record to the next. */
+struct kmsg_follow {
+	unsigned int follow_remaining;	/* records left in the window a trigger opened */
+	unsigned int held;		/* records in hold[]; 0 when nothing is held */
+	char hold[KMSG_HOLD_MAX_RECORDS][KMSG_HOLD_RECORD_LEN];
+};
+
+/*
+ * Take one trimmed record body: open, extend or close a report, emitting
+ * through @emit what belongs to one.  The helper runs it on every record;
+ * public for the self-check.
+ */
+void kmsg_follow_record(struct kmsg_follow *st, const char *body,
+			pre_crash_emit_fn emit);
 
 void kmsg_monitor_start(void);
 void kmsg_monitor_stop(void);

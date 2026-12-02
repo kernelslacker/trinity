@@ -80,6 +80,7 @@ void plateau_snapshot_self_check(void);
 void picker_ctx_self_check(void);
 void random_step_entry_self_check(void);
 void kill_pid_self_check(void);
+void kmsg_follow_self_check(void);
 void stats_render_self_check(void);
 void shutdown_wait_self_check(void);
 void reap_fault_beacon_self_check(void);
@@ -527,6 +528,11 @@ int main(int argc, char **argv)
 	printf("  kill_pid_self_check ... ");
 	fflush(stdout);
 	kill_pid_self_check();
+	printf("OK\n");
+
+	printf("  kmsg_follow_self_check ... ");
+	fflush(stdout);
+	kmsg_follow_self_check();
 	printf("OK\n");
 
 	printf("  stats_render_self_check ... ");

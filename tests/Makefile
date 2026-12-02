@@ -1543,6 +1543,12 @@ FAKE_SRCS	+= plateau_snapshot_test.c
 # strategy-plateau.c to the picker-context stamp's bound.
 FAKE_SRCS	+= picker_ctx_test.c
 
+# health/kmsg-monitor.c brings kmsg_follow_record(), which
+# kmsg_follow_test.c holds to a WARN()'s record order; the helper process
+# around it is never started.
+PARENT_SRCS	+= $(TOP)/health/kmsg-monitor.c
+FAKE_SRCS	+= kmsg_follow_test.c
+
 # kill_pid_test.c holds utils/utils.c's kill_pid() to valid pids, through
 # __real_kill_pid(): the rest of the binary sees fake_parent.c's.
 FAKE_SRCS	+= kill_pid_test.c
