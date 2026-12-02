@@ -522,15 +522,6 @@ unsigned long kcov_bracket_end(struct kcov_child *kc,
 static unsigned int childop_cmp_bracket_records_this;
 static unsigned int childop_cmp_bracket_inserts_this;
 
-/* KCOV CMP trace-buffer record format -- mirrors the constants in
- * cmp_hints.c so this file is self-contained and the harvest path
- * does not pull the cmp_hints.c hot-loop machinery into a wrapped
- * syscall's critical section. */
-#define KCOV_CMP_REC_CONST		(1U << 0)
-#define KCOV_CMP_REC_SIZE_SHIFT		1
-#define KCOV_CMP_REC_SIZE_MASK		3U
-#define KCOV_CMP_REC_WORDS		4
-
 bool kcov_cmp_bracket_begin(struct kcov_child *kc)
 {
 	if (kc == NULL || !kc->active || kcov_shm == NULL) {
@@ -605,6 +596,11 @@ void childop_cmp_reset(struct kcov_child *kc)
 	__atomic_store_n(&kc->cmp_trace_buf[0], 0, __ATOMIC_RELAXED);
 }
 
+/*
+ * Decodes the bracket's records itself, on the layout constants.h
+ * defines, rather than through cmp_hints_collect(): a wrapped syscall's
+ * critical section should not run cmp_hints' hot loop.
+ */
 void childop_cmp_collect(struct kcov_child *kc, unsigned int nr)
 {
 	unsigned long count;
@@ -660,20 +656,20 @@ void childop_cmp_collect(struct kcov_child *kc, unsigned int nr)
 		}
 		childop_cmp_bracket_records_this++;
 
-		rec = &trace_buf[1 + i * KCOV_CMP_REC_WORDS];
+		rec = &trace_buf[1 + i * KCOV_CMP_WORDS];
 		type = rec[0];
 		arg1 = rec[1];
 		/* rec[2] is the runtime operand; feeding it back would
 		 * recycle trinity's own inputs.  rec[3] is the comparison
 		 * site PC. */
 		ip   = rec[3];
-		size = 1U << ((type >> KCOV_CMP_REC_SIZE_SHIFT) &
-			      KCOV_CMP_REC_SIZE_MASK);
+		size = 1U << ((type >> KCOV_CMP_SIZE_SHIFT) &
+			      KCOV_CMP_SIZE_MASK);
 
 		/* Only KCOV_CMP_CONST records expose a kernel-side
 		 * compile-time constant; both-runtime records would just
 		 * mirror values trinity already generated. */
-		if (!(type & KCOV_CMP_REC_CONST))
+		if (!(type & KCOV_CMP_CONST))
 			continue;
 
 		/* Mirror cmp_hints_collect()'s boring-constant filter (the

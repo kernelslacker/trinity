@@ -42,14 +42,26 @@
  * headroom without turning a typo into an OOM. */
 #define KCOV_TRACE_SIZE_MAX (4UL << 20)
 
+/*
+ * A KCOV_TRACE_CMP record, after the count word at the head of the
+ * buffer, is KCOV_CMP_WORDS u64s: type, arg1, arg2 and the comparison's
+ * ip.  The type word holds KCOV_CMP_CONST when one operand was a
+ * compile-time constant, and in bits 1..2 the operand width index n,
+ * the width being 1 << n bytes (uapi/linux/kcov.h's KCOV_CMP_SIZE()).
+ */
+#define KCOV_CMP_CONST		(1U << 0)
+#define KCOV_CMP_SIZE_SHIFT	1
+#define KCOV_CMP_SIZE_MASK	3U
+#define KCOV_CMP_WORDS		4
+
 /* Size of the per-child KCOV comparison-operand buffer (number of
- * unsigned longs).  Each CMP record is 4 u64 (type, arg1, arg2, ip),
- * so 256K u64 entries hold up to (256K - 1)/4 ≈ 64K records (~2MB
- * per child).  Sized to match the PC trace buffer's footprint; CMP
- * record rate per syscall is typically lower than PC rate, but big
- * enough to absorb deep validation paths without truncating tails. */
+ * unsigned longs).  256K u64 entries hold up to (256K - 1)/4 ≈ 64K
+ * records (~2MB per child).  Sized to match the PC trace buffer's
+ * footprint; CMP record rate per syscall is typically lower than PC
+ * rate, but big enough to absorb deep validation paths without
+ * truncating tails. */
 #define KCOV_CMP_BUFFER_SIZE (256 << 10)
-#define KCOV_CMP_RECORDS_MAX ((KCOV_CMP_BUFFER_SIZE - 1) / 4)
+#define KCOV_CMP_RECORDS_MAX ((KCOV_CMP_BUFFER_SIZE - 1) / KCOV_CMP_WORDS)
 
 /* Number of distinct edge slots PCs hash into.
  * distinct_edges counts unique occupied slots in this 8M-entry table

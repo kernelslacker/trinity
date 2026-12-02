@@ -31,16 +31,6 @@
 #include "trinity.h"
 #include "utils.h"
 
-/* From uapi/linux/kcov.h.  KCOV_CMP_SIZE(n) packs the operand-width
- * index n in {0,1,2,3} into bits 1..2 of the type word; the actual
- * operand width in bytes is (1U << n). */
-#define KCOV_CMP_CONST		(1U << 0)
-#define KCOV_CMP_SIZE_SHIFT	1
-#define KCOV_CMP_SIZE_MASK	3U
-
-/* Words per comparison record in the trace buffer. */
-#define WORDS_PER_CMP 4
-
 /*
  * Read ts->tv_sec / ts->tv_nsec under a sigsetjmp recovery point and
  * report which (if either) matches @arg2.
@@ -398,7 +388,7 @@ void cmp_hints_collect(unsigned long *trace_buf, unsigned int nr, bool do32)
 	 * records skip the pool lock outright instead of serialising on it
 	 * just to discover they had nothing new to add. */
 	for (i = 0; i < count; i++) {
-		unsigned long *rec = &trace_buf[1 + i * WORDS_PER_CMP];
+		unsigned long *rec = &trace_buf[1 + i * KCOV_CMP_WORDS];
 		unsigned long type = rec[0];
 		unsigned long arg1 = rec[1];
 		unsigned long arg2 = rec[2];

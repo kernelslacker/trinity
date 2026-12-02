@@ -12,10 +12,6 @@
 #include "strategy.h"
 #include "syscall.h"		/* MAX_NR_SYSCALL */
 
-/* Same KCOV_CMP_CONST bit cmp_hints.c uses; from uapi/linux/kcov.h. */
-#define KCOV_CMP_CONST  (1U << 0)
-#define WORDS_PER_CMP   4
-
 /*
  * Per-syscall comparison-constant novelty bloom.
  *
@@ -132,8 +128,8 @@ unsigned long bandit_cmp_observe(unsigned long *trace_buf, unsigned int nr,
 	cmp_bloom_maybe_decay(e, now);
 
 	for (i = 0; i < count; i++) {
-		unsigned long type = trace_buf[1 + i * WORDS_PER_CMP];
-		unsigned long arg1 = trace_buf[1 + i * WORDS_PER_CMP + 1];
+		unsigned long type = trace_buf[1 + i * KCOV_CMP_WORDS];
+		unsigned long arg1 = trace_buf[1 + i * KCOV_CMP_WORDS + 1];
 		bool novel_here;
 
 		if (!(type & KCOV_CMP_CONST))

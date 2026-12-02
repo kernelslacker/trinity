@@ -8,18 +8,6 @@
 
 #include "types.h"	/* uint32_t / uint64_t */
 
-/* On-the-wire layout of a single KCOV_TRACE_CMP record, as the kernel
- * writes it after the count header at trace_buf[0].  type encodes the
- * operand size in its low bits and KCOV_CMP_CONST (1<<0) when one
- * operand was a compile-time constant; arg1/arg2 are the operands;
- * ip is the kernel PC of the comparison. */
-struct kcov_cmp_record {
-	uint64_t type;
-	uint64_t arg1;
-	uint64_t arg2;
-	uint64_t ip;
-};
-
 /* Per-syscall diagnostic counters indexed by [nr][do32].  Mirrors the
  * existing globals (trace_truncated, cmp_trace_truncated,
  * dedup_probe_overflow, dedup_max_probe_seen) but partitions each by
