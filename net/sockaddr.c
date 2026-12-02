@@ -30,7 +30,10 @@ void generate_sockaddr(struct sockaddr **addr, socklen_t *addrlen, int pf)
 	if (pf == -1)
 		pf = rnd_modulo_u32(TRINITY_PF_MAX);
 
-	proto = net_protocols[pf].proto;
+	/* The send and recv sanitisers pass a pooled socketinfo's family,
+	 * which a stray write can leave off the table: make something up
+	 * for it, as for a family with no generator. */
+	proto = (pf >= 0 && pf < TRINITY_PF_MAX) ? net_protocols[pf].proto : NULL;
 	if (proto != NULL) {
 		if (proto->gen_sockaddr != NULL) {
 			struct socket_triplet stub = { .family = pf };
