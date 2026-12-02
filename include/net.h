@@ -14,10 +14,6 @@ extern unsigned int nr_sockets;
 /* protocol decoding */
 extern unsigned int specific_domain;
 
-/* glibc headers might be older than the kernel, so chances are we know
- * about more protocols than glibc does. So we define our own PF_MAX */
-#define TRINITY_PF_MAX 46
-
 #define PF_NOHINT (-1)
 
 struct sock_option {

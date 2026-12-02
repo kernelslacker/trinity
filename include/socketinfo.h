@@ -3,6 +3,10 @@
 #include <sys/socket.h>
 #include <stdbool.h>
 
+/* How many protocol families trinity knows.  glibc's headers might be
+ * older than the kernel, and its PF_MAX short of the kernel's. */
+#define TRINITY_PF_MAX 46
+
 struct socket_triplet {
 	unsigned int family;
 	unsigned int type;
