@@ -86,9 +86,9 @@ rescue, anti-prior bias, frontier-weighted picking) to break the fleet out of st
 
 ## Areas of attention
 
-1. **The frontier cluster is the largest concern here (5 files, ~1,524 LOC)** doing at least 4
+1. **The frontier cluster is the largest concern here (6 files, ~1,480 LOC)** doing at least 4
    distinct jobs: the decay-ring producer/consumer (strategy-frontier.c), the errno-plateau
-   predicate, two near-duplicate shadow discriminators (`frontier_satcool_spare` /
+   predicate (strategy-frontier-errno.c), two near-duplicate shadow discriminators (`frontier_satcool_spare` /
    `frontier_live_cool_spare`, both wrapping the shared `frontier_spare_lane_decide()` in
    strategy-frontier-spare.c), and the topology-pair shadow ring. The shared lane-decide
    function is good reuse, and the cluster is split per concern like strategy.c,
