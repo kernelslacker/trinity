@@ -3964,7 +3964,7 @@ static void expect_action_attrs(const struct action_attrs *t)
 
 enum {
 	CLS_MATCHALL, CLS_BASIC, CLS_FW, CLS_ROUTE, CLS_CGROUP, CLS_FLOW,
-	CLS_BPF, CLS_NR
+	CLS_BPF, CLS_U32, CLS_NR
 };
 
 /* The attributes of a classifier's TCA_OPTIONS that hold its actions and
@@ -3980,6 +3980,7 @@ static const struct {
 	[CLS_CGROUP] = { "cgroup", TCA_CGROUP_ACT, 0 },
 	[CLS_FLOW] = { "flow", TCA_FLOW_ACT, 0 },
 	[CLS_BPF] = { "bpf", TCA_BPF_ACT, TCA_BPF_CLASSID },
+	[CLS_U32] = { "u32", TCA_U32_ACT, TCA_U32_CLASSID },
 };
 
 struct tfilter_shape {
@@ -3993,6 +3994,7 @@ struct tfilter_shape {
 	unsigned int route_to, route_from, route_iif;	/* route's ... */
 	unsigned int flow_hash, flow_perturb, flow_baseclass;	/* flow's ... */
 	unsigned int bpf_ebpf, bpf_direct;	/* bpf's on a pooled program, ... */
+	unsigned int u32_tables;	/* u32's making a hash table */
 };
 
 /* tc_flags_valid(): known bits only, and not both skip bits. */
@@ -4048,6 +4050,8 @@ static void tally_cls_options(struct tfilter_shape *t,
 	bool fd = false, nops_seen = false, direct = false;
 	size_t ops_len = 0;
 	__u16 nops = 0;
+	bool divisor = false, sel_ok = false;
+	__u32 htid = TC_U32_ROOT;
 
 	/* fw_change(): a new filter's handle is the mark it matches;
 	 * cls_cgroup_change() and flow_change(): a new filter has one. */
@@ -4131,6 +4135,34 @@ static void tally_cls_options(struct tfilter_shape *t,
 			ok &= plen == sizeof(val) && tc_flags_take(val) &&
 			      !(val & ~(TCA_CLS_FLAGS_SKIP_HW |
 					TCA_CLS_FLAGS_SKIP_SW));
+		} else if (cls == CLS_U32 && type == TCA_U32_SEL) {
+			struct tc_u32_sel sel;
+
+			if (plen >= sizeof(sel)) {
+				memcpy(&sel, p + NLA_HDRLEN, sizeof(sel));
+				sel_ok = plen >= sizeof(sel) + sel.nkeys *
+					 sizeof(struct tc_u32_key) &&
+					 sel.offshift < 16;
+			}
+		} else if (cls == CLS_U32 && type == TCA_U32_DIVISOR) {
+			/* a power of two up to 256 */
+			divisor = true;
+			ok &= plen == sizeof(val) && val != 0 &&
+			      !(val & (val - 1)) && val <= 0x100;
+		} else if (cls == CLS_U32 && type == TCA_U32_HASH) {
+			ok &= plen == sizeof(val);
+			htid = TC_U32_HTID(val);
+		} else if (cls == CLS_U32 && type == TCA_U32_LINK) {
+			/* a table below, never a node */
+			ok &= plen == sizeof(val) && TC_U32_KEY(val) == 0 &&
+			      TC_U32_HTID(val) != TC_U32_ROOT;
+		} else if (cls == CLS_U32 && type == TCA_U32_INDEV) {
+			ok &= plen == sizeof("lo") &&
+			      !memcmp(p + NLA_HDRLEN, "lo", sizeof("lo"));
+		} else if (cls == CLS_U32 && type == TCA_U32_MARK) {
+			ok &= plen == sizeof(struct tc_u32_mark);
+		} else if (cls == CLS_U32 && type == TCA_U32_FLAGS) {
+			ok &= plen == sizeof(val) && tc_flags_take(val);
 		}
 		if (total >= len)
 			break;
@@ -4152,6 +4184,14 @@ static void tally_cls_options(struct tfilter_shape *t,
 		ok &= keys != 0 && keys < 1U << (FLOW_KEY_MAX + 1) &&
 		      (mode == FLOW_MODE_HASH || !(keys & (keys - 1))) &&
 		      (mode == FLOW_MODE_HASH || !perturb);
+	/* u32_change(): a table's handle names a table alone; a key node
+	 * has a selector its keys fit, and a handle naming no table or the
+	 * one it goes in (the root's id is the kernel's to pick). */
+	if (cls == CLS_U32)
+		ok &= divisor ? TC_U32_KEY(handle) == 0 :
+		      sel_ok && (TC_U32_HTID(handle) == 0 ||
+				 (htid != TC_U32_ROOT &&
+				  TC_U32_HTID(handle) == htid));
 	/* cls_bpf_change(): one program, a classic one or a sched_cls fd. */
 	if (cls == CLS_BPF)
 		ok &= fd != (nops_seen && ops != NULL) &&
@@ -4173,6 +4213,7 @@ static void tally_cls_options(struct tfilter_shape *t,
 	t->flow_baseclass += baseclass;
 	t->bpf_ebpf += fd;
 	t->bpf_direct += direct;
+	t->u32_tables += divisor;
 }
 
 static void tally_tfilter_shape(struct tfilter_shape *t,
@@ -4237,9 +4278,11 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * the time and re-seeds the hash in a quarter of those, and carries a
  * baseclass three times in four.  A bpf filter runs one program, a
  * pooled sched_cls one half the time, takes its return for the verdict
- * half the time, and carries a classid one time in four.  The random
- * draws give one of these kinds seven times in 33 at most, and OPTIONS
- * it takes rarely.
+ * half the time, and carries a classid one time in four.  A u32 filter
+ * makes a hash table one time in four, and is otherwise a key node with
+ * a selector its keys fit, a classid half the time.  The random draws
+ * give one of these kinds eight times in 33 at most, and OPTIONS it
+ * takes rarely.
  */
 static void expect_tfilter_shape(const struct tfilter_shape *t)
 {
@@ -4302,6 +4345,12 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 	expect_fraction(t->classid[CLS_BPF], t->kind[CLS_BPF], 0.17, 0.33,
 			"bpf filters",
 			"rtnl: a bpf filter does not carry a classid one time in four");
+	expect_fraction(t->u32_tables, t->kind[CLS_U32], 0.17, 0.33,
+			"u32 filters",
+			"rtnl: a u32 filter does not make a hash table one time in four");
+	expect_fraction(t->classid[CLS_U32], t->kind[CLS_U32], 0.29, 0.46,
+			"u32 filters",
+			"rtnl: a u32 key node does not carry a classid half the time");
 }
 
 /* ---------- The rounds --------------------------------------------------- */

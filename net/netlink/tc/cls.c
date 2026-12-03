@@ -296,6 +296,94 @@ static bool bpf_options(unsigned char *msg, size_t *off, size_t cap,
 }
 
 /*
+ * u32_change() (u32_policy).  One filter in four makes a hash table:
+ * TCA_U32_DIVISOR a power of two up to 256, and a handle naming a table
+ * alone, no bucket or node bits (-EINVAL either way), a small user id of
+ * 1 to 8 or 0 for the next free one.  The rest are key nodes: a
+ * TCA_U32_SEL of one to four keys at word offsets in the first 64 bytes,
+ * TERMINAL half the time and offshift under 16 (-EINVAL).  A node goes,
+ * under the node bits of the handle the header drew (0, or an id of 1 to
+ * 8; table bits would have to name the node's table), into the table
+ * TCA_U32_HASH names, the root or a small id an earlier filter may have
+ * made, one time in four each, or into the root without it.
+ * One node in eight links a small table below it (TCA_U32_LINK), one in
+ * eight matches lo as its device, one in eight a mark, one in four
+ * carries FLAGS of 0 or SKIP_HW, and half a small classid.
+ */
+static bool u32_options(unsigned char *msg, size_t *off, size_t cap,
+			__u32 *handle)
+{
+	unsigned char sel_buf[sizeof(struct tc_u32_sel) +
+			      4 * sizeof(struct tc_u32_key)];
+	struct tc_u32_sel sel;
+	struct tc_u32_key key;
+	struct tc_u32_mark mark;
+	unsigned int i;
+	__u32 val;
+
+	if (!put_actions(msg, off, cap, TCA_U32_ACT))
+		return false;
+	if (ONE_IN(4)) {
+		*handle = RAND_BOOL() ? 0 : RAND_RANGE(1U, 8U) << 20;
+		val = 1U << rnd_modulo_u32(9);
+		put_nlattr(msg, off, cap, TCA_U32_DIVISOR, &val, sizeof(val));
+		return true;
+	}
+
+	*handle = TC_U32_NODE(*handle);
+	memset(&sel, 0, sizeof(sel));
+	sel.nkeys = RAND_RANGE(1U, 4U);
+	sel.flags = RAND_BOOL() ? TC_U32_TERMINAL : 0;
+	sel.offshift = rnd_modulo_u32(16);
+	memcpy(sel_buf, &sel, sizeof(sel));
+	for (i = 0; i < sel.nkeys; i++) {
+		key.mask = rnd_u32();
+		key.val = rnd_u32() & key.mask;
+		key.off = 4 * rnd_modulo_u32(16);
+		key.offmask = 0;
+		memcpy(sel_buf + sizeof(sel) + i * sizeof(key), &key,
+		       sizeof(key));
+	}
+	put_nlattr(msg, off, cap, TCA_U32_SEL, sel_buf,
+		   sizeof(sel) + sel.nkeys * sizeof(key));
+
+	switch (rnd_modulo_u32(4)) {
+	case 0:
+		val = TC_U32_ROOT;
+		put_nlattr(msg, off, cap, TCA_U32_HASH, &val, sizeof(val));
+		break;
+	case 1:
+		val = RAND_RANGE(1U, 8U) << 20;
+		put_nlattr(msg, off, cap, TCA_U32_HASH, &val, sizeof(val));
+		break;
+	default:
+		break;
+	}
+	if (ONE_IN(8)) {
+		val = RAND_RANGE(1U, 8U) << 20;
+		put_nlattr(msg, off, cap, TCA_U32_LINK, &val, sizeof(val));
+	}
+	if (ONE_IN(8))
+		put_nlattr(msg, off, cap, TCA_U32_INDEV, "lo", sizeof("lo"));
+	if (ONE_IN(8)) {
+		mark.val = rnd_u32();
+		mark.mask = rnd_u32();
+		mark.val &= mark.mask;
+		mark.success = 0;
+		put_nlattr(msg, off, cap, TCA_U32_MARK, &mark, sizeof(mark));
+	}
+	if (ONE_IN(4)) {
+		val = RAND_BOOL() ? TCA_CLS_FLAGS_SKIP_HW : 0;
+		put_nlattr(msg, off, cap, TCA_U32_FLAGS, &val, sizeof(val));
+	}
+	if (RAND_BOOL()) {
+		val = TC_H_MAKE(RAND_RANGE(1U, 4U) << 16, RAND_RANGE(1U, 4U));
+		put_nlattr(msg, off, cap, TCA_U32_CLASSID, &val, sizeof(val));
+	}
+	return true;
+}
+
+/*
  * Every classifier parses its own TCA_OPTIONS namespace, which the outer
  * TCA_* types the attribute draws give it never are, so seven filter adds
  * in eight go out as one of these classifiers, drawn evenly: its
@@ -319,6 +407,7 @@ size_t append_tfilter_shape(struct nlmsghdr *nlh, size_t len, size_t cap)
 		{ "cgroup", cgroup_options },
 		{ "flow", flow_options },
 		{ "bpf", bpf_options },
+		{ "u32", u32_options },
 	};
 	unsigned char *msg = (unsigned char *) nlh;
 	size_t off = NLMSG_ALIGN(len), opts;
