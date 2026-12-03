@@ -418,13 +418,18 @@ update this section to match `ls scripts/check-static/*.sh`.)
 - `syscall-metadata`: best-effort sanity on `struct syscallentry` --
   ARG_RANGE arguments must declare low/high bounds.
 - `syscall-table-numbers`: every entry of a syscall table sits at its
-  syscall's number, the index `do_syscall()` issues, by the build host's
-  uapi `<asm/unistd_*.h>`.  Those hold the host's own arch's numbers, so
-  the x86_64 and i386 tables are checked on an x86 host, where a header
-  that yields no numbers fails the check, and skipped on any other.  An
-  entry may sit at its name's 32-bit-uid or y2038 twin; a name the header
-  does not define is skipped.  The slots
-  that hold a descriptor by another name on purpose are listed in
+  syscall's number, the index `do_syscall()` issues.  With a kernel tree
+  in `TRINITY_LINUS_SRC`, all six tables are numbered by their arch's
+  syscall `.tbl`: x86's and arm's own, or `scripts/syscall.tbl` with the
+  extra ABIs (and any table of its own) an arch names in
+  `arch/*/kernel/Makefile.syscalls`, and a table the tree numbers nothing
+  of fails the check.  Without one, the build host's uapi
+  `<asm/unistd_*.h>` number them; those hold the host's own arch's
+  numbers, so the x86_64 and i386 tables are checked on an x86 host,
+  where a header that yields no numbers fails the check, and skipped on
+  any other.  An entry may sit at its name's 32-bit-uid or y2038 twin; a
+  name with no number is skipped.  The slots that hold a descriptor by
+  another name on purpose are listed in
   `scripts/check-static/syscall-table-numbers.baseline`, which only
   shrinks.
 - `track-shared-region-pairing`: every `track_shared_region()` must

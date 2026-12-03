@@ -3,12 +3,13 @@
 # syscall-table-numbers: every entry of a syscall table sits at its
 # syscall's number.  do_syscall() issues the table index, so an entry a
 # slot off runs a different syscall than the one its descriptor built the
-# arguments for.  The numbers come from the build host's uapi
+# arguments for.  With a kernel tree in $TRINITY_LINUS_SRC, every table is
+# numbered by its arch's syscall .tbl, the rows of the ABIs that arch
+# builds.  Without one, the numbers come from the build host's uapi
 # <asm/unistd_*.h>, which hold its own arch's only, so the x86 tables are
 # checked on an x86 host, where both headers must preprocess, and the
-# check is skipped on any other; an entry whose name the header does not
-# define is skipped.  An entry may also sit at its name's 32-bit-uid or
-# y2038 twin
+# check is skipped on any other.  An entry whose name has no number is
+# skipped.  An entry may also sit at its name's 32-bit-uid or y2038 twin
 # (__NR_<name>32, __NR_<name>64, __NR_<name>_time64), and
 # syscall-table-numbers.baseline lists the slots that hold a descriptor
 # by another name on purpose.
@@ -22,16 +23,59 @@ BASELINE="$ROOT/scripts/check-static/syscall-table-numbers.baseline"
 command -v gcc >/dev/null 2>&1 || { echo "ERROR: $NAME: gcc unavailable"; exit 1; }
 [ -r "$BASELINE" ] || { echo "ERROR: $NAME: $BASELINE unreadable"; exit 1; }
 
-# <table header under include/>:<uapi header holding its numbers>
-TABLES="syscalls-x86_64.h:asm/unistd_64.h syscalls-i386.h:asm/unistd_32.h"
+LINUS_SRC="${TRINITY_LINUS_SRC:-}"
 
-# An x86 host's headers hold both x86 ABIs' numbers; any other host's
-# would number the x86 tables by its own arch.
-if ! echo | gcc -dM -E - 2>/dev/null |
-	awk '$2 == "__x86_64__" || $2 == "__i386__" { found = 1 } END { exit !found }'; then
-	echo "SKIP: $NAME: not an x86 host, and only the x86 tables are checked"
-	exit 0
+# <table header under include/>:<what numbers it, a host uapi header or a
+# kernel arch>
+if [ -n "$LINUS_SRC" ]; then
+	TABLES="syscalls-x86_64.h:x86_64 syscalls-i386.h:i386 syscalls-arm.h:arm
+		syscalls-aarch64.h:arm64 syscalls-riscv64.h:riscv
+		syscalls-loongarch.h:loongarch"
+	FROM="the kernel tree's .tbl files"
+else
+	TABLES="syscalls-x86_64.h:asm/unistd_64.h syscalls-i386.h:asm/unistd_32.h"
+	FROM="the host's uapi headers"
+	# An x86 host's headers hold both x86 ABIs' numbers; any other host's
+	# would number the x86 tables by its own arch.
+	if ! echo | gcc -dM -E - 2>/dev/null |
+		awk '$2 == "__x86_64__" || $2 == "__i386__" { found = 1 } END { exit !found }'; then
+		echo "SKIP: $NAME: not an x86 host, no TRINITY_LINUS_SRC tree, and only the x86 tables are checked without one"
+		exit 0
+	fi
 fi
+
+# Print "<name> <number>" for each syscall that $1 numbers.
+numbers() {
+	local tbl abis mk
+	case $1 in
+	*.h)
+		echo "#include <$1>" | gcc -dM -E - 2>/dev/null |
+			awk '$1 == "#define" && $2 ~ /^__NR_/ && $3 ~ /^[0-9]+$/ {
+				print substr($2, 6), $3
+			}'
+		return
+		;;
+	x86_64) tbl=arch/x86/entry/syscalls/syscall_64.tbl abis="common 64" ;;
+	i386) tbl=arch/x86/entry/syscalls/syscall_32.tbl abis="i386" ;;
+	# the union of the OABI and the EABI header's rows
+	arm) tbl=arch/arm/tools/syscall.tbl abis="common oabi eabi" ;;
+	*)
+		# An arch on the generic table names its extra ABIs, and a
+		# table of its own if it has one, in Makefile.syscalls;
+		# scripts/Makefile.asm-headers adds common and 64.
+		mk="$LINUS_SRC/arch/$1/kernel/Makefile.syscalls"
+		[ -r "$mk" ] || return
+		tbl=$(sed -n 's/^syscalltbl[[:space:]]*=[[:space:]]*//p' "$mk" | sed 's/%/64/')
+		[ -n "$tbl" ] || tbl=scripts/syscall.tbl
+		abis="common 64 $(sed -n 's/^syscall_abis_64[[:space:]]*+=//p' "$mk" | tr ',' ' ')"
+		;;
+	esac
+	[ -r "$LINUS_SRC/$tbl" ] || return
+	awk -v abis="$abis" '
+		BEGIN { n = split(abis, a, " "); for (i = 1; i <= n; i++) ok[a[i]] = 1 }
+		$1 ~ /^[0-9]+$/ && ($2 in ok) { print $3, $1 }
+	' "$LINUS_SRC/$tbl"
+}
 
 baseline=$(grep -v -e '^#' -e '^$' "$BASELINE")
 problems=""
@@ -40,10 +84,7 @@ checked=""
 unchecked=""
 for pair in $TABLES; do
 	file="include/${pair%%:*}"
-	nrs=$(echo "#include <${pair#*:}>" | gcc -dM -E - 2>/dev/null |
-		awk '$1 == "#define" && $2 ~ /^__NR_/ && $3 ~ /^[0-9]+$/ {
-			print substr($2, 6), $3
-		}')
+	nrs=$(numbers "${pair#*:}")
 	if [ -z "$nrs" ]; then
 		unchecked="$unchecked ${pair#*:}"
 		continue
@@ -87,7 +128,10 @@ for pair in $TABLES; do
 	done <<< "$found"
 done
 
-if [ -n "$unchecked" ]; then
+if [ -n "$unchecked" ] && [ -n "$LINUS_SRC" ]; then
+	echo "FAIL: $NAME: no syscall numbers for${unchecked} in $LINUS_SRC (not a kernel tree, or one older than Makefile.syscalls?)"
+	exit 1
+elif [ -n "$unchecked" ]; then
 	echo "FAIL: $NAME: no __NR_ numbers from <${unchecked# }> on this x86 host (kernel headers missing?)"
 	exit 1
 fi
@@ -107,5 +151,5 @@ if [ -n "$problems" ]; then
 	exit 1
 fi
 
-echo "PASS: $NAME (tables checked:$checked)"
+echo "PASS: $NAME (tables checked:$checked, numbered by $FROM)"
 exit 0

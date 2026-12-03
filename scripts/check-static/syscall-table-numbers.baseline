@@ -17,3 +17,6 @@ include/syscalls-i386.h:84:lstat
 include/syscalls-i386.h:109:uname
 include/syscalls-i386.h:142:select
 include/syscalls-i386.h:191:getrlimit
+include/syscalls-arm.h:52:umount
+include/syscalls-arm.h:142:select
+include/syscalls-arm.h:191:getrlimit
