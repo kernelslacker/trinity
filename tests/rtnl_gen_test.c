@@ -3954,12 +3954,25 @@ static void expect_action_attrs(const struct action_attrs *t)
 
 /* ---------- A filter add's classifier and its actions -------------------- */
 
+enum { CLS_MATCHALL, CLS_BASIC, CLS_NR };
+
+/* The attributes of a classifier's TCA_OPTIONS that hold its actions and
+ * its classid, which every classifier parses alike. */
+static const struct {
+	const char *kind;
+	unsigned short act, classid;
+} cls_attrs[CLS_NR] = {
+	[CLS_MATCHALL] = { "matchall", TCA_MATCHALL_ACT, TCA_MATCHALL_CLASSID },
+	[CLS_BASIC] = { "basic", TCA_BASIC_ACT, TCA_BASIC_CLASSID },
+};
+
 struct tfilter_shape {
 	unsigned int adds;
-	unsigned int matchall;	/* KIND "matchall" with OPTIONS mall_change() takes */
-	unsigned int acts;	/* ... whose TCA_MATCHALL_ACT is an action array */
-	unsigned int flagged;	/* ... carrying TCA_MATCHALL_FLAGS */
-	unsigned int classid;	/* ... and TCA_MATCHALL_CLASSID */
+	unsigned int typed;		/* a KIND above, OPTIONS its change() takes */
+	unsigned int kind[CLS_NR];	/* ... by classifier */
+	unsigned int acts[CLS_NR];	/* ... holding an action array */
+	unsigned int classid[CLS_NR];	/* ... and a classid */
+	unsigned int mall_flagged;	/* matchall's carrying TCA_MATCHALL_FLAGS */
 };
 
 /* tc_flags_valid(): known bits only, and not both skip bits. */
@@ -3998,36 +4011,33 @@ static bool action_array(const unsigned char *p, size_t len)
 	return n != 0;
 }
 
-/* TCA_OPTIONS of a matchall filter, as mall_change() parses them; the
- * actions also go to the action tally. */
-static void tally_mall_options(struct tfilter_shape *t,
-			       struct action_attrs *actions,
-			       const unsigned char *p, size_t len)
+/* TCA_OPTIONS of a classifier, as its change() parses them; the actions
+ * also go to the action tally. */
+static void tally_cls_options(struct tfilter_shape *t,
+			      struct action_attrs *actions, unsigned int cls,
+			      const unsigned char *p, size_t len)
 {
 	const struct nlattr *nla;
-	bool ok = true, acts = false, flagged = false, classid = false;
+	bool ok = true, acts = false, classid = false, flagged = false;
 
 	while ((nla = fit_attr(p, len)) != NULL) {
 		size_t total = NLA_ALIGN(nla->nla_len);
 		size_t plen = nla->nla_len - NLA_HDRLEN;
+		unsigned short type = nla->nla_type & NLA_TYPE_MASK;
 		__u32 val = 0;
 
 		if (plen == sizeof(val))
 			memcpy(&val, p + NLA_HDRLEN, sizeof(val));
-		switch (nla->nla_type & NLA_TYPE_MASK) {
-		case TCA_MATCHALL_ACT:
+		if (type == cls_attrs[cls].act) {
 			acts = action_array(p + NLA_HDRLEN, plen);
 			if (acts)
 				tally_tab(actions, p + NLA_HDRLEN, plen);
-			break;
-		case TCA_MATCHALL_FLAGS:
-			flagged = true;
-			ok &= plen == sizeof(val) && tc_flags_take(val);
-			break;
-		case TCA_MATCHALL_CLASSID:
+		} else if (type == cls_attrs[cls].classid) {
 			classid = true;
 			ok &= plen == sizeof(val);
-			break;
+		} else if (cls == CLS_MATCHALL && type == TCA_MATCHALL_FLAGS) {
+			flagged = true;
+			ok &= plen == sizeof(val) && tc_flags_take(val);
 		}
 		if (total >= len)
 			break;
@@ -4036,10 +4046,11 @@ static void tally_mall_options(struct tfilter_shape *t,
 	}
 	if (!ok)
 		return;
-	t->matchall++;
-	t->acts += acts;
-	t->flagged += flagged;
-	t->classid += classid;
+	t->typed++;
+	t->kind[cls]++;
+	t->acts[cls] += acts;
+	t->classid[cls] += classid;
+	t->mall_flagged += flagged;
 }
 
 static void tally_tfilter_shape(struct tfilter_shape *t,
@@ -4049,7 +4060,7 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
 	const unsigned char *p, *options = NULL;
 	const struct nlattr *nla;
 	size_t len, options_len = 0;
-	bool matchall = false;
+	unsigned int cls = CLS_NR, i;
 
 	if (nlh->nlmsg_len < NLMSG_SPACE(sizeof(struct tcmsg)))
 		return;
@@ -4062,9 +4073,11 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
 
 		switch (nla->nla_type & NLA_TYPE_MASK) {
 		case TCA_KIND:
-			matchall = plen == sizeof("matchall") &&
-				   !memcmp(p + NLA_HDRLEN, "matchall",
-					   sizeof("matchall"));
+			for (i = 0; i < CLS_NR; i++)
+				if (plen == strlen(cls_attrs[i].kind) + 1 &&
+				    !memcmp(p + NLA_HDRLEN, cls_attrs[i].kind,
+					    plen))
+					cls = i;
 			break;
 		case TCA_OPTIONS:
 			options = p + NLA_HDRLEN;
@@ -4076,8 +4089,8 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
 		p += total;
 		len -= total;
 	}
-	if (matchall && options != NULL)
-		tally_mall_options(t, actions, options, options_len);
+	if (cls < CLS_NR && options != NULL)
+		tally_cls_options(t, actions, cls, options, options_len);
 }
 
 /*
@@ -4085,23 +4098,38 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * TCA_* types the attribute draws give it never are, and an action
  * reaches a lane child only inside a filter: tc_ctl_action() tests
  * CAP_NET_ADMIN in the initial user namespace.  So seven filter adds in
- * eight go out as a matchall filter, whose options (mall_policy) are a
- * classid and flags beside TCA_MATCHALL_ACT, the action array
- * tcf_exts_validate_ex() hands tcf_action_init(): the KIND, then OPTIONS
- * with one to three actions, flags tc_flags_valid() takes half the time
- * and a classid one time in four.  The random draws make a matchall
- * filter one time in 33 at most, under the band's floor.
+ * eight go out as one of the classifiers above, drawn evenly: the KIND,
+ * then OPTIONS its change() takes, holding one to three actions in the
+ * array tcf_exts_validate_ex() hands tcf_action_init().  A matchall
+ * filter carries flags tc_flags_valid() takes half the time and a
+ * classid one time in four, a basic filter a classid half the time.  The
+ * random draws give one of these kinds two times in 33 at most, and
+ * OPTIONS it takes rarely.
  */
 static void expect_tfilter_shape(const struct tfilter_shape *t)
 {
-	expect_fraction(t->matchall, t->adds, 0.84, 0.91, "RTM_NEWTFILTER",
-			"rtnl: a filter add is not a matchall filter mall_change() takes seven times in eight");
-	expect_fraction(t->acts, t->matchall, 0.99, 1.0, "matchall filters",
-			"rtnl: a matchall filter carries no action array tcf_action_init() walks");
-	expect_fraction(t->flagged, t->matchall, 0.45, 0.55, "matchall filters",
+	unsigned int cls;
+
+	expect_fraction(t->typed, t->adds, 0.84, 0.91, "RTM_NEWTFILTER",
+			"rtnl: a filter add is not a classifier with options its change() takes seven times in eight");
+	for (cls = 0; cls < CLS_NR; cls++) {
+		expect_fraction(t->kind[cls], t->typed,
+				1.0 / CLS_NR - 0.04, 1.0 / CLS_NR + 0.04,
+				cls_attrs[cls].kind,
+				"rtnl: the classifiers are not drawn evenly");
+		expect_fraction(t->acts[cls], t->kind[cls], 0.99, 1.0,
+				cls_attrs[cls].kind,
+				"rtnl: a filter carries no action array tcf_action_init() walks");
+	}
+	expect_fraction(t->mall_flagged, t->kind[CLS_MATCHALL], 0.42, 0.58,
+			"matchall filters",
 			"rtnl: a matchall filter does not carry flags half the time");
-	expect_fraction(t->classid, t->matchall, 0.20, 0.30, "matchall filters",
+	expect_fraction(t->classid[CLS_MATCHALL], t->kind[CLS_MATCHALL],
+			0.19, 0.31, "matchall filters",
 			"rtnl: a matchall filter does not carry a classid one time in four");
+	expect_fraction(t->classid[CLS_BASIC], t->kind[CLS_BASIC], 0.42, 0.58,
+			"basic filters",
+			"rtnl: a basic filter does not carry a classid half the time");
 }
 
 /* ---------- The rounds --------------------------------------------------- */
