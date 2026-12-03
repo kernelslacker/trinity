@@ -5,10 +5,13 @@
 #include <sys/socket.h>
 #include <stddef.h>
 #include <string.h>
+#include <linux/bpf.h>
+#include <linux/filter.h>
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
 #include <linux/pkt_sched.h>
 #include <linux/pkt_cls.h>
+#include "bpf.h"
 #include "../msg-internal.h"
 #include "../msg-rtnl-common.h"
 #include "rtnl-tc-internal.h"
@@ -243,6 +246,56 @@ static bool flow_options(unsigned char *msg, size_t *off, size_t cap,
 }
 
 /*
+ * cls_bpf_change() (bpf_policy) runs one program: a classic one
+ * (TCA_BPF_OPS_LEN and TCA_BPF_OPS, which bpf_prog_create() checks) or
+ * the fd of a sched_cls one, never both (-EINVAL).  Half the filters run
+ * a pooled sched_cls program when the pool holds one, named half of
+ * those, and the rest the small classic program a bpf action runs.
+ * TCA_BPF_FLAG_ACT_DIRECT, half the time, takes the program's return for
+ * the verdict instead of the classid.  TCA_BPF_FLAGS_GEN goes in one
+ * filter in four, 0 or SKIP_HW (SKIP_SW wants a program bound to an
+ * offload device), and a small classid one time in four.
+ */
+static bool bpf_options(unsigned char *msg, size_t *off, size_t cap,
+			__unused__ __u32 *handle)
+{
+	struct sock_filter insns[4];
+	__u16 nops;
+	__u32 val;
+	int fd;
+
+	if (!put_actions(msg, off, cap, TCA_BPF_ACT))
+		return false;
+	fd = get_rand_bpf_prog_fd_of_type(BPF_PROG_TYPE_SCHED_CLS);
+	if (fd >= 0 && RAND_BOOL()) {
+		val = (__u32) fd;
+		put_nlattr(msg, off, cap, TCA_BPF_FD, &val, sizeof(val));
+		if (RAND_BOOL())
+			put_nlattr(msg, off, cap, TCA_BPF_NAME, "trinity",
+				   sizeof("trinity"));
+	} else {
+		nops = build_act_bpf_classic(insns);
+		put_nlattr(msg, off, cap, TCA_BPF_OPS_LEN, &nops,
+			   sizeof(nops));
+		put_nlattr(msg, off, cap, TCA_BPF_OPS, insns,
+			   nops * sizeof(insns[0]));
+	}
+	if (RAND_BOOL()) {
+		val = TCA_BPF_FLAG_ACT_DIRECT;
+		put_nlattr(msg, off, cap, TCA_BPF_FLAGS, &val, sizeof(val));
+	}
+	if (ONE_IN(4)) {
+		val = RAND_BOOL() ? TCA_CLS_FLAGS_SKIP_HW : 0;
+		put_nlattr(msg, off, cap, TCA_BPF_FLAGS_GEN, &val, sizeof(val));
+	}
+	if (ONE_IN(4)) {
+		val = TC_H_MAKE(RAND_RANGE(1U, 4U) << 16, RAND_RANGE(1U, 4U));
+		put_nlattr(msg, off, cap, TCA_BPF_CLASSID, &val, sizeof(val));
+	}
+	return true;
+}
+
+/*
  * Every classifier parses its own TCA_OPTIONS namespace, which the outer
  * TCA_* types the attribute draws give it never are, so seven filter adds
  * in eight go out as one of these classifiers, drawn evenly: its
@@ -265,6 +318,7 @@ size_t append_tfilter_shape(struct nlmsghdr *nlh, size_t len, size_t cap)
 		{ "route", route4_options },
 		{ "cgroup", cgroup_options },
 		{ "flow", flow_options },
+		{ "bpf", bpf_options },
 	};
 	unsigned char *msg = (unsigned char *) nlh;
 	size_t off = NLMSG_ALIGN(len), opts;

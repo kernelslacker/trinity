@@ -3553,6 +3553,24 @@ static void tally_police_options(struct action_attrs *t,
 	t->police_pps += pps != 0;
 }
 
+/* A classic program bpf_check_classic() takes: its length, 1 to
+ * BPF_MAXINSNS, in nops, its instructions in ops_len bytes, ending on a
+ * return. */
+static bool classic_prog_ok(const struct sock_filter *ops, size_t ops_len,
+			    __u16 nops)
+{
+	unsigned int pc;
+
+	if (ops == NULL || nops == 0 || nops > BPF_MAXINSNS ||
+	    ops_len != nops * sizeof(*ops) ||
+	    BPF_CLASS(ops[nops - 1].code) != BPF_RET)
+		return false;
+	for (pc = 0; pc < nops; pc++)
+		if (!classic_insn_ok(&ops[pc], pc, nops))
+			return false;
+	return true;
+}
+
 /*
  * The TCA_ACT_OPTIONS of one bpf action, as tcf_bpf_init() reads them:
  * PARMS and either a classic program, its length 1 to BPF_MAXINSNS in
@@ -3569,7 +3587,6 @@ static void tally_bpf_options(struct action_attrs *t, const unsigned char *p,
 	bool parms = false, ok = true, nops_seen = false;
 	bool fd_seen = false, fd_ok = false;
 	size_t ops_len = 0;
-	unsigned int pc;
 	__u16 nops = 0;
 	__u32 fd;
 
@@ -3616,17 +3633,8 @@ static void tally_bpf_options(struct action_attrs *t, const unsigned char *p,
 	if (!parms || !ok || !ctrlact_takes(parm.action) ||
 	    fd_seen == (nops_seen && ops != NULL))
 		return;
-	if (fd_seen && !fd_ok)
+	if (fd_seen ? !fd_ok : !classic_prog_ok(ops, ops_len, nops))
 		return;
-	if (!fd_seen) {
-		if (nops == 0 || nops > BPF_MAXINSNS ||
-		    ops_len != nops * sizeof(*ops) ||
-		    BPF_CLASS(ops[nops - 1].code) != BPF_RET)
-			return;
-		for (pc = 0; pc < nops; pc++)
-			if (!classic_insn_ok(&ops[pc], pc, nops))
-				return;
-	}
 	t->bpf_parms++;
 	t->bpf_ebpf += fd_seen;
 }
@@ -3955,7 +3963,8 @@ static void expect_action_attrs(const struct action_attrs *t)
 /* ---------- A filter add's classifier and its actions -------------------- */
 
 enum {
-	CLS_MATCHALL, CLS_BASIC, CLS_FW, CLS_ROUTE, CLS_CGROUP, CLS_FLOW, CLS_NR
+	CLS_MATCHALL, CLS_BASIC, CLS_FW, CLS_ROUTE, CLS_CGROUP, CLS_FLOW,
+	CLS_BPF, CLS_NR
 };
 
 /* The attributes of a classifier's TCA_OPTIONS that hold its actions and
@@ -3970,6 +3979,7 @@ static const struct {
 	[CLS_ROUTE] = { "route", TCA_ROUTE4_ACT, TCA_ROUTE4_CLASSID },
 	[CLS_CGROUP] = { "cgroup", TCA_CGROUP_ACT, 0 },
 	[CLS_FLOW] = { "flow", TCA_FLOW_ACT, 0 },
+	[CLS_BPF] = { "bpf", TCA_BPF_ACT, TCA_BPF_CLASSID },
 };
 
 struct tfilter_shape {
@@ -3982,6 +3992,7 @@ struct tfilter_shape {
 	unsigned int fw_mask, fw_indev;	/* fw's carrying TCA_FW_MASK, _INDEV */
 	unsigned int route_to, route_from, route_iif;	/* route's ... */
 	unsigned int flow_hash, flow_perturb, flow_baseclass;	/* flow's ... */
+	unsigned int bpf_ebpf, bpf_direct;	/* bpf's on a pooled program, ... */
 };
 
 /* tc_flags_valid(): known bits only, and not both skip bits. */
@@ -4033,6 +4044,10 @@ static void tally_cls_options(struct tfilter_shape *t,
 	__u32 to_realm = 0, from_id = 0, nhandle;
 	__u32 keys = 0, mode = FLOW_MODE_MAP;
 	bool perturb = false, baseclass = false;
+	const struct sock_filter *ops = NULL;
+	bool fd = false, nops_seen = false, direct = false;
+	size_t ops_len = 0;
+	__u16 nops = 0;
 
 	/* fw_change(): a new filter's handle is the mark it matches;
 	 * cls_cgroup_change() and flow_change(): a new filter has one. */
@@ -4092,6 +4107,30 @@ static void tally_cls_options(struct tfilter_shape *t,
 				baseclass = true;
 				ok &= TC_H_MIN(val) != 0;
 			}
+		} else if (cls == CLS_BPF && type == TCA_BPF_OPS_LEN) {
+			nops_seen = true;
+			ok &= plen == sizeof(nops);
+			if (plen == sizeof(nops))
+				memcpy(&nops, p + NLA_HDRLEN, sizeof(nops));
+		} else if (cls == CLS_BPF && type == TCA_BPF_OPS) {
+			ops = (const struct sock_filter *) (p + NLA_HDRLEN);
+			ops_len = plen;
+		} else if (cls == CLS_BPF && type == TCA_BPF_FD) {
+			fd = true;
+			ok &= plen == sizeof(val) &&
+			      val == (__u32) typed_prog_fd(BPF_PROG_TYPE_SCHED_CLS);
+		} else if (cls == CLS_BPF && type == TCA_BPF_NAME) {
+			ok &= plen >= 1 &&
+			      memchr(p + NLA_HDRLEN, '\0',
+				     plen < 257 ? plen : 257) != NULL;
+		} else if (cls == CLS_BPF && type == TCA_BPF_FLAGS) {
+			direct = true;
+			ok &= plen == sizeof(val) &&
+			      val == TCA_BPF_FLAG_ACT_DIRECT;
+		} else if (cls == CLS_BPF && type == TCA_BPF_FLAGS_GEN) {
+			ok &= plen == sizeof(val) && tc_flags_take(val) &&
+			      !(val & ~(TCA_CLS_FLAGS_SKIP_HW |
+					TCA_CLS_FLAGS_SKIP_SW));
 		}
 		if (total >= len)
 			break;
@@ -4113,6 +4152,10 @@ static void tally_cls_options(struct tfilter_shape *t,
 		ok &= keys != 0 && keys < 1U << (FLOW_KEY_MAX + 1) &&
 		      (mode == FLOW_MODE_HASH || !(keys & (keys - 1))) &&
 		      (mode == FLOW_MODE_HASH || !perturb);
+	/* cls_bpf_change(): one program, a classic one or a sched_cls fd. */
+	if (cls == CLS_BPF)
+		ok &= fd != (nops_seen && ops != NULL) &&
+		      (fd || classic_prog_ok(ops, ops_len, nops));
 	if (!ok)
 		return;
 	t->typed++;
@@ -4128,6 +4171,8 @@ static void tally_cls_options(struct tfilter_shape *t,
 	t->flow_hash += cls == CLS_FLOW && mode == FLOW_MODE_HASH;
 	t->flow_perturb += perturb;
 	t->flow_baseclass += baseclass;
+	t->bpf_ebpf += fd;
+	t->bpf_direct += direct;
 }
 
 static void tally_tfilter_shape(struct tfilter_shape *t,
@@ -4190,8 +4235,11 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * and a classid half the time.  A cgroup filter has a handle and its
  * actions alone.  A flow filter has a handle and keys, hashes them half
  * the time and re-seeds the hash in a quarter of those, and carries a
- * baseclass three times in four.  The random draws give one of these
- * kinds six times in 33 at most, and OPTIONS it takes rarely.
+ * baseclass three times in four.  A bpf filter runs one program, a
+ * pooled sched_cls one half the time, takes its return for the verdict
+ * half the time, and carries a classid one time in four.  The random
+ * draws give one of these kinds seven times in 33 at most, and OPTIONS
+ * it takes rarely.
  */
 static void expect_tfilter_shape(const struct tfilter_shape *t)
 {
@@ -4245,6 +4293,15 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 	expect_fraction(t->flow_baseclass, t->kind[CLS_FLOW], 0.67, 0.83,
 			"flow filters",
 			"rtnl: a flow filter does not carry a baseclass three times in four");
+	expect_fraction(t->bpf_ebpf, t->kind[CLS_BPF], 0.42, 0.58,
+			"bpf filters",
+			"rtnl: a bpf filter does not run a pooled sched_cls program half the time");
+	expect_fraction(t->bpf_direct, t->kind[CLS_BPF], 0.42, 0.58,
+			"bpf filters",
+			"rtnl: a bpf filter does not act directly half the time");
+	expect_fraction(t->classid[CLS_BPF], t->kind[CLS_BPF], 0.17, 0.33,
+			"bpf filters",
+			"rtnl: a bpf filter does not carry a classid one time in four");
 }
 
 /* ---------- The rounds --------------------------------------------------- */

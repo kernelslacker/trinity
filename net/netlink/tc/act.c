@@ -881,14 +881,15 @@ static size_t build_police_options(unsigned char *p, size_t avail)
 }
 
 /*
- * A classic program for a bpf action, written to insns: a return one time
- * in four, else a load of the length, of a packet byte or half-word near
- * the head or of an ancillary field, a compare of it against a constant,
- * and a return each way.  The returns are mostly verdicts tcf_bpf_act()
- * acts on.  Every program gets past bpf_check_classic(): opcodes it
- * knows, jumps inside the program and a return at the end.
+ * A classic program for a bpf action or classifier, written to insns: a
+ * return one time in four, else a load of the length, of a packet byte or
+ * half-word near the head or of an ancillary field, a compare of it
+ * against a constant, and a return each way.  The returns are mostly
+ * verdicts tcf_bpf_act() acts on, which a classifier not in direct-action
+ * mode takes for classids.  Every program gets past bpf_check_classic():
+ * opcodes it knows, jumps inside the program and a return at the end.
  */
-static unsigned int build_act_bpf_classic(struct sock_filter *insns)
+unsigned int build_act_bpf_classic(struct sock_filter *insns)
 {
 	static const __u16 compares[] = {
 		BPF_JMP | BPF_JEQ | BPF_K, BPF_JMP | BPF_JGT | BPF_K,
