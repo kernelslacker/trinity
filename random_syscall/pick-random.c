@@ -190,7 +190,7 @@ retry:
 	 * budget on disabled or AVOID-flagged syscalls.  Bounded retry
 	 * budget so an extreme distribution falls back to uniform instead
 	 * of wedging the picker. */
-	if (anti_prior_on && !plateau_anti_prior_accept(syscallnr)) {
+	if (anti_prior_on && !plateau_anti_prior_accept(syscallnr, do32)) {
 		anti_prior_attempts++;
 		if (anti_prior_attempts < ANTI_PRIOR_RETRY_CAP)
 			goto retry;
@@ -218,7 +218,7 @@ retry:
 	    __atomic_load_n(&kcov_shm->plateau.plateau_active, __ATOMIC_ACQUIRE)) {
 		__atomic_fetch_add(&shm->stats.picker_bandit.wall_lever_eligible_total, 1UL,
 				   __ATOMIC_RELAXED);
-		if (wall_lever_should_suppress_shadow(syscallnr)) {
+		if (wall_lever_should_suppress_shadow(syscallnr, do32)) {
 			__atomic_fetch_add(
 				&shm->stats.picker_bandit.wall_lever_would_suppress_total,
 				1UL, __ATOMIC_RELAXED);

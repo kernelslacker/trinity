@@ -174,7 +174,7 @@ static void apply_slot(const void *p, void *cb_ctx __unused__)
 		break;
 	/* PER_SYSCALL_{CALLS,EDGES}_{64,32}: drained target lives on
 	 * kcov_shm rather than parent_stats.  The pre-migration reader
-	 * set (per_syscall_calls_total / per_syscall_edges_total, the
+	 * set (the per_syscall_{calls,edges}_abi() accessors, the
 	 * frontier / cold-skip / warm-reserve consumers, kcov_diag,
 	 * kcov/persist priors emitter) reads from the shm array and
 	 * this migration is purely a hot-path write-side change: the

@@ -518,7 +518,7 @@ static void kcov_account_per_syscall(struct kcov_child *kc, unsigned int nr,
 	 * batched flush in kcov_child_flush_stats() enqueues one ring
 	 * slot per touched (nr, ctx, do32) tuple.  The parent drain
 	 * applies the delta back into the same shm cell so every
-	 * pre-existing reader (per_syscall_calls_total() and the
+	 * pre-existing reader (per_syscall_calls_abi() and the
 	 * frontier / cold-skip / warm-reserve callers above it, the
 	 * kcov_diag dump and the persist priors emitter) keeps
 	 * reading from the same array.  do32 is a bool so the

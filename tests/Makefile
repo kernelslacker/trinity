@@ -1557,6 +1557,10 @@ FAKE_SRCS	+= plateau_snapshot_test.c
 # strategy-plateau.c to the picker-context stamp's bound.
 FAKE_SRCS	+= picker_ctx_test.c
 
+# plateau_weights_test.c holds the anti-prior weights and wall-lever
+# verdicts strategy-plateau.c publishes to each syscall's own ABI.
+FAKE_SRCS	+= plateau_weights_test.c
+
 # health/kmsg-monitor.c brings kmsg_follow_record(), which
 # kmsg_follow_test.c holds to a WARN()'s record order; the helper process
 # around it is never started.

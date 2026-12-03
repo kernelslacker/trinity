@@ -149,8 +149,10 @@ anti-prior rotation has fired, `kcov_shm` unavailable, or the active
 pool is empty) and the accept gate short-circuits to "pass" in that
 state so cold-start picks degenerate to uniform.
 
-`plateau_anti_prior_accept_weight[MAX_NR_SYSCALL]` is the per-syscall
-pre-computed acceptance numerator in
+`plateau_anti_prior_accept_weight[nr][ctx][do32]` is the per-syscall
+pre-computed acceptance numerator, each ABI's slot weighed by that
+syscall's own calls (a biarch build's two tables give one number to
+different syscalls), in
 `[1, ANTI_PRIOR_THRESHOLD_SCALE]` (= 64 today), populated alongside
 the baseline at every `PIM_ANTI_PRIOR` rotation.  The picker's
 rejection roll reduces to `rnd_modulo_u32(SCALE) < weight[nr]`, which
@@ -566,8 +568,9 @@ identical.
   to "not suppressed" in that state so warm-up runs and the cold-start
   window degrade to today's pure picker.
 
-- `wall_lever_suppress[MAX_NR_SYSCALL]` -- per-syscall pre-computed
-  suppression decision in `{0, 1}`, populated alongside the baseline
+- `wall_lever_suppress[nr][ctx][do32]` -- per-syscall pre-computed
+  suppression decision in `{0, 1}`, each ABI's slot judged by that
+  syscall's own calls and edges, populated alongside the baseline
   at every plateau-active rotation.  Picker-side shadow gate reads a
   single RELAXED byte per candidate -- the clamp / multiply / compare
   math lives in the refresh path so the per-pick cost is one load and

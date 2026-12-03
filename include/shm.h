@@ -475,7 +475,7 @@ struct shm_s {
 	 *     refreshed at every PIM_ANTI_PRIOR rotation.  Zero == "no
 	 *     baseline yet"; the accept gate short-circuits to "pass" in
 	 *     that state so cold-start picks degenerate to uniform.
-	 *   plateau_anti_prior_accept_weight[MAX_NR_SYSCALL]: per-syscall
+	 *   plateau_anti_prior_accept_weight[nr][ctx][do32]: per-syscall
 	 *     pre-computed acceptance numerator in [1,
 	 *     ANTI_PRIOR_THRESHOLD_SCALE] (= 64).  uint8_t suffices because
 	 *     no per-syscall weight can exceed SCALE by construction.
@@ -516,11 +516,12 @@ struct shm_s {
 	 */
 	int plateau_intervention_mode_current;
 	unsigned long plateau_anti_prior_baseline_calls;
-	/* [nr][picker_context] -- see the block comment above; the
-	 * context dim splits INIT-user weight computation from other
-	 * caller-context picks.  Baseline: INIT slice byte-identical to
-	 * the pre-widening flat counter. */
-	uint8_t plateau_anti_prior_accept_weight[MAX_NR_SYSCALL][PICKER_NCTX];
+	/* [nr][picker_context][do32 ? 1 : 0] -- see the block comment
+	 * above; the context dim splits INIT-user weight computation from
+	 * other caller-context picks, and the ABI dim the two syscalls a
+	 * biarch build's tables give one number, each weighed by its own
+	 * calls. */
+	uint8_t plateau_anti_prior_accept_weight[MAX_NR_SYSCALL][PICKER_NCTX][2];
 	unsigned long plateau_intervention_rotation_counter;
 	unsigned long plateau_intervention_mode_windows[NR_PIM_MODES];
 	unsigned long plateau_intervention_mode_calls[NR_PIM_MODES];
@@ -537,11 +538,11 @@ struct shm_s {
 	 * math, zero-baseline short-circuit): Documentation/shm-state.md
 	 * (Wall-lever shadow gate). */
 	unsigned long wall_lever_baseline_calls;
-	/* [nr][picker_context] -- see the block comment above; the
-	 * context dim splits the suppress carrier per caller-context.
-	 * Baseline: INIT slice byte-identical to the pre-widening flat
-	 * counter. */
-	uint8_t wall_lever_suppress[MAX_NR_SYSCALL][PICKER_NCTX];
+	/* [nr][picker_context][do32 ? 1 : 0] -- see the block comment
+	 * above; the context dim splits the suppress carrier per
+	 * caller-context, and the ABI dim gives each of the two syscalls a
+	 * biarch build's tables number alike its own verdict. */
+	uint8_t wall_lever_suppress[MAX_NR_SYSCALL][PICKER_NCTX][2];
 
 	/* Phase 2 plateau intervention: shm mirror of strategy.c's
 	 * parent-private hypothesis_current.  Published by

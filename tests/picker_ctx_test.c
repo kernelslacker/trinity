@@ -38,23 +38,23 @@ void picker_ctx_self_check(void)
 	/* The anti-prior gate: NR's own weight refuses every draw, the
 	 * next row's takes every one. */
 	shm->plateau_anti_prior_baseline_calls = 1;
-	shm->plateau_anti_prior_accept_weight[NR][PICKER_CTX_INIT] = 0;
-	shm->plateau_anti_prior_accept_weight[NR + 1][PICKER_CTX_INIT] = UINT8_MAX;
+	shm->plateau_anti_prior_accept_weight[NR][PICKER_CTX_INIT][0] = 0;
+	shm->plateau_anti_prior_accept_weight[NR + 1][PICKER_CTX_INIT][0] = UINT8_MAX;
 	for (i = 0; i < 64; i++)
-		if (plateau_anti_prior_accept(NR))
+		if (plateau_anti_prior_accept(NR, false))
 			BUG("picker ctx: a stamp past the axis read the next syscall's anti-prior weight");
 
 	/* The wall lever: NR is not suppressed, the next row is. */
 	kcov_shm->plateau.plateau_active = true;
 	shm->wall_lever_baseline_calls = 1;
-	shm->wall_lever_suppress[NR + 1][PICKER_CTX_INIT] = 1;
-	if (wall_lever_should_suppress_shadow(NR))
+	shm->wall_lever_suppress[NR + 1][PICKER_CTX_INIT][0] = 1;
+	if (wall_lever_should_suppress_shadow(NR, false))
 		BUG("picker ctx: a stamp past the axis read the next syscall's wall-lever verdict");
 
 	shm->plateau_anti_prior_baseline_calls = 0;
-	shm->plateau_anti_prior_accept_weight[NR + 1][PICKER_CTX_INIT] = 0;
+	shm->plateau_anti_prior_accept_weight[NR + 1][PICKER_CTX_INIT][0] = 0;
 	shm->wall_lever_baseline_calls = 0;
-	shm->wall_lever_suppress[NR + 1][PICKER_CTX_INIT] = 0;
+	shm->wall_lever_suppress[NR + 1][PICKER_CTX_INIT][0] = 0;
 	fake_this_child = NULL;
 	free(kcov_shm);
 	kcov_shm = NULL;

@@ -794,7 +794,7 @@ bool plateau_anti_prior_active(void);
  * in set_syscall_nr_random goes through that gate to skip the per-call
  * load entirely outside an intervention.
  */
-bool plateau_anti_prior_accept(unsigned int nr);
+bool plateau_anti_prior_accept(unsigned int nr, bool do32);
 
 /*
  * Recompute and publish the anti-prior baseline -- the mean of
@@ -821,7 +821,7 @@ void plateau_anti_prior_refresh_baseline(void);
  * reclaim its pick budget for productive / cold syscalls.  Eligibility
  * is precomputed per rotation by wall_lever_refresh_baseline(); the
  * hot path here reduces to a relaxed plateau_active probe plus a
- * single relaxed byte load from shm->wall_lever_suppress[nr].
+ * single relaxed byte load from shm->wall_lever_suppress[nr][ctx][do32].
  *
  * Returns false (do not suppress) when plateau_active is clear, when
  * the baseline has not yet been refreshed, when kcov_shm is
@@ -831,7 +831,7 @@ void plateau_anti_prior_refresh_baseline(void);
  * is the entire shadow surface, callers only bump the would_suppress
  * stats counters on a true return.
  */
-bool wall_lever_should_suppress_shadow(unsigned int nr);
+bool wall_lever_should_suppress_shadow(unsigned int nr, bool do32);
 
 /*
  * Recompute and publish the wall-lever baseline (mean of kcov_shm->

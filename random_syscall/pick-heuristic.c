@@ -223,13 +223,13 @@ static bool group_bias_retry(unsigned int syscallnr, bool do32,
  * false outside the plateau, so the conditional is cheap) and bump
  * the would_suppress family when the data-driven predicate fires.
  * Live picker is byte-identical -- the lever does NOT reject here. */
-static void wall_lever_shadow_note(unsigned int syscallnr)
+static void wall_lever_shadow_note(unsigned int syscallnr, bool do32)
 {
 	if (kcov_shm != NULL &&
 	    __atomic_load_n(&kcov_shm->plateau.plateau_active, __ATOMIC_ACQUIRE)) {
 		__atomic_fetch_add(&shm->stats.picker_bandit.wall_lever_eligible_total, 1UL,
 				   __ATOMIC_RELAXED);
-		if (wall_lever_should_suppress_shadow(syscallnr)) {
+		if (wall_lever_should_suppress_shadow(syscallnr, do32)) {
 			__atomic_fetch_add(
 				&shm->stats.picker_bandit.wall_lever_would_suppress_total,
 				1UL, __ATOMIC_RELAXED);
@@ -406,7 +406,7 @@ retry:
 	if (cred_throttle_should_reject(syscallnr, do32))
 		goto retry;
 
-	wall_lever_shadow_note(syscallnr);
+	wall_lever_shadow_note(syscallnr, do32);
 
 	/* Cost-pool selector LIVE-accept attribution -- placed at the
 	 * pick-finalise site so a validate / cred-throttle / wall-lever

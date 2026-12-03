@@ -91,11 +91,10 @@ struct kcov_child_local_stats {
 	 * by kcov_child_flush_stats() via the stats_ring; the parent-side
 	 * apply_slot() writes the delta back into the same kcov_shm cell
 	 * so every existing reader keeps seeing aggregated post-flush
-	 * values through the pre-existing per_syscall_edges_total() /
-	 * per_syscall_calls_total() accessors.  Dense layout matches the
-	 * shm target shape 1:1 so the flush walk is a straight
-	 * MAX_NR_SYSCALL * PICKER_NCTX * 2 sweep with a zero-suppress
-	 * gate per slot. */
+	 * values through the per_syscall_{calls,edges}_abi() accessors.
+	 * Dense layout matches the shm target shape 1:1 so the flush walk
+	 * is a straight MAX_NR_SYSCALL * PICKER_NCTX * 2 sweep with a
+	 * zero-suppress gate per slot. */
 	unsigned long per_syscall_calls[MAX_NR_SYSCALL][PICKER_NCTX][2];
 	unsigned long per_syscall_edges[MAX_NR_SYSCALL][PICKER_NCTX][2];
 	/* Running count of syscalls since the last local-stats flush.

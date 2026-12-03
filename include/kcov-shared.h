@@ -268,9 +268,9 @@ static inline unsigned long per_syscall_calls_abi(unsigned int nr, bool do32)
 	return total;
 }
 
-/* Combined per-nr accessors, the two ABIs' slots summed, for the
- * readers not yet keyed by ABI.  Same RELAXED and bounds contract as
- * the per-ABI accessors above. */
+/* Combined per-nr accessor, the two ABIs' slots summed, for the
+ * renderers whose other columns have no ABI dim.  Same RELAXED and
+ * bounds contract as the per-ABI accessors above. */
 static inline unsigned long per_syscall_edges_total(unsigned int nr)
 {
 	unsigned long total = 0;
@@ -285,31 +285,6 @@ static inline unsigned long per_syscall_edges_total(unsigned int nr)
 				__ATOMIC_RELAXED);
 	}
 	return total;
-}
-static inline unsigned long per_syscall_calls_total(unsigned int nr)
-{
-	unsigned long total = 0;
-	unsigned int ctx;
-
-	for (ctx = 0; ctx < PICKER_NCTX; ctx++) {
-		total += __atomic_load_n(
-				&kcov_shm->per_syscall.per_syscall_calls[nr][ctx][0],
-				__ATOMIC_RELAXED);
-		total += __atomic_load_n(
-				&kcov_shm->per_syscall.per_syscall_calls[nr][ctx][1],
-				__ATOMIC_RELAXED);
-	}
-	return total;
-}
-static inline unsigned long per_syscall_edges_prior_total(unsigned int nr)
-{
-	return kcov_shm->per_syscall.per_syscall_edges_prior[nr][0] +
-	       kcov_shm->per_syscall.per_syscall_edges_prior[nr][1];
-}
-static inline unsigned long per_syscall_calls_prior_total(unsigned int nr)
-{
-	return kcov_shm->per_syscall.per_syscall_calls_prior[nr][0] +
-	       kcov_shm->per_syscall.per_syscall_calls_prior[nr][1];
 }
 
 

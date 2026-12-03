@@ -488,7 +488,7 @@ bool plateau_anti_prior_active(void)
 			       __ATOMIC_RELAXED) == (int)PIM_ANTI_PRIOR;
 }
 
-bool plateau_anti_prior_accept(unsigned int nr)
+bool plateau_anti_prior_accept(unsigned int nr, bool do32)
 {
 	unsigned int ctx;
 	unsigned long baseline;
@@ -524,7 +524,7 @@ bool plateau_anti_prior_accept(unsigned int nr)
 	 * every context slice from the same summed per-nr snapshot, so
 	 * under baseline INIT-only operation the INIT slice equals the
 	 * pre-widening flat weight. */
-	weight = __atomic_load_n(&shm->plateau_anti_prior_accept_weight[nr][ctx],
+	weight = __atomic_load_n(&shm->plateau_anti_prior_accept_weight[nr][ctx][do32],
 				 __ATOMIC_RELAXED);
 
 	return rnd_modulo_u32(ANTI_PRIOR_THRESHOLD_SCALE) < weight;
@@ -532,9 +532,9 @@ bool plateau_anti_prior_accept(unsigned int nr)
 
 void plateau_anti_prior_refresh_baseline(void)
 {
-	unsigned long calls_snapshot[MAX_NR_SYSCALL];
+	unsigned long calls_snapshot[MAX_NR_SYSCALL][2];
 	unsigned long sum = 0;
-	unsigned int i;
+	unsigned int i, abi;
 	unsigned int nr_active;
 	unsigned long baseline;
 	unsigned long floor_calls, ceil_calls;
@@ -545,17 +545,19 @@ void plateau_anti_prior_refresh_baseline(void)
 		return;
 	}
 
-	/* Sum per_syscall_calls across the full slot range.  Indexing by
-	 * MAX_NR_SYSCALL (not max_nr_syscalls) matches the array
-	 * dimension and keeps the snapshot stable across biarch builds
-	 * where the per_syscall_calls slot is shared by both arches.
-	 * O(MAX_NR_SYSCALL) walk on the rotation path, never on the hot
-	 * pick path.  Snapshot each slot into calls_snapshot[] so the
-	 * per-slot weight pass below reuses the same observation the
-	 * baseline was computed from. */
+	/* Sum per_syscall_calls across the full slot range, each ABI's
+	 * slot apart: a biarch build's two tables give one number to
+	 * different syscalls, and each is weighed by its own calls.
+	 * Indexing by MAX_NR_SYSCALL (not max_nr_syscalls) matches the
+	 * array dimension.  O(MAX_NR_SYSCALL) walk on the rotation path,
+	 * never on the hot pick path.  Snapshot each slot into
+	 * calls_snapshot[] so the per-slot weight pass below reuses the
+	 * same observation the baseline was computed from. */
 	for (i = 0; i < MAX_NR_SYSCALL; i++) {
-		calls_snapshot[i] = per_syscall_calls_total(i);
-		sum += calls_snapshot[i];
+		for (abi = 0; abi < 2; abi++) {
+			calls_snapshot[i][abi] = per_syscall_calls_abi(i, abi);
+			sum += calls_snapshot[i][abi];
+		}
 	}
 
 	/* Denominator is the count of CURRENTLY ACTIVE syscalls -- mirrors
@@ -634,32 +636,35 @@ void plateau_anti_prior_refresh_baseline(void)
 		ceil_calls = baseline * ANTI_PRIOR_MAX_BOOST;
 
 		for (i = 0; i < MAX_NR_SYSCALL; i++) {
-			unsigned long calls, clamped, weight;
-			unsigned int ctx;
+			for (abi = 0; abi < 2; abi++) {
+				unsigned long calls, clamped, weight;
+				unsigned int ctx;
 
-			calls = calls_snapshot[i];
-			clamped = calls;
-			if (clamped < floor_calls)
-				clamped = floor_calls;
-			else if (clamped > ceil_calls)
-				clamped = ceil_calls;
+				calls = calls_snapshot[i][abi];
+				clamped = calls;
+				if (clamped < floor_calls)
+					clamped = floor_calls;
+				else if (clamped > ceil_calls)
+					clamped = ceil_calls;
 
-			weight = (ANTI_PRIOR_MAX_BOOST * baseline) / clamped;
-			if (weight > ANTI_PRIOR_THRESHOLD_SCALE)
-				weight = ANTI_PRIOR_THRESHOLD_SCALE;
+				weight = (ANTI_PRIOR_MAX_BOOST * baseline) / clamped;
+				if (weight > ANTI_PRIOR_THRESHOLD_SCALE)
+					weight = ANTI_PRIOR_THRESHOLD_SCALE;
 
-			/* Mirror the same per-nr weight into every
-			 * picker-context slice.  The baseline / calls
-			 * inputs above are summed across contexts (via
-			 * per_syscall_calls_total()) so each context sees
-			 * the same weight.  A follow-up that computes
-			 * per-context weights (per-context call totals in
-			 * the baseline math) can peel the slices apart
-			 * without churning the reader-side layout. */
-			for (ctx = 0; ctx < PICKER_NCTX; ctx++)
-				__atomic_store_n(
-					&shm->plateau_anti_prior_accept_weight[i][ctx],
-					(uint8_t)weight, __ATOMIC_RELAXED);
+				/* Mirror the same weight into every
+				 * picker-context slice.  The baseline /
+				 * calls inputs above are summed across
+				 * contexts (via per_syscall_calls_abi()) so
+				 * each context sees the same weight.  A
+				 * follow-up that computes per-context
+				 * weights (per-context call totals in the
+				 * baseline math) can peel the slices apart
+				 * without churning the reader-side layout. */
+				for (ctx = 0; ctx < PICKER_NCTX; ctx++)
+					__atomic_store_n(
+						&shm->plateau_anti_prior_accept_weight[i][ctx][abi],
+						(uint8_t)weight, __ATOMIC_RELAXED);
+			}
 		}
 	}
 
@@ -692,7 +697,7 @@ void plateau_anti_prior_refresh_baseline(void)
 #define WALL_LEVER_HIGH_MULT	4UL
 #define WALL_LEVER_MIN_FLOOR	((unsigned long)KCOV_SAT_CAP_CALLS + 1UL)
 
-bool wall_lever_should_suppress_shadow(unsigned int nr)
+bool wall_lever_should_suppress_shadow(unsigned int nr, bool do32)
 {
 	unsigned int ctx;
 	unsigned long baseline;
@@ -716,18 +721,18 @@ bool wall_lever_should_suppress_shadow(unsigned int nr)
 	 * baseline mirrors the same suppress verdict into every context
 	 * slice so under baseline INIT-only operation this is byte-
 	 * identical to the pre-widening flat load. */
-	return __atomic_load_n(&shm->wall_lever_suppress[nr][ctx],
+	return __atomic_load_n(&shm->wall_lever_suppress[nr][ctx][do32],
 			       __ATOMIC_RELAXED) != 0;
 }
 
 void wall_lever_refresh_baseline(void)
 {
-	unsigned long calls_snapshot[MAX_NR_SYSCALL];
-	unsigned long edges_snapshot[MAX_NR_SYSCALL];
+	unsigned long calls_snapshot[MAX_NR_SYSCALL][2];
+	unsigned long edges_snapshot[MAX_NR_SYSCALL][2];
 	unsigned long sum = 0;
 	unsigned long baseline, qualify_at;
 	unsigned int nr_active;
-	unsigned int i;
+	unsigned int i, abi;
 
 	if (kcov_shm == NULL) {
 		__atomic_store_n(&shm->wall_lever_baseline_calls, 0UL,
@@ -742,17 +747,22 @@ void wall_lever_refresh_baseline(void)
 	 * for the same reason).  Each slot is snapshotted exactly once so
 	 * the baseline sum below and the per-slot decision pass that
 	 * follows are derived from the SAME observation; a concurrent
-	 * mid-rotation bump cannot skew one pass relative to the other. */
+	 * mid-rotation bump cannot skew one pass relative to the other.
+	 * Each ABI's slot is its own: a biarch build's two tables give one
+	 * number to different syscalls, and a twin's edges must not spare
+	 * a dead one. */
 	for (i = 0; i < MAX_NR_SYSCALL; i++) {
-		unsigned long c, e;
+		for (abi = 0; abi < 2; abi++) {
+			unsigned long c, e;
 
-		c = per_syscall_calls_total(i) +
-		    per_syscall_calls_prior_total(i);
-		e = per_syscall_edges_total(i) +
-		    per_syscall_edges_prior_total(i);
-		calls_snapshot[i] = c;
-		edges_snapshot[i] = e;
-		sum += c;
+			c = per_syscall_calls_abi(i, abi) +
+			    kcov_shm->per_syscall.per_syscall_calls_prior[i][abi];
+			e = per_syscall_edges_abi(i, abi) +
+			    kcov_shm->per_syscall.per_syscall_edges_prior[i][abi];
+			calls_snapshot[i][abi] = c;
+			edges_snapshot[i][abi] = e;
+			sum += c;
+		}
 	}
 
 	/* Denominator is the count of CURRENTLY ACTIVE syscalls -- mirrors
@@ -803,23 +813,26 @@ void wall_lever_refresh_baseline(void)
 		qualify_at = WALL_LEVER_MIN_FLOOR;
 
 	for (i = 0; i < MAX_NR_SYSCALL; i++) {
-		uint8_t suppress = 0;
-		unsigned int ctx;
+		for (abi = 0; abi < 2; abi++) {
+			uint8_t suppress = 0;
+			unsigned int ctx;
 
-		if (baseline > 0 &&
-		    edges_snapshot[i] == 0 &&
-		    calls_snapshot[i] >= qualify_at)
-			suppress = 1;
-		/* Mirror the same suppress verdict into every picker-
-		 * context slice.  The eligibility signal (calls_snapshot /
-		 * edges_snapshot) is a per-nr total summed across contexts,
-		 * so each context sees the same verdict today.  A follow-up
-		 * with per-context totals can peel the slices apart without
-		 * churning the reader-side layout. */
-		for (ctx = 0; ctx < PICKER_NCTX; ctx++)
-			__atomic_store_n(
-				&shm->wall_lever_suppress[i][ctx],
-				suppress, __ATOMIC_RELAXED);
+			if (baseline > 0 &&
+			    edges_snapshot[i][abi] == 0 &&
+			    calls_snapshot[i][abi] >= qualify_at)
+				suppress = 1;
+			/* Mirror the same suppress verdict into every
+			 * picker-context slice.  The eligibility signal
+			 * (calls_snapshot / edges_snapshot) is a total
+			 * summed across contexts, so each context sees the
+			 * same verdict today.  A follow-up with per-context
+			 * totals can peel the slices apart without churning
+			 * the reader-side layout. */
+			for (ctx = 0; ctx < PICKER_NCTX; ctx++)
+				__atomic_store_n(
+					&shm->wall_lever_suppress[i][ctx][abi],
+					suppress, __ATOMIC_RELAXED);
+		}
 	}
 
 	__atomic_store_n(&shm->wall_lever_baseline_calls, baseline,

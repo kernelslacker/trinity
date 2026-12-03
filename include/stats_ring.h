@@ -77,7 +77,7 @@ enum stats_field {
 	 * The parent drain applies the delta back into the same
 	 * kcov_shm->per_syscall.per_syscall_{calls,edges}[nr][ctx][do32]
 	 * cell so every existing reader (frontier picker, warm-reserve,
-	 * cold-skip, per_syscall_edges_total / per_syscall_calls_total,
+	 * cold-skip, the per_syscall_{calls,edges}_abi() accessors,
 	 * kcov/persist.c prior emit, stats.c dump paths) keeps reading from
 	 * the same array and sees aggregated post-flush values.  The write
 	 * is single-writer (only the parent drain touches these cells now),

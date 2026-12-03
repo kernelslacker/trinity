@@ -81,6 +81,7 @@ void cmp_frontier_weight_self_check(void);
 void frontier_cool_self_check(void);
 void plateau_snapshot_self_check(void);
 void picker_ctx_self_check(void);
+void plateau_weights_self_check(void);
 void random_step_entry_self_check(void);
 void kill_pid_self_check(void);
 void kmsg_follow_self_check(void);
@@ -542,6 +543,11 @@ int main(int argc, char **argv)
 	printf("  picker_ctx_self_check ... ");
 	fflush(stdout);
 	picker_ctx_self_check();
+	printf("OK\n");
+
+	printf("  plateau_weights_self_check ... ");
+	fflush(stdout);
+	plateau_weights_self_check();
 	printf("OK\n");
 
 	printf("  kill_pid_self_check ... ");
