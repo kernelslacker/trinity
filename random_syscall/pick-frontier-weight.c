@@ -470,7 +470,7 @@ unsigned long frontier_cold_weight(unsigned int nr, bool do32,
  * letting them monopolise the weight. */
 #define CMP_FRONTIER_CONVERSION_SCALE	256UL
 
-unsigned long cmp_frontier_weight(unsigned int nr)
+unsigned long cmp_frontier_weight(unsigned int nr, bool do32)
 {
 	unsigned long cmp_inserts, childop_inserts;
 	unsigned long injected, pc_wins, tr_wins, wins;
@@ -479,13 +479,13 @@ unsigned long cmp_frontier_weight(unsigned int nr)
 	if (kcov_shm == NULL || nr >= MAX_NR_SYSCALL)
 		return 0;
 
-	/* Both ABIs' inserts, as the conversion counters below hold
-	 * them. */
-	cmp_inserts = __atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][0],
-				      __ATOMIC_RELAXED) +
-		      __atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][1],
+	/* A biarch build's two tables give one number to different
+	 * syscalls, so every counter is read for @do32's syscall alone.
+	 * Childops make native calls only, so their lane's inserts are
+	 * the native syscall's. */
+	cmp_inserts = __atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][do32],
 				      __ATOMIC_RELAXED);
-	childop_inserts = __atomic_load_n(
+	childop_inserts = do32 ? 0UL : __atomic_load_n(
 			&kcov_shm->childop_cmp.childop_cmp_pool_inserts[nr],
 			__ATOMIC_RELAXED);
 
@@ -509,12 +509,12 @@ unsigned long cmp_frontier_weight(unsigned int nr)
 	 * gets conv_bonus = 0 and ranks on inserts alone (the
 	 * historical behaviour) -- degrade-safe.
 	 */
-	injected = __atomic_load_n(&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[nr],
+	injected = __atomic_load_n(&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[nr][do32],
 				   __ATOMIC_RELAXED);
-	pc_wins = __atomic_load_n(&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[nr],
+	pc_wins = __atomic_load_n(&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[nr][do32],
 				  __ATOMIC_RELAXED);
 	tr_wins = __atomic_load_n(
-			&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_transition_wins[nr],
+			&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_transition_wins[nr][do32],
 			__ATOMIC_RELAXED);
 	wins = pc_wins + tr_wins;
 	if (injected >= CMP_FRONTIER_MIN_INJECTED && wins > 0UL) {

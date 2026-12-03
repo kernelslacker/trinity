@@ -94,7 +94,7 @@ bool set_syscall_nr_heuristic(struct syscallrecord *rec,
  * cap output at FRONTIER_COLD_SCALE. */
 unsigned long frontier_cold_weight(unsigned int nr, bool do32,
 				   struct childdata *child);
-unsigned long cmp_frontier_weight(unsigned int nr);
+unsigned long cmp_frontier_weight(unsigned int nr, bool do32);
 
 /* pick-frontier.c -- STRATEGY_COVERAGE_FRONTIER arm dispatched from
  * set_syscall_nr in pickers.c.  Uniform draw with rejection sampling

@@ -99,6 +99,7 @@ void cmp_hyp_credit_outcome(const struct cmp_hint_consumed_entry *e,
 	uint64_t *field;
 	unsigned long *flat;
 	unsigned int nr = e->nr;
+	bool do32 = e->do32 != 0;
 
 	if ((unsigned int)outcome >= CMP_HYP_OUTCOME_NR)
 		return;
@@ -137,19 +138,19 @@ void cmp_hyp_credit_outcome(const struct cmp_hint_consumed_entry *e,
 
 		switch (outcome) {
 		case CMP_HYP_OUTCOME_TRANSITION_WIN:
-			per_nr_field = &kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_transition_wins[nr];
+			per_nr_field = &kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_transition_wins[nr][do32];
 			break;
 		case CMP_HYP_OUTCOME_MISS:
-			per_nr_field = &kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_misses[nr];
+			per_nr_field = &kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_misses[nr][do32];
 			break;
 		case CMP_HYP_OUTCOME_CORPUS_SAVE:
-			per_nr_field = &kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_corpus_saves[nr];
+			per_nr_field = &kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_corpus_saves[nr][do32];
 			break;
 		case CMP_HYP_OUTCOME_DESTRUCTIVE_SKIP:
-			per_nr_field = &kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_destructive_skips[nr];
+			per_nr_field = &kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_destructive_skips[nr][do32];
 			break;
 		case CMP_HYP_OUTCOME_CMP_NOVELTY:
-			per_nr_field = &kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_cmp_novelty_wins[nr];
+			per_nr_field = &kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_cmp_novelty_wins[nr][do32];
 			break;
 		default:
 			break;

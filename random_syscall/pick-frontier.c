@@ -145,7 +145,7 @@ static bool frontier_live_accept(unsigned int syscallnr,
  *
  * See include/cmp-frontier.h for the source-counter choice
  * and the degrade-safe contract. */
-static unsigned long frontier_cmp_route(unsigned int syscallnr,
+static unsigned long frontier_cmp_route(unsigned int syscallnr, bool do32,
 					unsigned long w)
 {
 	enum cmp_frontier_mode cmpf_mode;
@@ -153,7 +153,7 @@ static unsigned long frontier_cmp_route(unsigned int syscallnr,
 	cmpf_mode = __atomic_load_n(&cmp_frontier_mode,
 				    __ATOMIC_RELAXED);
 	if (cmpf_mode != CMP_FRONTIER_OFF) {
-		unsigned long cmp_w = cmp_frontier_weight(syscallnr);
+		unsigned long cmp_w = cmp_frontier_weight(syscallnr, do32);
 		int plateau;
 
 		__atomic_fetch_add(&shm->stats.cmp_frontier.samples,
@@ -416,7 +416,7 @@ static bool frontier_silent_accept(unsigned int syscallnr, bool do32,
 	unsigned long denom = (unsigned long)FRONTIER_COLD_SCALE + 1UL;
 	unsigned long roll;
 
-	w = frontier_cmp_route(syscallnr, w);
+	w = frontier_cmp_route(syscallnr, do32, w);
 
 	roll = (unsigned long)rnd_modulo_u32(denom);
 

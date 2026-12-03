@@ -116,11 +116,19 @@ void kcov_cmp_render_oldpool_per_syscall_topn(void)
 	memset(top_hyp_misses_cum, 0, sizeof(top_hyp_misses_cum));
 
 	for (i = 0; i < nr_syscalls_to_scan; i++) {
+		/* Both ABIs' counts, as the hypothesis sums beside them
+		 * add both ABIs' pools. */
 		unsigned long cur_injected = __atomic_load_n(
-			&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[i],
+			&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[i][0],
+			__ATOMIC_RELAXED) +
+					     __atomic_load_n(
+			&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[i][1],
 			__ATOMIC_RELAXED);
 		unsigned long cur_pc_wins = __atomic_load_n(
-			&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[i],
+			&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[i][0],
+			__ATOMIC_RELAXED) +
+					    __atomic_load_n(
+			&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[i][1],
 			__ATOMIC_RELAXED);
 		uint64_t cur_hyp_pc_wins_nr = 0;
 		uint64_t cur_hyp_consumed_nr = 0;

@@ -127,7 +127,7 @@ bool cmp_hint_baseline_should_inject(void)
  * call instead of three open-coded atomics.  Effects:
  *  - bumps the existing flat cmp_hints_injected counter so the legacy
  *    consumers (periodic dump, JSON dump) keep working unchanged;
- *  - bumps the per-nr per_syscall_cmp_injected[rec->nr] partition that
+ *  - bumps the per_syscall_cmp_injected[rec->nr][rec->do32bit] partition that
  *    pairs with per_syscall_cmp_attempts / _returned at the producer
  *    side;
  *  - bumps the per-callsite bucket counter so the "which argtype
@@ -147,7 +147,7 @@ void credit_cmp_hint_injection(struct syscallrecord *rec,
 				   1UL, __ATOMIC_RELAXED);
 		if (rec->nr < MAX_NR_SYSCALL)
 			__atomic_fetch_add(
-				&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[rec->nr],
+				&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[rec->nr][rec->do32bit],
 				1UL, __ATOMIC_RELAXED);
 		if ((unsigned int)callsite < (unsigned int)CMP_HINT_CALLSITE_NR)
 			__atomic_fetch_add(

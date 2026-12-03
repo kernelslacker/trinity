@@ -89,16 +89,20 @@ void kcov_cmp_observability_block_render(long elapsed __unused__)
 	memset(top_reject_cap, 0, sizeof(top_reject_cap));
 
 	for (i = 0; i < nr_syscalls_to_scan; i++) {
-		/* Both ABIs' inserts, as the injection, win and reject
-		 * counters beside them hold theirs. */
+		/* Both ABIs' counts: the reject counter beside them has
+		 * no ABI dim. */
 		unsigned long cur_inserts = __atomic_load_n(
 			&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[i][0], __ATOMIC_RELAXED) +
 					    __atomic_load_n(
 			&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[i][1], __ATOMIC_RELAXED);
 		unsigned long cur_injected = __atomic_load_n(
-			&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[i], __ATOMIC_RELAXED);
+			&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[i][0], __ATOMIC_RELAXED) +
+					     __atomic_load_n(
+			&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[i][1], __ATOMIC_RELAXED);
 		unsigned long cur_pc_wins = __atomic_load_n(
-			&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[i], __ATOMIC_RELAXED);
+			&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[i][0], __ATOMIC_RELAXED) +
+					    __atomic_load_n(
+			&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[i][1], __ATOMIC_RELAXED);
 		unsigned long cur_edges = per_syscall_edges_total(i);
 		unsigned long cur_reject_cap = __atomic_load_n(
 			&kcov_shm->hint_tier.per_syscall_cmp_reject_cap[i], __ATOMIC_RELAXED);

@@ -269,7 +269,7 @@ static void kcov_account_new_edge(struct kcov_child *kc, unsigned int nr,
 		if (cc != NULL &&
 		    cc->cmp_hint_injected_this_call)
 			__atomic_fetch_add(
-				&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[nr],
+				&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[nr][do32],
 				1, __ATOMIC_RELAXED);
 	}
 	/* Bump the per-syscall frontier-edge ring so the

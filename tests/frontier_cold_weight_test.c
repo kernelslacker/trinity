@@ -1,17 +1,19 @@
 /*
- * Self-check for frontier_cold_weight() (random_syscall/
- * pick-frontier-weight.c), the coverage-frontier picker's weight for a
- * syscall once the frontier ring goes silent.  A biarch build's two
- * tables give one number to different syscalls, so the weight of one
- * must come from its own ABI's call, edge and per-call yield counters,
- * not its twin's.
+ * Self-check for frontier_cold_weight() and cmp_frontier_weight()
+ * (random_syscall/pick-frontier-weight.c), the coverage-frontier
+ * picker's weights for a syscall once the frontier ring goes silent.  A
+ * biarch build's two tables give one number to different syscalls, so
+ * the weight of one must come from its own ABI's call, edge, per-call
+ * yield and CMP counters, not its twin's.
  */
 
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "child.h"
+#include "cmp-frontier.h"	/* CMP_FRONTIER_SIGNAL_SCALE */
 #include "debug.h"		/* BUG */
 #include "kcov.h"
 #include "picker-context.h"	/* PICKER_CTX_INIT */
@@ -69,6 +71,59 @@ void frontier_cold_weight_self_check(void)
 		     "blend of a native syscall beside a yielding twin");
 
 	free(blend_child);
+	free(kcov_shm);
+	kcov_shm = NULL;
+}
+
+static void check_cmp_weight(bool do32, unsigned long want, const char *what)
+{
+	unsigned long got = cmp_frontier_weight(NR, do32);
+
+	if (got != want) {
+		fprintf(stderr, "\n    cmp frontier weight: %s: %lu, want %lu",
+			what, got, want);
+		BUG("cmp frontier weight: one ABI's CMP counters weighed its twin");
+	}
+}
+
+/* @do32's syscall has made 255 pool inserts and turned every one of
+ * its 64 injected hints into a PC edge, each worth an ilog2 of 8;
+ * its twin has done nothing. */
+static void set_cmp_yield(bool do32)
+{
+	struct kcov_cmp_hint_ps *ps = &kcov_shm->cmp_hint_ps;
+
+	memset(kcov_shm, 0, sizeof(*kcov_shm));
+	kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[NR][do32] = 255;
+	ps->per_syscall_cmp_injected[NR][do32] = 64;
+	ps->per_syscall_cmp_hint_pc_wins[NR][do32] = 64;
+}
+
+void cmp_frontier_weight_self_check(void);
+void cmp_frontier_weight_self_check(void)
+{
+	kcov_shm = calloc(1, sizeof(*kcov_shm));
+	if (kcov_shm == NULL)
+		BUG("cmp frontier weight: calloc failed");
+
+	set_cmp_yield(false);
+	check_cmp_weight(false, 16 * CMP_FRONTIER_SIGNAL_SCALE,
+			 "native syscall beside a dead twin");
+	check_cmp_weight(true, 0, "dead compat syscall beside a live twin");
+
+	set_cmp_yield(true);
+	check_cmp_weight(true, 16 * CMP_FRONTIER_SIGNAL_SCALE,
+			 "compat syscall beside a dead twin");
+	check_cmp_weight(false, 0, "dead native syscall beside a live twin");
+
+	/* Childops make native calls alone, so the 15 inserts their lane
+	 * made under NR, an ilog2 of 4, are the native syscall's. */
+	kcov_shm->childop_cmp.childop_cmp_pool_inserts[NR] = 15;
+	check_cmp_weight(false, 4 * CMP_FRONTIER_SIGNAL_SCALE,
+			 "native syscall with childop inserts alone");
+	check_cmp_weight(true, 16 * CMP_FRONTIER_SIGNAL_SCALE,
+			 "compat syscall beside childop inserts");
+
 	free(kcov_shm);
 	kcov_shm = NULL;
 }

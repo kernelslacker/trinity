@@ -18,19 +18,23 @@ productive frontier still exists.
 
 This row adds an alternate weight derived from the existing
 per-syscall CMP signal counters --
-`kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr]` (durable CMP pool inserts)
+`kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][do32]` (durable CMP pool inserts)
 and `kcov_shm->childop_cmp.childop_cmp_pool_inserts[nr]` (childop CMP pool
 inserts) -- so a syscall whose CMP-side activity is high but whose
-PC-edge growth is flat ranks high under the new arm.  The two
-counters are the same ones the `dump_stats()` "Top syscalls by CMP
-unique inserts" sibling block already uses to surface this exact
-pattern; the picker reads them straight, no parallel sampler is
-introduced.
+PC-edge growth is flat ranks high under the new arm.  The durable pool
+counts the inserts of each ABI's syscall apart, since a biarch build's
+two tables give one number to different syscalls, and the weight reads
+the picked ABI's slot; childops make native calls only, so their lane's
+inserts count toward the native syscall alone.  The insert counter is
+the one the `dump_stats()` "Top syscalls by CMP unique inserts" sibling
+block already uses to surface this exact pattern; the picker reads the
+counters straight, no parallel sampler is introduced.
 
 On top of that insert-volume base the helper adds a conversion-rate
 bonus derived from `per_syscall_cmp_injected` (denominator) and
 `per_syscall_cmp_hint_pc_wins + per_syscall_cmp_hint_transition_wins`
-(numerator -- PC-edge wins plus typed-hyp transition wins summed so
+(each read for the picked ABI too; numerator -- PC-edge wins plus
+typed-hyp transition wins summed so
 a transition-rich syscall does not read as flat just because PC
 edges have plateaued).  The bonus is gated on a sample-size floor
 (`CMP_FRONTIER_MIN_INJECTED`, 32) so a `1/1 = 100%` noise spike
