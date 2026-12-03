@@ -168,6 +168,20 @@ static bool route4_options(unsigned char *msg, size_t *off, size_t cap,
 }
 
 /*
+ * cls_cgroup_change() (cgroup_policy) keeps one filter per tcf_proto: a
+ * handle of 0 cannot make it (-EINVAL), and a later change must name the
+ * same handle (-ENOENT), so a 0 handle becomes 1, which most of a
+ * tcf_proto's changes then share and so replace the filter.
+ */
+static bool cgroup_options(unsigned char *msg, size_t *off, size_t cap,
+			   __u32 *handle)
+{
+	if (*handle == 0)
+		*handle = 1;
+	return put_actions(msg, off, cap, TCA_CGROUP_ACT);
+}
+
+/*
  * Every classifier parses its own TCA_OPTIONS namespace, which the outer
  * TCA_* types the attribute draws give it never are, so seven filter adds
  * in eight go out as one of these classifiers, drawn evenly: its
@@ -188,6 +202,7 @@ size_t append_tfilter_shape(struct nlmsghdr *nlh, size_t len, size_t cap)
 		{ "basic", basic_options },
 		{ "fw", fw_options },
 		{ "route", route4_options },
+		{ "cgroup", cgroup_options },
 	};
 	unsigned char *msg = (unsigned char *) nlh;
 	size_t off = NLMSG_ALIGN(len), opts;

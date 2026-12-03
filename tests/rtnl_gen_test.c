@@ -3954,7 +3954,7 @@ static void expect_action_attrs(const struct action_attrs *t)
 
 /* ---------- A filter add's classifier and its actions -------------------- */
 
-enum { CLS_MATCHALL, CLS_BASIC, CLS_FW, CLS_ROUTE, CLS_NR };
+enum { CLS_MATCHALL, CLS_BASIC, CLS_FW, CLS_ROUTE, CLS_CGROUP, CLS_NR };
 
 /* The attributes of a classifier's TCA_OPTIONS that hold its actions and
  * its classid, which every classifier parses alike. */
@@ -3966,6 +3966,7 @@ static const struct {
 	[CLS_BASIC] = { "basic", TCA_BASIC_ACT, TCA_BASIC_CLASSID },
 	[CLS_FW] = { "fw", TCA_FW_ACT, TCA_FW_CLASSID },
 	[CLS_ROUTE] = { "route", TCA_ROUTE4_ACT, TCA_ROUTE4_CLASSID },
+	[CLS_CGROUP] = { "cgroup", TCA_CGROUP_ACT, 0 },
 };
 
 struct tfilter_shape {
@@ -4027,8 +4028,9 @@ static void tally_cls_options(struct tfilter_shape *t,
 	bool to = false, from = false, iif = false;
 	__u32 to_realm = 0, from_id = 0, nhandle;
 
-	/* fw_change(): a new filter's handle is the mark it matches. */
-	if (cls == CLS_FW && handle == 0)
+	/* fw_change(): a new filter's handle is the mark it matches;
+	 * cls_cgroup_change(): its one filter has a handle. */
+	if ((cls == CLS_FW || cls == CLS_CGROUP) && handle == 0)
 		return;
 
 	while ((nla = fit_attr(p, len)) != NULL) {
@@ -4043,7 +4045,7 @@ static void tally_cls_options(struct tfilter_shape *t,
 			acts = action_array(p + NLA_HDRLEN, plen);
 			if (acts)
 				tally_tab(actions, p + NLA_HDRLEN, plen);
-		} else if (type == cls_attrs[cls].classid) {
+		} else if (type == cls_attrs[cls].classid && type != 0) {
 			classid = true;
 			ok &= plen == sizeof(val);
 		} else if (cls == CLS_MATCHALL && type == TCA_MATCHALL_FLAGS) {
@@ -4155,8 +4157,9 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * time in four, lo for its device one time in four and a classid half
  * the time.  A route filter has the handle its options make, a TO realm
  * three times in four, a FROM realm or an IIF one time in three each,
- * and a classid half the time.  The random draws give one of these
- * kinds four times in 33 at most, and OPTIONS it takes rarely.
+ * and a classid half the time.  A cgroup filter has a handle and its
+ * actions alone.  The random draws give one of these kinds five times in
+ * 33 at most, and OPTIONS it takes rarely.
  */
 static void expect_tfilter_shape(const struct tfilter_shape *t)
 {
