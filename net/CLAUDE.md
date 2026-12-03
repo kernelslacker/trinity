@@ -29,7 +29,7 @@ shared struct-of-callbacks pattern).
 
 ### Netlink message machinery (`netlink/`)
 
-- [netlink/](netlink/CLAUDE.md) — the netlink message-construction engine (nlmsg framing, rtnetlink payloads) plus the genl-family and nfnl-subsystem grammar registries. Subdirs: [netlink/genl/](netlink/genl/CLAUDE.md), [netlink/nfnl/](netlink/nfnl/CLAUDE.md) and [netlink/tc/](netlink/tc/CLAUDE.md), the tc action payloads. The AF_NETLINK *socket* helpers live in `proto/netlink.c`; this dir builds the *message bodies* they carry.
+- [netlink/](netlink/CLAUDE.md) — the netlink message-construction engine (nlmsg framing, rtnetlink payloads) plus the genl-family and nfnl-subsystem grammar registries. Subdirs: [netlink/genl/](netlink/genl/CLAUDE.md), [netlink/nfnl/](netlink/nfnl/CLAUDE.md) and [netlink/tc/](netlink/tc/CLAUDE.md), the tc action and filter payloads. The AF_NETLINK *socket* helpers live in `proto/netlink.c`; this dir builds the *message bodies* they carry.
 
 ### BPF / eBPF program generation
 

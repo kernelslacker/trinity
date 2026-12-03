@@ -206,8 +206,8 @@ size_t append_nexthop_shape(struct nlmsghdr *nlh, size_t len, size_t cap);
  * A matchall filter carrying actions, KIND and OPTIONS, for a filter add
  * whose header is the message's first len bytes in a buffer of cap bytes;
  * returns the new length, or len to leave the message to the random
- * draws.  Defined in msg-rtnl-tc.c, called from build_one_nlmsg() in
- * place of them.
+ * draws.  Defined in tc/cls.c, called from build_one_nlmsg() in place
+ * of them.
  */
 size_t append_tfilter_shape(struct nlmsghdr *nlh, size_t len, size_t cap);
 
