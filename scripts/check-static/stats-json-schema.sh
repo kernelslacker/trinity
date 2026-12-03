@@ -70,25 +70,18 @@ esac
 # Any structural anomaly (unresolved category, unbalanced brace,
 # duplicate key at the same scope, picker-context leaking into a
 # per-syscall total) exits non-zero with a diagnostic to stderr.
-schema=$(python3 - "$ROOT" <<'PYEOF'
+schema=$(python3 - "$ROOT" "$(dirname "$0")" <<'PYEOF'
 import sys, re, os, glob
 
 root = sys.argv[1]
+sys.path.insert(0, sys.argv[2])
+sys.dont_write_bytecode = True
+from stat_fields import FIELD_RE, rows, strip_comments
 
 # --- Pass 1: registry of stat_field arrays and stat_category objects. -----
-# STAT_FIELD variants encountered across the tree:
-#   STAT_FIELD(cat, suffix)                 -> key = "suffix"
-#   STAT_FIELD_SUB(sub, field)              -> key = "field"
-#   STAT_FIELD_JSON(cat, suffix, "jkey")    -> key = "jkey"
-#   STAT_FIELD_JSON_SUB(sub, field, "jkey") -> key = "jkey"
+# STAT_FIELD*() rows parse by stat_fields.py's FIELD_RE.
 # stat_category_emit_json() renders every field as %lu, so leaf type is u64,
 # except a raw row carrying .n_elems, which it renders as an array of %lu.
-FIELD_RE = re.compile(
-    r'STAT_FIELD(?P<json>_JSON)?(?P<sub>_SUB)?\s*\(\s*'
-    r'[A-Za-z_][A-Za-z0-9_.]*\s*,\s*'
-    r'(?P<member>[A-Za-z_][A-Za-z0-9_]*)\s*'
-    r'(?:,\s*"(?P<jkey>[^"]+)")?\s*\)'
-)
 FIELDS_DECL_HDR_RE = re.compile(
     r'\bstruct\s+stat_field\s+(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*'
     r'\[\s*\]\s*=\s*\{',
@@ -123,65 +116,6 @@ STATS_C = sorted(glob.glob(os.path.join(root, "stats", "**", "*.c"),
 if not STATS_C:
     print("stats-json-schema: no .c files under stats/", file=sys.stderr)
     sys.exit(2)
-
-def strip_comments(src):
-    # Remove /* ... */ and // ... comments so they don't perturb literal
-    # extraction.  Preserve string AND char literals verbatim so that a
-    # '{' / '}' character literal inside putchar('{'); does not perturb
-    # brace-balance tracking downstream.  Char and string bodies are
-    # guarded by their opening quote here so this pass never treats a
-    # comment marker inside a literal as a real comment start.
-    out = []
-    i, n = 0, len(src)
-    in_str = False
-    in_char = False
-    while i < n:
-        c = src[i]
-        if in_str:
-            out.append(c)
-            if c == '\\' and i + 1 < n:
-                out.append(src[i + 1])
-                i += 2
-                continue
-            if c == '"':
-                in_str = False
-            i += 1
-            continue
-        if in_char:
-            out.append(c)
-            if c == '\\' and i + 1 < n:
-                out.append(src[i + 1])
-                i += 2
-                continue
-            if c == "'":
-                in_char = False
-            i += 1
-            continue
-        if c == '"':
-            in_str = True
-            out.append(c)
-            i += 1
-            continue
-        if c == "'":
-            in_char = True
-            out.append(c)
-            i += 1
-            continue
-        if c == '/' and i + 1 < n and src[i + 1] == '*':
-            j = src.find('*/', i + 2)
-            if j < 0:
-                break
-            i = j + 2
-            continue
-        if c == '/' and i + 1 < n and src[i + 1] == '/':
-            j = src.find('\n', i + 2)
-            if j < 0:
-                break
-            i = j
-            continue
-        out.append(c)
-        i += 1
-    return ''.join(out)
 
 def extract_array_body(src, hdr_end):
     """Given the index of the '{' that opens an array initializer (hdr_end
@@ -287,6 +221,13 @@ for path in STATS_C:
     with open(path) as f:
         raw = f.read()
     src = strip_comments(raw)
+    try:
+        for _ in rows(src):
+            pass
+    except ValueError as e:
+        print("stats-json-schema: %s: %s" % (os.path.relpath(path, root), e),
+              file=sys.stderr)
+        sys.exit(2)
     for m in FIELDS_DECL_HDR_RE.finditer(src):
         name = m.group("name")
         body, _end = extract_array_body(src, m.end())

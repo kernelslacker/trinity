@@ -309,26 +309,17 @@ if [ "$field_count" -lt 500 ]; then
 fi
 
 # ---------------------------------------------------------------------
-# Reachability step 2a: flat STAT_FIELD / STAT_FIELD_JSON.
-# Emits `cat_suffix` (macro-concatenated identifier).
-# $HFILES_NORM is also scanned so that a STAT_FIELD*() invocation in
-# an inline header helper is not invisible to this pass.
+# Reachability steps 2a and 2b: the STAT_FIELD*() rows, parsed by
+# stat_fields.py, as stats-json-schema parses them.  Each emits the
+# member it reads: `cat_suffix` for STAT_FIELD / STAT_FIELD_JSON (the
+# macro-concatenated identifier), `sub.field` for STAT_FIELD_SUB /
+# STAT_FIELD_JSON_SUB (offsetof-based, member expressed literally).
+# The $HFILES_EXCL headers are also scanned so that a STAT_FIELD*()
+# invocation in an inline header helper is not invisible to this pass.
 # ---------------------------------------------------------------------
-{ xargs -0 grep -hoE 'STAT_FIELD(_JSON)?\([[:space:]]*[a-zA-Z_][a-zA-Z0-9_]*[[:space:]]*,[[:space:]]*[a-zA-Z_][a-zA-Z0-9_]*' < "$CFILES" 2>/dev/null; \
-  grep -hoE 'STAT_FIELD(_JSON)?\([[:space:]]*[a-zA-Z_][a-zA-Z0-9_]*[[:space:]]*,[[:space:]]*[a-zA-Z_][a-zA-Z0-9_]*' "$HFILES_NORM" 2>/dev/null; } | \
-	sed -E 's/STAT_FIELD(_JSON)?\([[:space:]]*//; s/[[:space:]]*,[[:space:]]*/_/' \
-	> "$DESC.flat"
-
-# ---------------------------------------------------------------------
-# Reachability step 2b: STAT_FIELD_SUB / STAT_FIELD_JSON_SUB.
-# Emits `sub.field` (offsetof-based, member expressed literally).
-# $HFILES_NORM is also scanned so that a STAT_FIELD_SUB*() invocation
-# in an inline header helper is not invisible to this pass.
-# ---------------------------------------------------------------------
-{ xargs -0 grep -hE 'STAT_FIELD_(JSON_)?SUB\([[:space:]]*[a-zA-Z_][a-zA-Z0-9_]*[[:space:]]*,[[:space:]]*[a-zA-Z_][a-zA-Z0-9_]*' < "$CFILES" 2>/dev/null; \
-  grep -hE 'STAT_FIELD_(JSON_)?SUB\([[:space:]]*[a-zA-Z_][a-zA-Z0-9_]*[[:space:]]*,[[:space:]]*[a-zA-Z_][a-zA-Z0-9_]*' "$HFILES_NORM" 2>/dev/null; } | \
-	sed -E 's/.*STAT_FIELD_(JSON_)?SUB\([[:space:]]*([a-zA-Z_][a-zA-Z0-9_]*)[[:space:]]*,[[:space:]]*([a-zA-Z_][a-zA-Z0-9_]*).*/\2.\3/' \
-	> "$DESC.sub"
+{ xargs -0 python3 "$(dirname "$0")/stat_fields.py" < "$CFILES" &&
+  xargs python3 "$(dirname "$0")/stat_fields.py" < "$HFILES_EXCL"; } \
+	> "$DESC" || fail "cannot parse the STAT_FIELD*() rows"
 
 # ---------------------------------------------------------------------
 # Reachability step 2c: bespoke offsetof(struct stats_s, path) entries.
@@ -377,7 +368,7 @@ grep -hoE 'offsetof\(struct stats_s,[[:space:]]*[a-zA-Z_][a-zA-Z0-9_.]*' "$CFILE
 
 # Combined REACHABLE set.  All emit paths canonicalise leaves to the
 # same dotted-path form as $FIELDS.
-sort -u "$DESC.flat" "$DESC.sub" "$OFF" "$REFS" > "$REACHABLE"
+sort -u "$DESC" "$OFF" "$REFS" > "$REACHABLE"
 
 comm -23 "$FIELDS" "$REACHABLE" > "$UNREACHED"
 

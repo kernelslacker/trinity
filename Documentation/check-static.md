@@ -131,8 +131,9 @@ update this section to match `ls scripts/check-static/*.sh`.)
   flat members and every leaf of the nested `stats/subsys/*.h` structs --
   must have a `STAT_FIELD*()` descriptor row, a consumer read (a producer
   write does not count) or an allowlist entry naming its bespoke walker.
-  A read in `tests/` does not count either.  Catches a counter that is
-  written and then never surfaced.
+  A read in `tests/` does not count either.  It reads the rows as
+  `stats-json-schema` does.  Catches a counter that is written and then
+  never surfaced.
 
 - `stats-group-has-producer`: the complement -- every group in
   `struct stats_s` must be written by something outside `stats/`.  A group
@@ -368,7 +369,10 @@ update this section to match `ls scripts/check-static/*.sh`.)
   -- against a golden baseline.  Catches renamed keys, retyped
   values, reordered emission, and duplicate keys at the same scope
   that would otherwise silently break downstream scrapers.
-  Regenerate with `--regen` and review the baseline diff.
+  Regenerate with `--regen` and review the baseline diff.  The
+  `STAT_FIELD*()` grammar is `scripts/check-static/stat_fields.py`,
+  shared with `check-stats-reachable`; a `STAT_FIELD`-named call it does
+  not parse fails both gates, so a new variant is taught there once.
 - `stats-rotation-jsonl-schema`: pin the field names of the rotation-event
   JSONL records.  `stats/rotation_event.c` writes the rotation record from
   one `snprintf()` format string in `stats_rotation_event_emit()` and the
