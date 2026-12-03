@@ -3954,7 +3954,7 @@ static void expect_action_attrs(const struct action_attrs *t)
 
 /* ---------- A filter add's classifier and its actions -------------------- */
 
-enum { CLS_MATCHALL, CLS_BASIC, CLS_FW, CLS_NR };
+enum { CLS_MATCHALL, CLS_BASIC, CLS_FW, CLS_ROUTE, CLS_NR };
 
 /* The attributes of a classifier's TCA_OPTIONS that hold its actions and
  * its classid, which every classifier parses alike. */
@@ -3965,6 +3965,7 @@ static const struct {
 	[CLS_MATCHALL] = { "matchall", TCA_MATCHALL_ACT, TCA_MATCHALL_CLASSID },
 	[CLS_BASIC] = { "basic", TCA_BASIC_ACT, TCA_BASIC_CLASSID },
 	[CLS_FW] = { "fw", TCA_FW_ACT, TCA_FW_CLASSID },
+	[CLS_ROUTE] = { "route", TCA_ROUTE4_ACT, TCA_ROUTE4_CLASSID },
 };
 
 struct tfilter_shape {
@@ -3975,6 +3976,7 @@ struct tfilter_shape {
 	unsigned int classid[CLS_NR];	/* ... and a classid */
 	unsigned int mall_flagged;	/* matchall's carrying TCA_MATCHALL_FLAGS */
 	unsigned int fw_mask, fw_indev;	/* fw's carrying TCA_FW_MASK, _INDEV */
+	unsigned int route_to, route_from, route_iif;	/* route's ... */
 };
 
 /* tc_flags_valid(): known bits only, and not both skip bits. */
@@ -4022,6 +4024,8 @@ static void tally_cls_options(struct tfilter_shape *t,
 	const struct nlattr *nla;
 	bool ok = true, acts = false, classid = false, flagged = false;
 	bool mask = false, indev = false;
+	bool to = false, from = false, iif = false;
+	__u32 to_realm = 0, from_id = 0, nhandle;
 
 	/* fw_change(): a new filter's handle is the mark it matches. */
 	if (cls == CLS_FW && handle == 0)
@@ -4053,11 +4057,32 @@ static void tally_cls_options(struct tfilter_shape *t,
 			indev = true;
 			ok &= plen == sizeof("lo") &&
 			      !memcmp(p + NLA_HDRLEN, "lo", sizeof("lo"));
+		} else if (cls == CLS_ROUTE && type == TCA_ROUTE4_TO) {
+			to = true;
+			ok &= plen == sizeof(val) && val <= 0xff;
+			to_realm = val;
+		} else if (cls == CLS_ROUTE && type == TCA_ROUTE4_FROM) {
+			from = true;
+			ok &= plen == sizeof(val) && val <= 0xff;
+			from_id = val;
+		} else if (cls == CLS_ROUTE && type == TCA_ROUTE4_IIF) {
+			iif = true;
+			ok &= plen == sizeof(val) && val <= 0x7fff;
+			from_id = val | 0x8000;
 		}
 		if (total >= len)
 			break;
 		p += total;
 		len -= total;
+	}
+	/* route4_set_parms(): the handle a new filter must carry, derived
+	 * from its options but for bits 0x7f00, and never 0. */
+	if (cls == CLS_ROUTE) {
+		nhandle = (to ? to_realm : 0x8000) |
+			  (from || iif ? from_id : 0xffffU) << 16;
+		ok &= !(from && iif) && handle != 0 &&
+		      !(to && (handle & 0x8000)) &&
+		      (nhandle | (handle & 0x7f00)) == handle;
 	}
 	if (!ok)
 		return;
@@ -4068,6 +4093,9 @@ static void tally_cls_options(struct tfilter_shape *t,
 	t->mall_flagged += flagged;
 	t->fw_mask += mask;
 	t->fw_indev += indev;
+	t->route_to += to;
+	t->route_from += from;
+	t->route_iif += iif;
 }
 
 static void tally_tfilter_shape(struct tfilter_shape *t,
@@ -4125,8 +4153,10 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * classid one time in four, a basic filter a classid half the time.  A
  * fw filter has a handle, the mark it matches, and carries a mask one
  * time in four, lo for its device one time in four and a classid half
- * the time.  The random draws give one of these kinds three times in 33
- * at most, and OPTIONS it takes rarely.
+ * the time.  A route filter has the handle its options make, a TO realm
+ * three times in four, a FROM realm or an IIF one time in three each,
+ * and a classid half the time.  The random draws give one of these
+ * kinds four times in 33 at most, and OPTIONS it takes rarely.
  */
 static void expect_tfilter_shape(const struct tfilter_shape *t)
 {
@@ -4159,6 +4189,18 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 	expect_fraction(t->classid[CLS_FW], t->kind[CLS_FW], 0.42, 0.58,
 			"fw filters",
 			"rtnl: a fw filter does not carry a classid half the time");
+	expect_fraction(t->route_to, t->kind[CLS_ROUTE], 0.67, 0.83,
+			"route filters",
+			"rtnl: a route filter does not carry a TO realm three times in four");
+	expect_fraction(t->route_from, t->kind[CLS_ROUTE], 0.25, 0.42,
+			"route filters",
+			"rtnl: a route filter does not carry a FROM realm one time in three");
+	expect_fraction(t->route_iif, t->kind[CLS_ROUTE], 0.25, 0.42,
+			"route filters",
+			"rtnl: a route filter does not carry an IIF one time in three");
+	expect_fraction(t->classid[CLS_ROUTE], t->kind[CLS_ROUTE], 0.42, 0.58,
+			"route filters",
+			"rtnl: a route filter does not carry a classid half the time");
 }
 
 /* ---------- The rounds --------------------------------------------------- */

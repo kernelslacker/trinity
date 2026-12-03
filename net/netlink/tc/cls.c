@@ -124,12 +124,56 @@ static bool fw_options(unsigned char *msg, size_t *off, size_t cap,
 }
 
 /*
+ * route4_change() (route4_policy) refuses a new filter whose handle is
+ * not the one route4_set_parms() derives from its options: TO's realm in
+ * the low byte, or 0x8000 without one, FROM's realm, IIF's ifindex with
+ * 0x8000, or 0xffff without either in the high half (FROM and IIF
+ * exclude each other), and only bits 0x7f00 of the handle's own, drawn
+ * so that filters of one bucket rarely collide (-EEXIST).  TO goes in
+ * three filters in four, FROM or IIF (lo's, or a small one) in two in
+ * three, and a small classid half the time.
+ */
+static bool route4_options(unsigned char *msg, size_t *off, size_t cap,
+			   __u32 *handle)
+{
+	__u32 to = RAND_RANGE(0U, 0xffU), id, val;
+	bool has_to = !ONE_IN(4);
+
+	*handle = (has_to ? to : 0x8000) | (rnd_u32() & 0x7f00);
+	if (!put_actions(msg, off, cap, TCA_ROUTE4_ACT))
+		return false;
+	if (has_to)
+		put_nlattr(msg, off, cap, TCA_ROUTE4_TO, &to, sizeof(to));
+	switch (rnd_modulo_u32(3)) {
+	case 0:
+		id = RAND_RANGE(0U, 0xffU);
+		put_nlattr(msg, off, cap, TCA_ROUTE4_FROM, &id, sizeof(id));
+		*handle |= id << 16;
+		break;
+	case 1:
+		id = RAND_BOOL() ? 1 : RAND_RANGE(0U, 63U);
+		put_nlattr(msg, off, cap, TCA_ROUTE4_IIF, &id, sizeof(id));
+		*handle |= (id | 0x8000) << 16;
+		break;
+	default:
+		*handle |= 0xffffU << 16;
+		break;
+	}
+	if (RAND_BOOL()) {
+		val = TC_H_MAKE(RAND_RANGE(1U, 4U) << 16, RAND_RANGE(1U, 4U));
+		put_nlattr(msg, off, cap, TCA_ROUTE4_CLASSID, &val,
+			   sizeof(val));
+	}
+	return true;
+}
+
+/*
  * Every classifier parses its own TCA_OPTIONS namespace, which the outer
  * TCA_* types the attribute draws give it never are, so seven filter adds
  * in eight go out as one of these classifiers, drawn evenly: its
  * TCA_KIND, then the TCA_OPTIONS its change() parses, which hold the
  * actions.  A builder may set the filter's handle, which some
- * classifiers want nonzero.  Returns the new length of the message,
+ * classifiers want nonzero or derive from their options.  Returns the new length of the message,
  * whose first len bytes hold its header in a buffer of cap bytes; len
  * leaves it to the random draws.
  */
@@ -143,6 +187,7 @@ size_t append_tfilter_shape(struct nlmsghdr *nlh, size_t len, size_t cap)
 		{ "matchall", mall_options },
 		{ "basic", basic_options },
 		{ "fw", fw_options },
+		{ "route", route4_options },
 	};
 	unsigned char *msg = (unsigned char *) nlh;
 	size_t off = NLMSG_ALIGN(len), opts;
