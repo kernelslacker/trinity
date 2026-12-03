@@ -1,8 +1,8 @@
 /*
  * Self-check for cmp_hints_collect(): every KCOV_CMP_CONST record it
- * keeps must reach the hint pool, in trace order, and the RedQueen field
- * scan pins a timespec field only for a call that reads the native
- * layout.
+ * keeps must reach the hint pool, in trace order, and count against the
+ * calling ABI's syscall alone; and the RedQueen field scan pins a
+ * timespec field only for a call that reads the native layout.
  */
 
 #include <stdint.h>
@@ -99,8 +99,8 @@ static unsigned long collect_ip(unsigned int i)
 }
 
 /* One cmp_hints_collect() call over COLLECT_RECORDS 4-byte
- * KCOV_CMP_CONST records. */
-static void run_collect(void)
+ * KCOV_CMP_CONST records, from a call of @do32's ABI. */
+static void run_collect(bool do32)
 {
 	struct childdata *child;
 	unsigned int i;
@@ -124,7 +124,7 @@ static void run_collect(void)
 	nr_flushed = 0;
 	fake_this_child = child;
 
-	cmp_hints_collect(trace_buf, COLLECT_NR, false);
+	cmp_hints_collect(trace_buf, COLLECT_NR, do32);
 
 	fake_this_child = NULL;
 	free(child);
@@ -138,9 +138,13 @@ static void free_shm(void)
 	kcov_shm = NULL;
 }
 
-/* Every record, in order, went to the hint pool. */
-static void check_flushed(void)
+/* Every record, in order, went to the hint pool, and the inserts were
+ * counted for the syscall of @do32's ABI: a biarch build's two tables
+ * give COLLECT_NR to different syscalls. */
+static void check_flushed(bool do32)
 {
+	const unsigned long *inserts =
+		kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[COLLECT_NR];
 	unsigned int i;
 
 	if (nr_flushed != COLLECT_RECORDS)
@@ -151,6 +155,8 @@ static void check_flushed(void)
 		    flushed[i].size != 4)
 			BUG("cmp collect: the hint pool got the wrong records");
 	}
+	if (inserts[do32] != COLLECT_RECORDS || inserts[!do32] != 0)
+		BUG("cmp collect: one ABI's inserts were counted for its twin");
 }
 
 /* clock_nanosleep on i386 and x86_64. */
@@ -210,8 +216,11 @@ static unsigned int field_pins(bool do32bit, unsigned int nr)
 void cmp_collect_self_check(void);
 void cmp_collect_self_check(void)
 {
-	run_collect();
-	check_flushed();
+	run_collect(false);
+	check_flushed(false);
+	free_shm();
+	run_collect(true);
+	check_flushed(true);
 	free_shm();
 
 	if (field_pins(false, FIELD_NR_NATIVE) != 1)

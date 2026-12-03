@@ -258,8 +258,12 @@ static bool frontier_silent_decay_reject(unsigned int syscallnr,
 		unsigned long cmp_now, cmp_base;
 		unsigned long errno_now, errno_base;
 
+		/* Both ABIs' inserts, as the baseline holds them. */
 		cmp_now = __atomic_load_n(
-			&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[syscallnr],
+			&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[syscallnr][0],
+			__ATOMIC_RELAXED) +
+			  __atomic_load_n(
+			&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[syscallnr][1],
 			__ATOMIC_RELAXED);
 		cmp_base = __atomic_load_n(
 			&shm->stats.frontier.per_syscall.silent_cmp_baseline[syscallnr],

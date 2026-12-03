@@ -59,8 +59,12 @@ frontier_spare_lane_decide(unsigned int syscallnr, bool do32)
 	if (frontier_recent_count(syscallnr) != 0)
 		return FRONTIER_SPARE_WINDOWED_EDGES;
 
+	/* Both ABIs' inserts, as the baseline holds them. */
 	cmp_now = __atomic_load_n(
-		&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[syscallnr],
+		&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[syscallnr][0],
+		__ATOMIC_RELAXED) +
+		  __atomic_load_n(
+		&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[syscallnr][1],
 		__ATOMIC_RELAXED);
 	cmp_base = __atomic_load_n(
 		&shm->stats.frontier.per_syscall.silent_cmp_baseline[syscallnr],

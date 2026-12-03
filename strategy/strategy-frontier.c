@@ -215,8 +215,13 @@ static void frontier_record_productive(unsigned int nr, unsigned int ctx)
 		unsigned long cmp_snap, errno_snap = 0;
 		unsigned int cix;
 
+		/* The streak has no ABI dim, so its baseline holds both
+		 * ABIs' inserts, as the compares against it read them. */
 		cmp_snap = __atomic_load_n(
-			&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr],
+			&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][0],
+			__ATOMIC_RELAXED) +
+			   __atomic_load_n(
+			&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][1],
 			__ATOMIC_RELAXED);
 		/* Sum SUCCESS across every picker-context slice so the
 		 * silent-decay compare in pick-frontier.c uses matching
@@ -403,8 +408,11 @@ bool frontier_errno_plateau_should_decay(unsigned int nr, bool do32)
 	 * hits do not count, matching the global counter's semantics).  A
 	 * syscall producing CMP signal without PC-edge progress is still
 	 * earning post-plateau coverage of a different shape, so don't
-	 * decay it.  Monotonic non-decreasing same as the edges counter. */
-	cmp_inserts = __atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr],
+	 * decay it.  Monotonic non-decreasing same as the edges counter.
+	 * Both ABIs' inserts, as the calls and edges above are read. */
+	cmp_inserts = __atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][0],
+				      __ATOMIC_RELAXED) +
+		      __atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][1],
 				      __ATOMIC_RELAXED);
 	if (cmp_inserts > 0)
 		return false;

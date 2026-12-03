@@ -479,7 +479,11 @@ unsigned long cmp_frontier_weight(unsigned int nr)
 	if (kcov_shm == NULL || nr >= MAX_NR_SYSCALL)
 		return 0;
 
-	cmp_inserts = __atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr],
+	/* Both ABIs' inserts, as the conversion counters below hold
+	 * them. */
+	cmp_inserts = __atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][0],
+				      __ATOMIC_RELAXED) +
+		      __atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][1],
 				      __ATOMIC_RELAXED);
 	childop_inserts = __atomic_load_n(
 			&kcov_shm->childop_cmp.childop_cmp_pool_inserts[nr],

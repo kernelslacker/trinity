@@ -249,43 +249,53 @@ static void dump_stats_render_kcov_per_syscall_edge_calls_topn(unsigned int nr_s
 					&kcov_shm->transitions.per_syscall_transition_edges[i],
 					__ATOMIC_RELAXED);
 }
-static void dump_stats_render_kcov_per_syscall_cold_topn(unsigned int nr_syscalls_to_scan, const struct syscalltable *table)
+static void dump_stats_render_kcov_per_syscall_cold_topn(void)
 {
-	unsigned int i, j;
+	unsigned int nr_per_arch[2];
+	unsigned int arch, i, j;
 
-		unsigned int cmp_delta_nr[10];
+		/* A biarch build's two tables give one number to different
+		 * syscalls, so a row is a (number, ABI) pair, its id
+		 * arch * MAX_NR_SYSCALL + nr, named from its own table. */
+		unsigned int cmp_delta_id[10];
 		unsigned long cmp_delta_inserts[10];
 		unsigned int cmp_delta_count = 0;
 		bool any_cmp_delta = false;
 
 		memset(cmp_delta_inserts, 0, sizeof(cmp_delta_inserts));
-		for (i = 0; i < nr_syscalls_to_scan; i++) {
-			unsigned long prev = kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts_previous[i];
-			unsigned long curr = __atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[i], __ATOMIC_RELAXED);
-			unsigned long delta = sat_sub_ul(curr, prev);
+		syscall_scan_bounds(nr_per_arch);
+		for (arch = 0; arch < 2; arch++) {
+			for (i = 0; i < nr_per_arch[arch]; i++) {
+				unsigned long prev = kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts_previous[i][arch];
+				unsigned long curr = __atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[i][arch], __ATOMIC_RELAXED);
+				unsigned long delta = sat_sub_ul(curr, prev);
 
-			if (delta > 0)
-				any_cmp_delta = true;
+				if (delta > 0)
+					any_cmp_delta = true;
 
-			if (delta == 0)
-				continue;
+				if (delta == 0)
+					continue;
 
-			topn_push(cmp_delta_inserts, cmp_delta_nr, &cmp_delta_count, 10, delta, i);
+				topn_push(cmp_delta_inserts, cmp_delta_id, &cmp_delta_count, 10,
+					  delta, arch * MAX_NR_SYSCALL + i);
+			}
 		}
 
 		if (any_cmp_delta && cmp_delta_count > 0) {
 			output(0, "Top syscalls by CMP unique inserts (since last dump):\n");
 			for (j = 0; j < cmp_delta_count; j++) {
-				struct syscallentry *entry = table[cmp_delta_nr[j]].entry;
-				const char *name = entry ? entry->name : "???";
+				bool do32 = cmp_delta_id[j] >= MAX_NR_SYSCALL;
 
-				output(0, "  %-24s +%lu\n", name, cmp_delta_inserts[j]);
+				output(0, "  %-24s [arch=%s] +%lu\n",
+				       print_syscall_name(cmp_delta_id[j] % MAX_NR_SYSCALL, do32),
+				       do32 ? "32" : "64", cmp_delta_inserts[j]);
 			}
 		}
 
-		for (i = 0; i < nr_syscalls_to_scan; i++)
-			kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts_previous[i] =
-				__atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[i], __ATOMIC_RELAXED);
+		for (arch = 0; arch < 2; arch++)
+			for (i = 0; i < nr_per_arch[arch]; i++)
+				kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts_previous[i][arch] =
+					__atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[i][arch], __ATOMIC_RELAXED);
 }
 void dump_stats_render_kcov_per_syscall_yield_topn(unsigned int nr_syscalls_to_scan, const struct syscalltable *table)
 {
@@ -496,7 +506,7 @@ void dump_stats_render_kcov_top_edges_and_cold(unsigned int nr_syscalls_to_scan,
 	 * A syscall whose CMP-insert rate is high while its edge-growth
 	 * rate is flat is producing CMP signal that is not turning into
 	 * coverage -- the CMP-rising-PC-flat plateau pattern. */
-	dump_stats_render_kcov_per_syscall_cold_topn(nr_syscalls_to_scan, table);
+	dump_stats_render_kcov_per_syscall_cold_topn();
 
 	/* A biarch build's two tables give one number to different
 	 * syscalls, so each row is judged by its own ABI's counters, as
