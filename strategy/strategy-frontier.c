@@ -422,9 +422,12 @@ bool frontier_errno_plateau_should_decay(unsigned int nr, bool do32)
 	 * (prev_canon_pc, cur_canon_pc) ordering observed) for this syscall.
 	 * Like the CMP lane: a syscall flipping new transition slots is
 	 * earning control-flow coverage the PC bitmap misses, so the decay
-	 * must release.  Monotonic non-decreasing. */
+	 * must release.  Monotonic non-decreasing.  Both ABIs', as above. */
 	transition_edges = __atomic_load_n(
-		&kcov_shm->transitions.per_syscall_transition_edges_real_local[nr],
+		&kcov_shm->transitions.per_syscall_transition_edges_real_local[nr][0],
+		__ATOMIC_RELAXED) +
+			   __atomic_load_n(
+		&kcov_shm->transitions.per_syscall_transition_edges_real_local[nr][1],
 		__ATOMIC_RELAXED);
 	if (transition_edges > 0)
 		return false;

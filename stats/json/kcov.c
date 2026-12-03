@@ -215,14 +215,16 @@ static void json_emit_kcov_transition_topn(const struct syscalltable *table,
 
 	memset(tr_top_edges, 0, sizeof(tr_top_edges));
 	memset(tr_delta_edges, 0, sizeof(tr_delta_edges));
+	/* The rows name native syscalls, so they count the native slots,
+	 * as top_syscalls does. */
 	for (i = 0; i < nr_syscalls_to_scan; i++) {
 		unsigned long real = __atomic_load_n(
-			&kcov_shm->transitions.per_syscall_transition_edges_real[i],
+			&kcov_shm->transitions.per_syscall_transition_edges_real[i][0],
 			__ATOMIC_RELAXED);
 		unsigned long curr = __atomic_load_n(
-			&kcov_shm->transitions.per_syscall_transition_edges[i],
+			&kcov_shm->transitions.per_syscall_transition_edges[i][0],
 			__ATOMIC_RELAXED);
-		unsigned long prev = kcov_shm->transitions.per_syscall_transition_edges_previous[i];
+		unsigned long prev = kcov_shm->transitions.per_syscall_transition_edges_previous[i][0];
 		unsigned long delta = sat_sub_ul(curr, prev);
 
 		if (real > 0)
@@ -259,9 +261,9 @@ static void json_emit_kcov_transition_topn(const struct syscalltable *table,
 	putchar(']');
 
 	for (i = 0; i < nr_syscalls_to_scan; i++)
-		kcov_shm->transitions.per_syscall_transition_edges_previous[i] =
+		kcov_shm->transitions.per_syscall_transition_edges_previous[i][0] =
 			__atomic_load_n(
-				&kcov_shm->transitions.per_syscall_transition_edges[i],
+				&kcov_shm->transitions.per_syscall_transition_edges[i][0],
 				__ATOMIC_RELAXED);
 }
 

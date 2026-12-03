@@ -21,8 +21,9 @@
 
 #define NR	3
 
-/* kcov/kcov.c is not linked: the transition term stays out of the
- * blend, as under the default mode. */
+/* Owned by kcov/kcov.c in production.  OFF keeps the transition term
+ * out of the blend, as under the default mode, until the check that
+ * turns it on. */
 enum kcov_transition_reward_mode kcov_transition_reward_mode =
 	KCOV_TRANSITION_REWARD_OFF;
 
@@ -69,6 +70,19 @@ void frontier_cold_weight_self_check(void)
 	kcov_shm->per_syscall_cmp.per_syscall_diag[NR][1].distinct_pcs = 1UL << 20;
 	check_weight(false, blend_child, FRONTIER_COLD_SCALE * 3 / 4,
 		     "blend of a native syscall beside a yielding twin");
+
+	/* With the transition term on, a twin's new transitions must not
+	 * lower the weight either, while the syscall's own do: 2^20 of
+	 * them add an ilog2 of 20 to its 250 productive calls. */
+	kcov_transition_reward_mode = KCOV_TRANSITION_REWARD_SHADOW_ONLY;
+	kcov_shm->transitions.per_syscall_transition_edges_real_local[NR][1] = 1UL << 20;
+	check_weight(false, blend_child, FRONTIER_COLD_SCALE * 3 / 4,
+		     "blend of a native syscall beside a twin's transitions");
+	kcov_shm->transitions.per_syscall_transition_edges_real_local[NR][0] = 1UL << 20;
+	check_weight(false, blend_child,
+		     FRONTIER_COLD_SCALE - 270 * FRONTIER_COLD_SCALE / 1000,
+		     "blend of a native syscall's own transitions");
+	kcov_transition_reward_mode = KCOV_TRANSITION_REWARD_OFF;
 
 	free(blend_child);
 	free(kcov_shm);

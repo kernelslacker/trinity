@@ -173,81 +173,95 @@ static void dump_stats_render_kcov_per_syscall_noisy_topn(unsigned int nr_syscal
 		       clean_local, lane);
 	}
 }
-static void dump_stats_render_kcov_per_syscall_calls_topn(unsigned int nr_syscalls_to_scan, const struct syscalltable *table)
+static void dump_stats_render_kcov_per_syscall_calls_topn(void)
 {
-	unsigned int i, j;
+	unsigned int nr_per_arch[2];
+	unsigned int arch, i, j;
 
-		unsigned int tr_top_nr[10];
+		/* Rows are (number, ABI) pairs, as in the CMP-insert
+		 * top-N below. */
+		unsigned int tr_top_id[10];
 		unsigned long tr_top_edges[10];
 		unsigned int tr_top_count = 0;
 		bool any_tr = false;
 
 		memset(tr_top_edges, 0, sizeof(tr_top_edges));
-		for (i = 0; i < nr_syscalls_to_scan; i++) {
-			unsigned long tedges = __atomic_load_n(
-				&kcov_shm->transitions.per_syscall_transition_edges_real[i],
-				__ATOMIC_RELAXED);
+		syscall_scan_bounds(nr_per_arch);
+		for (arch = 0; arch < 2; arch++) {
+			for (i = 0; i < nr_per_arch[arch]; i++) {
+				unsigned long tedges = __atomic_load_n(
+					&kcov_shm->transitions.per_syscall_transition_edges_real[i][arch],
+					__ATOMIC_RELAXED);
 
-			if (tedges == 0)
-				continue;
-			any_tr = true;
-			topn_push(tr_top_edges, tr_top_nr, &tr_top_count,
-				  10, tedges, i);
+				if (tedges == 0)
+					continue;
+				any_tr = true;
+				topn_push(tr_top_edges, tr_top_id, &tr_top_count,
+					  10, tedges, arch * MAX_NR_SYSCALL + i);
+			}
 		}
 
 		if (any_tr && tr_top_count > 0) {
 			output(0, "Top transition-producing syscalls (shadow):\n");
 			for (j = 0; j < tr_top_count; j++) {
-				struct syscallentry *entry = table[tr_top_nr[j]].entry;
-				const char *name = entry ? entry->name : "???";
+				bool do32 = tr_top_id[j] >= MAX_NR_SYSCALL;
 
-				output(0, "  %-24s %lu\n",
-				       name, tr_top_edges[j]);
+				output(0, "  %-24s [arch=%s] %lu\n",
+				       print_syscall_name(tr_top_id[j] % MAX_NR_SYSCALL, do32),
+				       do32 ? "32" : "64", tr_top_edges[j]);
 			}
 		}
 }
-static void dump_stats_render_kcov_per_syscall_edge_calls_topn(unsigned int nr_syscalls_to_scan, const struct syscalltable *table)
+static void dump_stats_render_kcov_per_syscall_edge_calls_topn(void)
 {
-	unsigned int i, j;
+	unsigned int nr_per_arch[2];
+	unsigned int arch, i, j;
 
-		unsigned int tr_delta_nr[10];
+		/* Rows are (number, ABI) pairs, as in the CMP-insert
+		 * top-N below. */
+		unsigned int tr_delta_id[10];
 		unsigned long tr_delta_edges[10];
 		unsigned int tr_delta_count = 0;
 		bool any_tr_delta = false;
 
 		memset(tr_delta_edges, 0, sizeof(tr_delta_edges));
-		for (i = 0; i < nr_syscalls_to_scan; i++) {
-			unsigned long prev = kcov_shm->transitions.per_syscall_transition_edges_previous[i];
-			unsigned long curr = __atomic_load_n(
-				&kcov_shm->transitions.per_syscall_transition_edges[i],
-				__ATOMIC_RELAXED);
-			unsigned long delta = sat_sub_ul(curr, prev);
+		syscall_scan_bounds(nr_per_arch);
+		for (arch = 0; arch < 2; arch++) {
+			for (i = 0; i < nr_per_arch[arch]; i++) {
+				unsigned long prev = kcov_shm->transitions.per_syscall_transition_edges_previous[i][arch];
+				unsigned long curr = __atomic_load_n(
+					&kcov_shm->transitions.per_syscall_transition_edges[i][arch],
+					__ATOMIC_RELAXED);
+				unsigned long delta = sat_sub_ul(curr, prev);
 
-			if (delta > 0)
-				any_tr_delta = true;
-			if (delta == 0)
-				continue;
+				if (delta > 0)
+					any_tr_delta = true;
+				if (delta == 0)
+					continue;
 
-			topn_push(tr_delta_edges, tr_delta_nr,
-				  &tr_delta_count, 10, delta, i);
+				topn_push(tr_delta_edges, tr_delta_id,
+					  &tr_delta_count, 10, delta,
+					  arch * MAX_NR_SYSCALL + i);
+			}
 		}
 
 		if (any_tr_delta && tr_delta_count > 0) {
 			output(0, "Top syscalls by recent transition growth (shadow):\n");
 			for (j = 0; j < tr_delta_count; j++) {
-				struct syscallentry *entry = table[tr_delta_nr[j]].entry;
-				const char *name = entry ? entry->name : "???";
+				bool do32 = tr_delta_id[j] >= MAX_NR_SYSCALL;
 
-				output(0, "  %-24s +%lu\n",
-				       name, tr_delta_edges[j]);
+				output(0, "  %-24s [arch=%s] +%lu\n",
+				       print_syscall_name(tr_delta_id[j] % MAX_NR_SYSCALL, do32),
+				       do32 ? "32" : "64", tr_delta_edges[j]);
 			}
 		}
 
-		for (i = 0; i < nr_syscalls_to_scan; i++)
-			kcov_shm->transitions.per_syscall_transition_edges_previous[i] =
-				__atomic_load_n(
-					&kcov_shm->transitions.per_syscall_transition_edges[i],
-					__ATOMIC_RELAXED);
+		for (arch = 0; arch < 2; arch++)
+			for (i = 0; i < nr_per_arch[arch]; i++)
+				kcov_shm->transitions.per_syscall_transition_edges_previous[i][arch] =
+					__atomic_load_n(
+						&kcov_shm->transitions.per_syscall_transition_edges[i][arch],
+						__ATOMIC_RELAXED);
 }
 static void dump_stats_render_kcov_per_syscall_cold_topn(void)
 {
@@ -497,9 +511,9 @@ void dump_stats_render_kcov_top_edges_and_cold(unsigned int nr_syscalls_to_scan,
 	 * blocks are silent when transition coverage is OFF: the per-
 	 * syscall arrays stay zero, so the any_* gates skip the
 	 * headers. */
-	dump_stats_render_kcov_per_syscall_calls_topn(nr_syscalls_to_scan, table);
+	dump_stats_render_kcov_per_syscall_calls_topn();
 
-	dump_stats_render_kcov_per_syscall_edge_calls_topn(nr_syscalls_to_scan, table);
+	dump_stats_render_kcov_per_syscall_edge_calls_topn();
 
 	/* Sibling of "Top syscalls by recent edge growth": top-N by
 	 * delta of per_syscall_cmp_inserts since the last dump_stats().

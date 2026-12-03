@@ -131,22 +131,25 @@ cost is fleet-acceptable, ~16 MB).
 - `transition_distinct_edges` -- distinct first-sighting count of new
   transition slots.  Identical to `transition_edges_found` until a
   bucket layer is added.
-- `per_syscall_transition_edges[nr]` -- call-count semantics: bumped
-  once per `kcov_collect()` call that flipped at least one new
+- The four per-syscall arrays below are `[nr][do32]`: a biarch build's
+  two tables give one number to different syscalls, and each counts
+  its own transitions.
+- `per_syscall_transition_edges[nr][do32]` -- call-count semantics:
+  bumped once per `kcov_collect()` call that flipped at least one new
   transition slot.  Mirrors `per_syscall.per_syscall_edges[]`.
-- `per_syscall_transition_edges_previous[nr]` -- snapshot at the
+- `per_syscall_transition_edges_previous[nr][do32]` -- snapshot at the
   previous `dump_stats()` interval; drives the "top syscalls by recent
   transition growth" delta block.
-- `per_syscall_transition_edges_real[nr]` -- real edge-flip count:
-  sum across all calls of the number of new transition slots flipped
-  in that call.  A single call that opens an entirely new
+- `per_syscall_transition_edges_real[nr][do32]` -- real edge-flip
+  count: sum across all calls of the number of new transition slots
+  flipped in that call.  A single call that opens an entirely new
   control-flow region bumps this by the size of the region.
-- `per_syscall_transition_edges_real_local[nr]` -- local-mode-only
+- `per_syscall_transition_edges_real_local[nr][do32]` -- local-mode-only
   mirror.  Bumped only when the collecting kcov child is NOT in remote
   mode AND `kcov_transition_reward_mode != OFF`.  Consumed by the
-  `frontier_cold_weight()` blend as the transition-yield term so the
-  live picker (under COMBINED) sees a transition signal restricted to
-  traces whose PC ordering Trinity can trust.
+  `frontier_cold_weight()` blend as the transition-yield term, for the
+  picked ABI, so the live picker (under COMBINED) sees a transition
+  signal restricted to traces whose PC ordering Trinity can trust.
 
 ## reexec_gate
 

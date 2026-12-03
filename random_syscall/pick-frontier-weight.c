@@ -84,13 +84,9 @@
  * top is what makes blend_weight differ from old_weight under
  * COMBINED mode.
  *
- * Diag counters are split by [nr][do32]; sum both arch slots so
- * the blend's productivity numerator pairs against the unsplit
- * per_syscall_calls denominator -- matches the unsplit
- * per_syscall_edges shape the old branch uses.  Transitions are
- * unsplit by [do32] (the per_syscall_transition_edges family
- * never grew the arch split), so a single load suffices for the
- * transition term.
+ * Every term reads the picked ABI's slot, [nr][do32], like the
+ * edges and calls the old branch uses: a biarch build's two tables
+ * give one number to different syscalls.
  *
  * ilog2() is the per-call contribution clamp on each term: a
  * syscall whose single huge trace dumped a million transition
@@ -121,8 +117,6 @@ static unsigned long frontier_blend_weight(unsigned int nr, bool do32,
 	trew_mode = __atomic_load_n(&kcov_transition_reward_mode,
 				    __ATOMIC_RELAXED);
 
-	/* The transition counter has no ABI dim, so it alone stays the
-	 * two ABIs' sum. */
 	bucket_bits = __atomic_load_n(
 			&kcov_shm->per_syscall_cmp.per_syscall_diag[nr][do32].bucket_bits_real,
 			__ATOMIC_RELAXED);
@@ -132,7 +126,7 @@ static unsigned long frontier_blend_weight(unsigned int nr, bool do32,
 	transition_edges_real_local =
 		(trew_mode == KCOV_TRANSITION_REWARD_OFF) ? 0UL :
 		__atomic_load_n(
-			&kcov_shm->transitions.per_syscall_transition_edges_real_local[nr],
+			&kcov_shm->transitions.per_syscall_transition_edges_real_local[nr][do32],
 			__ATOMIC_RELAXED);
 
 	blend_productivity = edges +

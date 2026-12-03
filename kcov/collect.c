@@ -362,6 +362,7 @@ static void kcov_account_warm_known(unsigned int nr, bool do32,
  * only on a call that flipped a new transition slot.
  */
 static void kcov_account_transitions(struct kcov_child *kc, unsigned int nr,
+				     bool do32,
 				     unsigned long transitions_this_call)
 {
 	enum kcov_transition_reward_mode trew_mode =
@@ -369,15 +370,15 @@ static void kcov_account_transitions(struct kcov_child *kc, unsigned int nr,
 				__ATOMIC_RELAXED);
 
 	__atomic_fetch_add(
-		&kcov_shm->transitions.per_syscall_transition_edges[nr],
+		&kcov_shm->transitions.per_syscall_transition_edges[nr][do32],
 		1, __ATOMIC_RELAXED);
 	__atomic_fetch_add(
-		&kcov_shm->transitions.per_syscall_transition_edges_real[nr],
+		&kcov_shm->transitions.per_syscall_transition_edges_real[nr][do32],
 		transitions_this_call, __ATOMIC_RELAXED);
 	if (!kc->remote_mode &&
 	    trew_mode != KCOV_TRANSITION_REWARD_OFF)
 		__atomic_fetch_add(
-			&kcov_shm->transitions.per_syscall_transition_edges_real_local[nr],
+			&kcov_shm->transitions.per_syscall_transition_edges_real_local[nr][do32],
 			transitions_this_call,
 			__ATOMIC_RELAXED);
 
@@ -565,7 +566,7 @@ static void kcov_account_per_syscall(struct kcov_child *kc, unsigned int nr,
 			&kcov_shm->per_syscall_cmp.per_syscall_diag[nr][do32].distinct_pcs,
 			local_distinct_pcs, __ATOMIC_RELAXED);
 	if (transitions_this_call > 0)
-		kcov_account_transitions(kc, nr, transitions_this_call);
+		kcov_account_transitions(kc, nr, do32, transitions_this_call);
 }
 
 /* Drain the per-child kcov_child_local_stats staging counters
