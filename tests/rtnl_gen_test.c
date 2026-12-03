@@ -3964,7 +3964,7 @@ static void expect_action_attrs(const struct action_attrs *t)
 
 enum {
 	CLS_MATCHALL, CLS_BASIC, CLS_FW, CLS_ROUTE, CLS_CGROUP, CLS_FLOW,
-	CLS_BPF, CLS_U32, CLS_NR
+	CLS_BPF, CLS_U32, CLS_FLOWER, CLS_NR
 };
 
 /* The attributes of a classifier's TCA_OPTIONS that hold its actions and
@@ -3981,12 +3981,14 @@ static const struct {
 	[CLS_FLOW] = { "flow", TCA_FLOW_ACT, 0 },
 	[CLS_BPF] = { "bpf", TCA_BPF_ACT, TCA_BPF_CLASSID },
 	[CLS_U32] = { "u32", TCA_U32_ACT, TCA_U32_CLASSID },
+	[CLS_FLOWER] = { "flower", TCA_FLOWER_ACT, TCA_FLOWER_CLASSID },
 };
 
 struct tfilter_shape {
 	unsigned int adds;
 	unsigned int typed;		/* a KIND above, OPTIONS its change() takes */
-	unsigned int kind[CLS_NR];	/* ... by classifier */
+	unsigned int named[CLS_NR];	/* a KIND above with OPTIONS, by kind */
+	unsigned int kind[CLS_NR];	/* ... which its change() takes */
 	unsigned int acts[CLS_NR];	/* ... holding an action array */
 	unsigned int classid[CLS_NR];	/* ... and a classid */
 	unsigned int mall_flagged;	/* matchall's carrying TCA_MATCHALL_FLAGS */
@@ -3995,6 +3997,7 @@ struct tfilter_shape {
 	unsigned int flow_hash, flow_perturb, flow_baseclass;	/* flow's ... */
 	unsigned int bpf_ebpf, bpf_direct;	/* bpf's on a pooled program, ... */
 	unsigned int u32_tables;	/* u32's making a hash table */
+	unsigned int flower_l4;		/* flower's matching an IP protocol */
 };
 
 /* tc_flags_valid(): known bits only, and not both skip bits. */
@@ -4033,12 +4036,137 @@ static bool action_array(const unsigned char *p, size_t len)
 	return n != 0;
 }
 
+/* "Either IPv4 or IPv6" in flower_keys[]'s eth column. */
+#define FLOWER_ETH_IP	1
+
+/* The flower keys the builder sends: each one's policy width, and the
+ * ETH_TYPE and IP_PROTO it belongs under (0: any), which fl_set_key()
+ * selects it by (the addresses only by family, but a key of the other
+ * family would be the builder's mistake). */
+static const struct {
+	unsigned short type;
+	unsigned char width;
+	__u16 eth;
+	__u8 proto;
+} flower_keys[] = {
+	{ TCA_FLOWER_KEY_ETH_DST, 6, 0, 0 },
+	{ TCA_FLOWER_KEY_ETH_DST_MASK, 6, 0, 0 },
+	{ TCA_FLOWER_KEY_ETH_SRC, 6, 0, 0 },
+	{ TCA_FLOWER_KEY_ETH_SRC_MASK, 6, 0, 0 },
+	{ TCA_FLOWER_KEY_ETH_TYPE, 2, 0, 0 },
+	{ TCA_FLOWER_KEY_IP_PROTO, 1, FLOWER_ETH_IP, 0 },
+	{ TCA_FLOWER_KEY_IP_TOS, 1, FLOWER_ETH_IP, 0 },
+	{ TCA_FLOWER_KEY_IP_TOS_MASK, 1, FLOWER_ETH_IP, 0 },
+	{ TCA_FLOWER_KEY_IP_TTL, 1, FLOWER_ETH_IP, 0 },
+	{ TCA_FLOWER_KEY_IP_TTL_MASK, 1, FLOWER_ETH_IP, 0 },
+	{ TCA_FLOWER_KEY_IPV4_SRC, 4, ETH_P_IP, 0 },
+	{ TCA_FLOWER_KEY_IPV4_SRC_MASK, 4, ETH_P_IP, 0 },
+	{ TCA_FLOWER_KEY_IPV4_DST, 4, ETH_P_IP, 0 },
+	{ TCA_FLOWER_KEY_IPV4_DST_MASK, 4, ETH_P_IP, 0 },
+	{ TCA_FLOWER_KEY_IPV6_SRC, 16, ETH_P_IPV6, 0 },
+	{ TCA_FLOWER_KEY_IPV6_SRC_MASK, 16, ETH_P_IPV6, 0 },
+	{ TCA_FLOWER_KEY_IPV6_DST, 16, ETH_P_IPV6, 0 },
+	{ TCA_FLOWER_KEY_IPV6_DST_MASK, 16, ETH_P_IPV6, 0 },
+	{ TCA_FLOWER_KEY_TCP_SRC, 2, FLOWER_ETH_IP, IPPROTO_TCP },
+	{ TCA_FLOWER_KEY_TCP_SRC_MASK, 2, FLOWER_ETH_IP, IPPROTO_TCP },
+	{ TCA_FLOWER_KEY_TCP_DST, 2, FLOWER_ETH_IP, IPPROTO_TCP },
+	{ TCA_FLOWER_KEY_TCP_DST_MASK, 2, FLOWER_ETH_IP, IPPROTO_TCP },
+	{ TCA_FLOWER_KEY_TCP_FLAGS, 2, FLOWER_ETH_IP, IPPROTO_TCP },
+	{ TCA_FLOWER_KEY_TCP_FLAGS_MASK, 2, FLOWER_ETH_IP, IPPROTO_TCP },
+	{ TCA_FLOWER_KEY_UDP_SRC, 2, FLOWER_ETH_IP, IPPROTO_UDP },
+	{ TCA_FLOWER_KEY_UDP_SRC_MASK, 2, FLOWER_ETH_IP, IPPROTO_UDP },
+	{ TCA_FLOWER_KEY_UDP_DST, 2, FLOWER_ETH_IP, IPPROTO_UDP },
+	{ TCA_FLOWER_KEY_UDP_DST_MASK, 2, FLOWER_ETH_IP, IPPROTO_UDP },
+	{ TCA_FLOWER_KEY_SCTP_SRC, 2, FLOWER_ETH_IP, IPPROTO_SCTP },
+	{ TCA_FLOWER_KEY_SCTP_SRC_MASK, 2, FLOWER_ETH_IP, IPPROTO_SCTP },
+	{ TCA_FLOWER_KEY_SCTP_DST, 2, FLOWER_ETH_IP, IPPROTO_SCTP },
+	{ TCA_FLOWER_KEY_SCTP_DST_MASK, 2, FLOWER_ETH_IP, IPPROTO_SCTP },
+	{ TCA_FLOWER_KEY_ICMPV4_TYPE, 1, ETH_P_IP, IPPROTO_ICMP },
+	{ TCA_FLOWER_KEY_ICMPV4_TYPE_MASK, 1, ETH_P_IP, IPPROTO_ICMP },
+	{ TCA_FLOWER_KEY_ICMPV4_CODE, 1, ETH_P_IP, IPPROTO_ICMP },
+	{ TCA_FLOWER_KEY_ICMPV4_CODE_MASK, 1, ETH_P_IP, IPPROTO_ICMP },
+	{ TCA_FLOWER_KEY_ICMPV6_TYPE, 1, ETH_P_IPV6, IPPROTO_ICMPV6 },
+	{ TCA_FLOWER_KEY_ICMPV6_TYPE_MASK, 1, ETH_P_IPV6, IPPROTO_ICMPV6 },
+	{ TCA_FLOWER_KEY_ICMPV6_CODE, 1, ETH_P_IPV6, IPPROTO_ICMPV6 },
+	{ TCA_FLOWER_KEY_ICMPV6_CODE_MASK, 1, ETH_P_IPV6, IPPROTO_ICMPV6 },
+	{ TCA_FLOWER_KEY_VLAN_ID, 2, ETH_P_8021Q, 0 },
+	{ TCA_FLOWER_KEY_VLAN_PRIO, 1, ETH_P_8021Q, 0 },
+	{ TCA_FLOWER_KEY_VLAN_ETH_TYPE, 2, ETH_P_8021Q, 0 },
+	{ TCA_FLOWER_KEY_ARP_SIP, 4, ETH_P_ARP, 0 },
+	{ TCA_FLOWER_KEY_ARP_SIP_MASK, 4, ETH_P_ARP, 0 },
+	{ TCA_FLOWER_KEY_ARP_TIP, 4, ETH_P_ARP, 0 },
+	{ TCA_FLOWER_KEY_ARP_TIP_MASK, 4, ETH_P_ARP, 0 },
+	{ TCA_FLOWER_KEY_ARP_OP, 1, ETH_P_ARP, 0 },
+	{ TCA_FLOWER_KEY_ARP_OP_MASK, 1, ETH_P_ARP, 0 },
+	{ TCA_FLOWER_KEY_ARP_SHA, 6, ETH_P_ARP, 0 },
+	{ TCA_FLOWER_KEY_ARP_SHA_MASK, 6, ETH_P_ARP, 0 },
+	{ TCA_FLOWER_KEY_ARP_THA, 6, ETH_P_ARP, 0 },
+	{ TCA_FLOWER_KEY_ARP_THA_MASK, 6, ETH_P_ARP, 0 },
+};
+
+/* A flower filter's keys, each at its width and under the ETH_TYPE and
+ * IP_PROTO it belongs to; l4 says whether it matched an IP protocol. */
+static bool flower_keys_ok(const unsigned char *p, size_t len, bool *l4)
+{
+	const unsigned char *start = p;
+	size_t start_len = len;
+	const struct nlattr *nla;
+	__u16 eth = 0;
+	__u8 proto = 0;
+	unsigned int i;
+	__be16 be;
+
+	while ((nla = fit_attr(p, len)) != NULL) {
+		size_t total = NLA_ALIGN(nla->nla_len);
+		unsigned short type = nla->nla_type & NLA_TYPE_MASK;
+
+		if (type == TCA_FLOWER_KEY_ETH_TYPE &&
+		    nla->nla_len == NLA_HDRLEN + sizeof(be)) {
+			memcpy(&be, p + NLA_HDRLEN, sizeof(be));
+			eth = ntohs(be);
+		} else if (type == TCA_FLOWER_KEY_IP_PROTO &&
+			   nla->nla_len == NLA_HDRLEN + 1) {
+			proto = p[NLA_HDRLEN];
+		}
+		if (total >= len)
+			break;
+		p += total;
+		len -= total;
+	}
+	*l4 = proto != 0;
+	for (p = start, len = start_len; (nla = fit_attr(p, len)) != NULL;) {
+		size_t total = NLA_ALIGN(nla->nla_len);
+		unsigned short type = nla->nla_type & NLA_TYPE_MASK;
+
+		for (i = 0; i < ARRAY_SIZE(flower_keys); i++) {
+			if (flower_keys[i].type != type)
+				continue;
+			if (nla->nla_len != NLA_HDRLEN + flower_keys[i].width)
+				return false;
+			if (flower_keys[i].eth == FLOWER_ETH_IP ?
+			    eth != ETH_P_IP && eth != ETH_P_IPV6 :
+			    flower_keys[i].eth != 0 && flower_keys[i].eth != eth)
+				return false;
+			if (flower_keys[i].proto != 0 &&
+			    flower_keys[i].proto != proto)
+				return false;
+		}
+		if (total >= len)
+			break;
+		p += total;
+		len -= total;
+	}
+	return true;
+}
+
 /* TCA_OPTIONS of a classifier, as its change() parses them; the actions
  * also go to the action tally. */
 static void tally_cls_options(struct tfilter_shape *t,
 			      struct action_attrs *actions, unsigned int cls,
 			      __u32 handle, const unsigned char *p, size_t len)
 {
+	const unsigned char *options = p;
+	size_t options_len = len;
 	const struct nlattr *nla;
 	bool ok = true, acts = false, classid = false, flagged = false;
 	bool mask = false, indev = false;
@@ -4052,6 +4180,7 @@ static void tally_cls_options(struct tfilter_shape *t,
 	__u16 nops = 0;
 	bool divisor = false, sel_ok = false;
 	__u32 htid = TC_U32_ROOT;
+	bool l4 = false;
 
 	/* fw_change(): a new filter's handle is the mark it matches;
 	 * cls_cgroup_change() and flow_change(): a new filter has one. */
@@ -4163,6 +4292,12 @@ static void tally_cls_options(struct tfilter_shape *t,
 			ok &= plen == sizeof(struct tc_u32_mark);
 		} else if (cls == CLS_U32 && type == TCA_U32_FLAGS) {
 			ok &= plen == sizeof(val) && tc_flags_take(val);
+		} else if (cls == CLS_FLOWER && type == TCA_FLOWER_FLAGS) {
+			ok &= plen == sizeof(val) && tc_flags_take(val) &&
+			      !(val & TCA_CLS_FLAGS_SKIP_SW);
+		} else if (cls == CLS_FLOWER && type == TCA_FLOWER_INDEV) {
+			ok &= plen == sizeof("lo") &&
+			      !memcmp(p + NLA_HDRLEN, "lo", sizeof("lo"));
 		}
 		if (total >= len)
 			break;
@@ -4192,6 +4327,9 @@ static void tally_cls_options(struct tfilter_shape *t,
 		      sel_ok && (TC_U32_HTID(handle) == 0 ||
 				 (htid != TC_U32_ROOT &&
 				  TC_U32_HTID(handle) == htid));
+	/* fl_change(): keys fl_set_key() parses, as it selects them. */
+	if (cls == CLS_FLOWER)
+		ok &= flower_keys_ok(options, options_len, &l4);
 	/* cls_bpf_change(): one program, a classic one or a sched_cls fd. */
 	if (cls == CLS_BPF)
 		ok &= fd != (nops_seen && ops != NULL) &&
@@ -4214,6 +4352,7 @@ static void tally_cls_options(struct tfilter_shape *t,
 	t->bpf_ebpf += fd;
 	t->bpf_direct += direct;
 	t->u32_tables += divisor;
+	t->flower_l4 += l4;
 }
 
 static void tally_tfilter_shape(struct tfilter_shape *t,
@@ -4254,9 +4393,11 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
 		p += total;
 		len -= total;
 	}
-	if (cls < CLS_NR && options != NULL)
+	if (cls < CLS_NR && options != NULL) {
+		t->named[cls]++;
 		tally_cls_options(t, actions, cls, tcm.tcm_handle, options,
 				  options_len);
+	}
 }
 
 /*
@@ -4280,9 +4421,12 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * pooled sched_cls one half the time, takes its return for the verdict
  * half the time, and carries a classid one time in four.  A u32 filter
  * makes a hash table one time in four, and is otherwise a key node with
- * a selector its keys fit, a classid half the time.  The random draws
- * give one of these kinds eight times in 33 at most, and OPTIONS it
- * takes rarely.
+ * a selector its keys fit, a classid half the time.  A flower filter
+ * sends each key at its width under the ETH_TYPE and IP_PROTO it belongs
+ * to, matches an IP protocol three times in five, and carries a classid
+ * half the time.  The random draws give one of these kinds nine times in
+ * 33 at most, and OPTIONS it takes rarely, so of the filters naming a
+ * kind, all but a few percent must carry OPTIONS its change() takes.
  */
 static void expect_tfilter_shape(const struct tfilter_shape *t)
 {
@@ -4295,6 +4439,9 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 				1.0 / CLS_NR - 0.04, 1.0 / CLS_NR + 0.04,
 				cls_attrs[cls].kind,
 				"rtnl: the classifiers are not drawn evenly");
+		expect_fraction(t->kind[cls], t->named[cls], 0.97, 1.0,
+				cls_attrs[cls].kind,
+				"rtnl: a filter of this kind carries options its change() refuses");
 		expect_fraction(t->acts[cls], t->kind[cls], 0.99, 1.0,
 				cls_attrs[cls].kind,
 				"rtnl: a filter carries no action array tcf_action_init() walks");
@@ -4351,6 +4498,12 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 	expect_fraction(t->classid[CLS_U32], t->kind[CLS_U32], 0.29, 0.46,
 			"u32 filters",
 			"rtnl: a u32 key node does not carry a classid half the time");
+	expect_fraction(t->flower_l4, t->kind[CLS_FLOWER], 0.52, 0.68,
+			"flower filters",
+			"rtnl: a flower filter does not match an IP protocol three times in five");
+	expect_fraction(t->classid[CLS_FLOWER], t->kind[CLS_FLOWER], 0.42, 0.58,
+			"flower filters",
+			"rtnl: a flower filter does not carry a classid half the time");
 }
 
 /* ---------- The rounds --------------------------------------------------- */

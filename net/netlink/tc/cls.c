@@ -3,6 +3,7 @@
  * with the action array act.c builds.
  */
 #include <sys/socket.h>
+#include <netinet/in.h>
 #include <stddef.h>
 #include <string.h>
 #include <linux/bpf.h>
@@ -11,6 +12,7 @@
 #include <linux/rtnetlink.h>
 #include <linux/pkt_sched.h>
 #include <linux/pkt_cls.h>
+#include <linux/if_ether.h>
 #include "bpf.h"
 #include "../msg-internal.h"
 #include "../msg-rtnl-common.h"
@@ -383,6 +385,163 @@ static bool u32_options(unsigned char *msg, size_t *off, size_t cap,
 	return true;
 }
 
+/* A flower key of len random bytes in half the filters, with its mask
+ * (all ones without it) in half of those. */
+static void put_flower_key(unsigned char *msg, size_t *off, size_t cap,
+			   unsigned short key, unsigned short mask, size_t len)
+{
+	unsigned char val[16];
+
+	if (RAND_BOOL())
+		return;
+	generate_rand_bytes(val, len);
+	put_nlattr(msg, off, cap, key, val, len);
+	if (RAND_BOOL()) {
+		generate_rand_bytes(val, len);
+		put_nlattr(msg, off, cap, mask, val, len);
+	}
+}
+
+/* The IPv4 or IPv6 keys of a flower filter: an IP protocol, its ports,
+ * ICMP type and code or TCP flags, and the addresses, TOS and TTL. */
+static void put_flower_ip_keys(unsigned char *msg, size_t *off, size_t cap,
+			       bool v6)
+{
+	static const __u8 protos[] = {
+		IPPROTO_TCP, IPPROTO_UDP, IPPROTO_SCTP, IPPROTO_ICMP,
+	};
+	__u8 proto = RAND_ARRAY(protos);
+
+	if (proto == IPPROTO_ICMP && v6)
+		proto = IPPROTO_ICMPV6;
+	put_nlattr(msg, off, cap, TCA_FLOWER_KEY_IP_PROTO, &proto,
+		   sizeof(proto));
+	if (v6) {
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_IPV6_SRC,
+			       TCA_FLOWER_KEY_IPV6_SRC_MASK, 16);
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_IPV6_DST,
+			       TCA_FLOWER_KEY_IPV6_DST_MASK, 16);
+	} else {
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_IPV4_SRC,
+			       TCA_FLOWER_KEY_IPV4_SRC_MASK, 4);
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_IPV4_DST,
+			       TCA_FLOWER_KEY_IPV4_DST_MASK, 4);
+	}
+	put_flower_key(msg, off, cap, TCA_FLOWER_KEY_IP_TOS,
+		       TCA_FLOWER_KEY_IP_TOS_MASK, 1);
+	put_flower_key(msg, off, cap, TCA_FLOWER_KEY_IP_TTL,
+		       TCA_FLOWER_KEY_IP_TTL_MASK, 1);
+	switch (proto) {
+	case IPPROTO_TCP:
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_TCP_SRC,
+			       TCA_FLOWER_KEY_TCP_SRC_MASK, 2);
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_TCP_DST,
+			       TCA_FLOWER_KEY_TCP_DST_MASK, 2);
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_TCP_FLAGS,
+			       TCA_FLOWER_KEY_TCP_FLAGS_MASK, 2);
+		break;
+	case IPPROTO_UDP:
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_UDP_SRC,
+			       TCA_FLOWER_KEY_UDP_SRC_MASK, 2);
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_UDP_DST,
+			       TCA_FLOWER_KEY_UDP_DST_MASK, 2);
+		break;
+	case IPPROTO_SCTP:
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_SCTP_SRC,
+			       TCA_FLOWER_KEY_SCTP_SRC_MASK, 2);
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_SCTP_DST,
+			       TCA_FLOWER_KEY_SCTP_DST_MASK, 2);
+		break;
+	case IPPROTO_ICMP:
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ICMPV4_TYPE,
+			       TCA_FLOWER_KEY_ICMPV4_TYPE_MASK, 1);
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ICMPV4_CODE,
+			       TCA_FLOWER_KEY_ICMPV4_CODE_MASK, 1);
+		break;
+	default:
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ICMPV6_TYPE,
+			       TCA_FLOWER_KEY_ICMPV6_TYPE_MASK, 1);
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ICMPV6_CODE,
+			       TCA_FLOWER_KEY_ICMPV6_CODE_MASK, 1);
+		break;
+	}
+}
+
+/*
+ * fl_change() (fl_policy): fl_set_key() parses a key only under the
+ * keys that select it, ETH_TYPE and then IP_PROTO, so a filter picks a
+ * protocol first: IPv4 two times in five and IPv6 one in five, each with
+ * an IP protocol and that protocol's keys (put_flower_ip_keys()), a VLAN
+ * tag with an inner IPv4 or IPv6 type one in five, ARP one in ten, and
+ * one in ten no ETH_TYPE.  Every filter may match MACs too.
+ * TCA_FLOWER_FLAGS go in one filter in four, 0 or SKIP_HW (SKIP_SW is
+ * refused without hardware to take the filter), lo for its device in
+ * one in eight, and a small classid in half.
+ */
+static bool flower_options(unsigned char *msg, size_t *off, size_t cap,
+			   __unused__ __u32 *handle)
+{
+	unsigned int r = rnd_modulo_u32(10);
+	__be16 eth;
+	__u16 vid;
+	__u8 prio;
+	__u32 val;
+
+	if (!put_actions(msg, off, cap, TCA_FLOWER_ACT))
+		return false;
+	put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ETH_DST,
+		       TCA_FLOWER_KEY_ETH_DST_MASK, 6);
+	put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ETH_SRC,
+		       TCA_FLOWER_KEY_ETH_SRC_MASK, 6);
+	if (r < 6) {
+		eth = htons(r < 4 ? ETH_P_IP : ETH_P_IPV6);
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ETH_TYPE, &eth,
+			   sizeof(eth));
+		put_flower_ip_keys(msg, off, cap, r >= 4);
+	} else if (r < 8) {
+		eth = htons(ETH_P_8021Q);
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ETH_TYPE, &eth,
+			   sizeof(eth));
+		vid = rnd_modulo_u32(4096);
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_VLAN_ID, &vid,
+			   sizeof(vid));
+		if (RAND_BOOL()) {
+			prio = rnd_modulo_u32(8);
+			put_nlattr(msg, off, cap, TCA_FLOWER_KEY_VLAN_PRIO,
+				   &prio, sizeof(prio));
+		}
+		eth = htons(RAND_BOOL() ? ETH_P_IP : ETH_P_IPV6);
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_VLAN_ETH_TYPE, &eth,
+			   sizeof(eth));
+	} else if (r == 8) {
+		eth = htons(ETH_P_ARP);
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ETH_TYPE, &eth,
+			   sizeof(eth));
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ARP_SIP,
+			       TCA_FLOWER_KEY_ARP_SIP_MASK, 4);
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ARP_TIP,
+			       TCA_FLOWER_KEY_ARP_TIP_MASK, 4);
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ARP_OP,
+			       TCA_FLOWER_KEY_ARP_OP_MASK, 1);
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ARP_SHA,
+			       TCA_FLOWER_KEY_ARP_SHA_MASK, 6);
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ARP_THA,
+			       TCA_FLOWER_KEY_ARP_THA_MASK, 6);
+	}
+	if (ONE_IN(4)) {
+		val = RAND_BOOL() ? TCA_CLS_FLAGS_SKIP_HW : 0;
+		put_nlattr(msg, off, cap, TCA_FLOWER_FLAGS, &val, sizeof(val));
+	}
+	if (ONE_IN(8))
+		put_nlattr(msg, off, cap, TCA_FLOWER_INDEV, "lo", sizeof("lo"));
+	if (RAND_BOOL()) {
+		val = TC_H_MAKE(RAND_RANGE(1U, 4U) << 16, RAND_RANGE(1U, 4U));
+		put_nlattr(msg, off, cap, TCA_FLOWER_CLASSID, &val,
+			   sizeof(val));
+	}
+	return true;
+}
+
 /*
  * Every classifier parses its own TCA_OPTIONS namespace, which the outer
  * TCA_* types the attribute draws give it never are, so seven filter adds
@@ -408,6 +567,7 @@ size_t append_tfilter_shape(struct nlmsghdr *nlh, size_t len, size_t cap)
 		{ "flow", flow_options },
 		{ "bpf", bpf_options },
 		{ "u32", u32_options },
+		{ "flower", flower_options },
 	};
 	unsigned char *msg = (unsigned char *) nlh;
 	size_t off = NLMSG_ALIGN(len), opts;
