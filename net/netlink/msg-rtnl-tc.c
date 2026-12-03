@@ -198,8 +198,8 @@ size_t gen_rta_tc_payload(unsigned char *p, size_t avail,
 			"codel", "htb", "hfsc", "tbf", "sfq", "red", "prio",
 			"noqueue", "ingress", "clsact", "netem", "drr",
 			"mqprio", "multiq", "etf", "taprio", "ets", "cake",
-			"u32", "fw", "route", "tcindex", "basic", "cgroup",
-			"matchall", "flower", "bpf", "rsvp",
+			"u32", "fw", "route", "basic", "cgroup", "flow",
+			"matchall", "flower", "bpf",
 		};
 		const char *name = RAND_ARRAY(kinds);
 		size_t slen = strlen(name) + 1;

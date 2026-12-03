@@ -4425,7 +4425,7 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * sends each key at its width under the ETH_TYPE and IP_PROTO it belongs
  * to, matches an IP protocol three times in five, and carries a classid
  * half the time.  The random draws give one of these kinds nine times in
- * 33 at most, and OPTIONS it takes rarely, so of the filters naming a
+ * 32 at most, and OPTIONS it takes rarely, so of the filters naming a
  * kind, all but a few percent must carry OPTIONS its change() takes.
  */
 static void expect_tfilter_shape(const struct tfilter_shape *t)

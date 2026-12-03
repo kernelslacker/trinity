@@ -880,7 +880,7 @@ size_t gen_rta_chain_payload(unsigned char *p, size_t avail,
 		 * (where present) runs over TCA_OPTIONS. */
 		static const char *kinds[] = {
 			"flower", "basic", "matchall", "u32", "fw",
-			"route", "tcindex", "cgroup", "bpf", "rsvp",
+			"route", "cgroup", "bpf", "flow",
 		};
 		const char *name = RAND_ARRAY(kinds);
 		size_t slen = strlen(name) + 1;
