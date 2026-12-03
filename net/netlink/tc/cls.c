@@ -14,6 +14,7 @@
 #include "rtnl-tc-internal.h"
 #include "random.h"
 #include "rnd.h"
+#include "trinity.h"		/* __unused__ */
 #include "utils-macros.h"		/* ARRAY_SIZE, RAND_ARRAY */
 
 /*
@@ -49,7 +50,8 @@ static bool put_actions(unsigned char *msg, size_t *off, size_t cap,
  * refuses both), and a classid goes in one filter in four, naming a
  * small class as the tc headers do.
  */
-static bool mall_options(unsigned char *msg, size_t *off, size_t cap)
+static bool mall_options(unsigned char *msg, size_t *off, size_t cap,
+			 __unused__ __u32 *handle)
 {
 	static const __u32 mall_flags[] = {
 		0, TCA_CLS_FLAGS_SKIP_HW, TCA_CLS_FLAGS_SKIP_SW,
@@ -75,7 +77,8 @@ static bool mall_options(unsigned char *msg, size_t *off, size_t cap)
  * basic_change() (basic_policy): the actions, and a small classid
  * tcf_bind_filter() binds half the time.
  */
-static bool basic_options(unsigned char *msg, size_t *off, size_t cap)
+static bool basic_options(unsigned char *msg, size_t *off, size_t cap,
+			  __unused__ __u32 *handle)
 {
 	__u32 val;
 
@@ -90,25 +93,60 @@ static bool basic_options(unsigned char *msg, size_t *off, size_t cap)
 }
 
 /*
+ * fw_change() (fw_policy): a new filter matches the mark its handle
+ * names, so the handle is never 0 (-EINVAL), and the first filter of a
+ * tcf_proto fixes its mask: all ones without TCA_FW_MASK, which every
+ * later filter must then repeat or leave out, so the mask goes in one
+ * filter in four, all ones three times in four.  TCA_FW_INDEV names lo,
+ * the one device of a lane child's netns (tcf_change_indev()), one time
+ * in four, and a small classid goes in half the time.
+ */
+static bool fw_options(unsigned char *msg, size_t *off, size_t cap,
+		       __u32 *handle)
+{
+	__u32 val;
+
+	if (*handle == 0)
+		*handle = RAND_RANGE(1U, 8U);
+	if (!put_actions(msg, off, cap, TCA_FW_ACT))
+		return false;
+	if (ONE_IN(4)) {
+		val = ONE_IN(4) ? 0xffff : 0xffffffff;
+		put_nlattr(msg, off, cap, TCA_FW_MASK, &val, sizeof(val));
+	}
+	if (ONE_IN(4))
+		put_nlattr(msg, off, cap, TCA_FW_INDEV, "lo", sizeof("lo"));
+	if (RAND_BOOL()) {
+		val = TC_H_MAKE(RAND_RANGE(1U, 4U) << 16, RAND_RANGE(1U, 4U));
+		put_nlattr(msg, off, cap, TCA_FW_CLASSID, &val, sizeof(val));
+	}
+	return true;
+}
+
+/*
  * Every classifier parses its own TCA_OPTIONS namespace, which the outer
  * TCA_* types the attribute draws give it never are, so seven filter adds
  * in eight go out as one of these classifiers, drawn evenly: its
  * TCA_KIND, then the TCA_OPTIONS its change() parses, which hold the
- * actions.  Returns the new length of the message, whose first len bytes
- * hold its header in a buffer of cap bytes; len leaves it to the random
- * draws.
+ * actions.  A builder may set the filter's handle, which some
+ * classifiers want nonzero.  Returns the new length of the message,
+ * whose first len bytes hold its header in a buffer of cap bytes; len
+ * leaves it to the random draws.
  */
 size_t append_tfilter_shape(struct nlmsghdr *nlh, size_t len, size_t cap)
 {
 	static const struct {
 		const char *kind;
-		bool (*options)(unsigned char *msg, size_t *off, size_t cap);
+		bool (*options)(unsigned char *msg, size_t *off, size_t cap,
+				__u32 *handle);
 	} classifiers[] = {
 		{ "matchall", mall_options },
 		{ "basic", basic_options },
+		{ "fw", fw_options },
 	};
 	unsigned char *msg = (unsigned char *) nlh;
 	size_t off = NLMSG_ALIGN(len), opts;
+	struct tcmsg tcm;
 	struct nlattr nla;
 	unsigned int i;
 
@@ -121,8 +159,11 @@ size_t append_tfilter_shape(struct nlmsghdr *nlh, size_t len, size_t cap)
 
 	opts = off;
 	off += NLA_HDRLEN;
-	if (off > cap || !classifiers[i].options(msg, &off, cap))
+	memcpy(&tcm, NLMSG_DATA(nlh), sizeof(tcm));
+	if (off > cap ||
+	    !classifiers[i].options(msg, &off, cap, &tcm.tcm_handle))
 		return len;
+	memcpy(NLMSG_DATA(nlh), &tcm, sizeof(tcm));
 
 	nla.nla_len = off - opts;
 	nla.nla_type = TCA_OPTIONS | NLA_F_NESTED;

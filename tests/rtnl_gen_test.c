@@ -3954,7 +3954,7 @@ static void expect_action_attrs(const struct action_attrs *t)
 
 /* ---------- A filter add's classifier and its actions -------------------- */
 
-enum { CLS_MATCHALL, CLS_BASIC, CLS_NR };
+enum { CLS_MATCHALL, CLS_BASIC, CLS_FW, CLS_NR };
 
 /* The attributes of a classifier's TCA_OPTIONS that hold its actions and
  * its classid, which every classifier parses alike. */
@@ -3964,6 +3964,7 @@ static const struct {
 } cls_attrs[CLS_NR] = {
 	[CLS_MATCHALL] = { "matchall", TCA_MATCHALL_ACT, TCA_MATCHALL_CLASSID },
 	[CLS_BASIC] = { "basic", TCA_BASIC_ACT, TCA_BASIC_CLASSID },
+	[CLS_FW] = { "fw", TCA_FW_ACT, TCA_FW_CLASSID },
 };
 
 struct tfilter_shape {
@@ -3973,6 +3974,7 @@ struct tfilter_shape {
 	unsigned int acts[CLS_NR];	/* ... holding an action array */
 	unsigned int classid[CLS_NR];	/* ... and a classid */
 	unsigned int mall_flagged;	/* matchall's carrying TCA_MATCHALL_FLAGS */
+	unsigned int fw_mask, fw_indev;	/* fw's carrying TCA_FW_MASK, _INDEV */
 };
 
 /* tc_flags_valid(): known bits only, and not both skip bits. */
@@ -4015,10 +4017,15 @@ static bool action_array(const unsigned char *p, size_t len)
  * also go to the action tally. */
 static void tally_cls_options(struct tfilter_shape *t,
 			      struct action_attrs *actions, unsigned int cls,
-			      const unsigned char *p, size_t len)
+			      __u32 handle, const unsigned char *p, size_t len)
 {
 	const struct nlattr *nla;
 	bool ok = true, acts = false, classid = false, flagged = false;
+	bool mask = false, indev = false;
+
+	/* fw_change(): a new filter's handle is the mark it matches. */
+	if (cls == CLS_FW && handle == 0)
+		return;
 
 	while ((nla = fit_attr(p, len)) != NULL) {
 		size_t total = NLA_ALIGN(nla->nla_len);
@@ -4038,6 +4045,14 @@ static void tally_cls_options(struct tfilter_shape *t,
 		} else if (cls == CLS_MATCHALL && type == TCA_MATCHALL_FLAGS) {
 			flagged = true;
 			ok &= plen == sizeof(val) && tc_flags_take(val);
+		} else if (cls == CLS_FW && type == TCA_FW_MASK) {
+			mask = true;
+			ok &= plen == sizeof(val);
+		} else if (cls == CLS_FW && type == TCA_FW_INDEV) {
+			/* tcf_change_indev(): lo, a lane netns's device */
+			indev = true;
+			ok &= plen == sizeof("lo") &&
+			      !memcmp(p + NLA_HDRLEN, "lo", sizeof("lo"));
 		}
 		if (total >= len)
 			break;
@@ -4051,6 +4066,8 @@ static void tally_cls_options(struct tfilter_shape *t,
 	t->acts[cls] += acts;
 	t->classid[cls] += classid;
 	t->mall_flagged += flagged;
+	t->fw_mask += mask;
+	t->fw_indev += indev;
 }
 
 static void tally_tfilter_shape(struct tfilter_shape *t,
@@ -4061,10 +4078,12 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
 	const struct nlattr *nla;
 	size_t len, options_len = 0;
 	unsigned int cls = CLS_NR, i;
+	struct tcmsg tcm;
 
 	if (nlh->nlmsg_len < NLMSG_SPACE(sizeof(struct tcmsg)))
 		return;
 	t->adds++;
+	memcpy(&tcm, NLMSG_DATA(nlh), sizeof(tcm));
 	p = (const unsigned char *) nlh + NLMSG_SPACE(sizeof(struct tcmsg));
 	len = nlh->nlmsg_len - NLMSG_SPACE(sizeof(struct tcmsg));
 	while ((nla = fit_attr(p, len)) != NULL) {
@@ -4090,7 +4109,8 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
 		len -= total;
 	}
 	if (cls < CLS_NR && options != NULL)
-		tally_cls_options(t, actions, cls, options, options_len);
+		tally_cls_options(t, actions, cls, tcm.tcm_handle, options,
+				  options_len);
 }
 
 /*
@@ -4102,9 +4122,11 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * then OPTIONS its change() takes, holding one to three actions in the
  * array tcf_exts_validate_ex() hands tcf_action_init().  A matchall
  * filter carries flags tc_flags_valid() takes half the time and a
- * classid one time in four, a basic filter a classid half the time.  The
- * random draws give one of these kinds two times in 33 at most, and
- * OPTIONS it takes rarely.
+ * classid one time in four, a basic filter a classid half the time.  A
+ * fw filter has a handle, the mark it matches, and carries a mask one
+ * time in four, lo for its device one time in four and a classid half
+ * the time.  The random draws give one of these kinds three times in 33
+ * at most, and OPTIONS it takes rarely.
  */
 static void expect_tfilter_shape(const struct tfilter_shape *t)
 {
@@ -4130,6 +4152,13 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 	expect_fraction(t->classid[CLS_BASIC], t->kind[CLS_BASIC], 0.42, 0.58,
 			"basic filters",
 			"rtnl: a basic filter does not carry a classid half the time");
+	expect_fraction(t->fw_mask, t->kind[CLS_FW], 0.17, 0.33, "fw filters",
+			"rtnl: a fw filter does not carry a mask one time in four");
+	expect_fraction(t->fw_indev, t->kind[CLS_FW], 0.17, 0.33, "fw filters",
+			"rtnl: a fw filter does not name lo one time in four");
+	expect_fraction(t->classid[CLS_FW], t->kind[CLS_FW], 0.42, 0.58,
+			"fw filters",
+			"rtnl: a fw filter does not carry a classid half the time");
 }
 
 /* ---------- The rounds --------------------------------------------------- */
