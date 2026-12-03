@@ -178,7 +178,7 @@ static void decide_remote_mode(struct childdata *child,
 			 * baseline; Arm B substitutes the adaptive
 			 * disposition as the live remote_mode. */
 			bool adaptive_remote = remote_adaptive_decide(
-				rec->nr, entry, static_remote);
+				rec->nr, rec->do32bit, entry, static_remote);
 			child->kcov.remote_mode = child->remote_adaptive_arm_b ?
 				adaptive_remote : static_remote;
 		}

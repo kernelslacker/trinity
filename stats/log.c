@@ -292,15 +292,13 @@ static unsigned long stats_ts_window_delta(unsigned long cur,
  * window convention).  Sized by MAX_NR_SYSCALL rather than the active
  * count because entry->number is the stable numeric key we index by.
  *
- * bucket_bits_real (edges) IS arch-split at the shm side
- * (per_syscall_diag[nr][arch_ix].bucket_bits_real) so its prev array
- * carries the arch dim naturally.  The remaining counters are per-nr
- * only at the shm side (local_pc_edge_count[nr] etc), but the prev
- * array still carries the arch dim: in biarch mode the same nr
- * appears twice (once per table walk) and both entries need to see
- * the same delta.  Snapshotting per-arch lets each walk read a fresh
- * prev (last window's same-arch snapshot) and emit an identical
- * delta without a deferred commit pass.  MAX_NR_SYSCALL * 4 fields *
+ * The shm counters these deltas come from are arch-split
+ * ([nr][arch_ix]), all but the parent-side typed-inject count, which
+ * is per-nr only; its prev array still carries the arch dim: in biarch
+ * mode the same nr appears twice (once per table walk) and both
+ * entries need to see the same delta.  Snapshotting per-arch lets each
+ * walk read a fresh prev (last window's same-arch snapshot) and emit
+ * an identical delta without a deferred commit pass.  MAX_NR_SYSCALL * 4 fields *
  * 2 arch * sizeof(unsigned long) = 64 KiB total, all static in the
  * parent process. */
 static unsigned long stats_ts_prev_per_syscall_edges[MAX_NR_SYSCALL][2];
@@ -425,10 +423,10 @@ static void stats_timeseries_emit_table(const struct syscalltable *table,
 				__ATOMIC_RELAXED);
 			kcov_calls = per_syscall_calls_abi(nr, do32);
 			local_edges = __atomic_load_n(
-				&kcov_shm->pc_ctx.local_pc_edge_count[nr],
+				&kcov_shm->pc_ctx.local_pc_edge_count[nr][arch_ix],
 				__ATOMIC_RELAXED);
 			remote_edges = __atomic_load_n(
-				&kcov_shm->pc_ctx.remote_pc_edge_count[nr],
+				&kcov_shm->pc_ctx.remote_pc_edge_count[nr][arch_ix],
 				__ATOMIC_RELAXED);
 			cmp_injected = __atomic_load_n(
 				&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[nr][arch_ix],

@@ -116,7 +116,7 @@
  * file already takes (see frontier_cold_weight above for the sibling
  * pattern).
  */
-bool remote_adaptive_decide(unsigned int nr,
+bool remote_adaptive_decide(unsigned int nr, bool do32,
 				   struct syscallentry *entry,
 				   bool static_remote)
 {
@@ -128,13 +128,15 @@ bool remote_adaptive_decide(unsigned int nr,
 	if (kcov_shm == NULL || nr >= MAX_NR_SYSCALL || entry == NULL)
 		return static_remote;
 
-	rcalls = __atomic_load_n(&kcov_shm->pc_ctx.remote_pc_calls[nr],
+	/* A biarch build's two tables give one number to different
+	 * syscalls, so the evidence is the calling ABI's samples alone. */
+	rcalls = __atomic_load_n(&kcov_shm->pc_ctx.remote_pc_calls[nr][do32],
 				 __ATOMIC_RELAXED);
-	redgec = __atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_calls[nr],
+	redgec = __atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_calls[nr][do32],
 				 __ATOMIC_RELAXED);
-	lcalls = __atomic_load_n(&kcov_shm->pc_ctx.local_pc_calls[nr],
+	lcalls = __atomic_load_n(&kcov_shm->pc_ctx.local_pc_calls[nr][do32],
 				 __ATOMIC_RELAXED);
-	ledgec = __atomic_load_n(&kcov_shm->pc_ctx.local_pc_edge_calls[nr],
+	ledgec = __atomic_load_n(&kcov_shm->pc_ctx.local_pc_edge_calls[nr][do32],
 				 __ATOMIC_RELAXED);
 
 	if ((entry->flags & KCOV_REMOTE_HEAVY) && static_remote) {

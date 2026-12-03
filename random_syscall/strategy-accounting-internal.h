@@ -22,7 +22,7 @@
 #include "child.h"		/* struct childdata */
 
 void maybe_rotate_strategy(void);
-bool remote_adaptive_decide(unsigned int nr,
+bool remote_adaptive_decide(unsigned int nr, bool do32,
 			    struct syscallentry *entry,
 			    bool static_remote);
 void account_reexec_ab_cohort(struct childdata *child, unsigned long new_cmp);

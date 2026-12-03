@@ -202,17 +202,17 @@ static void kcov_account_new_edge(struct kcov_child *kc, unsigned int nr,
 	 * edge_count / pc_calls) is directly readable. */
 	if (kc->remote_mode) {
 		__atomic_fetch_add(
-			&kcov_shm->pc_ctx.remote_pc_edge_calls[nr],
+			&kcov_shm->pc_ctx.remote_pc_edge_calls[nr][do32],
 			1, __ATOMIC_RELAXED);
 		__atomic_fetch_add(
-			&kcov_shm->pc_ctx.remote_pc_edge_count[nr],
+			&kcov_shm->pc_ctx.remote_pc_edge_count[nr][do32],
 			edges_this_call, __ATOMIC_RELAXED);
 	} else {
 		__atomic_fetch_add(
-			&kcov_shm->pc_ctx.local_pc_edge_calls[nr],
+			&kcov_shm->pc_ctx.local_pc_edge_calls[nr][do32],
 			1, __ATOMIC_RELAXED);
 		__atomic_fetch_add(
-			&kcov_shm->pc_ctx.local_pc_edge_count[nr],
+			&kcov_shm->pc_ctx.local_pc_edge_count[nr][do32],
 			edges_this_call, __ATOMIC_RELAXED);
 	}
 	/* per_syscall_edges bumps by 1 (call-count semantics --
@@ -540,10 +540,10 @@ static void kcov_account_per_syscall(struct kcov_child *kc, unsigned int nr,
 	 * call into the mode-keyed slot so per-mode yield is
 	 * measurable per syscall. */
 	if (kc->remote_mode)
-		__atomic_fetch_add(&kcov_shm->pc_ctx.remote_pc_calls[nr],
+		__atomic_fetch_add(&kcov_shm->pc_ctx.remote_pc_calls[nr][do32],
 			1, __ATOMIC_RELAXED);
 	else
-		__atomic_fetch_add(&kcov_shm->pc_ctx.local_pc_calls[nr],
+		__atomic_fetch_add(&kcov_shm->pc_ctx.local_pc_calls[nr][do32],
 			1, __ATOMIC_RELAXED);
 	if (found_new) {
 		kcov_account_new_edge(kc, nr, do32, ctx, edges_this_call,

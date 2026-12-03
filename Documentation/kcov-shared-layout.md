@@ -16,18 +16,21 @@ static remote-sampling policy can spend half a syscall's samples on a
 mode with no annotated producer, invisible today behind the single
 global `remote_calls` counter.
 
-- `local_pc_calls[nr]` / `remote_pc_calls[nr]` count every
+- `local_pc_calls[nr][do32]` / `remote_pc_calls[nr][do32]` count every
   `kcov_collect()` invocation in that mode (apples-to-apples against
   `per_syscall.per_syscall_calls[]` which still tracks both modes
   summed).
-- `local_pc_edge_calls[nr]` / `remote_pc_edge_calls[nr]` count calls
-  that produced `>= 1` fresh edge (call-count semantics matching
-  `per_syscall.per_syscall_edges[]`).
-- `local_pc_edge_count[nr]` / `remote_pc_edge_count[nr]` carry the raw
-  fresh-edge tally so a single big call is not flattened to the same
-  weight as a tiny one.
+- `local_pc_edge_calls[nr][do32]` / `remote_pc_edge_calls[nr][do32]`
+  count calls that produced `>= 1` fresh edge (call-count semantics
+  matching `per_syscall.per_syscall_edges[]`).
+- `local_pc_edge_count[nr][do32]` / `remote_pc_edge_count[nr][do32]`
+  carry the raw fresh-edge tally so a single big call is not flattened
+  to the same weight as a tiny one.
 
-All bumped in `kcov_collect()` keyed on `kc->remote_mode`.  The
+All bumped in `kcov_collect()` keyed on `kc->remote_mode`, in the
+calling ABI's slot: a biarch build's two tables give one number to
+different syscalls, and `remote_adaptive_decide()` judges each by its
+own samples.  The
 `childop_*_pc_*[]` mirrors are indexed by `op = nr -
 CHILDOP_KCOV_NR_BASE` inside `kcov_collect()` with the same semantics.
 

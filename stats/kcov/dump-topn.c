@@ -410,13 +410,15 @@ void dump_stats_render_kcov_per_syscall_dedup_topn(unsigned int nr_syscalls_to_s
 		unsigned int lr_top_count = 0;
 
 		memset(lr_top_total, 0, sizeof(lr_top_total));
+		/* Both ABIs' counts under the native name, as the remote
+		 * views in dump-remote.c add them. */
 		for (i = 0; i < nr_syscalls_to_scan; i++) {
-			unsigned long lc = __atomic_load_n(
-				&kcov_shm->pc_ctx.local_pc_calls[i],
-				__ATOMIC_RELAXED);
-			unsigned long rc = __atomic_load_n(
-				&kcov_shm->pc_ctx.remote_pc_calls[i],
-				__ATOMIC_RELAXED);
+			unsigned long lc =
+				__atomic_load_n(&kcov_shm->pc_ctx.local_pc_calls[i][0], __ATOMIC_RELAXED) +
+				__atomic_load_n(&kcov_shm->pc_ctx.local_pc_calls[i][1], __ATOMIC_RELAXED);
+			unsigned long rc =
+				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_calls[i][0], __ATOMIC_RELAXED) +
+				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_calls[i][1], __ATOMIC_RELAXED);
 			unsigned long tot = lc + rc;
 
 			if (tot == 0)
@@ -435,24 +437,24 @@ void dump_stats_render_kcov_per_syscall_dedup_topn(unsigned int nr_syscalls_to_s
 					table[lr_top_nr[j]].entry;
 				const char *name = entry ? entry->name : "???";
 				unsigned int nr = lr_top_nr[j];
-				unsigned long lc = __atomic_load_n(
-					&kcov_shm->pc_ctx.local_pc_calls[nr],
-					__ATOMIC_RELAXED);
-				unsigned long lec = __atomic_load_n(
-					&kcov_shm->pc_ctx.local_pc_edge_calls[nr],
-					__ATOMIC_RELAXED);
-				unsigned long len_ = __atomic_load_n(
-					&kcov_shm->pc_ctx.local_pc_edge_count[nr],
-					__ATOMIC_RELAXED);
-				unsigned long rc = __atomic_load_n(
-					&kcov_shm->pc_ctx.remote_pc_calls[nr],
-					__ATOMIC_RELAXED);
-				unsigned long rec = __atomic_load_n(
-					&kcov_shm->pc_ctx.remote_pc_edge_calls[nr],
-					__ATOMIC_RELAXED);
-				unsigned long ren = __atomic_load_n(
-					&kcov_shm->pc_ctx.remote_pc_edge_count[nr],
-					__ATOMIC_RELAXED);
+				unsigned long lc =
+					__atomic_load_n(&kcov_shm->pc_ctx.local_pc_calls[nr][0], __ATOMIC_RELAXED) +
+					__atomic_load_n(&kcov_shm->pc_ctx.local_pc_calls[nr][1], __ATOMIC_RELAXED);
+				unsigned long lec =
+					__atomic_load_n(&kcov_shm->pc_ctx.local_pc_edge_calls[nr][0], __ATOMIC_RELAXED) +
+					__atomic_load_n(&kcov_shm->pc_ctx.local_pc_edge_calls[nr][1], __ATOMIC_RELAXED);
+				unsigned long len_ =
+					__atomic_load_n(&kcov_shm->pc_ctx.local_pc_edge_count[nr][0], __ATOMIC_RELAXED) +
+					__atomic_load_n(&kcov_shm->pc_ctx.local_pc_edge_count[nr][1], __ATOMIC_RELAXED);
+				unsigned long rc =
+					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_calls[nr][0], __ATOMIC_RELAXED) +
+					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_calls[nr][1], __ATOMIC_RELAXED);
+				unsigned long rec =
+					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_calls[nr][0], __ATOMIC_RELAXED) +
+					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_calls[nr][1], __ATOMIC_RELAXED);
+				unsigned long ren =
+					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_count[nr][0], __ATOMIC_RELAXED) +
+					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_count[nr][1], __ATOMIC_RELAXED);
 
 				output(0, "  %-24s %10lu %10lu %10lu %10lu %10lu %10lu\n",
 				       name, lc, lec, len_, rc, rec, ren);

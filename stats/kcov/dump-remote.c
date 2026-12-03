@@ -10,6 +10,10 @@
 
 #include "dump-internal.h"
 
+/* The per-syscall views below walk the native table, so each row adds
+ * both ABIs' local and remote counts under the native name, as the
+ * remote-enable counters beside them hold one slot per number. */
+
 /* Helpers shared by the "Top remote-edge producers" view in
  * dump_stats_kcov_block().  The view emits one row per top syscall
  * AND one row per top childop with the same column shape, so both
@@ -61,9 +65,9 @@ void dump_stats_render_kcov_remote_edge_producers(unsigned int nr_syscalls_to_sc
 		memset(op_top_rec, 0, sizeof(op_top_rec));
 
 		for (i = 0; i < nr_syscalls_to_scan; i++) {
-			unsigned long rec = __atomic_load_n(
-				&kcov_shm->pc_ctx.remote_pc_edge_count[i],
-				__ATOMIC_RELAXED);
+			unsigned long rec =
+				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_count[i][0], __ATOMIC_RELAXED) +
+				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_count[i][1], __ATOMIC_RELAXED);
 
 			if (rec == 0)
 				continue;
@@ -99,21 +103,21 @@ void dump_stats_render_kcov_remote_edge_producers(unsigned int nr_syscalls_to_sc
 				table[re_top_nr[j]].entry;
 			const char *name = entry ? entry->name : "???";
 			unsigned int nr = re_top_nr[j];
-			unsigned long lc = __atomic_load_n(
-				&kcov_shm->pc_ctx.local_pc_calls[nr],
-				__ATOMIC_RELAXED);
-			unsigned long lec = __atomic_load_n(
-				&kcov_shm->pc_ctx.local_pc_edge_calls[nr],
-				__ATOMIC_RELAXED);
-			unsigned long len_ = __atomic_load_n(
-				&kcov_shm->pc_ctx.local_pc_edge_count[nr],
-				__ATOMIC_RELAXED);
-			unsigned long rc = __atomic_load_n(
-				&kcov_shm->pc_ctx.remote_pc_calls[nr],
-				__ATOMIC_RELAXED);
-			unsigned long rec = __atomic_load_n(
-				&kcov_shm->pc_ctx.remote_pc_edge_calls[nr],
-				__ATOMIC_RELAXED);
+			unsigned long lc =
+				__atomic_load_n(&kcov_shm->pc_ctx.local_pc_calls[nr][0], __ATOMIC_RELAXED) +
+				__atomic_load_n(&kcov_shm->pc_ctx.local_pc_calls[nr][1], __ATOMIC_RELAXED);
+			unsigned long lec =
+				__atomic_load_n(&kcov_shm->pc_ctx.local_pc_edge_calls[nr][0], __ATOMIC_RELAXED) +
+				__atomic_load_n(&kcov_shm->pc_ctx.local_pc_edge_calls[nr][1], __ATOMIC_RELAXED);
+			unsigned long len_ =
+				__atomic_load_n(&kcov_shm->pc_ctx.local_pc_edge_count[nr][0], __ATOMIC_RELAXED) +
+				__atomic_load_n(&kcov_shm->pc_ctx.local_pc_edge_count[nr][1], __ATOMIC_RELAXED);
+			unsigned long rc =
+				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_calls[nr][0], __ATOMIC_RELAXED) +
+				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_calls[nr][1], __ATOMIC_RELAXED);
+			unsigned long rec =
+				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_calls[nr][0], __ATOMIC_RELAXED) +
+				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_calls[nr][1], __ATOMIC_RELAXED);
 			unsigned long ren = re_top_rec[j];
 			char fbuf[4], lrate[8], rrate[8];
 
@@ -171,19 +175,19 @@ void dump_stats_render_kcov_remote_only_winners(unsigned int nr_syscalls_to_scan
 		memset(ro_top_rate, 0, sizeof(ro_top_rate));
 
 		for (i = 0; i < nr_syscalls_to_scan; i++) {
-			unsigned long lec = __atomic_load_n(
-				&kcov_shm->pc_ctx.local_pc_edge_calls[i],
-				__ATOMIC_RELAXED);
-			unsigned long rec = __atomic_load_n(
-				&kcov_shm->pc_ctx.remote_pc_edge_calls[i],
-				__ATOMIC_RELAXED);
+			unsigned long lec =
+				__atomic_load_n(&kcov_shm->pc_ctx.local_pc_edge_calls[i][0], __ATOMIC_RELAXED) +
+				__atomic_load_n(&kcov_shm->pc_ctx.local_pc_edge_calls[i][1], __ATOMIC_RELAXED);
+			unsigned long rec =
+				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_calls[i][0], __ATOMIC_RELAXED) +
+				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_calls[i][1], __ATOMIC_RELAXED);
 			unsigned long ren, rate;
 
 			if (lec != 0 || rec == 0)
 				continue;
-			ren = __atomic_load_n(
-				&kcov_shm->pc_ctx.remote_pc_edge_count[i],
-				__ATOMIC_RELAXED);
+			ren =
+				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_count[i][0], __ATOMIC_RELAXED) +
+				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_count[i][1], __ATOMIC_RELAXED);
 			/* rec > 0 here; ren >= rec by
 			 * construction so rate is >= 1.000. */
 			rate = (ren * 1000UL) / rec;
@@ -202,18 +206,18 @@ void dump_stats_render_kcov_remote_only_winners(unsigned int nr_syscalls_to_scan
 				const char *name = entry ? entry->name : "???";
 				unsigned int nr = ro_top_nr[j];
 				unsigned long milli = ro_top_rate[j];
-				unsigned long lc = __atomic_load_n(
-					&kcov_shm->pc_ctx.local_pc_calls[nr],
-					__ATOMIC_RELAXED);
-				unsigned long rc = __atomic_load_n(
-					&kcov_shm->pc_ctx.remote_pc_calls[nr],
-					__ATOMIC_RELAXED);
-				unsigned long rec = __atomic_load_n(
-					&kcov_shm->pc_ctx.remote_pc_edge_calls[nr],
-					__ATOMIC_RELAXED);
-				unsigned long ren = __atomic_load_n(
-					&kcov_shm->pc_ctx.remote_pc_edge_count[nr],
-					__ATOMIC_RELAXED);
+				unsigned long lc =
+					__atomic_load_n(&kcov_shm->pc_ctx.local_pc_calls[nr][0], __ATOMIC_RELAXED) +
+					__atomic_load_n(&kcov_shm->pc_ctx.local_pc_calls[nr][1], __ATOMIC_RELAXED);
+				unsigned long rc =
+					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_calls[nr][0], __ATOMIC_RELAXED) +
+					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_calls[nr][1], __ATOMIC_RELAXED);
+				unsigned long rec =
+					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_calls[nr][0], __ATOMIC_RELAXED) +
+					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_calls[nr][1], __ATOMIC_RELAXED);
+				unsigned long ren =
+					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_count[nr][0], __ATOMIC_RELAXED) +
+					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_count[nr][1], __ATOMIC_RELAXED);
 
 				output(0, "  %-24s %10lu %10lu %10lu %10lu %4lu.%03lu\n",
 				       name, lc, rc, rec, ren,
@@ -307,9 +311,9 @@ void dump_stats_render_kcov_remote_wasted(unsigned int nr_syscalls_to_scan, cons
 
 			if (req < REMOTE_WASTE_FLOOR)
 				continue;
-			rec = __atomic_load_n(
-				&kcov_shm->pc_ctx.remote_pc_edge_calls[i],
-				__ATOMIC_RELAXED);
+			rec =
+				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_calls[i][0], __ATOMIC_RELAXED) +
+				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_calls[i][1], __ATOMIC_RELAXED);
 			if (rec != 0)
 				continue;
 			topn_push(w_top_req, w_top_nr,
@@ -338,12 +342,12 @@ void dump_stats_render_kcov_remote_wasted(unsigned int nr_syscalls_to_scan, cons
 				unsigned long fbl = __atomic_load_n(
 					&kcov_shm->remote_enable.remote_fallback_to_local[nr],
 					__ATOMIC_RELAXED);
-				unsigned long rc = __atomic_load_n(
-					&kcov_shm->pc_ctx.remote_pc_calls[nr],
-					__ATOMIC_RELAXED);
-				unsigned long ren = __atomic_load_n(
-					&kcov_shm->pc_ctx.remote_pc_edge_count[nr],
-					__ATOMIC_RELAXED);
+				unsigned long rc =
+					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_calls[nr][0], __ATOMIC_RELAXED) +
+					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_calls[nr][1], __ATOMIC_RELAXED);
+				unsigned long ren =
+					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_count[nr][0], __ATOMIC_RELAXED) +
+					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_count[nr][1], __ATOMIC_RELAXED);
 				bool heavy = entry &&
 					(entry->flags & KCOV_REMOTE_HEAVY);
 

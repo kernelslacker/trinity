@@ -1543,6 +1543,11 @@ FAKE_SRCS	+= frontier_cool_test.c
 PARENT_SRCS	+= $(TOP)/strategy/strategy-frontier-errno.c
 FAKE_SRCS	+= frontier_errno_test.c
 
+# random_syscall/remote-adaptive.c brings remote_adaptive_decide(), which
+# remote_adaptive_test.c holds to the ABI of the syscall it decides for.
+PARENT_SRCS	+= $(TOP)/random_syscall/remote-adaptive.c
+FAKE_SRCS	+= remote_adaptive_test.c
+
 # strategy/strategy-plateau.c brings plateau_snapshot_capture(), whose
 # per-group split plateau_snapshot_test.c holds to both biarch tables.
 PARENT_SRCS	+= $(TOP)/strategy/strategy-plateau.c

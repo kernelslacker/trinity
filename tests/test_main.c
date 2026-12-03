@@ -76,6 +76,7 @@ void cold_skip_self_check(void);
 void expensive_accept_self_check(void);
 void frontier_cold_weight_self_check(void);
 void frontier_errno_self_check(void);
+void remote_adaptive_self_check(void);
 void cmp_frontier_weight_self_check(void);
 void frontier_cool_self_check(void);
 void plateau_snapshot_self_check(void);
@@ -521,6 +522,11 @@ int main(int argc, char **argv)
 	printf("  frontier_errno_self_check ... ");
 	fflush(stdout);
 	frontier_errno_self_check();
+	printf("OK\n");
+
+	printf("  remote_adaptive_self_check ... ");
+	fflush(stdout);
+	remote_adaptive_self_check();
 	printf("OK\n");
 
 	printf("  frontier_cool_self_check ... ");
