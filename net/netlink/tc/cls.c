@@ -182,6 +182,67 @@ static bool cgroup_options(unsigned char *msg, size_t *off, size_t cap,
 }
 
 /*
+ * flow_change() (flow_policy): a new filter wants a nonzero handle and
+ * TCA_FLOW_KEYS, a mask of FLOW_KEY_* bits, drawn evenly.  MAP mode, the
+ * default, maps exactly one key (-EINVAL past it) through MASK, XOR,
+ * ADDEND, DIVISOR and RSHIFT (31 at most), each in half the filters;
+ * HASH mode hashes one to four keys into DIVISOR buckets, re-seeded
+ * every PERTURB seconds in a quarter of them (MAP refuses PERTURB).  A
+ * BASECLASS needs a nonzero minor and goes in three filters in four; one
+ * on a shared block must carry it.
+ */
+static bool flow_options(unsigned char *msg, size_t *off, size_t cap,
+			 __u32 *handle)
+{
+	static const unsigned short map_attrs[] = {
+		TCA_FLOW_MASK, TCA_FLOW_XOR, TCA_FLOW_ADDEND, TCA_FLOW_DIVISOR,
+	};
+	bool hash = RAND_BOOL();
+	unsigned int nkeys = hash ? RAND_RANGE(1U, 4U) : 1, i;
+	__u32 keys = 0, val;
+
+	if (*handle == 0)
+		*handle = RAND_RANGE(1U, 8U);
+	if (!put_actions(msg, off, cap, TCA_FLOW_ACT))
+		return false;
+	while ((unsigned int) __builtin_popcount(keys) < nkeys)
+		keys |= 1U << rnd_modulo_u32(FLOW_KEY_MAX + 1);
+	put_nlattr(msg, off, cap, TCA_FLOW_KEYS, &keys, sizeof(keys));
+	if (hash || RAND_BOOL()) {
+		val = hash ? FLOW_MODE_HASH : FLOW_MODE_MAP;
+		put_nlattr(msg, off, cap, TCA_FLOW_MODE, &val, sizeof(val));
+	}
+	if (hash) {
+		val = 1U << rnd_modulo_u32(11);
+		put_nlattr(msg, off, cap, TCA_FLOW_DIVISOR, &val, sizeof(val));
+		if (ONE_IN(4)) {
+			val = RAND_RANGE(1U, 60U);
+			put_nlattr(msg, off, cap, TCA_FLOW_PERTURB, &val,
+				   sizeof(val));
+		}
+	} else {
+		for (i = 0; i < ARRAY_SIZE(map_attrs); i++) {
+			if (RAND_BOOL()) {
+				val = rnd_u32();
+				put_nlattr(msg, off, cap, map_attrs[i], &val,
+					   sizeof(val));
+			}
+		}
+		if (RAND_BOOL()) {
+			val = rnd_modulo_u32(32);
+			put_nlattr(msg, off, cap, TCA_FLOW_RSHIFT, &val,
+				   sizeof(val));
+		}
+	}
+	if (!ONE_IN(4)) {
+		val = TC_H_MAKE(RAND_RANGE(1U, 4U) << 16, RAND_RANGE(1U, 4U));
+		put_nlattr(msg, off, cap, TCA_FLOW_BASECLASS, &val,
+			   sizeof(val));
+	}
+	return true;
+}
+
+/*
  * Every classifier parses its own TCA_OPTIONS namespace, which the outer
  * TCA_* types the attribute draws give it never are, so seven filter adds
  * in eight go out as one of these classifiers, drawn evenly: its
@@ -203,6 +264,7 @@ size_t append_tfilter_shape(struct nlmsghdr *nlh, size_t len, size_t cap)
 		{ "fw", fw_options },
 		{ "route", route4_options },
 		{ "cgroup", cgroup_options },
+		{ "flow", flow_options },
 	};
 	unsigned char *msg = (unsigned char *) nlh;
 	size_t off = NLMSG_ALIGN(len), opts;

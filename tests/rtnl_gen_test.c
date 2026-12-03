@@ -3954,7 +3954,9 @@ static void expect_action_attrs(const struct action_attrs *t)
 
 /* ---------- A filter add's classifier and its actions -------------------- */
 
-enum { CLS_MATCHALL, CLS_BASIC, CLS_FW, CLS_ROUTE, CLS_CGROUP, CLS_NR };
+enum {
+	CLS_MATCHALL, CLS_BASIC, CLS_FW, CLS_ROUTE, CLS_CGROUP, CLS_FLOW, CLS_NR
+};
 
 /* The attributes of a classifier's TCA_OPTIONS that hold its actions and
  * its classid, which every classifier parses alike. */
@@ -3967,6 +3969,7 @@ static const struct {
 	[CLS_FW] = { "fw", TCA_FW_ACT, TCA_FW_CLASSID },
 	[CLS_ROUTE] = { "route", TCA_ROUTE4_ACT, TCA_ROUTE4_CLASSID },
 	[CLS_CGROUP] = { "cgroup", TCA_CGROUP_ACT, 0 },
+	[CLS_FLOW] = { "flow", TCA_FLOW_ACT, 0 },
 };
 
 struct tfilter_shape {
@@ -3978,6 +3981,7 @@ struct tfilter_shape {
 	unsigned int mall_flagged;	/* matchall's carrying TCA_MATCHALL_FLAGS */
 	unsigned int fw_mask, fw_indev;	/* fw's carrying TCA_FW_MASK, _INDEV */
 	unsigned int route_to, route_from, route_iif;	/* route's ... */
+	unsigned int flow_hash, flow_perturb, flow_baseclass;	/* flow's ... */
 };
 
 /* tc_flags_valid(): known bits only, and not both skip bits. */
@@ -4027,10 +4031,13 @@ static void tally_cls_options(struct tfilter_shape *t,
 	bool mask = false, indev = false;
 	bool to = false, from = false, iif = false;
 	__u32 to_realm = 0, from_id = 0, nhandle;
+	__u32 keys = 0, mode = FLOW_MODE_MAP;
+	bool perturb = false, baseclass = false;
 
 	/* fw_change(): a new filter's handle is the mark it matches;
-	 * cls_cgroup_change(): its one filter has a handle. */
-	if ((cls == CLS_FW || cls == CLS_CGROUP) && handle == 0)
+	 * cls_cgroup_change() and flow_change(): a new filter has one. */
+	if ((cls == CLS_FW || cls == CLS_CGROUP || cls == CLS_FLOW) &&
+	    handle == 0)
 		return;
 
 	while ((nla = fit_attr(p, len)) != NULL) {
@@ -4071,6 +4078,20 @@ static void tally_cls_options(struct tfilter_shape *t,
 			iif = true;
 			ok &= plen == sizeof(val) && val <= 0x7fff;
 			from_id = val | 0x8000;
+		} else if (cls == CLS_FLOW) {
+			ok &= plen == sizeof(val);
+			if (type == TCA_FLOW_KEYS)
+				keys = val;
+			else if (type == TCA_FLOW_MODE)
+				mode = val;
+			else if (type == TCA_FLOW_PERTURB)
+				perturb = true;
+			else if (type == TCA_FLOW_RSHIFT)
+				ok &= val <= 31;
+			else if (type == TCA_FLOW_BASECLASS) {
+				baseclass = true;
+				ok &= TC_H_MIN(val) != 0;
+			}
 		}
 		if (total >= len)
 			break;
@@ -4086,6 +4107,12 @@ static void tally_cls_options(struct tfilter_shape *t,
 		      !(to && (handle & 0x8000)) &&
 		      (nhandle | (handle & 0x7f00)) == handle;
 	}
+	/* flow_change(): KEYS a nonzero mask of FLOW_KEY_* bits, one key
+	 * but in HASH mode, and PERTURB only in HASH mode. */
+	if (cls == CLS_FLOW)
+		ok &= keys != 0 && keys < 1U << (FLOW_KEY_MAX + 1) &&
+		      (mode == FLOW_MODE_HASH || !(keys & (keys - 1))) &&
+		      (mode == FLOW_MODE_HASH || !perturb);
 	if (!ok)
 		return;
 	t->typed++;
@@ -4098,6 +4125,9 @@ static void tally_cls_options(struct tfilter_shape *t,
 	t->route_to += to;
 	t->route_from += from;
 	t->route_iif += iif;
+	t->flow_hash += cls == CLS_FLOW && mode == FLOW_MODE_HASH;
+	t->flow_perturb += perturb;
+	t->flow_baseclass += baseclass;
 }
 
 static void tally_tfilter_shape(struct tfilter_shape *t,
@@ -4158,8 +4188,10 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * the time.  A route filter has the handle its options make, a TO realm
  * three times in four, a FROM realm or an IIF one time in three each,
  * and a classid half the time.  A cgroup filter has a handle and its
- * actions alone.  The random draws give one of these kinds five times in
- * 33 at most, and OPTIONS it takes rarely.
+ * actions alone.  A flow filter has a handle and keys, hashes them half
+ * the time and re-seeds the hash in a quarter of those, and carries a
+ * baseclass three times in four.  The random draws give one of these
+ * kinds six times in 33 at most, and OPTIONS it takes rarely.
  */
 static void expect_tfilter_shape(const struct tfilter_shape *t)
 {
@@ -4204,6 +4236,15 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 	expect_fraction(t->classid[CLS_ROUTE], t->kind[CLS_ROUTE], 0.42, 0.58,
 			"route filters",
 			"rtnl: a route filter does not carry a classid half the time");
+	expect_fraction(t->flow_hash, t->kind[CLS_FLOW], 0.42, 0.58,
+			"flow filters",
+			"rtnl: a flow filter does not hash its keys half the time");
+	expect_fraction(t->flow_perturb, t->kind[CLS_FLOW], 0.07, 0.18,
+			"flow filters",
+			"rtnl: a flow filter does not re-seed its hash one time in eight");
+	expect_fraction(t->flow_baseclass, t->kind[CLS_FLOW], 0.67, 0.83,
+			"flow filters",
+			"rtnl: a flow filter does not carry a baseclass three times in four");
 }
 
 /* ---------- The rounds --------------------------------------------------- */
