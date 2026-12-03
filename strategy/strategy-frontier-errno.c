@@ -49,7 +49,11 @@ bool frontier_errno_plateau_should_decay(unsigned int nr, bool do32)
 	if (cred_class_for_nr(nr, do32) != CRED_CLASS_NR)
 		return false;
 
-	calls = per_syscall_calls_total(nr);
+	/* A biarch build's two tables give one number to different
+	 * syscalls, so every lane below reads the picked ABI's counters:
+	 * a twin's novelty must not release this syscall, nor its
+	 * successes dilute this one's failures. */
+	calls = per_syscall_calls_abi(nr, do32);
 	if (calls < FRONTIER_ERRNO_PLATEAU_MIN_CALLS)
 		return false;
 
@@ -59,7 +63,7 @@ bool frontier_errno_plateau_should_decay(unsigned int nr, bool do32)
 	 * productive in PC-coverage terms at least once across its lifetime,
 	 * so the decay must release.  Counter is monotonic non-decreasing,
 	 * so once edges > 0 the predicate is permanently false for nr. */
-	edges = per_syscall_edges_total(nr);
+	edges = per_syscall_edges_abi(nr, do32);
 	if (edges > 0)
 		return false;
 
@@ -68,11 +72,8 @@ bool frontier_errno_plateau_should_decay(unsigned int nr, bool do32)
 	 * hits do not count, matching the global counter's semantics).  A
 	 * syscall producing CMP signal without PC-edge progress is still
 	 * earning post-plateau coverage of a different shape, so don't
-	 * decay it.  Monotonic non-decreasing same as the edges counter.
-	 * Both ABIs' inserts, as the calls and edges above are read. */
-	cmp_inserts = __atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][0],
-				      __ATOMIC_RELAXED) +
-		      __atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][1],
+	 * decay it.  Monotonic non-decreasing same as the edges counter. */
+	cmp_inserts = __atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][do32],
 				      __ATOMIC_RELAXED);
 	if (cmp_inserts > 0)
 		return false;
@@ -82,12 +83,9 @@ bool frontier_errno_plateau_should_decay(unsigned int nr, bool do32)
 	 * (prev_canon_pc, cur_canon_pc) ordering observed) for this syscall.
 	 * Like the CMP lane: a syscall flipping new transition slots is
 	 * earning control-flow coverage the PC bitmap misses, so the decay
-	 * must release.  Monotonic non-decreasing.  Both ABIs', as above. */
+	 * must release.  Monotonic non-decreasing. */
 	transition_edges = __atomic_load_n(
-		&kcov_shm->transitions.per_syscall_transition_edges_real_local[nr][0],
-		__ATOMIC_RELAXED) +
-			   __atomic_load_n(
-		&kcov_shm->transitions.per_syscall_transition_edges_real_local[nr][1],
+		&kcov_shm->transitions.per_syscall_transition_edges_real_local[nr][do32],
 		__ATOMIC_RELAXED);
 	if (transition_edges > 0)
 		return false;
@@ -106,11 +104,11 @@ bool frontier_errno_plateau_should_decay(unsigned int nr, bool do32)
 		unsigned int cix;
 
 		/* Sum across every picker-context slice: paired with the
-		 * per_syscall_calls_total() denominator above so the
+		 * per_syscall_calls_abi() denominator above so the
 		 * dominant-bucket ratio compares matching run-wide totals. */
 		for (cix = 0; cix < PICKER_NCTX; cix++)
 			c += __atomic_load_n(
-				&kcov_shm->errno_state.per_syscall_errno[nr][cix][bucket],
+				&kcov_shm->errno_state.per_syscall_errno[nr][cix][do32][bucket],
 				__ATOMIC_RELAXED);
 		if (c > max_failure_bucket)
 			max_failure_bucket = c;

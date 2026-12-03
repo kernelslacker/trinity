@@ -56,7 +56,7 @@ void __cold dump_stats_kcov_block(void)
 		 * tallies are updated.  Sort order matches the top-edges block:
 		 * descending by total syscall activity (sum of all eight
 		 * buckets) so the syscalls doing the most work appear first. */
-		dump_stats_render_kcov_per_syscall_yield_topn(nr_syscalls_to_scan, table);
+		dump_stats_render_kcov_per_syscall_yield_topn();
 
 		/* Credential-class oracle dump.  Always-on observability:
 		 * per-class call / success / EPERM / EINVAL / throttled

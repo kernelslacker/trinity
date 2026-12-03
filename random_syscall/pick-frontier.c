@@ -270,8 +270,8 @@ static bool frontier_silent_decay_reject(unsigned int syscallnr,
 			__ATOMIC_RELAXED);
 		{
 			/* Sum the SUCCESS-bucket across every
-			 * picker-context slice so this
-			 * current-vs-baseline compare stays
+			 * picker-context slice and both ABIs so
+			 * this current-vs-baseline compare stays
 			 * consistent with the summed capture
 			 * at the streak-reset baseline snapshot
 			 * (frontier_record_new_edge()). */
@@ -280,7 +280,10 @@ static bool frontier_silent_decay_reject(unsigned int syscallnr,
 			errno_now = 0;
 			for (ctx = 0; ctx < PICKER_NCTX; ctx++)
 				errno_now += __atomic_load_n(
-					&kcov_shm->errno_state.per_syscall_errno[syscallnr][ctx][ERRNO_BUCKET_SUCCESS],
+					&kcov_shm->errno_state.per_syscall_errno[syscallnr][ctx][0][ERRNO_BUCKET_SUCCESS],
+					__ATOMIC_RELAXED) +
+					     __atomic_load_n(
+					&kcov_shm->errno_state.per_syscall_errno[syscallnr][ctx][1][ERRNO_BUCKET_SUCCESS],
 					__ATOMIC_RELAXED);
 		}
 		errno_base = __atomic_load_n(

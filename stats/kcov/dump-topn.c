@@ -311,11 +311,14 @@ static void dump_stats_render_kcov_per_syscall_cold_topn(void)
 				kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts_previous[i][arch] =
 					__atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[i][arch], __ATOMIC_RELAXED);
 }
-void dump_stats_render_kcov_per_syscall_yield_topn(unsigned int nr_syscalls_to_scan, const struct syscalltable *table)
+void dump_stats_render_kcov_per_syscall_yield_topn(void)
 {
-	unsigned int i, j;
+	unsigned int nr_per_arch[2];
+	unsigned int arch, i, j;
 
-		unsigned int errno_top_nr[10];
+		/* Rows are (number, ABI) pairs, as in the CMP-insert
+		 * top-N above. */
+		unsigned int errno_top_id[10];
 		unsigned long errno_top_total[10];
 		unsigned long errno_top_buckets[10][ERRNO_BUCKET_NR];
 		unsigned int errno_top_count = 0;
@@ -323,67 +326,70 @@ void dump_stats_render_kcov_per_syscall_yield_topn(unsigned int nr_syscalls_to_s
 		memset(errno_top_total, 0, sizeof(errno_top_total));
 		memset(errno_top_buckets, 0, sizeof(errno_top_buckets));
 
-		for (i = 0; i < nr_syscalls_to_scan; i++) {
-			unsigned long buckets[ERRNO_BUCKET_NR];
-			unsigned long total = 0;
-			unsigned int b;
+		syscall_scan_bounds(nr_per_arch);
+		for (arch = 0; arch < 2; arch++) {
+			for (i = 0; i < nr_per_arch[arch]; i++) {
+				unsigned long buckets[ERRNO_BUCKET_NR];
+				unsigned long total = 0;
+				unsigned int b;
 
-			for (b = 0; b < ERRNO_BUCKET_NR; b++) {
-				unsigned int ctx;
-				unsigned long sum = 0;
+				for (b = 0; b < ERRNO_BUCKET_NR; b++) {
+					unsigned int ctx;
+					unsigned long sum = 0;
 
-				/* Sum every picker-context slice: the
-				 * top-N errno report is a per-syscall
-				 * run-wide histogram, not a per-context
-				 * breakdown. */
-				for (ctx = 0; ctx < PICKER_NCTX; ctx++)
-					sum += __atomic_load_n(
-						&kcov_shm->errno_state.per_syscall_errno[i][ctx][b],
-						__ATOMIC_RELAXED);
-				buckets[b] = sum;
-				total += buckets[b];
-			}
-
-			/* Skip rows where all eight buckets are zero --
-			 * mirrors the top-edges block's `edges == 0`
-			 * skip.  A syscall that was never attempted (or
-			 * was attempted but never reached AFTER) contributes
-			 * nothing and would just be table noise. */
-			if (total == 0)
-				continue;
-
-			/* Insertion sort, same shape as the top-edges block. */
-			for (j = errno_top_count;
-			     j > 0 && total > errno_top_total[j - 1]; j--) {
-				if (j < 10) {
-					errno_top_total[j] = errno_top_total[j - 1];
-					errno_top_nr[j] = errno_top_nr[j - 1];
-					memcpy(errno_top_buckets[j],
-					       errno_top_buckets[j - 1],
-					       sizeof(errno_top_buckets[j]));
+					/* Sum every picker-context slice: the
+					 * top-N errno report is a per-syscall
+					 * run-wide histogram, not a per-context
+					 * breakdown. */
+					for (ctx = 0; ctx < PICKER_NCTX; ctx++)
+						sum += __atomic_load_n(
+							&kcov_shm->errno_state.per_syscall_errno[i][ctx][arch][b],
+							__ATOMIC_RELAXED);
+					buckets[b] = sum;
+					total += buckets[b];
 				}
-			}
-			if (j < 10) {
-				errno_top_total[j] = total;
-				errno_top_nr[j] = i;
-				memcpy(errno_top_buckets[j], buckets,
-				       sizeof(errno_top_buckets[j]));
-				if (errno_top_count < 10)
-					errno_top_count++;
+
+				/* Skip rows where all eight buckets are zero --
+				 * mirrors the top-edges block's `edges == 0`
+				 * skip.  A syscall that was never attempted (or
+				 * was attempted but never reached AFTER) contributes
+				 * nothing and would just be table noise. */
+				if (total == 0)
+					continue;
+
+				/* Insertion sort, same shape as the top-edges block. */
+				for (j = errno_top_count;
+				     j > 0 && total > errno_top_total[j - 1]; j--) {
+					if (j < 10) {
+						errno_top_total[j] = errno_top_total[j - 1];
+						errno_top_id[j] = errno_top_id[j - 1];
+						memcpy(errno_top_buckets[j],
+						       errno_top_buckets[j - 1],
+						       sizeof(errno_top_buckets[j]));
+					}
+				}
+				if (j < 10) {
+					errno_top_total[j] = total;
+					errno_top_id[j] = arch * MAX_NR_SYSCALL + i;
+					memcpy(errno_top_buckets[j], buckets,
+					       sizeof(errno_top_buckets[j]));
+					if (errno_top_count < 10)
+						errno_top_count++;
+				}
 			}
 		}
 
 		if (errno_top_count > 0) {
 			output(0, "Top syscalls by errno-histogram activity:\n");
-			output(0, "  %-24s %10s %8s %8s %8s %8s %8s %8s %8s\n",
-			       "syscall", "ok", "EFAULT", "EINVAL",
+			output(0, "  %-24s %-4s %10s %8s %8s %8s %8s %8s %8s %8s\n",
+			       "syscall", "arch", "ok", "EFAULT", "EINVAL",
 			       "ENOSYS", "EPERM", "EBADF", "EAGAIN", "other");
 			for (j = 0; j < errno_top_count; j++) {
-				struct syscallentry *entry = table[errno_top_nr[j]].entry;
-				const char *name = entry ? entry->name : "???";
+				bool do32 = errno_top_id[j] >= MAX_NR_SYSCALL;
 
-				output(0, "  %-24s %10lu %8lu %8lu %8lu %8lu %8lu %8lu %8lu\n",
-				       name,
+				output(0, "  %-24s %-4s %10lu %8lu %8lu %8lu %8lu %8lu %8lu %8lu\n",
+				       print_syscall_name(errno_top_id[j] % MAX_NR_SYSCALL, do32),
+				       do32 ? "32" : "64",
 				       errno_top_buckets[j][ERRNO_BUCKET_SUCCESS],
 				       errno_top_buckets[j][ERRNO_BUCKET_EFAULT],
 				       errno_top_buckets[j][ERRNO_BUCKET_EINVAL],

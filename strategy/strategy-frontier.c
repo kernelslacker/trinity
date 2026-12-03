@@ -222,12 +222,15 @@ static void frontier_record_productive(unsigned int nr, unsigned int ctx)
 			   __atomic_load_n(
 			&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][1],
 			__ATOMIC_RELAXED);
-		/* Sum SUCCESS across every picker-context slice so the
-		 * silent-decay compare in pick-frontier.c uses matching
-		 * "run-wide SUCCESS" semantics on both sides. */
+		/* Sum SUCCESS across every picker-context slice and both
+		 * ABIs so the silent-decay compare in pick-frontier.c uses
+		 * matching "run-wide SUCCESS" semantics on both sides. */
 		for (cix = 0; cix < PICKER_NCTX; cix++)
 			errno_snap += __atomic_load_n(
-				&kcov_shm->errno_state.per_syscall_errno[nr][cix][ERRNO_BUCKET_SUCCESS],
+				&kcov_shm->errno_state.per_syscall_errno[nr][cix][0][ERRNO_BUCKET_SUCCESS],
+				__ATOMIC_RELAXED) +
+				      __atomic_load_n(
+				&kcov_shm->errno_state.per_syscall_errno[nr][cix][1][ERRNO_BUCKET_SUCCESS],
 				__ATOMIC_RELAXED);
 		__atomic_store_n(
 			&shm->stats.frontier.per_syscall.silent_cmp_baseline[nr],
@@ -422,7 +425,9 @@ void context_regular_suppressed_shadow(unsigned int syscallnr, bool do32)
 	if (syscallnr >= MAX_NR_SYSCALL)
 		return;
 
-	calls_total = per_syscall_calls_total(syscallnr);
+	/* A biarch build's two tables give one number to different
+	 * syscalls, so every count is the picked ABI's. */
+	calls_total = per_syscall_calls_abi(syscallnr, do32);
 	if (calls_total < CONTEXT_REGULAR_SUPPRESSED_CMIN)
 		return;
 
@@ -440,17 +445,17 @@ void context_regular_suppressed_shadow(unsigned int syscallnr, bool do32)
 	 * is byte-identical to the pre-widening flat read.
 	 */
 	success = __atomic_load_n(
-		&kcov_shm->errno_state.per_syscall_errno[syscallnr][ctx][ERRNO_BUCKET_SUCCESS],
+		&kcov_shm->errno_state.per_syscall_errno[syscallnr][ctx][do32][ERRNO_BUCKET_SUCCESS],
 		__ATOMIC_RELAXED);
 	if (success != 0)
 		return;
 
-	edges_total = per_syscall_edges_total(syscallnr);
+	edges_total = per_syscall_edges_abi(syscallnr, do32);
 	if (edges_total != 0)
 		return;
 
 	eperm = __atomic_load_n(
-		&kcov_shm->errno_state.per_syscall_errno[syscallnr][ctx][ERRNO_BUCKET_EPERM],
+		&kcov_shm->errno_state.per_syscall_errno[syscallnr][ctx][do32][ERRNO_BUCKET_EPERM],
 		__ATOMIC_RELAXED);
 	if ((eperm * 100UL) <
 	    (calls_total * CONTEXT_REGULAR_SUPPRESSED_EPERM_PCT))

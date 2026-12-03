@@ -128,7 +128,9 @@ all match this shape.
 
 `REJECT_DENOM` matches `CRED_THROTTLE_REJECT_DENOM` (31/32 == ~96.875%
 rejection) so the cohort that flips to the live decay still samples the
-syscall at ~3% -- recoverable on any one of:
+syscall at ~3% -- recoverable on any one of, each read for the picked
+ABI alone (a biarch build's two tables give one number to different
+syscalls):
 
 - PC-edge novelty (`per_syscall_edges[nr]` becomes `> 0`)
 - transition novelty (`per_syscall_transition_edges_real_local[nr] > 0`)

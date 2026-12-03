@@ -353,7 +353,7 @@ static void syscall_ret_post_phase(struct syscallrecord *rec,
 			 * consumes. */
 			unsigned int ctx = picker_ctx_of(this_child());
 
-			__atomic_add_fetch(&kcov_shm->errno_state.per_syscall_errno[call][ctx][bucket],
+			__atomic_add_fetch(&kcov_shm->errno_state.per_syscall_errno[call][ctx][rec->do32bit][bucket],
 					   1, __ATOMIC_RELAXED);
 		}
 
@@ -383,7 +383,7 @@ static void syscall_ret_post_phase(struct syscallrecord *rec,
 		 * EFAULT (bit set deliberately skipped): the userspace-pointer
 		 * noise floor; the queued errno-waste-decay handles
 		 * EFAULT-heavy syscalls on the DECAY side, distinct from this
-		 * SAVE side.  Bit indexes into errno_bucket_seen[call]; the
+		 * SAVE side.  Bit indexes into errno_bucket_seen[call][do32]; the
 		 * fetch-or returns the prior mask so the "first time" test is
 		 * atomic vs concurrent children racing the same syscall slot
 		 * (loser sees prev & bit set and falls through; winner sees it
@@ -391,7 +391,7 @@ static void syscall_ret_post_phase(struct syscallrecord *rec,
 		if (bucket != ERRNO_BUCKET_EFAULT) {
 			unsigned int bit = 1u << bucket;
 			unsigned int prev = __atomic_fetch_or(
-				&kcov_shm->errno_state.errno_bucket_seen[call], bit,
+				&kcov_shm->errno_state.errno_bucket_seen[call][rec->do32bit], bit,
 				__ATOMIC_RELAXED);
 
 			if ((prev & bit) == 0) {

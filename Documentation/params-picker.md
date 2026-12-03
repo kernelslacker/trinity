@@ -23,11 +23,13 @@ Path-A regular_suppressed context-axis shadow observer for the
 HEURISTIC and RANDOM picker arms.  At pick-finalise, alongside the
 sibling `cost_pool_selector_live_note` attribution, the observer
 classifies the accepted syscall as `regular_suppressed` when its
-run-persistent kcov counters say it is regular-dead:
+run-persistent kcov counters, read for the picked ABI (a biarch build's
+two tables give one number to different syscalls), say it is
+regular-dead:
 
-    lifetime per_syscall_calls_total >= CONTEXT_REGULAR_SUPPRESSED_CMIN &&
+    lifetime per_syscall_calls_abi >= CONTEXT_REGULAR_SUPPRESSED_CMIN &&
     per_syscall_errno[SUCCESS] == 0 &&
-    per_syscall_edges_total == 0 &&
+    per_syscall_edges_abi == 0 &&
     per_syscall_errno[EPERM] / calls >= CONTEXT_REGULAR_SUPPRESSED_EPERM_PCT
 
 and bumps `context_regular_suppressed_*` shadow counters split by the

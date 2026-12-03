@@ -15,7 +15,7 @@ void dump_stats_render_kcov_exit_edge_totals(void);
 
 /* dump-topn.c */
 void dump_stats_render_kcov_top_edges_and_cold(unsigned int nr_syscalls_to_scan, const struct syscalltable *table);
-void dump_stats_render_kcov_per_syscall_yield_topn(unsigned int nr_syscalls_to_scan, const struct syscalltable *table);
+void dump_stats_render_kcov_per_syscall_yield_topn(void);
 void dump_stats_render_kcov_per_syscall_dedup_topn(unsigned int nr_syscalls_to_scan, const struct syscalltable *table);
 
 /* dump-remote.c */
