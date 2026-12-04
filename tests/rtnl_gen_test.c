@@ -4123,8 +4123,9 @@ static bool meta_data_ok(const unsigned char *p, size_t len)
  * it: a container's reference to a later match, a cmp or u32 key at its
  * ops' datalen, an nbyte needle as long as its header says, a text
  * search for kmp or bm whose pattern fits and whose start does not come
- * after its end, a whole number of canid rules, 500 at most, and a meta
- * comparison meta_data_ok() takes. */
+ * after its end, a whole number of canid rules, 500 at most, a meta
+ * comparison meta_data_ok() takes, and an xt_set_info exactly, for
+ * ipset. */
 static bool ematch_data_ok(__u16 kind, const unsigned char *data,
 			   size_t dlen, unsigned int idx, unsigned int nmatches)
 {
@@ -4162,6 +4163,8 @@ static bool ematch_data_ok(__u16 kind, const unsigned char *data,
 		       dlen <= 500 * sizeof(struct can_filter);
 	case TCF_EM_META:
 		return meta_data_ok(data, dlen);
+	case TCF_EM_IPSET:
+		return dlen == 4;	/* struct xt_set_info */
 	}
 	return false;
 }
@@ -5164,7 +5167,8 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * classid one time in four, a basic filter a classid half the time.  A
  * basic, cgroup or flow filter carries an ematch tree half the time,
  * which tcf_em_tree_validate() takes: a tenth of its matches are
- * containers, and cmp, nbyte, u32, text, canid and meta share the rest.  A
+ * containers, and cmp, nbyte, u32, text, canid, meta and ipset share the
+ * rest.  A
  * fw filter has a handle, the mark it matches, and carries a mask one
  * time in four, lo for its device one time in four and a classid half
  * the time.  A route filter has the handle its options make, a TO realm
@@ -5229,10 +5233,10 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 	expect_fraction(t->em_kind[TCF_EM_CONTAINER], t->em_matches, 0.06, 0.14,
 			"container ematches",
 			"rtnl: a tenth of the ematches are not containers");
-	for (k = TCF_EM_CMP; k <= TCF_EM_CANID; k++)
+	for (k = TCF_EM_CMP; k <= TCF_EM_IPSET; k++)
 		if (k != TCF_EM_VLAN)
 			expect_fraction(t->em_kind[k], t->em_matches,
-					0.11, 0.19, "ematches of a kind",
+					0.09, 0.17, "ematches of a kind",
 					"rtnl: the ematch kinds are not drawn evenly");
 	expect_fraction(t->fw_mask, t->kind[CLS_FW], 0.17, 0.33, "fw filters",
 			"rtnl: a fw filter does not carry a mask one time in four");

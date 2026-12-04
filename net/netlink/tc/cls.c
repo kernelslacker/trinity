@@ -17,6 +17,7 @@
 #include <linux/tc_ematch/tc_em_nbyte.h>
 #include <linux/tc_ematch/tc_em_text.h>
 #include <linux/can.h>
+#include <linux/netfilter/xt_set.h>
 #include <linux/if_ether.h>
 #include <linux/ppp_defs.h>
 #include "bpf.h"
@@ -162,15 +163,17 @@ static size_t build_meta_data(unsigned char *p, size_t room)
  * or at itself); the rest are a cmp or u32 key at its ops' datalen, an
  * nbyte needle as long as its header says, a text search for kmp or bm
  * whose start does not come after its end (em_text_change()), one to
- * four canid rules, and a meta comparison.  Offsets stay small, inside a
- * packet's headers.
+ * four canid rules, a meta comparison, and an ipset lookup naming a small
+ * set index, which em_ipset_change() wants a set of the filter's netns
+ * to have (the nfnl ipset requests make them, numbered from 0).  Offsets
+ * stay small, inside a packet's headers.
  */
 static bool put_ematch(unsigned char *msg, size_t *off, size_t cap,
 		       unsigned int idx, unsigned int nmatches)
 {
 	static const __u16 kinds[] = {
 		TCF_EM_CMP, TCF_EM_NBYTE, TCF_EM_U32, TCF_EM_TEXT, TCF_EM_CANID,
-		TCF_EM_META,
+		TCF_EM_META, TCF_EM_IPSET,
 	};
 	unsigned char buf[sizeof(struct tcf_ematch_hdr) + 64];
 	unsigned char *data = buf + sizeof(struct tcf_ematch_hdr);
@@ -180,6 +183,7 @@ static bool put_ematch(unsigned char *msg, size_t *off, size_t cap,
 	struct tcf_em_text text = { 0 };
 	struct tc_u32_key key;
 	struct can_filter rule;
+	struct xt_set_info set;
 	size_t dlen = 0;
 	unsigned int i, n, layer;
 	__u32 ref;
@@ -255,6 +259,13 @@ static bool put_ematch(unsigned char *msg, size_t *off, size_t cap,
 		dlen = build_meta_data(data, sizeof(buf) - sizeof(hdr));
 		if (dlen == 0)
 			return false;
+		break;
+	case TCF_EM_IPSET:
+		set.index = rnd_modulo_u32(8);
+		set.dim = RAND_RANGE(1U, (unsigned int) IPSET_DIM_MAX);
+		set.flags = rnd_u32() & ((1U << (set.dim + 1)) - 1);
+		memcpy(data, &set, sizeof(set));
+		dlen = sizeof(set);
 		break;
 	}
 	memcpy(buf, &hdr, sizeof(hdr));
