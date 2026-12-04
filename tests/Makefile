@@ -1571,6 +1571,12 @@ PARENT_SRCS	+= $(TOP)/stats/dump/strategy.c
 PARENT_SRCS	+= $(TOP)/stats/periodic/strategy-topn.c
 FAKE_SRCS	+= strategy_dump_test.c
 
+# stats/dump/syscall.c brings the end-of-run most-wedging syscalls
+# top-N, whose rows wedge_topn_test.c holds to the ABI of the syscall
+# they name.
+PARENT_SRCS	+= $(TOP)/stats/dump/syscall.c
+FAKE_SRCS	+= wedge_topn_test.c
+
 # strategy/strategy-frontier-errno.c brings the errno-plateau decay
 # predicate, which frontier_errno_test.c holds to the ABI of the syscall
 # it judges.

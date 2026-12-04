@@ -175,10 +175,10 @@ struct childdata {
 	/* SHADOW-ONLY stuck-child accounting latch.  Set true by
 	 * is_child_making_progress() on the first detection of diff>=REAP_STALL_THRESHOLD_S s for
 	 * this child, alongside an increment of
-	 * shm->stats.syscall_wedge.count[wedge_nr] and
+	 * shm->stats.syscall_wedge.count[wedge_nr][wedge_do32] and
 	 * shm->stats.childop.wedge_count[wedge_op_type].  reap_child() then
 	 * adds the CLOCK_MONOTONIC elapsed (now - wedge_start_tp) into
-	 * shm->stats.syscall_wedge.total_us[wedge_nr] and
+	 * shm->stats.syscall_wedge.total_us[wedge_nr][wedge_do32] and
 	 * shm->stats.childop.wedge_total_us[wedge_op_type] before the slot
 	 * is recycled.  wedge_start_tp is seeded from child->tp (the child's
 	 * last-progress timestamp) rather than from the detection moment so

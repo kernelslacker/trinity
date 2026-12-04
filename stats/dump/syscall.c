@@ -211,9 +211,8 @@ void dump_stats_per_syscall_tables(void)
  * is taken from either array yet; this dump exists so the next
  * iteration has data to choose throttle / isolation targets from.
  *
- * Only the 64-bit table is iterated under biarch because 32-bit nrs
- * collide with 64-bit ones in the same index space and would shadow
- * them in the display.  Empty-block gate: if no wedge has ever been
+ * Rows are (number, ABI) pairs, each with its own ABI's wedges, and a
+ * row's id is arch * MAX_NR_SYSCALL + nr.  Empty-block gate: if no wedge has ever been
  * accounted (count_total == 0), the block is skipped entirely
  * rather than emit an all-zero header.
  */
@@ -222,60 +221,53 @@ void dump_stats_per_syscall_tables(void)
 void dump_stats_top_wedging_syscalls(void)
 {
 	struct wedge_top_entry {
-		unsigned int nr;
+		unsigned int id;
 		unsigned long count;
 		unsigned long long total_us;
 	} top[WEDGE_TOPN];
 	unsigned int top_count = 0;
 	unsigned long count_total = 0;
 	unsigned long long us_total = 0;
-	unsigned int nr_to_scan;
-	bool is32bit;
-	unsigned int i;
+	unsigned int bound[2];
+	unsigned int arch, i;
 	int j;
 
-	if (biarch) {
-		nr_to_scan = max_nr_64bit_syscalls;
-		is32bit = false;
-	} else {
-		nr_to_scan = max_nr_syscalls;
-		is32bit = false;
-	}
-	if (nr_to_scan > MAX_NR_SYSCALL)
-		nr_to_scan = MAX_NR_SYSCALL;
+	syscall_scan_bounds(bound);
+	for (arch = 0; arch < 2; arch++) {
+		for (i = 0; i < bound[arch]; i++) {
+			unsigned long c = __atomic_load_n(
+				&shm->stats.syscall_wedge.count[i][arch],
+				__ATOMIC_RELAXED);
+			unsigned long long u = __atomic_load_n(
+				&shm->stats.syscall_wedge.total_us[i][arch],
+				__ATOMIC_RELAXED);
 
-	for (i = 0; i < nr_to_scan; i++) {
-		unsigned long c = __atomic_load_n(
-			&shm->stats.syscall_wedge.count[i],
-			__ATOMIC_RELAXED);
-		unsigned long long u = __atomic_load_n(
-			&shm->stats.syscall_wedge.total_us[i],
-			__ATOMIC_RELAXED);
+			if (c == 0 && u == 0)
+				continue;
 
-		if (c == 0 && u == 0)
-			continue;
+			count_total += c;
+			us_total += u;
 
-		count_total += c;
-		us_total += u;
-
-		/* Insertion sort, descending by total_us, capped at WEDGE_TOPN.
-		 * Ties on total_us are broken by event count so a hot syscall
-		 * with many quick wedges ranks above a single still-pending
-		 * wedge whose duration matches by accident. */
-		for (j = (int)top_count;
-		     j > 0 && (u > top[j - 1].total_us ||
-			       (u == top[j - 1].total_us &&
-				c > top[j - 1].count));
-		     j--) {
-			if (j < WEDGE_TOPN)
-				top[j] = top[j - 1];
-		}
-		if (j < WEDGE_TOPN) {
-			top[j].nr = i;
-			top[j].count = c;
-			top[j].total_us = u;
-			if (top_count < WEDGE_TOPN)
-				top_count++;
+			/* Insertion sort, descending by total_us, capped at
+			 * WEDGE_TOPN.  Ties on total_us are broken by event
+			 * count so a hot syscall with many quick wedges ranks
+			 * above a single still-pending wedge whose duration
+			 * matches by accident. */
+			for (j = (int)top_count;
+			     j > 0 && (u > top[j - 1].total_us ||
+				       (u == top[j - 1].total_us &&
+					c > top[j - 1].count));
+			     j--) {
+				if (j < WEDGE_TOPN)
+					top[j] = top[j - 1];
+			}
+			if (j < WEDGE_TOPN) {
+				top[j].id = arch * MAX_NR_SYSCALL + i;
+				top[j].count = c;
+				top[j].total_us = u;
+				if (top_count < WEDGE_TOPN)
+					top_count++;
+			}
 		}
 	}
 
@@ -329,7 +321,7 @@ void dump_stats_top_wedging_syscalls(void)
 		us_total / 1000000ULL, (us_total / 1000ULL) % 1000ULL);
 
 	for (j = 0; j < (int)top_count; j++) {
-		const char *name = print_syscall_name(top[j].nr, is32bit);
+		bool do32 = top[j].id >= MAX_NR_SYSCALL;
 		unsigned long long s = top[j].total_us / 1000000ULL;
 		unsigned long long ms = (top[j].total_us / 1000ULL) % 1000ULL;
 		unsigned long long avg_us = top[j].count > 0 ?
@@ -337,8 +329,9 @@ void dump_stats_top_wedging_syscalls(void)
 		unsigned long long avg_s = avg_us / 1000000ULL;
 		unsigned long long avg_ms = (avg_us / 1000ULL) % 1000ULL;
 
-		output(0, "    %-24s events=%lu wedged=%llu.%03llus avg=%llu.%03llus\n",
-			name, top[j].count, s, ms, avg_s, avg_ms);
+		output(0, "    %-24s [arch=%s] events=%lu wedged=%llu.%03llus avg=%llu.%03llus\n",
+			print_syscall_name(top[j].id % MAX_NR_SYSCALL, do32),
+			do32 ? "32" : "64", top[j].count, s, ms, avg_s, avg_ms);
 	}
 }
 

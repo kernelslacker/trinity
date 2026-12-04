@@ -488,7 +488,7 @@ static void latch_wedge_accounting(struct childdata *child)
 		 * counter with childop-wedge noise.  The per-childop
 		 * axis is authoritative for those. */
 		if (wop == CHILD_OP_SYSCALL)
-			__atomic_add_fetch(&shm->stats.syscall_wedge.count[wnr],
+			__atomic_add_fetch(&shm->stats.syscall_wedge.count[wnr][wdo32],
 					   1UL, __ATOMIC_RELAXED);
 		__atomic_add_fetch(&shm->stats.childop.wedge_count[wop],
 				   1UL, __ATOMIC_RELAXED);

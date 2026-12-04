@@ -68,7 +68,7 @@ void reap_child(struct childdata *child, int childno, bool child_dead)
 	 * latch_wedge_accounting() latched this child as wedged, add the
 	 * time since wedge_start_tp (the child's last progress, so the
 	 * whole window the slot was unreusable) to both
-	 * syscall_wedge.total_us[wedge_nr] and
+	 * syscall_wedge.total_us[wedge_nr][wedge_do32] and
 	 * childop.wedge_total_us[wedge_op_type] before the slot is
 	 * recycled.  Both ends are CLOCK_MONOTONIC so an NTP step cannot
 	 * make the elapsed time negative, and elapsed_us stays 0 when a
@@ -101,7 +101,7 @@ void reap_child(struct childdata *child, int childno, bool child_dead)
 		 * The per-childop total_us close-out stays unconditional
 		 * (range-checked wop is the authoritative axis). */
 		if (child->wedge_op_type == CHILD_OP_SYSCALL) {
-			__atomic_add_fetch(&shm->stats.syscall_wedge.total_us[child->wedge_nr],
+			__atomic_add_fetch(&shm->stats.syscall_wedge.total_us[child->wedge_nr][child->wedge_do32],
 					   elapsed_us, __ATOMIC_RELAXED);
 		}
 

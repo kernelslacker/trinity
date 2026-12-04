@@ -5,18 +5,18 @@
 
 struct syscall_wedge_stats {
 	/* Per-syscall wedge accounting.
-	 * Indexed by raw syscall nr conflated across the do32 dimension; the
-	 * wedge top-N row scans only the 64-bit table under biarch to avoid
-	 * the 32/64 collision in nr.
+	 * Indexed [nr][do32 ? 1 : 0]: a biarch build's two tables give one
+	 * number to different syscalls, and the wedge top-N lists a row per
+	 * (number, ABI).
 	 *
-	 *  count[nr]
+	 *  count[nr][do32]
 	 *      Bumped once per stuck-child detection event, at the first
 	 *      is_child_making_progress() pass that finds diff >= REAP_STALL_THRESHOLD_S s for
 	 *      this child.  Latched per-child via childdata.wedge_accounted so
 	 *      a child that stays wedged across many watchdog ticks counts as
 	 *      one event, not one per tick.  RELAXED add-fetch -- diagnostic,
 	 *      not an event log.
-	 *  total_us[nr]
+	 *  total_us[nr][do32]
 	 *      Cumulative microseconds across all wedge events for this
 	 *      syscall.  Added in reap_child() once the kernel has finally
 	 *      released the slot (or the unkillable-D-state path forces slot
@@ -27,11 +27,11 @@ struct syscall_wedge_stats {
 	 *      RELAXED add-fetch.
 	 *
 	 * Surfaced via dump_stats_top_wedging_syscalls() at shutdown only --
-	 * not on the JSON path (the array is 2 * MAX_NR_SYSCALL * 8 = 16 KiB,
-	 * same rationale as edges_per_syscall_bandit / frontier_picks_per_
-	 * syscall which also stay text-only). */
-	unsigned long count[MAX_NR_SYSCALL];
-	unsigned long long total_us[MAX_NR_SYSCALL];
+	 * not on the JSON path (the arrays are 2 * 2 * MAX_NR_SYSCALL * 8 =
+	 * 32 KiB, same rationale as edges_per_syscall_bandit /
+	 * frontier_picks_per_syscall which also stay text-only). */
+	unsigned long count[MAX_NR_SYSCALL][2];
+	unsigned long long total_us[MAX_NR_SYSCALL][2];
 
 	/* Wedge events split by whether the block was expected.
 	 *
