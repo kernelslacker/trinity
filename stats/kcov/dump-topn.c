@@ -83,11 +83,12 @@ static void dump_stats_render_kcov_per_syscall_edges_topn(void)
  * include/strategy.h so this dump and the cooldown helpers stay in
  * lockstep on how a syscall is classified.
  */
-static void dump_stats_render_kcov_per_syscall_noisy_topn(unsigned int nr_syscalls_to_scan, const struct syscalltable *table)
+static void dump_stats_render_kcov_per_syscall_noisy_topn(void)
 {
-	unsigned int i, j;
+	unsigned int nr_per_arch[2];
+	unsigned int arch, i, j;
 	unsigned int noisy_sample_n;
-	unsigned int top_nr[10];
+	unsigned int top_id[10];
 	unsigned long top_samples[10];
 	unsigned int top_count = 0;
 	bool any_samples = false;
@@ -97,16 +98,22 @@ static void dump_stats_render_kcov_per_syscall_noisy_topn(unsigned int nr_syscal
 	if (noisy_sample_n == 0 || kcov_shm == NULL)
 		return;
 
+	/* Rows are (number, ABI) pairs, as in the edge top-Ns, each with
+	 * its own ABI's samples, edges and spare lane. */
 	memset(top_samples, 0, sizeof(top_samples));
-	for (i = 0; i < nr_syscalls_to_scan; i++) {
-		unsigned long samples = __atomic_load_n(
-			&kcov_shm->per_syscall.per_syscall_noisy_samples[i],
-			__ATOMIC_RELAXED);
+	syscall_scan_bounds(nr_per_arch);
+	for (arch = 0; arch < 2; arch++) {
+		for (i = 0; i < nr_per_arch[arch]; i++) {
+			unsigned long samples = __atomic_load_n(
+				&kcov_shm->per_syscall.per_syscall_noisy_samples[i][arch],
+				__ATOMIC_RELAXED);
 
-		if (samples == 0)
-			continue;
-		any_samples = true;
-		topn_push(top_samples, top_nr, &top_count, 10, samples, i);
+			if (samples == 0)
+				continue;
+			any_samples = true;
+			topn_push(top_samples, top_id, &top_count, 10, samples,
+				  arch * MAX_NR_SYSCALL + i);
+		}
 	}
 
 	if (!any_samples || top_count == 0)
@@ -114,20 +121,19 @@ static void dump_stats_render_kcov_per_syscall_noisy_topn(unsigned int nr_syscal
 
 	output(0, "Top syscalls by sampled noisy attribution (N=%u, SHADOW):\n",
 	       noisy_sample_n);
-	output(0, "  %-24s %10s %10s %14s %14s %14s %10s\n",
-	       "name", "samples", "clean", "est_noisy",
+	output(0, "  %-24s %-9s %10s %10s %14s %14s %14s %10s\n",
+	       "name", "arch", "samples", "clean", "est_noisy",
 	       "clean/est_noisy", "clean_local", "spare_lane");
 	for (j = 0; j < top_count; j++) {
-		struct syscallentry *entry = table[top_nr[j]].entry;
-		const char *name = entry ? entry->name : "???";
-		unsigned int nr = top_nr[j];
+		bool do32 = top_id[j] >= MAX_NR_SYSCALL;
+		unsigned int nr = top_id[j] % MAX_NR_SYSCALL;
 		unsigned long samples = top_samples[j];
-		unsigned long clean = per_syscall_edges_total(nr);
+		unsigned long clean = per_syscall_edges_abi(nr, do32);
 		unsigned long clean_remote = __atomic_load_n(
-			&kcov_shm->per_syscall.per_syscall_edges_clean_remote[nr],
+			&kcov_shm->per_syscall.per_syscall_edges_clean_remote[nr][do32],
 			__ATOMIC_RELAXED);
 		unsigned long noisy_raw = __atomic_load_n(
-			&kcov_shm->per_syscall.per_syscall_edges_noisy[nr],
+			&kcov_shm->per_syscall.per_syscall_edges_noisy[nr][do32],
 			__ATOMIC_RELAXED);
 		unsigned long est_noisy;
 		unsigned long clean_local;
@@ -148,13 +154,7 @@ static void dump_stats_render_kcov_per_syscall_noisy_topn(unsigned int nr_syscal
 
 			frac_permille = (clean * 1000UL) / denom;
 		}
-		/* Read the spare-cascade lane for the 64-bit slot (do32=false)
-		 * -- the diagnostic dump does not split by arch elsewhere and
-		 * the 64-bit slot is the dominant caller for every non-IA32-
-		 * only syscall.  Callers reading a biarch nr's IA32 side can
-		 * still cross-reference the arch split via per_syscall_edges
-		 * total. */
-		reason = frontier_spare_lane_decide(nr, false);
+		reason = frontier_spare_lane_decide(nr, do32);
 		switch (reason) {
 		case FRONTIER_SPARE_WINDOWED_EDGES: lane = "windowed"; break;
 		case FRONTIER_SPARE_ARGGEN:         lane = "arggen"; break;
@@ -162,8 +162,9 @@ static void dump_stats_render_kcov_per_syscall_noisy_topn(unsigned int nr_syscal
 		default:                            lane = "none"; break;
 		}
 
-		output(0, "  %-24s %10lu %10lu %14lu %11lu.%1lu%% %14lu %10s\n",
-		       name, samples, clean, est_noisy,
+		output(0, "  %-24s [arch=%s] %10lu %10lu %14lu %11lu.%1lu%% %14lu %10s\n",
+		       print_syscall_name(nr, do32), do32 ? "32" : "64",
+		       samples, clean, est_noisy,
 		       frac_permille / 10, frac_permille % 10,
 		       clean_local, lane);
 	}
@@ -461,7 +462,7 @@ void dump_stats_render_kcov_per_syscall_dedup_topn(unsigned int nr_syscalls_to_s
  * both scans share the top_id / top_edges / top_count / cold_count
  * locals declared here so the cold pass reads the running cold count
  * the top pass tallied without re-scanning. */
-void dump_stats_render_kcov_top_edges_and_cold(unsigned int nr_syscalls_to_scan, const struct syscalltable *table)
+void dump_stats_render_kcov_top_edges_and_cold(void)
 {
 	unsigned int top_id[10];
 	unsigned long top_edges[10];
@@ -506,7 +507,7 @@ void dump_stats_render_kcov_top_edges_and_cold(unsigned int nr_syscalls_to_scan,
 	 * denominator, the resulting clean/est_noisy fraction, the
 	 * local-only clean subset (clean - clean_remote), and the spare-
 	 * cascade lane the frontier picker would consume. */
-	dump_stats_render_kcov_per_syscall_noisy_topn(nr_syscalls_to_scan, table);
+	dump_stats_render_kcov_per_syscall_noisy_topn();
 
 	/* Shadow transition coverage: top-N by real transition-slot
 	 * count (cumulative since process start, not since the last

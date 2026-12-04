@@ -113,12 +113,15 @@ unsigned long total_warm_known_hits;
  *                                   (per_syscall_edges - this) is
  *                                   the local-only clean signal.
  *
+ * Each is [nr][do32 ? 1 : 0]: a biarch build's two tables give one
+ * number to different syscalls, and each keeps its own counts.
+ *
  * Sampling default: frontier_noise_sample==0 (feature fully off);
  * the sampled edges_found loads are the only new hot-path cost, so
  * the default build issues zero new loads and stays byte-identical
  * on selection to the pre-row baseline.  SHADOW-ONLY: no live
  * picker or accept-gate reads any of these three counters. */
-unsigned long per_syscall_edges_noisy[MAX_NR_SYSCALL];
-unsigned long per_syscall_noisy_samples[MAX_NR_SYSCALL];
-unsigned long per_syscall_edges_clean_remote[MAX_NR_SYSCALL];
+unsigned long per_syscall_edges_noisy[MAX_NR_SYSCALL][2];
+unsigned long per_syscall_noisy_samples[MAX_NR_SYSCALL][2];
+unsigned long per_syscall_edges_clean_remote[MAX_NR_SYSCALL][2];
 };

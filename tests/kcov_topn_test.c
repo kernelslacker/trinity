@@ -1,8 +1,9 @@
 /*
- * Self-check for the KCOV edge top-Ns (stats/kcov/dump-topn.c).  A
- * biarch build's two tables give one number to different syscalls, so
- * each row names one table's syscall with its own ABI's edges, and a
- * compat syscall past the native table's end is listed too.
+ * Self-check for the KCOV edge and noisy-attribution top-Ns
+ * (stats/kcov/dump-topn.c).  A biarch build's two tables give one number
+ * to different syscalls, so each row names one table's syscall with its
+ * own ABI's counts, and a compat syscall past the native table's end is
+ * listed too.
  */
 
 #include <stdbool.h>
@@ -13,7 +14,9 @@
 #include "arch.h"		/* biarch, ARCH_IS_BIARCH */
 #include "debug.h"		/* BUG */
 #include "kcov.h"
+#include "params.h"		/* frontier_noise_sample */
 #include "picker-context.h"	/* PICKER_CTX_INIT */
+#include "shm.h"
 #include "syscall.h"
 #include "tables.h"
 
@@ -44,15 +47,23 @@ static const char want[] =
 	"  native                   [arch=64] +5\n"
 	"  compat_only              [arch=32] +3\n";
 
+static const char want_noisy[] =
+	"Top syscalls by sampled noisy attribution (N=4, SHADOW):\n"
+	"  name                     arch         samples      clean      est_noisy clean/est_noisy    clean_local spare_lane\n"
+	"  compat                   [arch=32]          5          7              8          87.5%              5   windowed\n"
+	"  native                   [arch=64]          3          5             40          12.5%              4   windowed\n";
+
 static void render(void)
 {
 	fake_output_log[0] = '\0';
-	dump_stats_render_kcov_top_edges_and_cold(NR + 1, native_table);
+	dump_stats_render_kcov_top_edges_and_cold();
 }
 
 void kcov_topn_self_check(void);
 void kcov_topn_self_check(void)
 {
+	struct kcov_per_syscall *ps;
+
 #ifndef ARCH_IS_BIARCH
 	/* A uniarch build has the one table. */
 	return;
@@ -60,6 +71,7 @@ void kcov_topn_self_check(void)
 	kcov_shm = calloc(1, sizeof(*kcov_shm));
 	if (kcov_shm == NULL)
 		BUG("kcov top-N: calloc failed");
+	ps = &kcov_shm->per_syscall;
 	kcov_shm->per_syscall.per_syscall_edges[NR][PICKER_CTX_INIT][0] = 5;
 	kcov_shm->per_syscall.per_syscall_edges[NR][PICKER_CTX_INIT][1] = 7;
 	kcov_shm->per_syscall.per_syscall_edges[NR + 1][PICKER_CTX_INIT][1] = 3;
@@ -82,6 +94,27 @@ void kcov_topn_self_check(void)
 		fprintf(stderr, "\n    kcov top-N printed:\n%s", fake_output_log);
 		BUG("kcov top-N: the growth snapshot left a syscall out");
 	}
+
+	/* The noisy-attribution top-N, sampling one call in four: a row
+	 * per table's syscall, from its own ABI's samples, edges and spare
+	 * lane (both rings hold an edge, so both are spared as windowed). */
+	frontier_noise_sample = 4;
+	ps->per_syscall_noisy_samples[NR][0] = 3;
+	ps->per_syscall_edges_noisy[NR][0] = 30;
+	ps->per_syscall_edges_clean_remote[NR][0] = 1;
+	ps->per_syscall_noisy_samples[NR][1] = 5;
+	ps->per_syscall_edges_noisy[NR][1] = 10;
+	ps->per_syscall_edges_clean_remote[NR][1] = 2;
+	shm->frontier_recent_count_cached[NR][PICKER_CTX_INIT][0] = 1;
+	shm->frontier_recent_count_cached[NR][PICKER_CTX_INIT][1] = 1;
+	render();
+	if (strstr(fake_output_log, want_noisy) == NULL) {
+		fprintf(stderr, "\n    kcov top-N printed:\n%s", fake_output_log);
+		BUG("kcov top-N: a noisy row missed its syscall or took its twin's counts");
+	}
+	frontier_noise_sample = 0;
+	shm->frontier_recent_count_cached[NR][PICKER_CTX_INIT][0] = 0;
+	shm->frontier_recent_count_cached[NR][PICKER_CTX_INIT][1] = 0;
 
 	/* Back to the empty uniarch tables fake_parent.c provides. */
 	biarch = false;

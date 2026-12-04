@@ -245,7 +245,7 @@ static void kcov_account_new_edge(struct kcov_child *kc, unsigned int nr,
 	 * without changing any live selection or scoring code. */
 	if (kc->remote_mode)
 		__atomic_fetch_add(
-			&kcov_shm->per_syscall.per_syscall_edges_clean_remote[nr],
+			&kcov_shm->per_syscall.per_syscall_edges_clean_remote[nr][do32],
 			1, __ATOMIC_RELAXED);
 	__atomic_store_n(&kcov_shm->per_syscall.last_edge_at[nr][do32],
 		call_nr, __ATOMIC_RELAXED);

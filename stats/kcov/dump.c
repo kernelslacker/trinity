@@ -35,16 +35,17 @@ void __cold dump_stats_kcov_block(void)
 
 		dump_stats_render_kcov_exit_edge_totals();
 
-		/* Setup shared by the top-edges / cold pass below and all
-		 * top-N helpers that follow.  The biarch table choice + the
-		 * MAX_NR_SYSCALL clamp are the same for every downstream
-		 * scan so they're computed here once. */
+		/* Setup shared by the top-N helpers below that walk the
+		 * native table (the top-edges / cold pass walks both tables
+		 * itself).  The biarch table choice + the MAX_NR_SYSCALL
+		 * clamp are the same for every downstream scan so they're
+		 * computed here once. */
 		nr_syscalls_to_scan = biarch ? max_nr_64bit_syscalls : max_nr_syscalls;
 		if (nr_syscalls_to_scan > MAX_NR_SYSCALL)
 			nr_syscalls_to_scan = MAX_NR_SYSCALL;
 		table = biarch ? syscalls_64bit : syscalls;
 
-		dump_stats_render_kcov_top_edges_and_cold(nr_syscalls_to_scan, table);
+		dump_stats_render_kcov_top_edges_and_cold();
 
 		/* Per-syscall errno histogram.  Sibling to the top edge-
 		 * producing / cold-syscalls tables above: same MAX_NR_SYSCALL-

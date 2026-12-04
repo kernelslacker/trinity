@@ -199,7 +199,7 @@ static inline bool syscall_noisy_sample_begin(unsigned long *before_out)
 	return true;
 }
 
-static inline void syscall_noisy_sample_end(unsigned int nr,
+static inline void syscall_noisy_sample_end(unsigned int nr, bool do32,
 					    unsigned long before)
 {
 	unsigned long after;
@@ -212,9 +212,9 @@ static inline void syscall_noisy_sample_end(unsigned int nr,
 	 * on the pathological ordering. */
 	delta = (after >= before) ? (after - before) : 0UL;
 
-	__atomic_fetch_add(&kcov_shm->per_syscall.per_syscall_edges_noisy[nr], delta,
+	__atomic_fetch_add(&kcov_shm->per_syscall.per_syscall_edges_noisy[nr][do32], delta,
 			   __ATOMIC_RELAXED);
-	__atomic_fetch_add(&kcov_shm->per_syscall.per_syscall_noisy_samples[nr], 1UL,
+	__atomic_fetch_add(&kcov_shm->per_syscall.per_syscall_noisy_samples[nr][do32], 1UL,
 			   __ATOMIC_RELAXED);
 }
 
@@ -582,7 +582,7 @@ void __do_syscall(struct syscallrecord *rec, struct syscallentry *entry,
 	}
 
 	if (noisy_sampled)
-		syscall_noisy_sample_end(rec->nr, noisy_before);
+		syscall_noisy_sample_end(rec->nr, rec->do32bit, noisy_before);
 
 	if (fault_armed)
 		tally_fault_injection(child, ret, saved_errno);
