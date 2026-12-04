@@ -1577,6 +1577,11 @@ FAKE_SRCS	+= strategy_dump_test.c
 PARENT_SRCS	+= $(TOP)/stats/dump/syscall.c
 FAKE_SRCS	+= wedge_topn_test.c
 
+# dispatch/syscall-return.c brings handle_syscall_ret(), whose shadow
+# errno gradient errno_gradient_test.c holds to the ABI of the call.
+PARENT_SRCS	+= $(TOP)/dispatch/syscall-return.c
+FAKE_SRCS	+= errno_gradient_test.c
+
 # strategy/strategy-frontier-errno.c brings the errno-plateau decay
 # predicate, which frontier_errno_test.c holds to the ABI of the syscall
 # it judges.

@@ -85,6 +85,7 @@ void kcov_topn_self_check(void);
 void json_syscalls_self_check(void);
 void strategy_dump_self_check(void);
 void wedge_topn_self_check(void);
+void errno_gradient_self_check(void);
 void plateau_snapshot_self_check(void);
 void picker_ctx_self_check(void);
 void plateau_weights_self_check(void);
@@ -569,6 +570,11 @@ int main(int argc, char **argv)
 	printf("  wedge_topn_self_check ... ");
 	fflush(stdout);
 	wedge_topn_self_check();
+	printf("OK\n");
+
+	printf("  errno_gradient_self_check ... ");
+	fflush(stdout);
+	errno_gradient_self_check();
 	printf("OK\n");
 
 	printf("  plateau_snapshot_self_check ... ");

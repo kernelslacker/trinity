@@ -418,8 +418,8 @@ static void syscall_ret_post_phase(struct syscallrecord *rec,
 		 * include/stats.h for the class axis and the SHADOW
 		 * contract.
 		 *
-		 * Strictly-greater compare-exchange on the per-
-		 * syscall last-class slot: only an upward transition
+		 * Strictly-greater compare-exchange on the (number,
+		 * ABI) last-class slot: only an upward transition
 		 * (e.g. 0 -> 1, 1 -> 2, 0 -> 2) publishes the new
 		 * class and bumps the aggregates.  Equal / downward
 		 * transitions leave the slot and the counters
@@ -436,12 +436,12 @@ static void syscall_ret_post_phase(struct syscallrecord *rec,
 				errno_gradient_class(rec->retval,
 				                     rec->errno_post);
 			unsigned long last = __atomic_load_n(
-				&shm->stats.errno_gradient.last_class[call],
+				&shm->stats.errno_gradient.last_class[call][rec->do32bit],
 				__ATOMIC_RELAXED);
 
 			while ((unsigned long)cls > last) {
 				if (__atomic_compare_exchange_n(
-					&shm->stats.errno_gradient.last_class[call],
+					&shm->stats.errno_gradient.last_class[call][rec->do32bit],
 					&last, (unsigned long)cls,
 					false,
 					__ATOMIC_RELAXED,

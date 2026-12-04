@@ -37,16 +37,18 @@
  * All four start at zero on parent boot; warm-start does not
  * persist stats counters. */
 struct errno_gradient_stats {
-	/* last_class[nr]
-	 *      Last observed class for syscall nr (values in {0,1,2};
-	 *      slot is zero-initialised so the first observation of any
-	 *      class > 0 produces a crossing, matching the "first deeper
-	 *      bucket per syscall" intent).  Per-syscall stash -- NOT
+	/* last_class[nr][do32 ? 1 : 0]
+	 *      Last observed class for syscall nr of that ABI, since a
+	 *      biarch build's two tables give one number to different
+	 *      syscalls (values in {0,1,2}; slot is zero-initialised so
+	 *      the first observation of any class > 0 produces a
+	 *      crossing, matching the "first deeper bucket per syscall"
+	 *      intent).  Per-syscall stash -- NOT
 	 *      rendered, INTERNAL to the gradient predicate.  Updated via
 	 *      compare-exchange so two children racing the same nr can
 	 *      both publish but only the strictly-greater observation wins
 	 *      and bumps. */
-	unsigned long last_class[MAX_NR_SYSCALL];
+	unsigned long last_class[MAX_NR_SYSCALL][2];
 
 	/* crossings
 	 *      Aggregate scalar -- total upward gradient crossings across
