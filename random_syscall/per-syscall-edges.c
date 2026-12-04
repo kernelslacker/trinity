@@ -223,7 +223,7 @@ void account_per_syscall_new_edges(struct childdata *child,
 					&shm->stats.frontier.cooldown.live_would_skip,
 					1UL, __ATOMIC_RELAXED);
 				__atomic_fetch_add(
-					&shm->stats.frontier.cooldown.live_would_skip_per_syscall[rec->nr],
+					&shm->stats.frontier.cooldown.live_would_skip_per_syscall[rec->nr][rec->do32bit],
 					1UL, __ATOMIC_RELAXED);
 
 				/* SHADOW-ONLY LIVE-regime cooldown discriminator

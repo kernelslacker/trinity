@@ -54,6 +54,13 @@ static const char want_barren[] =
 	"  native [arch=64]=1\n"
 	"frontier_barren_would_skip per-syscall total: 12\n";
 
+static const char want_live_would_skip[] =
+	"frontier_live_would_skip per-syscall top 3:\n"
+	"  native [arch=64]=7\n"
+	"  compat_only [arch=32]=5\n"
+	"  compat [arch=32]=2\n"
+	"frontier_live_would_skip per-syscall total: 14\n";
+
 static const char want_wall_lever[] =
 	"Top wall-lever would-suppress syscalls (running, shadow-only):\n"
 	"  compat                   [arch=32] 7\n"
@@ -97,6 +104,12 @@ void strategy_dump_self_check(void)
 	fp->barren_would_skip_per_syscall[NR][0] = 1;
 	fp->barren_would_skip_per_syscall[NR][1] = 8;
 	fp->barren_would_skip_per_syscall[NR + 1][1] = 3;
+	/* The LIVE-regime miss streak would have cooled the native syscall
+	 * seven times, its twin twice and the compat syscall past the
+	 * native table's end five times. */
+	shm->stats.frontier.cooldown.live_would_skip_per_syscall[NR][0] = 7;
+	shm->stats.frontier.cooldown.live_would_skip_per_syscall[NR][1] = 2;
+	shm->stats.frontier.cooldown.live_would_skip_per_syscall[NR + 1][1] = 5;
 	fake_output_log[0] = '\0';
 	dump_stats_strategy_summary();
 	if (strstr(fake_output_log, want_wall_lever) == NULL) {
@@ -111,6 +124,10 @@ void strategy_dump_self_check(void)
 		fprintf(stderr, "\n    strategy summary printed:\n%s", fake_output_log);
 		BUG("strategy dump: a barren-demote row took its twin's count");
 	}
+	if (strstr(fake_output_log, want_live_would_skip) == NULL) {
+		fprintf(stderr, "\n    strategy summary printed:\n%s", fake_output_log);
+		BUG("strategy dump: a LIVE-cooldown row took its twin's count");
+	}
 
 	memset(shm->stats.picker_bandit.wall_lever_would_suppress, 0,
 	       sizeof(shm->stats.picker_bandit.wall_lever_would_suppress));
@@ -119,6 +136,8 @@ void strategy_dump_self_check(void)
 	memset(fp->barren_would_skip_per_syscall, 0,
 	       sizeof(fp->barren_would_skip_per_syscall));
 	frontier_barren_demote_mode = barren_mode;
+	memset(shm->stats.frontier.cooldown.live_would_skip_per_syscall, 0,
+	       sizeof(shm->stats.frontier.cooldown.live_would_skip_per_syscall));
 	biarch = false;
 	syscalls_64bit = NULL;
 	syscalls_32bit = NULL;

@@ -387,8 +387,10 @@ struct frontier_cooldown_stats {
 	 * gated by a mode flag: the scalar frontier_live_would_skip is
 	 * bumped unconditionally on every LIVE-regime miss past the
 	 * threshold, so the per-syscall array populates on every run and
-	 * no run-mode flag is needed to surface the distribution. */
-	unsigned long live_would_skip_per_syscall[MAX_NR_SYSCALL];
+	 * no run-mode flag is needed to surface the distribution.
+	 * [nr][do32 ? 1 : 0]: a biarch build's two tables give one number
+	 * to different syscalls. */
+	unsigned long live_would_skip_per_syscall[MAX_NR_SYSCALL][2];
 
 	/* Did-decay counter for the LIVE-regime early ring-decay path in
 	 * frontier_window_advance().  One bump per (nr, rotation) where
