@@ -211,8 +211,7 @@ void dump_stats_per_syscall_tables(void)
  * is taken from either array yet; this dump exists so the next
  * iteration has data to choose throttle / isolation targets from.
  *
- * Biarch table choice follows top_syscalls_periodic_dump() exactly --
- * only the 64-bit table is iterated under biarch because 32-bit nrs
+ * Only the 64-bit table is iterated under biarch because 32-bit nrs
  * collide with 64-bit ones in the same index space and would shadow
  * them in the display.  Empty-block gate: if no wedge has ever been
  * accounted (count_total == 0), the block is skipped entirely

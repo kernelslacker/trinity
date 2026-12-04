@@ -5,12 +5,9 @@
 
 struct syscall_wedge_stats {
 	/* Per-syscall wedge accounting.
-	 * Indexed by raw syscall nr conflated across the do32 dimension, the
-	 * same shape edges_per_syscall_bandit[] / frontier_picks_per_syscall[]
-	 * use.  The existing per-syscall top-N dump path
-	 * (top_syscalls_periodic_dump) already scans only the 64-bit table
-	 * under biarch to avoid the 32/64 collision in nr; the wedge top-N row
-	 * follows the same convention.
+	 * Indexed by raw syscall nr conflated across the do32 dimension; the
+	 * wedge top-N row scans only the 64-bit table under biarch to avoid
+	 * the 32/64 collision in nr.
 	 *
 	 *  count[nr]
 	 *      Bumped once per stuck-child detection event, at the first

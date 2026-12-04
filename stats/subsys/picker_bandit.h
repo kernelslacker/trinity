@@ -49,18 +49,21 @@ struct picker_bandit_stats {
 	 * outranks the syscall's lifetime mean, or per-call PC trace
 	 * length approached raw truncation).  Two clauses OR'd -- the
 	 * population a future capped-reserve experiment would retain
-	 * for replay.  This commit only counts them. */
+	 * for replay.  This commit only counts them.  The per-syscall
+	 * array is [nr][do32 ? 1 : 0]: a biarch build's two tables give
+	 * one number to different syscalls. */
 	unsigned long warm_reserve_candidates_total;
-	unsigned long warm_reserve_candidates[MAX_NR_SYSCALL];
+	unsigned long warm_reserve_candidates[MAX_NR_SYSCALL][2];
 
 	/* SHADOW-ONLY would-replay-demand counters, paired with the
 	 * warm_reserve_candidates* pair above.  Intersect the deep-but-
 	 * warm predicate with the CMP_RISING_PC_FLAT plateau hypothesis
 	 * (the window in which a STAGE B capped-reserve experiment would
 	 * actually fire the replay) so the STAGE B build can size its
-	 * ring + dispatch path against realised rates. */
+	 * ring + dispatch path against realised rates.  [nr][do32 ? 1 : 0]
+	 * like the candidates array. */
 	unsigned long warm_reserve_during_plateau_total;
-	unsigned long warm_reserve_during_plateau[MAX_NR_SYSCALL];
+	unsigned long warm_reserve_during_plateau[MAX_NR_SYSCALL][2];
 
 	/* SHADOW-ONLY warm-plateau "wall lever" accounting.  Shadow
 	 * gate that identifies high-call zero-yield syscalls during a

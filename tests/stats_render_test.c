@@ -632,7 +632,13 @@ static const char want_top_syscalls_abi[] =
 	"    compat                   [arch=32] +4\n"
 	"    native                   [arch=64] +1\n"
 	"Top 5 syscalls by deep-but-warm candidates in last 600s:\n"
-	"Top 5 syscalls by deep-but-warm candidates during plateau in last 600s:\n";
+	"  warm-reserve (7 total, top 2 = 100%):\n"
+	"    compat                   [arch=32] +5\n"
+	"    native                   [arch=64] +2\n"
+	"Top 5 syscalls by deep-but-warm candidates during plateau in last 600s:\n"
+	"  warm-reserve-plateau (3 total, top 2 = 100%):\n"
+	"    compat_only              [arch=32] +2\n"
+	"    compat                   [arch=32] +1\n";
 
 /* The periodic top-syscalls block, whose window is DEFENSE_DUMP_INTERVAL_SEC. */
 static void scenario_top_syscalls_abi(void)
@@ -672,6 +678,10 @@ static void scenario_top_syscalls_abi(void)
 	shm->stats.pc_edge_source.rq_saves[ABI_NR + 1][1] = 1;
 	shm->stats.pc_edge_source.rq_pcedge_wins[ABI_NR][0] = 1;
 	shm->stats.pc_edge_source.rq_pcedge_wins[ABI_NR][1] = 4;
+	pb->warm_reserve_candidates[ABI_NR][0] = 2;
+	pb->warm_reserve_candidates[ABI_NR][1] = 5;
+	pb->warm_reserve_during_plateau[ABI_NR][1] = 1;
+	pb->warm_reserve_during_plateau[ABI_NR + 1][1] = 2;
 	sleep(DEFENSE_DUMP_INTERVAL_SEC);
 	capture_len = 0;
 	capture[0] = '\0';

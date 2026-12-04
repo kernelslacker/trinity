@@ -1,78 +1,11 @@
 
-#include <string.h>
 #include <time.h>
-#include "arch.h"
 #include "shm.h"
 #include "stats.h"
 #include "stats-internal.h"
 #include "syscall.h"
 #include "tables.h"
 #include "utils.h"
-
-/* Per-pool top-N entry for top_syscalls_periodic_dump's stack-resident
- * insertion sort.  Holds the syscall's table index and the per-window
- * delta of its strategy-attributed new-edge counter. */
-struct top_syscall_entry {
-	unsigned int nr;
-	unsigned long delta;
-};
-
-
-static void top_syscalls_emit_pool(const char *pool_name,
-				   const unsigned long *cur,
-				   const unsigned long *prev,
-				   unsigned int nr_to_scan,
-				   const struct syscalltable *table,
-				   bool is32bit)
-{
-	struct top_syscall_entry top[TOP_SYSCALLS_DUMP_TOPN];
-	unsigned int top_count = 0;
-	unsigned long total = 0, top_sum = 0, share_pct;
-	unsigned int i;
-	int j;
-
-	for (i = 0; i < nr_to_scan; i++) {
-		unsigned long delta = sat_sub_ul(cur[i], prev[i]);
-
-		if (delta == 0)
-			continue;
-
-		total += delta;
-
-		/* Insertion sort, descending by delta, capped at TOP_N. */
-		for (j = (int)top_count;
-		     j > 0 && delta > top[j - 1].delta;
-		     j--) {
-			if (j < TOP_SYSCALLS_DUMP_TOPN)
-				top[j] = top[j - 1];
-		}
-		if (j < TOP_SYSCALLS_DUMP_TOPN) {
-			top[j].nr = i;
-			top[j].delta = delta;
-			if (top_count < TOP_SYSCALLS_DUMP_TOPN)
-				top_count++;
-		}
-	}
-
-	/* Skip the strategy block entirely when the pool contributed no
-	 * new edges this window -- a "(0 total, top 5 = 0%)" line is
-	 * noise, not signal. */
-	if (total == 0)
-		return;
-
-	for (j = 0; j < (int)top_count; j++)
-		top_sum += top[j].delta;
-	share_pct = (top_sum * 100UL) / total;
-
-	stats_log_write("  %s (%lu total, top %u = %lu%%):\n",
-			pool_name, total, top_count, share_pct);
-
-	for (j = 0; j < (int)top_count; j++) {
-		const char *name = table ? print_syscall_name(top[j].nr, is32bit)
-					 : "???";
-		stats_log_write("    %-24s +%lu\n", name, top[j].delta);
-	}
-}
 
 /*
  * One pool's top-N by window delta, a row per (number, ABI): a biarch
@@ -349,9 +282,8 @@ static void top_syscalls_render_rq(
 }
 
 static void top_syscalls_render_warm_reserve(
-		const unsigned long *cur, const unsigned long *prev,
-		long elapsed, unsigned int nr_to_scan,
-		const struct syscalltable *table)
+		unsigned long (*prev)[2], long elapsed,
+		const unsigned int bound[2])
 {
 	/* SHADOW deep-but-warm candidate accounting (see the warm_reserve_
 	 * candidates* comment in include/stats.h for the predicate).  Same
@@ -361,14 +293,14 @@ static void top_syscalls_render_warm_reserve(
 	stats_log_write("Top %u syscalls by deep-but-warm candidates "
 			"in last %lds:\n",
 			TOP_SYSCALLS_DUMP_TOPN, elapsed);
-	top_syscalls_emit_pool("warm-reserve", cur, prev,
-			       nr_to_scan, table, false);
+	top_syscalls_emit_abi_pool("warm-reserve",
+				   shm->stats.picker_bandit.warm_reserve_candidates,
+				   prev, bound, false);
 }
 
 static void top_syscalls_render_warm_reserve_plateau(
-		const unsigned long *cur, const unsigned long *prev,
-		long elapsed, unsigned int nr_to_scan,
-		const struct syscalltable *table)
+		unsigned long (*prev)[2], long elapsed,
+		const unsigned int bound[2])
 {
 	/* SHADOW would-replay-demand accounting -- intersection of the
 	 * deep-but-warm predicate with the CMP_RISING_PC_FLAT plateau
@@ -379,8 +311,9 @@ static void top_syscalls_render_warm_reserve_plateau(
 	stats_log_write("Top %u syscalls by deep-but-warm candidates "
 			"during plateau in last %lds:\n",
 			TOP_SYSCALLS_DUMP_TOPN, elapsed);
-	top_syscalls_emit_pool("warm-reserve-plateau", cur, prev,
-			       nr_to_scan, table, false);
+	top_syscalls_emit_abi_pool("warm-reserve-plateau",
+				   shm->stats.picker_bandit.warm_reserve_during_plateau,
+				   prev, bound, false);
 }
 
 void __cold top_syscalls_periodic_dump(void)
@@ -391,40 +324,21 @@ void __cold top_syscalls_periodic_dump(void)
 	static struct frontier_yield_snapshot prev_yield;
 	static unsigned long prev_rq_saves[MAX_NR_SYSCALL][2];
 	static unsigned long prev_rq_wins[MAX_NR_SYSCALL][2];
-	static unsigned long prev_warm_reserve[MAX_NR_SYSCALL];
-	static unsigned long prev_warm_reserve_plateau[MAX_NR_SYSCALL];
+	static unsigned long prev_warm_reserve[MAX_NR_SYSCALL][2];
+	static unsigned long prev_warm_reserve_plateau[MAX_NR_SYSCALL][2];
 	static struct timespec last_dump;
-	unsigned long cur_warm_reserve[MAX_NR_SYSCALL];
-	unsigned long cur_warm_reserve_plateau[MAX_NR_SYSCALL];
 	struct picker_bandit_stats *pb = &shm->stats.picker_bandit;
 	struct timespec now;
 	long elapsed;
 	unsigned int bound[2];
-	unsigned int nr_to_scan;
-	const struct syscalltable *table;
-	unsigned int i;
 
 	clock_gettime(CLOCK_MONOTONIC, &now);
-	syscall_scan_bounds(bound);
 
-	/* Match the same biarch table-scan choice the existing per-syscall
-	 * top-N path in dump_stats uses: under biarch only the 64-bit table
-	 * is iterated (32-bit nrs collide with 64-bit ones in the same
-	 * index space and would shadow them in the display).  Hoisted above
-	 * the read loops so the shm sweep is clamped to the populated slot
-	 * range -- MAX_NR_SYSCALL is 1024, but any given arch fills only a
+	/* Rows are (number, ABI) pairs, and each table is swept to its own
+	 * length: MAX_NR_SYSCALL is 1024, but any given arch fills only a
 	 * few hundred entries; the rest are permanently zero and their
-	 * RELAXED loads plus prev[] memcpy tails were wasted work every
-	 * dump. */
-	if (biarch) {
-		nr_to_scan = max_nr_64bit_syscalls;
-		table = syscalls_64bit;
-	} else {
-		nr_to_scan = max_nr_syscalls;
-		table = syscalls;
-	}
-	if (nr_to_scan > MAX_NR_SYSCALL)
-		nr_to_scan = MAX_NR_SYSCALL;
+	 * RELAXED loads were wasted work every dump. */
+	syscall_scan_bounds(bound);
 
 	/* First call: arm the window so any pre-existing counts carried
 	 * over from earlier in the run are not mis-attributed to the
@@ -447,29 +361,18 @@ void __cold top_syscalls_periodic_dump(void)
 		top_syscalls_emit_abi_pool("rq-pcedge-wins",
 					   shm->stats.pc_edge_source.rq_pcedge_wins,
 					   prev_rq_wins, bound, true);
-		for (i = 0; i < nr_to_scan; i++) {
-			prev_warm_reserve[i] = __atomic_load_n(
-				&shm->stats.picker_bandit.warm_reserve_candidates[i],
-				__ATOMIC_RELAXED);
-			prev_warm_reserve_plateau[i] = __atomic_load_n(
-				&shm->stats.picker_bandit.warm_reserve_during_plateau[i],
-				__ATOMIC_RELAXED);
-		}
+		top_syscalls_emit_abi_pool("warm-reserve",
+					   pb->warm_reserve_candidates,
+					   prev_warm_reserve, bound, true);
+		top_syscalls_emit_abi_pool("warm-reserve-plateau",
+					   pb->warm_reserve_during_plateau,
+					   prev_warm_reserve_plateau, bound, true);
 		return;
 	}
 
 	elapsed = now.tv_sec - last_dump.tv_sec;
 	if (elapsed < DEFENSE_DUMP_INTERVAL_SEC)
 		return;
-
-	for (i = 0; i < nr_to_scan; i++) {
-		cur_warm_reserve[i] = __atomic_load_n(
-			&shm->stats.picker_bandit.warm_reserve_candidates[i],
-			__ATOMIC_RELAXED);
-		cur_warm_reserve_plateau[i] = __atomic_load_n(
-			&shm->stats.picker_bandit.warm_reserve_during_plateau[i],
-			__ATOMIC_RELAXED);
-	}
 
 	stats_log_write("Top %u syscalls by new edges in last %lds:\n",
 			TOP_SYSCALLS_DUMP_TOPN, elapsed);
@@ -485,21 +388,10 @@ void __cold top_syscalls_periodic_dump(void)
 
 	top_syscalls_render_rq(prev_rq_saves, prev_rq_wins, elapsed, bound);
 
-	top_syscalls_render_warm_reserve(cur_warm_reserve, prev_warm_reserve,
-					 elapsed, nr_to_scan, table);
+	top_syscalls_render_warm_reserve(prev_warm_reserve, elapsed, bound);
 
-	top_syscalls_render_warm_reserve_plateau(cur_warm_reserve_plateau,
-						 prev_warm_reserve_plateau,
-						 elapsed, nr_to_scan, table);
-
-	/* Copy only the populated head of each array; the tail past
-	 * nr_to_scan was never touched by the read loop above and stays
-	 * at its prior value (zero, since neither producers nor readers
-	 * ever address those slots). */
-	memcpy(prev_warm_reserve, cur_warm_reserve,
-	       nr_to_scan * sizeof(prev_warm_reserve[0]));
-	memcpy(prev_warm_reserve_plateau, cur_warm_reserve_plateau,
-	       nr_to_scan * sizeof(prev_warm_reserve_plateau[0]));
+	top_syscalls_render_warm_reserve_plateau(prev_warm_reserve_plateau,
+						 elapsed, bound);
 
 	last_dump = now;
 }

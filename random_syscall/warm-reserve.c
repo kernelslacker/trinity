@@ -171,7 +171,7 @@ void account_warm_reserve(struct childdata *child,
 	if (deep_pcs || near_truncation) {
 		__atomic_fetch_add(&shm->stats.picker_bandit.warm_reserve_candidates_total,
 				   1UL, __ATOMIC_RELAXED);
-		__atomic_fetch_add(&shm->stats.picker_bandit.warm_reserve_candidates[rec->nr],
+		__atomic_fetch_add(&shm->stats.picker_bandit.warm_reserve_candidates[rec->nr][rec->do32bit],
 				   1UL, __ATOMIC_RELAXED);
 
 		/* SHADOW would-replay-demand intersection: the
@@ -194,7 +194,7 @@ void account_warm_reserve(struct childdata *child,
 		    (int)PLATEAU_HYPOTHESIS_CMP_RISING_PC_FLAT) {
 			__atomic_fetch_add(&shm->stats.picker_bandit.warm_reserve_during_plateau_total,
 					   1UL, __ATOMIC_RELAXED);
-			__atomic_fetch_add(&shm->stats.picker_bandit.warm_reserve_during_plateau[rec->nr],
+			__atomic_fetch_add(&shm->stats.picker_bandit.warm_reserve_during_plateau[rec->nr][rec->do32bit],
 					   1UL, __ATOMIC_RELAXED);
 		}
 	}

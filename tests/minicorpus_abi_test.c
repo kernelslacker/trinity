@@ -622,10 +622,14 @@ static bool deep_warm(struct childdata *child, bool do32, unsigned long pcs)
 
 /* A deep call walks twice its syscall's mean first-seen PCs per call,
  * and the mean is the ABI's own: the native syscall at NR_SHARED walks
- * ten a call, its compat twin one. */
+ * ten a call, its compat twin one.  A deep call counts for its own
+ * ABI's syscall, in the CMP_RISING_PC_FLAT plateau too. */
 static void deep_warm_judges_by_abi(void)
 {
+	struct picker_bandit_stats *pb = &shm->stats.picker_bandit;
 	struct childdata *child = calloc(1, sizeof(*child));
+	int hyp = __atomic_load_n(&shm->plateau_current_hypothesis,
+				  __ATOMIC_RELAXED);
 
 	kcov_shm = calloc(1, sizeof(*kcov_shm));
 	if (child == NULL || kcov_shm == NULL)
@@ -640,6 +644,24 @@ static void deep_warm_judges_by_abi(void)
 		BUG("minicorpus deep warm: five times its mean was not deep");
 	if (deep_warm(child, false, 15))
 		BUG("minicorpus deep warm: one and a half times its mean was deep");
+	if (pb->warm_reserve_candidates[NR_SHARED][1] != 1 ||
+	    pb->warm_reserve_candidates[NR_SHARED][0] != 0)
+		BUG("minicorpus deep warm: a compat candidate was counted for its native twin");
+
+	__atomic_store_n(&shm->plateau_current_hypothesis,
+			 (int)PLATEAU_HYPOTHESIS_CMP_RISING_PC_FLAT,
+			 __ATOMIC_RELAXED);
+	if (!deep_warm(child, true, 5))
+		BUG("minicorpus deep warm: five times its mean was not deep in a plateau");
+	__atomic_store_n(&shm->plateau_current_hypothesis, hyp,
+			 __ATOMIC_RELAXED);
+	if (pb->warm_reserve_during_plateau[NR_SHARED][1] != 1 ||
+	    pb->warm_reserve_during_plateau[NR_SHARED][0] != 0)
+		BUG("minicorpus deep warm: a compat plateau candidate was counted for its native twin");
+	memset(pb->warm_reserve_candidates[NR_SHARED], 0,
+	       sizeof(pb->warm_reserve_candidates[NR_SHARED]));
+	memset(pb->warm_reserve_during_plateau[NR_SHARED], 0,
+	       sizeof(pb->warm_reserve_during_plateau[NR_SHARED]));
 
 	free(kcov_shm);
 	kcov_shm = NULL;
