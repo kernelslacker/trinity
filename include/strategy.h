@@ -58,19 +58,20 @@ enum strategy_t {
 #define FRONTIER_DECAY_WINDOWS 8
 
 /*
- * Silent-streak SHADOW threshold for the coverage-frontier picker.
- * SHADOW-only: not read by any picker accept/retry / scoring / weight
- * math -- adjusting the value cannot perturb the live frontier
- * distribution.
+ * Silent-streak threshold for the coverage-frontier picker.  Past it, a
+ * syscall whose CMP inserts and SUCCESS returns have not moved since
+ * its streak reset is a decay candidate, which an arm-B child rejects
+ * FRONTIER_SILENT_DECAY_REJECT_DENOM - 1 times in
+ * FRONTIER_SILENT_DECAY_REJECT_DENOM; arm A only counts it.
  * See Documentation/strategy.md for the design rationale.
  */
 #define FRONTIER_SHADOW_DECAY_STREAK 64UL
 
 /*
- * Per-syscall LIVE-regime miss-streak cooldown threshold (shadow).
- * SHADOW-only: not read by any picker accept/retry / scoring / weight
- * math -- adjusting the value cannot perturb the live frontier
- * distribution.
+ * Per-syscall LIVE-regime miss-streak cooldown threshold: every
+ * rotation halves the frontier ring and weight of a syscall whose
+ * streak is at or past it (frontier_window_advance()), until a
+ * productive event resets the streak.
  * See Documentation/strategy.md for the design rationale.
  */
 #define FRONTIER_LIVE_MISS_COOLDOWN 4UL

@@ -51,16 +51,19 @@ candidates, computed WITHOUT changing any selection today.
 
 Read by:
 - `random_syscall/pick-frontier.c` -- silent-regime bump site, compares
-  post-increment streak against this threshold.
+  post-increment streak against this threshold.  Past it, a syscall
+  whose CMP inserts and SUCCESS returns have not moved since the
+  streak's reset is a decay candidate, which an arm-B child rejects
+  `FRONTIER_SILENT_DECAY_REJECT_DENOM - 1` times in
+  `FRONTIER_SILENT_DECAY_REJECT_DENOM`.
 - `stats/dump/strategy.c` -- the stats dump emits the threshold value
   alongside the candidate count so the operator can interpret the count.
 
-NOT read by any picker accept/retry / scoring / weight math.  Adjusting
-the value cannot perturb the live frontier distribution.  Conservative
-default of 64: eight ring-widths (`FRONTIER_DECAY_WINDOWS`) of
-CONSECUTIVE silent-regime picks of the same syscall without one new
-edge for it -- a clearly-stuck candidate even allowing for short-run
-unlucky streaks.
+The value therefore steers arm-B selection; arm A only counts.
+Conservative default of 64: eight ring-widths
+(`FRONTIER_DECAY_WINDOWS`) of CONSECUTIVE silent-regime picks of the
+same syscall without one new edge for it -- a clearly-stuck candidate
+even allowing for short-run unlucky streaks.
 
 ## Per-syscall LIVE-regime miss-streak cooldown (FRONTIER_LIVE_MISS_COOLDOWN)
 
@@ -80,12 +83,13 @@ pick-budget a future LIVE-regime cooldown variant of the picker would
 reclaim from warm zero-edge syscalls (`mlock` / `unshare` / `mincore`
 et al) without changing what the live picker selects today.
 
-NOT read by any picker accept/retry / scoring / weight math.  Adjusting
-the value cannot perturb the live frontier distribution.  Conservative
-default of 4: four consecutive zero-edge LIVE-regime picks of the same
-syscall is a clear "the live ring keeps biasing here but it never
-converts" signal -- the cooldown candidate set the future suppression
-lever scores against.
+The threshold also gates the cooldown in `frontier_window_advance()`,
+which halves the frontier ring and weight of a syscall at or past it at
+every rotation until a productive event resets its streak, so the value
+steers the live ring's weights.  Conservative default of 4: four
+consecutive zero-edge LIVE-regime picks of the same syscall is a clear
+"the live ring keeps biasing here but it never converts" signal -- the
+cooldown candidate set the future suppression lever scores against.
 
 ## LIVE-regime blanket reject denom (FRONTIER_LIVE_DECAY_REJECT_DENOM)
 
