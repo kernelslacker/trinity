@@ -48,12 +48,12 @@ struct context_suppress_stats {
 	unsigned long spared_windowed;
 	unsigned long spared_arggen;
 	unsigned long spared_objproducer;
-	/* [nr][picker_context] -- keyed by the picker-context stamp
-	 * so a context-specific EPERM regime records against its own
-	 * slice and cannot poison the INIT-slice diagnostic.
-	 * Baseline: INIT slice byte-identical to the pre-widening flat
-	 * counter. */
-	unsigned long would_skip_per_syscall[MAX_NR_SYSCALL][PICKER_NCTX];
+	/* [nr][picker_context][do32 ? 1 : 0] -- keyed by the picker-
+	 * context stamp so a context-specific EPERM regime records
+	 * against its own slice and cannot poison the INIT-slice
+	 * diagnostic, and by ABI since a biarch build's two tables give
+	 * one number to different syscalls. */
+	unsigned long would_skip_per_syscall[MAX_NR_SYSCALL][PICKER_NCTX][2];
 };
 
 #endif	/* _TRINITY_STATS_SUBSYS_CONTEXT_SUPPRESS_H */

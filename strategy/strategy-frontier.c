@@ -486,7 +486,7 @@ void context_regular_suppressed_shadow(unsigned int syscallnr, bool do32)
 			&shm->stats.context_suppress.would_skip,
 			1UL, __ATOMIC_RELAXED);
 		__atomic_fetch_add(
-			&shm->stats.context_suppress.would_skip_per_syscall[syscallnr][ctx],
+			&shm->stats.context_suppress.would_skip_per_syscall[syscallnr][ctx][do32],
 			1UL, __ATOMIC_RELAXED);
 		/*
 		 * COMBINED live suppression would sit here gated on mode ==

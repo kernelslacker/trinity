@@ -12,6 +12,7 @@
 
 #include "arch.h"		/* biarch, ARCH_IS_BIARCH */
 #include "debug.h"		/* BUG */
+#include "picker-context.h"	/* PICKER_CTX_INIT, PICKER_CTX_USERNS */
 #include "shm.h"
 #include "stats.h"
 #include "stats-internal.h"	/* dump_stats_strategy_summary */
@@ -74,6 +75,13 @@ static const char want_live_cool_spare[] =
 	"  native [arch=64]=2\n"
 	"frontier_live_cool_would_spare per-syscall total: 7\n";
 
+static const char want_context[] =
+	"context_regular_suppressed_would_skip per-syscall top 3:\n"
+	"  native [arch=64]=9\n"
+	"  compat [arch=32]=4\n"
+	"  compat_only [arch=32]=1\n"
+	"context_regular_suppressed_would_skip per-syscall total: 14\n";
+
 static const char want_wall_lever[] =
 	"Top wall-lever would-suppress syscalls (running, shadow-only):\n"
 	"  compat                   [arch=32] 7\n"
@@ -87,6 +95,8 @@ void strategy_dump_self_check(void)
 		shm->stats.picker_bandit.wall_lever_would_suppress;
 	struct frontier_per_syscall_stats *fp = &shm->stats.frontier.per_syscall;
 	enum frontier_barren_demote_mode barren_mode = frontier_barren_demote_mode;
+	enum context_pool_mode context_mode = context_pool_mode;
+	struct context_suppress_stats *cs = &shm->stats.context_suppress;
 
 #ifndef ARCH_IS_BIARCH
 	/* A uniarch build has the one table. */
@@ -132,6 +142,15 @@ void strategy_dump_self_check(void)
 	shm->stats.frontier.discriminator.live_cool_would_skip_per_syscall[NR + 1][1] = 2;
 	shm->stats.frontier.discriminator.live_cool_would_spare_per_syscall[NR][0] = 2;
 	shm->stats.frontier.discriminator.live_cool_would_spare_per_syscall[NR][1] = 5;
+	/* The context pool, which the test binary leaves OFF, in SHADOW:
+	 * the native syscall would have been suppressed nine times across
+	 * both picker contexts, its twin four times and the compat syscall
+	 * past the native table's end once. */
+	context_pool_mode = CONTEXT_POOL_MODE_SHADOW_ONLY;
+	cs->would_skip_per_syscall[NR][PICKER_CTX_INIT][0] = 6;
+	cs->would_skip_per_syscall[NR][PICKER_CTX_USERNS][0] = 3;
+	cs->would_skip_per_syscall[NR][PICKER_CTX_INIT][1] = 4;
+	cs->would_skip_per_syscall[NR + 1][PICKER_CTX_INIT][1] = 1;
 	fake_output_log[0] = '\0';
 	dump_stats_strategy_summary();
 	if (strstr(fake_output_log, want_wall_lever) == NULL) {
@@ -155,6 +174,10 @@ void strategy_dump_self_check(void)
 		fprintf(stderr, "\n    strategy summary printed:\n%s", fake_output_log);
 		BUG("strategy dump: a live-cool row took its twin's count");
 	}
+	if (strstr(fake_output_log, want_context) == NULL) {
+		fprintf(stderr, "\n    strategy summary printed:\n%s", fake_output_log);
+		BUG("strategy dump: a context-suppressed row took its twin's count");
+	}
 
 	memset(shm->stats.picker_bandit.wall_lever_would_suppress, 0,
 	       sizeof(shm->stats.picker_bandit.wall_lever_would_suppress));
@@ -163,6 +186,8 @@ void strategy_dump_self_check(void)
 	memset(fp->barren_would_skip_per_syscall, 0,
 	       sizeof(fp->barren_would_skip_per_syscall));
 	frontier_barren_demote_mode = barren_mode;
+	memset(cs->would_skip_per_syscall, 0, sizeof(cs->would_skip_per_syscall));
+	context_pool_mode = context_mode;
 	memset(shm->stats.frontier.cooldown.live_would_skip_per_syscall, 0,
 	       sizeof(shm->stats.frontier.cooldown.live_would_skip_per_syscall));
 	memset(shm->stats.frontier.discriminator.live_cool_would_skip_per_syscall, 0,
