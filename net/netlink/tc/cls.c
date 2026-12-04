@@ -18,6 +18,7 @@
 #include <linux/tc_ematch/tc_em_text.h>
 #include <linux/can.h>
 #include <linux/if_ether.h>
+#include <linux/ppp_defs.h>
 #include "bpf.h"
 #include "../msg-internal.h"
 #include "../msg-rtnl-common.h"
@@ -728,6 +729,81 @@ static void put_flower_ip_keys(unsigned char *msg, size_t *off, size_t cap,
 	}
 }
 
+/* An MPLS frame's keys (fl_set_key_mpls()): a TTL, a bottom-of-stack bit,
+ * a traffic class of 7 at most and a 20-bit label, each half the time. */
+static void put_flower_mpls_keys(unsigned char *msg, size_t *off, size_t cap)
+{
+	__u32 label;
+	__u8 v;
+
+	if (RAND_BOOL()) {
+		v = rnd_u32();
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_MPLS_TTL, &v, sizeof(v));
+	}
+	if (RAND_BOOL()) {
+		v = RAND_BOOL();
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_MPLS_BOS, &v, sizeof(v));
+	}
+	if (RAND_BOOL()) {
+		v = rnd_modulo_u32(8);
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_MPLS_TC, &v, sizeof(v));
+	}
+	if (RAND_BOOL()) {
+		label = rnd_u32() & 0xfffff;
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_MPLS_LABEL, &label,
+			   sizeof(label));
+	}
+}
+
+/* A PPPoE session frame's keys (fl_set_key_pppoe()): a session id and a
+ * PPP protocol, each half the time; the protocol is IPv4, IPv6 or MPLS
+ * three times in four, which the frame's protocol then becomes. */
+static void put_flower_pppoe_keys(unsigned char *msg, size_t *off,
+				  size_t cap)
+{
+	static const __u16 ppp_protos[] = {
+		PPP_IP, PPP_IPV6, PPP_MPLS_UC, PPP_MPLS_MC,
+	};
+	__be16 v;
+
+	if (RAND_BOOL()) {
+		v = htons(rnd_u32());
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_PPPOE_SID, &v,
+			   sizeof(v));
+	}
+	if (RAND_BOOL()) {
+		v = htons(ONE_IN(4) ? rnd_u32() : RAND_ARRAY(ppp_protos));
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_PPP_PROTO, &v,
+			   sizeof(v));
+	}
+}
+
+/* A CFM frame's options, which fl_set_key_cfm() parses strictly as a
+ * nest: an MD level of 7 at most and an opcode, each half the time. */
+static void put_flower_cfm_keys(unsigned char *msg, size_t *off, size_t cap)
+{
+	size_t start = *off;
+	struct nlattr nla;
+	__u8 v;
+
+	if (start + NLA_HDRLEN > cap)
+		return;
+	*off += NLA_HDRLEN;
+	if (RAND_BOOL()) {
+		v = rnd_modulo_u32(8);
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_CFM_MD_LEVEL, &v,
+			   sizeof(v));
+	}
+	if (RAND_BOOL()) {
+		v = rnd_u32();
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_CFM_OPCODE, &v,
+			   sizeof(v));
+	}
+	nla.nla_len = *off - start;
+	nla.nla_type = TCA_FLOWER_KEY_CFM | NLA_F_NESTED;
+	memcpy(msg + start, &nla, NLA_HDRLEN);
+}
+
 /*
  * A flower filter's conntrack keys (fl_set_key_ct()): a state, masked
  * three times in four by a mask that keeps its bits, so the state they
@@ -821,10 +897,11 @@ static void put_flower_enc_keys(unsigned char *msg, size_t *off, size_t cap)
 /*
  * fl_change() (fl_policy): fl_set_key() parses a key only under the
  * keys that select it, ETH_TYPE and then IP_PROTO, so a filter picks a
- * protocol first: IPv4 two times in five and IPv6 one in five, each with
- * an IP protocol and that protocol's keys (put_flower_ip_keys()), a VLAN
- * tag with an inner IPv4 or IPv6 type one in five, ARP one in ten, and
- * one in ten no ETH_TYPE.  Every filter may match MACs too, and
+ * protocol first: IPv4 three times in eight and IPv6 three in sixteen,
+ * each with an IP protocol and that protocol's keys
+ * (put_flower_ip_keys()), a VLAN tag with an inner IPv4 or IPv6 type one
+ * in eight, and ARP, MPLS, PPPoE, CFM and no ETH_TYPE one in sixteen
+ * each.  Every filter may match MACs too, and
  * conntrack and tunnel keys one time in four each; KEY_FLAGS, with the
  * mask fl_set_key_flags() wants beside it, inside fl_policy's fragment
  * bits, and KEY_HASH one time in eight each.
@@ -835,7 +912,7 @@ static void put_flower_enc_keys(unsigned char *msg, size_t *off, size_t cap)
 static bool flower_options(unsigned char *msg, size_t *off, size_t cap,
 			   __unused__ __u32 *handle)
 {
-	unsigned int r = rnd_modulo_u32(10);
+	unsigned int r = rnd_modulo_u32(16);
 	__be32 flags;
 	__be16 eth;
 	__u16 vid;
@@ -848,12 +925,12 @@ static bool flower_options(unsigned char *msg, size_t *off, size_t cap,
 		       TCA_FLOWER_KEY_ETH_DST_MASK, 6);
 	put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ETH_SRC,
 		       TCA_FLOWER_KEY_ETH_SRC_MASK, 6);
-	if (r < 6) {
-		eth = htons(r < 4 ? ETH_P_IP : ETH_P_IPV6);
+	if (r < 9) {
+		eth = htons(r < 6 ? ETH_P_IP : ETH_P_IPV6);
 		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ETH_TYPE, &eth,
 			   sizeof(eth));
-		put_flower_ip_keys(msg, off, cap, r >= 4);
-	} else if (r < 8) {
+		put_flower_ip_keys(msg, off, cap, r >= 6);
+	} else if (r < 11) {
 		eth = htons(ETH_P_8021Q);
 		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ETH_TYPE, &eth,
 			   sizeof(eth));
@@ -868,7 +945,7 @@ static bool flower_options(unsigned char *msg, size_t *off, size_t cap,
 		eth = htons(RAND_BOOL() ? ETH_P_IP : ETH_P_IPV6);
 		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_VLAN_ETH_TYPE, &eth,
 			   sizeof(eth));
-	} else if (r == 8) {
+	} else if (r == 11) {
 		eth = htons(ETH_P_ARP);
 		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ETH_TYPE, &eth,
 			   sizeof(eth));
@@ -882,6 +959,21 @@ static bool flower_options(unsigned char *msg, size_t *off, size_t cap,
 			       TCA_FLOWER_KEY_ARP_SHA_MASK, 6);
 		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ARP_THA,
 			       TCA_FLOWER_KEY_ARP_THA_MASK, 6);
+	} else if (r == 12) {
+		eth = htons(RAND_BOOL() ? ETH_P_MPLS_UC : ETH_P_MPLS_MC);
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ETH_TYPE, &eth,
+			   sizeof(eth));
+		put_flower_mpls_keys(msg, off, cap);
+	} else if (r == 13) {
+		eth = htons(ETH_P_PPP_SES);
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ETH_TYPE, &eth,
+			   sizeof(eth));
+		put_flower_pppoe_keys(msg, off, cap);
+	} else if (r == 14) {
+		eth = htons(ETH_P_CFM);
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ETH_TYPE, &eth,
+			   sizeof(eth));
+		put_flower_cfm_keys(msg, off, cap);
 	}
 	if (ONE_IN(4))
 		put_flower_ct_keys(msg, off, cap);

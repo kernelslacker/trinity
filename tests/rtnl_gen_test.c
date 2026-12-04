@@ -4013,6 +4013,7 @@ struct tfilter_shape {
 	unsigned int flower_l4;		/* flower's matching an IP protocol */
 	unsigned int flower_ct, flower_enc;	/* ... conntrack, tunnel keys */
 	unsigned int flower_flags, flower_hash;	/* ... KEY_FLAGS, KEY_HASH */
+	unsigned int flower_mpls, flower_pppoe, flower_cfm;	/* ... frames */
 };
 
 /* tc_flags_valid(): known bits only, and not both skip bits. */
@@ -4223,8 +4224,10 @@ static bool ematch_tree_ok(const unsigned char *p, size_t len,
 	return idx == thdr.nmatches;
 }
 
-/* "Either IPv4 or IPv6" in flower_keys[]'s eth column. */
+/* "Either IPv4 or IPv6" and "either MPLS unicast or multicast" in
+ * flower_keys[]'s eth column. */
 #define FLOWER_ETH_IP	1
+#define FLOWER_ETH_MPLS	2
 
 /* What a flower filter matches beside its protocol keys, for the tally. */
 enum {
@@ -4232,6 +4235,9 @@ enum {
 	FLOWER_ENC = 1 << 1,	/* a tunnel key */
 	FLOWER_FLAGS = 1 << 2,	/* KEY_FLAGS */
 	FLOWER_HASH = 1 << 3,	/* KEY_HASH */
+	FLOWER_MPLS = 1 << 4,	/* an MPLS frame */
+	FLOWER_PPPOE = 1 << 5,	/* a PPPoE session frame */
+	FLOWER_CFM = 1 << 6,	/* a CFM frame */
 };
 
 /* The flower keys the builder sends: each one's policy width, the
@@ -4330,7 +4336,58 @@ static const struct {
 	{ TCA_FLOWER_KEY_FLAGS_MASK, 4, 0, 0, FLOWER_FLAGS },
 	{ TCA_FLOWER_KEY_HASH, 4, 0, 0, FLOWER_HASH },
 	{ TCA_FLOWER_KEY_HASH_MASK, 4, 0, 0, FLOWER_HASH },
+	{ TCA_FLOWER_KEY_MPLS_TTL, 1, FLOWER_ETH_MPLS, 0, 0 },
+	{ TCA_FLOWER_KEY_MPLS_BOS, 1, FLOWER_ETH_MPLS, 0, 0 },
+	{ TCA_FLOWER_KEY_MPLS_TC, 1, FLOWER_ETH_MPLS, 0, 0 },
+	{ TCA_FLOWER_KEY_MPLS_LABEL, 4, FLOWER_ETH_MPLS, 0, 0 },
+	{ TCA_FLOWER_KEY_PPPOE_SID, 2, ETH_P_PPP_SES, 0, 0 },
+	{ TCA_FLOWER_KEY_PPP_PROTO, 2, ETH_P_PPP_SES, 0, 0 },
 };
+
+/* A key whose eth column says @want belongs under ETH_TYPE @eth. */
+static bool flower_eth_takes(__u16 want, __u16 eth)
+{
+	if (want == FLOWER_ETH_IP)
+		return eth == ETH_P_IP || eth == ETH_P_IPV6;
+	if (want == FLOWER_ETH_MPLS)
+		return eth == ETH_P_MPLS_UC || eth == ETH_P_MPLS_MC;
+	return want == 0 || want == eth;
+}
+
+/* fl_set_key_cfm(): a strict nla_parse_nested() of an NLA_F_NESTED
+ * attribute against cfm_opt_policy, an MD level of 7 at most and an
+ * opcode, each a u8. */
+static bool flower_cfm_ok(const struct nlattr *cfm)
+{
+	const unsigned char *p = (const unsigned char *) cfm + NLA_HDRLEN;
+	size_t len = cfm->nla_len - NLA_HDRLEN;
+	const struct nlattr *nla;
+
+	if (!(cfm->nla_type & NLA_F_NESTED))
+		return false;
+	while ((nla = fit_attr(p, len)) != NULL) {
+		size_t total = NLA_ALIGN(nla->nla_len);
+
+		switch (nla->nla_type) {
+		case TCA_FLOWER_KEY_CFM_MD_LEVEL:
+			if (nla->nla_len != NLA_HDRLEN + 1 ||
+			    p[NLA_HDRLEN] > 7)
+				return false;
+			break;
+		case TCA_FLOWER_KEY_CFM_OPCODE:
+			if (nla->nla_len != NLA_HDRLEN + 1)
+				return false;
+			break;
+		default:
+			return false;
+		}
+		if (total >= len)
+			return true;
+		p += total;
+		len -= total;
+	}
+	return len == 0;
+}
 
 /* fl_policy's masks for the flags keys, and the CT state bits. */
 #define FLOWER_FLAGS_BITS	(TCA_FLOWER_KEY_FLAGS_IS_FRAGMENT | \
@@ -4357,9 +4414,11 @@ static bool ct_state_takes(__u16 state)
 
 /* A flower filter's keys, each at its width and under the ETH_TYPE and
  * IP_PROTO it belongs to; fl_policy's masks on the flags and CT state,
- * a mask beside each flags key, and a CT state fl_validate_ct_state()
- * takes.  l4 says whether it matched an IP protocol, extras the FLOWER_*
- * matches it made beside. */
+ * a mask beside each flags key, a CT state fl_validate_ct_state()
+ * takes, an MPLS label, traffic class and bottom of stack
+ * fl_set_key_mpls() takes, and CFM options under a CFM ETH_TYPE.  l4
+ * says whether it matched an IP protocol, extras the FLOWER_* matches it
+ * made beside. */
 static bool flower_keys_ok(const unsigned char *p, size_t len, bool *l4,
 			   unsigned int *extras)
 {
@@ -4369,6 +4428,8 @@ static bool flower_keys_ok(const unsigned char *p, size_t len, bool *l4,
 	__u16 eth = 0;
 	__u8 proto = 0;
 	__u16 ct_state = 0, ct_mask = 0xffff;
+	const struct nlattr *cfm = NULL;
+	__u32 label;
 	bool have_flags = false, have_flags_mask = false;
 	bool have_enc_flags = false, have_enc_flags_mask = false;
 	bool ok = true;
@@ -4388,6 +4449,18 @@ static bool flower_keys_ok(const unsigned char *p, size_t len, bool *l4,
 		} else if (type == TCA_FLOWER_KEY_IP_PROTO &&
 			   nla->nla_len == NLA_HDRLEN + 1) {
 			proto = p[NLA_HDRLEN];
+		} else if (type == TCA_FLOWER_KEY_MPLS_BOS &&
+			   nla->nla_len == NLA_HDRLEN + 1) {
+			ok &= p[NLA_HDRLEN] <= 1;
+		} else if (type == TCA_FLOWER_KEY_MPLS_TC &&
+			   nla->nla_len == NLA_HDRLEN + 1) {
+			ok &= p[NLA_HDRLEN] <= 7;
+		} else if (type == TCA_FLOWER_KEY_MPLS_LABEL &&
+			   nla->nla_len == NLA_HDRLEN + sizeof(label)) {
+			memcpy(&label, p + NLA_HDRLEN, sizeof(label));
+			ok &= label <= 0xfffff;
+		} else if (type == TCA_FLOWER_KEY_CFM) {
+			cfm = nla;
 		} else if ((type == TCA_FLOWER_KEY_CT_STATE ||
 			    type == TCA_FLOWER_KEY_CT_STATE_MASK) &&
 			   nla->nla_len == NLA_HDRLEN + sizeof(u16)) {
@@ -4424,10 +4497,17 @@ static bool flower_keys_ok(const unsigned char *p, size_t len, bool *l4,
 	/* fl_set_key_flags() wants each flags key's mask beside it. */
 	if (!ok || (have_flags && !have_flags_mask) ||
 	    (have_enc_flags && !have_enc_flags_mask) ||
-	    !ct_state_takes(ct_state & ct_mask))
+	    !ct_state_takes(ct_state & ct_mask) ||
+	    (cfm != NULL && (eth != ETH_P_CFM || !flower_cfm_ok(cfm))))
 		return false;
 	*l4 = proto != 0;
 	*extras = 0;
+	if (flower_eth_takes(FLOWER_ETH_MPLS, eth))
+		*extras |= FLOWER_MPLS;
+	else if (eth == ETH_P_PPP_SES)
+		*extras |= FLOWER_PPPOE;
+	else if (eth == ETH_P_CFM)
+		*extras |= FLOWER_CFM;
 	for (p = start, len = start_len; (nla = fit_attr(p, len)) != NULL;) {
 		size_t total = NLA_ALIGN(nla->nla_len);
 		unsigned short type = nla->nla_type & NLA_TYPE_MASK;
@@ -4437,9 +4517,7 @@ static bool flower_keys_ok(const unsigned char *p, size_t len, bool *l4,
 				continue;
 			if (nla->nla_len != NLA_HDRLEN + flower_keys[i].width)
 				return false;
-			if (flower_keys[i].eth == FLOWER_ETH_IP ?
-			    eth != ETH_P_IP && eth != ETH_P_IPV6 :
-			    flower_keys[i].eth != 0 && flower_keys[i].eth != eth)
+			if (!flower_eth_takes(flower_keys[i].eth, eth))
 				return false;
 			if (flower_keys[i].proto != 0 &&
 			    flower_keys[i].proto != proto)
@@ -4673,6 +4751,9 @@ static void tally_cls_options(struct tfilter_shape *t,
 	t->flower_enc += !!(flower_extras & FLOWER_ENC);
 	t->flower_flags += !!(flower_extras & FLOWER_FLAGS);
 	t->flower_hash += !!(flower_extras & FLOWER_HASH);
+	t->flower_mpls += !!(flower_extras & FLOWER_MPLS);
+	t->flower_pppoe += !!(flower_extras & FLOWER_PPPOE);
+	t->flower_cfm += !!(flower_extras & FLOWER_CFM);
 }
 
 static void tally_tfilter_shape(struct tfilter_shape *t,
@@ -4748,7 +4829,8 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * makes a hash table one time in four, and is otherwise a key node with
  * a selector its keys fit, a classid half the time.  A flower filter
  * sends each key at its width under the ETH_TYPE and IP_PROTO it belongs
- * to, matches an IP protocol three times in five, conntrack and tunnel
+ * to, matches an IP protocol nine times in sixteen and MPLS, PPPoE or
+ * CFM one time in sixteen each, conntrack and tunnel
  * keys one time in four each, KEY_FLAGS with its mask and KEY_HASH one
  * time in eight each, and carries a classid half the time.  The random
  * draws give one of these kinds nine times in
@@ -4842,9 +4924,18 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 	expect_fraction(t->classid[CLS_U32], t->kind[CLS_U32], 0.29, 0.46,
 			"u32 filters",
 			"rtnl: a u32 key node does not carry a classid half the time");
-	expect_fraction(t->flower_l4, t->kind[CLS_FLOWER], 0.52, 0.68,
+	expect_fraction(t->flower_l4, t->kind[CLS_FLOWER], 0.48, 0.64,
 			"flower filters",
-			"rtnl: a flower filter does not match an IP protocol three times in five");
+			"rtnl: a flower filter does not match an IP protocol nine times in sixteen");
+	expect_fraction(t->flower_mpls, t->kind[CLS_FLOWER], 0.03, 0.10,
+			"flower filters",
+			"rtnl: a flower filter does not match MPLS one time in sixteen");
+	expect_fraction(t->flower_pppoe, t->kind[CLS_FLOWER], 0.03, 0.10,
+			"flower filters",
+			"rtnl: a flower filter does not match PPPoE one time in sixteen");
+	expect_fraction(t->flower_cfm, t->kind[CLS_FLOWER], 0.03, 0.10,
+			"flower filters",
+			"rtnl: a flower filter does not match CFM one time in sixteen");
 	expect_fraction(t->flower_ct, t->kind[CLS_FLOWER], 0.17, 0.33,
 			"flower filters",
 			"rtnl: a flower filter does not match conntrack keys one time in four");
