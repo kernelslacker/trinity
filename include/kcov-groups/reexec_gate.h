@@ -4,12 +4,6 @@
  * Layout is offset-sensitive; do not reorder fields. */
 
 struct kcov_reexec_gate {
-unsigned long reexec_attribution_found_by_syscall[MAX_NR_SYSCALL];
-unsigned long reexec_attribution_dropped_pending_by_syscall[MAX_NR_SYSCALL];
-unsigned long reexec_attribution_found_by_childop[KCOV_CHILDOP_NR_MAX];
-unsigned long reexec_attribution_ambiguous_by_childop[KCOV_CHILDOP_NR_MAX];
-unsigned long reexec_attempts_by_childop[KCOV_CHILDOP_NR_MAX];
-unsigned long per_childop_cmp_novelty_reexec[KCOV_CHILDOP_NR_MAX];
 unsigned long reexec_gate_skip_in_reexec;
 unsigned long reexec_gate_skip_disabled;
 unsigned long reexec_gate_skip_mode;

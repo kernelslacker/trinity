@@ -159,16 +159,12 @@ cost is fleet-acceptable, ~16 MB).
 ## reexec_gate
 
 Measurement-correctness counters for the RedQueen attribution +
-re-exec funnel.  The pre-existing `reexec_*` family covers the flat
-aggregates and per-syscall partitions of attempts + ambiguity; the
-per-call gate disposition (why a parent call with staged attributions
-did or did not fire a re-exec) was a single un-partitioned gap between
-`reexec_attribution_found` and `reexec_attempts`, and the per-childop
-dimension of the same funnel was invisible.
-
-The split mirrors the existing `reexec_*_by_syscall` pattern for the
-per-syscall head of the funnel and adds the matching per-childop
-arrays.  Snapshot health is the consumer-side counterpart of
+re-exec funnel.  The `reexec_*` family covers the flat aggregates and
+the per-syscall partitions of attempts and ambiguity; this group
+partitions the per-call gate disposition (why a parent call with
+staged attributions did or did not fire a re-exec), which would
+otherwise be one gap between `reexec_attribution_found` and
+`reexec_attempts`.  Snapshot health is the consumer-side counterpart of
 `dispatch_args_valid`: a non-zero `cmp_attribution_snapshot_unavailable`
 means the `[11-snapshot]` `dispatch_args[]` feed is not reaching
 attribution.

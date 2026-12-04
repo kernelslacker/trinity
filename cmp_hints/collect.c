@@ -557,32 +557,9 @@ void cmp_hints_collect(unsigned long *trace_buf, unsigned int nr, bool do32)
 				child->reexec_pending_count++;
 
 				if (kcov_shm != NULL) {
-					unsigned int op_type =
-						(unsigned int)child->op_type;
-
 					__atomic_fetch_add(
 						&kcov_shm->reexec_flat.reexec_attribution_found,
 						1UL, __ATOMIC_RELAXED);
-					/* per-nr HEAD of the attribution
-					 * funnel.  Sibling of the existing
-					 * reexec_attempts_by_syscall and
-					 * reexec_ambiguous_by_syscall: nr is
-					 * gated to MAX_NR_SYSCALL at
-					 * cmp_hints_collect() entry. */
-					__atomic_fetch_add(
-						&kcov_shm->reexec_gate.reexec_attribution_found_by_syscall[nr],
-						1UL, __ATOMIC_RELAXED);
-					/* per-childop partition of the same
-					 * HEAD counter, bounded by
-					 * KCOV_CHILDOP_NR_MAX (the build-
-					 * time sized container).  Lets a
-					 * childop-driven syscall be told
-					 * apart from the same nr dispatched
-					 * from the default OP_SYSCALL flow. */
-					if (op_type < KCOV_CHILDOP_NR_MAX)
-						__atomic_fetch_add(
-							&kcov_shm->reexec_gate.reexec_attribution_found_by_childop[op_type],
-							1UL, __ATOMIC_RELAXED);
 					/* which arg slot
 					 * (a1..a6) won the first-match-wins
 					 * scan.  first_match is 1-based;
@@ -612,14 +589,6 @@ void cmp_hints_collect(unsigned long *trace_buf, unsigned int nr, bool do32)
 						__atomic_fetch_add(
 							&kcov_shm->reexec_pending_hist.reexec_ambiguous_by_syscall[nr][do32],
 							1UL, __ATOMIC_RELAXED);
-						/* per-childop partition of
-						 * the ambiguity counter,
-						 * mirroring the per-syscall
-						 * sibling above. */
-						if (op_type < KCOV_CHILDOP_NR_MAX)
-							__atomic_fetch_add(
-								&kcov_shm->reexec_gate.reexec_attribution_ambiguous_by_childop[op_type],
-								1UL, __ATOMIC_RELAXED);
 					}
 				}
 
@@ -644,16 +613,6 @@ void cmp_hints_collect(unsigned long *trace_buf, unsigned int nr, bool do32)
 					if (kcov_shm != NULL) {
 						__atomic_fetch_add(
 							&kcov_shm->reexec_pending_hist.reexec_pending_dropped,
-							1UL, __ATOMIC_RELAXED);
-						/* per-nr partition of the
-						 * pending-overflow counter:
-						 * identifies the hot
-						 * attributing syscalls whose
-						 * attribution census the
-						 * MAX_REEXEC_PENDING cap is
-						 * truncating. */
-						__atomic_fetch_add(
-							&kcov_shm->reexec_gate.reexec_attribution_dropped_pending_by_syscall[nr],
 							1UL, __ATOMIC_RELAXED);
 					}
 				}
@@ -730,19 +689,15 @@ void cmp_hints_collect(unsigned long *trace_buf, unsigned int nr, bool do32)
 					 * is full, disable further per-record
 					 * scans for the remainder of this
 					 * parent call and bump
-					 * reexec_pending_dropped + the per-nr
-					 * partition once.  Subsequent records
-					 * skip silently via the
-					 * attribute_enabled guard. */
+					 * reexec_pending_dropped once.
+					 * Subsequent records skip silently
+					 * via the attribute_enabled guard. */
 					if (child->reexec_pending_count >=
 					    MAX_REEXEC_PENDING) {
 						attribute_enabled = false;
 						if (kcov_shm != NULL) {
 							__atomic_fetch_add(
 								&kcov_shm->reexec_pending_hist.reexec_pending_dropped,
-								1UL, __ATOMIC_RELAXED);
-							__atomic_fetch_add(
-								&kcov_shm->reexec_gate.reexec_attribution_dropped_pending_by_syscall[nr],
 								1UL, __ATOMIC_RELAXED);
 						}
 					}
@@ -863,9 +818,6 @@ void cmp_hints_collect(unsigned long *trace_buf, unsigned int nr, bool do32)
 						__atomic_fetch_add(
 							&kcov_shm->reexec_flat.reexec_attribution_found,
 							1UL, __ATOMIC_RELAXED);
-						__atomic_fetch_add(
-							&kcov_shm->reexec_gate.reexec_attribution_found_by_syscall[nr],
-							1UL, __ATOMIC_RELAXED);
 						if (fk < CMP_REDQUEEN_SLOT_HIST_NR)
 							__atomic_fetch_add(
 								&kcov_shm->reexec_pending_hist.reexec_attribution_slot_hist[fk],
@@ -881,9 +833,6 @@ void cmp_hints_collect(unsigned long *trace_buf, unsigned int nr, bool do32)
 						if (kcov_shm != NULL) {
 							__atomic_fetch_add(
 								&kcov_shm->reexec_pending_hist.reexec_pending_dropped,
-								1UL, __ATOMIC_RELAXED);
-							__atomic_fetch_add(
-								&kcov_shm->reexec_gate.reexec_attribution_dropped_pending_by_syscall[nr],
 								1UL, __ATOMIC_RELAXED);
 						}
 					}

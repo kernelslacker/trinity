@@ -24,12 +24,4 @@ unsigned long reexec_new_cmps_total;
 unsigned long reexec_skipped_destructive;
 unsigned long reexec_skipped_validate_silent;
 unsigned long reexec_window_cap_hit;
-
-/* Per-syscall new_cmp total attributed to re-exec dispatches.
- * Sibling of per_syscall_cmp_inserts for the re-exec lift signal:
- * lift_ratio_per_syscall = reexec_per_call_new_cmps /
- *                          baseline_per_call_new_cmps
- * is the per-syscall version of the run-wide primary lift metric:
- * new CMP novelty per call gained from re-exec over baseline. */
-unsigned long per_syscall_cmp_novelty_reexec[MAX_NR_SYSCALL];
 };

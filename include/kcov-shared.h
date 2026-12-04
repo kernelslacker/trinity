@@ -273,23 +273,13 @@ static inline unsigned long per_syscall_calls_abi(unsigned int nr, bool do32)
  * and offsetof for a set of load-bearing fields so an accidental
  * reorder or padding-introducing edit fails to compile instead of
  * silently shifting layout across a wide set of readers. */
-/* KCOV_CHILDOP_NR_MAX bumped from 160 to 192 (+32 slots, 21 arrays
- * total across childop_kcov / pc_ctx / covjump / reexec_gate /
- * childop_cmp) to accommodate NR_CHILD_OP_TYPES growth beyond 160.
- * Growth per group (32 extra slots x 8 bytes x N arrays in group):
- *   childop_kcov (9 arrays):  +2304   -- per_syscall shifts by +2304
- *   pc_ctx       (6 arrays):  +1536
- *   covjump      (1 array):   +256
- *   reexec_gate  (4 arrays):  +1024
- *   childop_cmp  (1 array):   +256
- *   total:                    +5376
- * Absolute values:
- *   sizeof:                     26325104
+/* Absolute values:
+ *   sizeof:                     26294384
  *   cmp_records..:              8388680  (precedes childop_kcov)
  *   hints_flat..:               8388736  (precedes childop_kcov)
  *   per_syscall.per_syscall_edges: 8403880
- *   reexec_arms..:              26325088 */
-_Static_assert(sizeof(struct kcov_shared) == 26325104UL,
+ *   reexec_arms..:              26294368 */
+_Static_assert(sizeof(struct kcov_shared) == 26294384UL,
 	"struct kcov_shared sizeof drifted -- audit layout before updating this");
 _Static_assert(offsetof(struct kcov_shared, bucket_seen) == 0UL,
 	"kcov_shared.bucket_seen must remain the first field");
@@ -299,5 +289,5 @@ _Static_assert(offsetof(struct kcov_shared, hints_flat.cmp_hints_injected) == 83
 	"kcov_shared.hints_flat.cmp_hints_injected offset drifted");
 _Static_assert(offsetof(struct kcov_shared, per_syscall.per_syscall_edges) == 8403880UL,
 	"kcov_shared.per_syscall.per_syscall_edges offset drifted");
-_Static_assert(offsetof(struct kcov_shared, reexec_arms.reexec_new_edges_by_arm) == 26325088UL,
+_Static_assert(offsetof(struct kcov_shared, reexec_arms.reexec_new_edges_by_arm) == 26294368UL,
 	"kcov_shared last-field offset drifted -- append-only tail broken");

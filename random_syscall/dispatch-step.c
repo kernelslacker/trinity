@@ -1202,8 +1202,6 @@ static bool redqueen_reexec_step(struct childdata *child,
 	child->strategy_at_pick = -1;
 
 	if (kcov_shm != NULL) {
-		unsigned int op_type = (unsigned int)child->op_type;
-
 		__atomic_fetch_add(&kcov_shm->reexec_flat.reexec_attempts, 1UL,
 				   __ATOMIC_RELAXED);
 		/* per-nr partition of the re-exec attempt
@@ -1214,15 +1212,6 @@ static bool redqueen_reexec_step(struct childdata *child,
 		if (rec->nr < MAX_NR_SYSCALL)
 			__atomic_fetch_add(
 				&kcov_shm->reexec_pending_hist.reexec_attempts_by_syscall[rec->nr][rec->do32bit],
-				1UL, __ATOMIC_RELAXED);
-		/* per-childop partition of the re-exec attempt counter,
-		 * sibling of the per-syscall bump above.  Lets a re-exec
-		 * driven by a non-OP_SYSCALL childop (recipe runner, io_uring
-		 * flood, etc.) be counted separately from the same nr fired
-		 * from the default OP_SYSCALL flow. */
-		if (op_type < KCOV_CHILDOP_NR_MAX)
-			__atomic_fetch_add(
-				&kcov_shm->reexec_gate.reexec_attempts_by_childop[op_type],
 				1UL, __ATOMIC_RELAXED);
 	}
 	child->reexec_count_window++;
@@ -1273,7 +1262,6 @@ static bool redqueen_reexec_step(struct childdata *child,
 		}
 
 		if (kcov_shm != NULL && inner_new_cmp > 0) {
-			unsigned int op_type = (unsigned int)child->op_type;
 			unsigned int arm = child->burst_drain_arm_b ? 1U : 0U;
 
 			/* Discrete count of attempts that produced novelty
@@ -1292,19 +1280,6 @@ static bool redqueen_reexec_step(struct childdata *child,
 			 * (primary) or the CMP-novelty (secondary) axis. */
 			__atomic_fetch_add(&kcov_shm->reexec_arms.reexec_new_cmps_by_arm[arm],
 					   inner_new_cmp, __ATOMIC_RELAXED);
-			if (rec->nr < MAX_NR_SYSCALL)
-				__atomic_fetch_add(
-					&kcov_shm->reexec_flat.per_syscall_cmp_novelty_reexec[rec->nr],
-					inner_new_cmp, __ATOMIC_RELAXED);
-			/* per-childop partition of the re-exec lift signal,
-			 * sibling of the per-syscall sibling above.  Same
-			 * inner_new_cmp accumulation; the childop dimension
-			 * answers "which non-OP_SYSCALL childops are
-			 * harvesting the bulk of the re-exec CMP novelty". */
-			if (op_type < KCOV_CHILDOP_NR_MAX)
-				__atomic_fetch_add(
-					&kcov_shm->reexec_gate.per_childop_cmp_novelty_reexec[op_type],
-					inner_new_cmp, __ATOMIC_RELAXED);
 			/* per-slot success counter.  Pair
 			 * with reexec_attribution_slot_hist (the per-slot
 			 * attempt-attribution histogram) to read per-slot
