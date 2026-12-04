@@ -1550,6 +1550,11 @@ PARENT_SRCS	+= $(TOP)/strategy/strategy-frontier-spare.c
 PARENT_SRCS	+= $(TOP)/strategy/strategy-frontier-bitmap.c
 FAKE_SRCS	+= frontier_spare_test.c
 
+# stats/kcov/dump-topn.c brings the KCOV top-Ns, whose edge rows
+# kcov_topn_test.c holds to the table and ABI of the syscall they name.
+PARENT_SRCS	+= $(TOP)/stats/kcov/dump-topn.c
+FAKE_SRCS	+= kcov_topn_test.c
+
 # strategy/strategy-frontier-errno.c brings the errno-plateau decay
 # predicate, which frontier_errno_test.c holds to the ABI of the syscall
 # it judges.

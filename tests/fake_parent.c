@@ -471,6 +471,12 @@ void debugf(const char *fmt, ...)
 	(void)fmt;
 }
 
+/* print_syscall_name()'s complaint about a number past its table. */
+void outputstd(const char *fmt, ...)
+{
+	(void)fmt;
+}
+
 void output(int level, const char *fmt, ...)
 {
 	size_t used = strlen(fake_output_log);

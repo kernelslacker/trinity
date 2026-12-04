@@ -13,64 +13,59 @@
 
 #include "dump-internal.h"
 
-static void dump_stats_render_kcov_per_syscall_edges_topn(unsigned int nr_syscalls_to_scan, const struct syscalltable *table)
+static void dump_stats_render_kcov_per_syscall_edges_topn(void)
 {
-	unsigned int i, j;
+	unsigned int nr_per_arch[2];
+	unsigned int arch, i, j;
 
-		unsigned int delta_nr[10];
+		/* Rows are (number, ABI) pairs, as in the transition
+		 * top-Ns below. */
+		unsigned int delta_id[10];
 		unsigned long delta_edges[10];
 		unsigned int delta_count = 0;
 		bool any_delta = false;
 
-		/* The rows name native syscalls, so they count the native
-		 * slots: the compat table gives the same numbers to other
-		 * syscalls. */
 		memset(delta_edges, 0, sizeof(delta_edges));
-		for (i = 0; i < nr_syscalls_to_scan; i++) {
-			unsigned long prev =
-				kcov_shm->per_syscall.per_syscall_edges_previous[i][0];
-			unsigned long curr = per_syscall_edges_abi(i, false);
-			unsigned long delta = sat_sub_ul(curr, prev);
+		syscall_scan_bounds(nr_per_arch);
+		for (arch = 0; arch < 2; arch++) {
+			for (i = 0; i < nr_per_arch[arch]; i++) {
+				unsigned long prev =
+					kcov_shm->per_syscall.per_syscall_edges_previous[i][arch];
+				unsigned long curr = per_syscall_edges_abi(i, arch);
+				unsigned long delta = sat_sub_ul(curr, prev);
 
-			if (delta > 0)
-				any_delta = true;
+				if (delta > 0)
+					any_delta = true;
 
-			if (delta == 0)
-				continue;
+				if (delta == 0)
+					continue;
 
-			topn_push(delta_edges, delta_nr, &delta_count, 10, delta, i);
+				topn_push(delta_edges, delta_id, &delta_count,
+					  10, delta, arch * MAX_NR_SYSCALL + i);
+			}
 		}
 
 		if (any_delta && delta_count > 0) {
 			output(0, "Top syscalls by recent edge growth:\n");
 			for (j = 0; j < delta_count; j++) {
-				struct syscallentry *entry = table[delta_nr[j]].entry;
-				const char *name = entry ? entry->name : "???";
+				bool do32 = delta_id[j] >= MAX_NR_SYSCALL;
 
-				output(0, "  %-24s +%lu\n", name, delta_edges[j]);
+				output(0, "  %-24s [arch=%s] +%lu\n",
+				       print_syscall_name(delta_id[j] % MAX_NR_SYSCALL, do32),
+				       do32 ? "32" : "64", delta_edges[j]);
 			}
 		}
 
-		/* Snapshot current counts for the next interval.  Both arch
-		 * slots are snapshotted so the [nr][arch] delta stays a pure
-		 * subtraction on the next window.  The picker-context dim on
-		 * per_syscall_edges is folded here -- previous is a per-nr
-		 * per-arch total that predates the context axis. */
-		for (i = 0; i < nr_syscalls_to_scan; i++) {
-			unsigned int ctx;
-			unsigned long e0 = 0, e1 = 0;
-
-			for (ctx = 0; ctx < PICKER_NCTX; ctx++) {
-				e0 += __atomic_load_n(
-					&kcov_shm->per_syscall.per_syscall_edges[i][ctx][0],
-					__ATOMIC_RELAXED);
-				e1 += __atomic_load_n(
-					&kcov_shm->per_syscall.per_syscall_edges[i][ctx][1],
-					__ATOMIC_RELAXED);
-			}
-			kcov_shm->per_syscall.per_syscall_edges_previous[i][0] = e0;
-			kcov_shm->per_syscall.per_syscall_edges_previous[i][1] = e1;
-		}
+		/* Snapshot current counts for the next interval, each ABI's
+		 * slots to its own table's length, so the [nr][arch] delta
+		 * stays a pure subtraction on the next window.  The
+		 * picker-context dim on per_syscall_edges is folded here --
+		 * previous is a per-nr per-arch total that predates the
+		 * context axis. */
+		for (arch = 0; arch < 2; arch++)
+			for (i = 0; i < nr_per_arch[arch]; i++)
+				kcov_shm->per_syscall.per_syscall_edges_previous[i][arch] =
+					per_syscall_edges_abi(i, arch);
 }
 /*
  * SHADOW-only Phase-1 per-syscall attribution-confidence diagnostic
@@ -462,42 +457,47 @@ void dump_stats_render_kcov_per_syscall_dedup_topn(unsigned int nr_syscalls_to_s
 		}
 }
 /* Find top 10 edge-producing syscalls via insertion sort, then a
- * skip-zero walk over the same table for the "Cold syscalls" tail --
- * both scans share the top_nr / top_edges / top_count / cold_count
+ * skip-zero walk over the same tables for the "Cold syscalls" tail --
+ * both scans share the top_id / top_edges / top_count / cold_count
  * locals declared here so the cold pass reads the running cold count
  * the top pass tallied without re-scanning. */
 void dump_stats_render_kcov_top_edges_and_cold(unsigned int nr_syscalls_to_scan, const struct syscalltable *table)
 {
-	unsigned int top_nr[10];
+	unsigned int top_id[10];
 	unsigned long top_edges[10];
 	unsigned int top_count = 0;
 	unsigned int cold_count = 0;
 	unsigned int nr_per_arch[2];
 	unsigned int i, j, arch;
 
-	/* Native rows, native slots, as in the recent-growth top-N. */
+	/* Rows are (number, ABI) pairs, as in the recent-growth top-N. */
 	memset(top_edges, 0, sizeof(top_edges));
-	for (i = 0; i < nr_syscalls_to_scan; i++) {
-		unsigned long edges = per_syscall_edges_abi(i, false);
+	syscall_scan_bounds(nr_per_arch);
+	for (arch = 0; arch < 2; arch++) {
+		for (i = 0; i < nr_per_arch[arch]; i++) {
+			unsigned long edges = per_syscall_edges_abi(i, arch);
 
-		if (edges == 0)
-			continue;
+			if (edges == 0)
+				continue;
 
-		topn_push(top_edges, top_nr, &top_count, 10, edges, i);
+			topn_push(top_edges, top_id, &top_count, 10, edges,
+				  arch * MAX_NR_SYSCALL + i);
+		}
 	}
 
 	if (top_count > 0) {
 		output(0, "Top edge-producing syscalls:\n");
 		for (j = 0; j < top_count; j++) {
-			struct syscallentry *entry = table[top_nr[j]].entry;
-			const char *name = entry ? entry->name : "???";
+			bool do32 = top_id[j] >= MAX_NR_SYSCALL;
 
-			output(0, "  %-24s %lu\n", name, top_edges[j]);
+			output(0, "  %-24s [arch=%s] %lu\n",
+			       print_syscall_name(top_id[j] % MAX_NR_SYSCALL, do32),
+			       do32 ? "32" : "64", top_edges[j]);
 		}
 	}
 
 	/* Top-N by per-interval edge growth (delta since last dump_stats). */
-	dump_stats_render_kcov_per_syscall_edges_topn(nr_syscalls_to_scan, table);
+	dump_stats_render_kcov_per_syscall_edges_topn();
 
 	/* SHADOW-only Phase-1 per-syscall attribution-confidence dump.
 	 * Silent by default (frontier_noise_sample==0); on any run with
@@ -534,7 +534,6 @@ void dump_stats_render_kcov_top_edges_and_cold(unsigned int nr_syscalls_to_scan,
 	 * syscalls, so each row is judged by its own ABI's counters, as
 	 * the picker's cold-skip judges it, and named from its own table.
 	 * A slot that never produced an edge is left out. */
-	syscall_scan_bounds(nr_per_arch);
 	for (arch = 0; arch < 2; arch++)
 		for (i = 0; i < nr_per_arch[arch]; i++)
 			if (per_syscall_edges_abi(i, arch) != 0 &&
