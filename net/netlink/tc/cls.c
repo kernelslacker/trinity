@@ -20,6 +20,7 @@
 #include <linux/if_ether.h>
 #include <linux/ppp_defs.h>
 #include "bpf.h"
+#include "kernel/in.h"		/* IPPROTO_L2TP */
 #include "../msg-internal.h"
 #include "../msg-rtnl-common.h"
 #include "rtnl-tc-internal.h"
@@ -664,15 +665,49 @@ static void put_flower_key(unsigned char *msg, size_t *off, size_t cap,
 	}
 }
 
-/* The IPv4 or IPv6 keys of a flower filter: an IP protocol, its ports,
- * ICMP type and code or TCP flags, and the addresses, TOS and TTL. */
+/* A TCP, UDP or SCTP filter's ports: exact ones, each half the time, or
+ * one time in four a source range, a destination range or both, whose
+ * minimum fl_set_key_port_range() wants strictly below its maximum. */
+static void put_flower_ports(unsigned char *msg, size_t *off, size_t cap,
+			     unsigned short src, unsigned short src_mask,
+			     unsigned short dst, unsigned short dst_mask)
+{
+	static const unsigned short ranges[2][2] = {
+		{ TCA_FLOWER_KEY_PORT_SRC_MIN, TCA_FLOWER_KEY_PORT_SRC_MAX },
+		{ TCA_FLOWER_KEY_PORT_DST_MIN, TCA_FLOWER_KEY_PORT_DST_MAX },
+	};
+	unsigned int which, i, min;
+	__be16 port;
+
+	if (!ONE_IN(4)) {
+		put_flower_key(msg, off, cap, src, src_mask, 2);
+		put_flower_key(msg, off, cap, dst, dst_mask, 2);
+		return;
+	}
+	which = RAND_RANGE(1U, 3U);
+	for (i = 0; i < 2; i++) {
+		if (!(which & (1U << i)))
+			continue;
+		min = rnd_modulo_u32(0xffff);
+		port = htons(min);
+		put_nlattr(msg, off, cap, ranges[i][0], &port, sizeof(port));
+		port = htons(RAND_RANGE(min + 1, 0xffffU));
+		put_nlattr(msg, off, cap, ranges[i][1], &port, sizeof(port));
+	}
+}
+
+/* The IPv4 or IPv6 keys of a flower filter: an IP protocol, drawn evenly,
+ * and its keys (ports, TCP flags, ICMP type and code, an L2TPv3 session
+ * or an ESP or AH SPI), and the addresses, TOS and TTL. */
 static void put_flower_ip_keys(unsigned char *msg, size_t *off, size_t cap,
 			       bool v6)
 {
 	static const __u8 protos[] = {
 		IPPROTO_TCP, IPPROTO_UDP, IPPROTO_SCTP, IPPROTO_ICMP,
+		IPPROTO_L2TP, IPPROTO_ESP, IPPROTO_AH,
 	};
 	__u8 proto = RAND_ARRAY(protos);
+	__be32 sid;
 
 	if (proto == IPPROTO_ICMP && v6)
 		proto = IPPROTO_ICMPV6;
@@ -695,24 +730,24 @@ static void put_flower_ip_keys(unsigned char *msg, size_t *off, size_t cap,
 		       TCA_FLOWER_KEY_IP_TTL_MASK, 1);
 	switch (proto) {
 	case IPPROTO_TCP:
-		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_TCP_SRC,
-			       TCA_FLOWER_KEY_TCP_SRC_MASK, 2);
-		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_TCP_DST,
-			       TCA_FLOWER_KEY_TCP_DST_MASK, 2);
+		put_flower_ports(msg, off, cap, TCA_FLOWER_KEY_TCP_SRC,
+				 TCA_FLOWER_KEY_TCP_SRC_MASK,
+				 TCA_FLOWER_KEY_TCP_DST,
+				 TCA_FLOWER_KEY_TCP_DST_MASK);
 		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_TCP_FLAGS,
 			       TCA_FLOWER_KEY_TCP_FLAGS_MASK, 2);
 		break;
 	case IPPROTO_UDP:
-		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_UDP_SRC,
-			       TCA_FLOWER_KEY_UDP_SRC_MASK, 2);
-		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_UDP_DST,
-			       TCA_FLOWER_KEY_UDP_DST_MASK, 2);
+		put_flower_ports(msg, off, cap, TCA_FLOWER_KEY_UDP_SRC,
+				 TCA_FLOWER_KEY_UDP_SRC_MASK,
+				 TCA_FLOWER_KEY_UDP_DST,
+				 TCA_FLOWER_KEY_UDP_DST_MASK);
 		break;
 	case IPPROTO_SCTP:
-		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_SCTP_SRC,
-			       TCA_FLOWER_KEY_SCTP_SRC_MASK, 2);
-		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_SCTP_DST,
-			       TCA_FLOWER_KEY_SCTP_DST_MASK, 2);
+		put_flower_ports(msg, off, cap, TCA_FLOWER_KEY_SCTP_SRC,
+				 TCA_FLOWER_KEY_SCTP_SRC_MASK,
+				 TCA_FLOWER_KEY_SCTP_DST,
+				 TCA_FLOWER_KEY_SCTP_DST_MASK);
 		break;
 	case IPPROTO_ICMP:
 		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ICMPV4_TYPE,
@@ -720,11 +755,22 @@ static void put_flower_ip_keys(unsigned char *msg, size_t *off, size_t cap,
 		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ICMPV4_CODE,
 			       TCA_FLOWER_KEY_ICMPV4_CODE_MASK, 1);
 		break;
-	default:
+	case IPPROTO_ICMPV6:
 		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ICMPV6_TYPE,
 			       TCA_FLOWER_KEY_ICMPV6_TYPE_MASK, 1);
 		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ICMPV6_CODE,
 			       TCA_FLOWER_KEY_ICMPV6_CODE_MASK, 1);
+		break;
+	case IPPROTO_L2TP:
+		if (RAND_BOOL()) {
+			sid = htonl(rnd_u32());
+			put_nlattr(msg, off, cap, TCA_FLOWER_KEY_L2TPV3_SID,
+				   &sid, sizeof(sid));
+		}
+		break;
+	default:	/* ESP or AH, which fl_set_key_spi() wants */
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_SPI,
+			       TCA_FLOWER_KEY_SPI_MASK, 4);
 		break;
 	}
 }
