@@ -223,7 +223,7 @@ retry:
 				&shm->stats.picker_bandit.wall_lever_would_suppress_total,
 				1UL, __ATOMIC_RELAXED);
 			__atomic_fetch_add(
-				&shm->stats.picker_bandit.wall_lever_would_suppress[syscallnr],
+				&shm->stats.picker_bandit.wall_lever_would_suppress[syscallnr][do32],
 				1UL, __ATOMIC_RELAXED);
 		}
 	}

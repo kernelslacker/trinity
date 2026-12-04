@@ -1,5 +1,4 @@
 #include <string.h>
-#include "arch.h"
 #include "reach-band.h"
 #include "shm.h"
 #include "stats.h"
@@ -261,55 +260,43 @@ static void dump_stats_render_arg_len_semantics(void)
  * total is the headline reclaim projection a live variant would produce;
  * this block exposes WHICH syscalls the projection is attributable to, so
  * the budget can be audited by-syscall (against the existing top edge /
- * pick blocks) BEFORE any live suppression is enabled.  Mirrors the
- * absolute-totals top-N shape and biarch table choice the per-syscall
- * edge top-N in dump_stats() already uses: under biarch only the 64-bit
- * table is iterated -- 32-bit nrs collide with 64-bit ones in the same
- * index space and would shadow them in the display.  Skip-zero on the
- * per-syscall scan + a top_count guard on the header suppress an empty
- * top-N. */
+ * pick blocks) BEFORE any live suppression is enabled.  Rows are
+ * (number, ABI) pairs, each with its own ABI's count, and a row's id is
+ * arch * MAX_NR_SYSCALL + nr.  Skip-zero on the per-syscall scan + a
+ * top_count guard on the header suppress an empty top-N. */
 static void dump_wall_lever_topn(const char *title)
 {
-	unsigned int top_nr[TOP_SYSCALLS_DUMP_TOPN];
+	unsigned int top_id[TOP_SYSCALLS_DUMP_TOPN];
 	unsigned long top_vals[TOP_SYSCALLS_DUMP_TOPN];
 	unsigned int top_count = 0;
-	unsigned int nr_to_scan;
-	const struct syscalltable *table;
-	unsigned int i;
+	unsigned int bound[2];
+	unsigned int arch, i;
 	int j;
 
-	if (biarch) {
-		nr_to_scan = max_nr_64bit_syscalls;
-		table = syscalls_64bit;
-	} else {
-		nr_to_scan = max_nr_syscalls;
-		table = syscalls;
-	}
-	if (nr_to_scan > MAX_NR_SYSCALL)
-		nr_to_scan = MAX_NR_SYSCALL;
-
 	memset(top_vals, 0, sizeof(top_vals));
-	for (i = 0; i < nr_to_scan; i++) {
-		unsigned long v = __atomic_load_n(
-			&shm->stats.picker_bandit.wall_lever_would_suppress[i],
-			__ATOMIC_RELAXED);
+	syscall_scan_bounds(bound);
+	for (arch = 0; arch < 2; arch++) {
+		for (i = 0; i < bound[arch]; i++) {
+			unsigned long v = __atomic_load_n(
+				&shm->stats.picker_bandit.wall_lever_would_suppress[i][arch],
+				__ATOMIC_RELAXED);
 
-		if (v == 0)
-			continue;
-		topn_push(top_vals, top_nr, &top_count,
-			  TOP_SYSCALLS_DUMP_TOPN, v, i);
+			if (v == 0)
+				continue;
+			topn_push(top_vals, top_id, &top_count,
+				  TOP_SYSCALLS_DUMP_TOPN, v,
+				  arch * MAX_NR_SYSCALL + i);
+		}
 	}
 
 	if (top_count > 0) {
 		output(0, "%s", title);
 		for (j = 0; j < (int)top_count; j++) {
-			struct syscallentry *entry =
-				table[top_nr[j]].entry;
-			const char *name = entry ? entry->name
-						 : "???";
+			bool do32 = top_id[j] >= MAX_NR_SYSCALL;
 
-			output(0, "  %-24s %lu\n",
-			       name, top_vals[j]);
+			output(0, "  %-24s [arch=%s] %lu\n",
+			       print_syscall_name(top_id[j] % MAX_NR_SYSCALL, do32),
+			       do32 ? "32" : "64", top_vals[j]);
 		}
 	}
 }

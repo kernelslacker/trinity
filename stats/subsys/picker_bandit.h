@@ -75,10 +75,12 @@ struct picker_bandit_stats {
 	 *  would_suppress_total : bump per pick where the suppression
 	 *    predicate fired -- projected pick share a live wall-lever
 	 *    variant would reclaim.  Strictly <= eligible_total.
-	 *  would_suppress[nr]   : per-syscall split. */
+	 *  would_suppress[nr][do32 ? 1 : 0] : per-syscall split; a
+	 *    biarch build's two tables give one number to different
+	 *    syscalls. */
 	unsigned long wall_lever_eligible_total;
 	unsigned long wall_lever_would_suppress_total;
-	unsigned long wall_lever_would_suppress[MAX_NR_SYSCALL];
+	unsigned long wall_lever_would_suppress[MAX_NR_SYSCALL][2];
 
 	/* Shadow per-band counters for reach-banded silent-regime
 	 * picker weight adjustment.  Bumped from the band classifi-

@@ -1562,6 +1562,13 @@ FAKE_SRCS	+= kcov_topn_test.c
 PARENT_SRCS	+= $(TOP)/stats/json/syscalls.c
 FAKE_SRCS	+= json_syscalls_test.c
 
+# stats/dump/strategy.c and stats/periodic/strategy-topn.c bring the
+# end-of-run strategy summary, whose per-syscall rows
+# strategy_dump_test.c holds to the ABI of the syscall they name.
+PARENT_SRCS	+= $(TOP)/stats/dump/strategy.c
+PARENT_SRCS	+= $(TOP)/stats/periodic/strategy-topn.c
+FAKE_SRCS	+= strategy_dump_test.c
+
 # strategy/strategy-frontier-errno.c brings the errno-plateau decay
 # predicate, which frontier_errno_test.c holds to the ABI of the syscall
 # it judges.
