@@ -42,13 +42,14 @@ static unsigned long frontier_rotate_nr(unsigned int nr, unsigned int abi,
 	 * load and the cached-sum update is picked up by the NEXT
 	 * rotation -- bounded one-window lag, same as every other
 	 * rotation-boundary attribution.  Hoisted above the per-context
-	 * inner sweep because the miss-streak is per-nr, not per-context,
-	 * so every context slice sees the same cool-this-nr verdict. */
+	 * inner sweep because the miss-streak is per syscall, not per
+	 * context, so every context slice sees the same cool-this-nr
+	 * verdict. */
 	{
 		unsigned long streak;
 
 		streak = __atomic_load_n(
-			&shm->stats.frontier.per_syscall.live_miss_streak_per_syscall[nr],
+			&shm->stats.frontier.per_syscall.live_miss_streak_per_syscall[nr][abi],
 			__ATOMIC_RELAXED);
 		if (streak >= FRONTIER_LIVE_MISS_COOLDOWN)
 			cool_this_nr = true;

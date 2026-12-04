@@ -280,14 +280,13 @@ struct frontier_per_syscall_stats {
 	 * selection.  Crossing the FRONTIER_LIVE_MISS_COOLDOWN threshold
 	 * edge-triggers a one-time bump of the global
 	 * frontier_live_cooldown_candidates counter; every pick past the
-	 * threshold bumps frontier_live_would_skip cumulatively.  The
-	 * per-syscall array is kept for top-N attribution of which
-	 * syscalls are the cooldown candidates.
+	 * threshold bumps frontier_live_would_skip cumulatively.
 	 *
-	 * Sized and bounds-guarded the same way the sibling
-	 * frontier_silent_streak_per_syscall[] above is.  Surfaced only via
-	 * the periodic stats dump alongside that array. */
-	unsigned long live_miss_streak_per_syscall[MAX_NR_SYSCALL];
+	 * [nr][do32 ? 1 : 0]: a biarch build's two tables give one number
+	 * to different syscalls, and each runs its own streak.
+	 * Bounds-guarded the same way the sibling
+	 * frontier_silent_streak_per_syscall[] above is. */
+	unsigned long live_miss_streak_per_syscall[MAX_NR_SYSCALL][2];
 
 	/* SHADOW-ONLY per-syscall saturation-cooldown would-skip counter.
 	 * Bumped at the silent-regime accept site alongside the scalar

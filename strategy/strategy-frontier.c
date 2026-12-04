@@ -195,7 +195,7 @@ static void frontier_record_productive(unsigned int nr, unsigned int ctx,
 	 * syscalls earning post-plateau transition coverage but no fresh PC
 	 * bucket bits, which should NOT cool down. */
 	__atomic_store_n(
-		&shm->stats.frontier.per_syscall.live_miss_streak_per_syscall[nr],
+		&shm->stats.frontier.per_syscall.live_miss_streak_per_syscall[nr][do32],
 		0UL, __ATOMIC_RELAXED);
 
 	/* No-novelty baseline snapshot, paired with the streak

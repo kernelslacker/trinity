@@ -216,7 +216,7 @@ void account_per_syscall_new_edges(struct childdata *child,
 			 * MAX_NR_SYSCALL bound the surrounding per-syscall
 			 * arrays use. */
 			streak = __atomic_add_fetch(
-				&shm->stats.frontier.per_syscall.live_miss_streak_per_syscall[rec->nr],
+				&shm->stats.frontier.per_syscall.live_miss_streak_per_syscall[rec->nr][rec->do32bit],
 				1UL, __ATOMIC_RELAXED);
 			if (streak >= FRONTIER_LIVE_MISS_COOLDOWN) {
 				__atomic_fetch_add(

@@ -2,8 +2,9 @@
  * Self-check for the frontier ring's producers and reader
  * (strategy/strategy-frontier.c).  A biarch build's two tables give one
  * number to different syscalls, so an edge one of them finds must raise
- * its own frontier weight and not its twin's, and the cached max is the
- * heaviest syscall's own weight.
+ * its own frontier weight and not its twin's, and release its own
+ * LIVE-miss streak alone; the cached max is the heaviest syscall's own
+ * weight.
  */
 
 #include <stdbool.h>
@@ -46,12 +47,23 @@ static void full_turn(void)
 void frontier_ring_self_check(void);
 void frontier_ring_self_check(void)
 {
+	unsigned long *live_miss =
+		shm->stats.frontier.per_syscall.live_miss_streak_per_syscall[NR];
+
 	biarch = true;
 	max_nr_64bit_syscalls = NR + 1;
 	max_nr_32bit_syscalls = NR + 1;
 
+	live_miss[0] = FRONTIER_LIVE_MISS_COOLDOWN;
+	live_miss[1] = FRONTIER_LIVE_MISS_COOLDOWN;
 	frontier_record_new_edge(NR, true);
 	check_weights(0, 1, 1, "one compat edge");
+	if (live_miss[0] != FRONTIER_LIVE_MISS_COOLDOWN || live_miss[1] != 0) {
+		fprintf(stderr, "\n    frontier ring: LIVE-miss streaks native %lu, compat %lu after a compat edge",
+			live_miss[0], live_miss[1]);
+		BUG("frontier ring: an edge released its twin's LIVE-miss streak");
+	}
+	live_miss[0] = 0;
 	frontier_record_new_edge(NR, true);
 	frontier_record_new_edge(NR, false);
 	check_weights(1, 2, 2, "two compat edges and a native one");
