@@ -323,8 +323,9 @@ struct frontier_per_syscall_stats {
 	 * Sized and bounds-guarded the same way the sibling per-syscall
 	 * arrays above are.  Read by no live-path code -- observability
 	 * only, surfaced via the periodic stats dump's top-N attribution
-	 * for the floored-barren demote. */
-	unsigned long barren_would_skip_per_syscall[MAX_NR_SYSCALL];
+	 * for the floored-barren demote.  [nr][do32 ? 1 : 0] like the
+	 * saturation-cooldown array. */
+	unsigned long barren_would_skip_per_syscall[MAX_NR_SYSCALL][2];
 };
 
 struct frontier_cooldown_stats {

@@ -177,7 +177,7 @@ void frontier_satcool_spare(unsigned int syscallnr, bool do32)
  *      the mass a COMBINED sub-floor variant would demote.  Ratio
  *      against frontier_silent_picks is the projected silent-regime
  *      pick share the demote reclaims.
- *   frontier_barren_would_skip_per_syscall[nr]
+ *   frontier_barren_would_skip_per_syscall[nr][do32]
  *      Per-syscall split of the scalar above; the headline
  *      diagnostic for SHADOW_ONLY.  Read by no live-path code.
  *
@@ -244,7 +244,7 @@ void frontier_barren_demote(unsigned int syscallnr, bool do32)
 	__atomic_fetch_add(&shm->stats.frontier.saturation.barren_would_skip,
 			   1UL, __ATOMIC_RELAXED);
 	__atomic_fetch_add(
-		&shm->stats.frontier.per_syscall.barren_would_skip_per_syscall[syscallnr],
+		&shm->stats.frontier.per_syscall.barren_would_skip_per_syscall[syscallnr][do32],
 		1UL, __ATOMIC_RELAXED);
 
 	/*

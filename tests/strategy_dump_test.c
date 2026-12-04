@@ -47,6 +47,13 @@ static const char want_satcool[] =
 	"  compat_only [arch=32]=2\n"
 	"frontier_satcool_would_skip per-syscall total: 12\n";
 
+static const char want_barren[] =
+	"frontier_barren_would_skip per-syscall top 3:\n"
+	"  compat [arch=32]=8\n"
+	"  compat_only [arch=32]=3\n"
+	"  native [arch=64]=1\n"
+	"frontier_barren_would_skip per-syscall total: 12\n";
+
 static const char want_wall_lever[] =
 	"Top wall-lever would-suppress syscalls (running, shadow-only):\n"
 	"  compat                   [arch=32] 7\n"
@@ -59,6 +66,7 @@ void strategy_dump_self_check(void)
 	unsigned long (*would_suppress)[2] =
 		shm->stats.picker_bandit.wall_lever_would_suppress;
 	struct frontier_per_syscall_stats *fp = &shm->stats.frontier.per_syscall;
+	enum frontier_barren_demote_mode barren_mode = frontier_barren_demote_mode;
 
 #ifndef ARCH_IS_BIARCH
 	/* A uniarch build has the one table. */
@@ -82,6 +90,13 @@ void strategy_dump_self_check(void)
 	fp->satcool_would_skip_per_syscall[NR][0] = 4;
 	fp->satcool_would_skip_per_syscall[NR][1] = 6;
 	fp->satcool_would_skip_per_syscall[NR + 1][1] = 2;
+	/* The floored-barren demote, which the test binary leaves OFF, in
+	 * SHADOW: one native would-skip, eight compat ones and three past
+	 * the native table's end. */
+	frontier_barren_demote_mode = FRONTIER_BARREN_DEMOTE_MODE_SHADOW_ONLY;
+	fp->barren_would_skip_per_syscall[NR][0] = 1;
+	fp->barren_would_skip_per_syscall[NR][1] = 8;
+	fp->barren_would_skip_per_syscall[NR + 1][1] = 3;
 	fake_output_log[0] = '\0';
 	dump_stats_strategy_summary();
 	if (strstr(fake_output_log, want_wall_lever) == NULL) {
@@ -92,11 +107,18 @@ void strategy_dump_self_check(void)
 		fprintf(stderr, "\n    strategy summary printed:\n%s", fake_output_log);
 		BUG("strategy dump: a saturation-cooldown row took its twin's count");
 	}
+	if (strstr(fake_output_log, want_barren) == NULL) {
+		fprintf(stderr, "\n    strategy summary printed:\n%s", fake_output_log);
+		BUG("strategy dump: a barren-demote row took its twin's count");
+	}
 
 	memset(shm->stats.picker_bandit.wall_lever_would_suppress, 0,
 	       sizeof(shm->stats.picker_bandit.wall_lever_would_suppress));
 	memset(fp->satcool_would_skip_per_syscall, 0,
 	       sizeof(fp->satcool_would_skip_per_syscall));
+	memset(fp->barren_would_skip_per_syscall, 0,
+	       sizeof(fp->barren_would_skip_per_syscall));
+	frontier_barren_demote_mode = barren_mode;
 	biarch = false;
 	syscalls_64bit = NULL;
 	syscalls_32bit = NULL;
