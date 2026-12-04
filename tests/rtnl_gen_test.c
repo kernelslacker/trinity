@@ -46,6 +46,10 @@
 #include <linux/tc_act/tc_sample.h>
 #include <linux/tc_act/tc_bpf.h>
 #include <linux/tc_act/tc_ct.h>
+#include <linux/tc_ematch/tc_em_cmp.h>
+#include <linux/tc_ematch/tc_em_nbyte.h>
+#include <linux/tc_ematch/tc_em_text.h>
+#include <linux/can.h>
 #include <linux/mpls.h>
 #include <linux/if_packet.h>
 
@@ -3967,21 +3971,21 @@ enum {
 	CLS_BPF, CLS_U32, CLS_FLOWER, CLS_NR
 };
 
-/* The attributes of a classifier's TCA_OPTIONS that hold its actions and
- * its classid, which every classifier parses alike. */
+/* The attributes of a classifier's TCA_OPTIONS that hold its actions, its
+ * classid and its ematch tree, which every classifier parses alike. */
 static const struct {
 	const char *kind;
-	unsigned short act, classid;
+	unsigned short act, classid, ematches;
 } cls_attrs[CLS_NR] = {
-	[CLS_MATCHALL] = { "matchall", TCA_MATCHALL_ACT, TCA_MATCHALL_CLASSID },
-	[CLS_BASIC] = { "basic", TCA_BASIC_ACT, TCA_BASIC_CLASSID },
-	[CLS_FW] = { "fw", TCA_FW_ACT, TCA_FW_CLASSID },
-	[CLS_ROUTE] = { "route", TCA_ROUTE4_ACT, TCA_ROUTE4_CLASSID },
-	[CLS_CGROUP] = { "cgroup", TCA_CGROUP_ACT, 0 },
-	[CLS_FLOW] = { "flow", TCA_FLOW_ACT, 0 },
-	[CLS_BPF] = { "bpf", TCA_BPF_ACT, TCA_BPF_CLASSID },
-	[CLS_U32] = { "u32", TCA_U32_ACT, TCA_U32_CLASSID },
-	[CLS_FLOWER] = { "flower", TCA_FLOWER_ACT, TCA_FLOWER_CLASSID },
+	[CLS_MATCHALL] = { "matchall", TCA_MATCHALL_ACT, TCA_MATCHALL_CLASSID, 0 },
+	[CLS_BASIC] = { "basic", TCA_BASIC_ACT, TCA_BASIC_CLASSID, TCA_BASIC_EMATCHES },
+	[CLS_FW] = { "fw", TCA_FW_ACT, TCA_FW_CLASSID, 0 },
+	[CLS_ROUTE] = { "route", TCA_ROUTE4_ACT, TCA_ROUTE4_CLASSID, 0 },
+	[CLS_CGROUP] = { "cgroup", TCA_CGROUP_ACT, 0, TCA_CGROUP_EMATCHES },
+	[CLS_FLOW] = { "flow", TCA_FLOW_ACT, 0, TCA_FLOW_EMATCHES },
+	[CLS_BPF] = { "bpf", TCA_BPF_ACT, TCA_BPF_CLASSID, 0 },
+	[CLS_U32] = { "u32", TCA_U32_ACT, TCA_U32_CLASSID, 0 },
+	[CLS_FLOWER] = { "flower", TCA_FLOWER_ACT, TCA_FLOWER_CLASSID, 0 },
 };
 
 struct tfilter_shape {
@@ -3991,6 +3995,9 @@ struct tfilter_shape {
 	unsigned int kind[CLS_NR];	/* ... which its change() takes */
 	unsigned int acts[CLS_NR];	/* ... holding an action array */
 	unsigned int classid[CLS_NR];	/* ... and a classid */
+	unsigned int ematches[CLS_NR];	/* ... and an ematch tree */
+	unsigned int em_matches;	/* the matches of those trees */
+	unsigned int em_kind[TCF_EM_MAX + 1];	/* ... by kind */
 	unsigned int mall_flagged;	/* matchall's carrying TCA_MATCHALL_FLAGS */
 	unsigned int fw_mask, fw_indev;	/* fw's carrying TCA_FW_MASK, _INDEV */
 	unsigned int route_to, route_from, route_iif;	/* route's ... */
@@ -4034,6 +4041,113 @@ static bool action_array(const unsigned char *p, size_t len)
 		len -= total;
 	}
 	return n != 0;
+}
+
+/* One match's data, as tcf_em_validate() and its kind's change() take
+ * it: a container's reference to a later match, a cmp or u32 key at its
+ * ops' datalen, an nbyte needle as long as its header says, a text
+ * search for kmp or bm whose pattern fits and whose start does not come
+ * after its end, and a whole number of canid rules, 500 at most. */
+static bool ematch_data_ok(__u16 kind, const unsigned char *data,
+			   size_t dlen, unsigned int idx, unsigned int nmatches)
+{
+	struct tcf_em_nbyte nbyte;
+	struct tcf_em_text text;
+	__u32 ref;
+
+	switch (kind) {
+	case TCF_EM_CONTAINER:
+		if (dlen < sizeof(ref))
+			return false;
+		memcpy(&ref, data, sizeof(ref));
+		return ref > idx && ref < nmatches;
+	case TCF_EM_CMP:
+		return dlen >= sizeof(struct tcf_em_cmp);
+	case TCF_EM_U32:
+		return dlen >= sizeof(struct tc_u32_key);
+	case TCF_EM_NBYTE:
+		if (dlen < sizeof(nbyte))
+			return false;
+		memcpy(&nbyte, data, sizeof(nbyte));
+		return dlen >= sizeof(nbyte) + nbyte.len;
+	case TCF_EM_TEXT:
+		if (dlen < sizeof(text))
+			return false;
+		memcpy(&text, data, sizeof(text));
+		return dlen >= sizeof(text) + text.pattern_len &&
+		       memchr(text.algo, '\0', sizeof(text.algo)) != NULL &&
+		       (!strcmp(text.algo, "kmp") || !strcmp(text.algo, "bm")) &&
+		       text.from_layer <= text.to_layer &&
+		       (text.from_layer != text.to_layer ||
+			text.from_offset <= text.to_offset);
+	case TCF_EM_CANID:
+		return dlen != 0 && dlen % sizeof(struct can_filter) == 0 &&
+		       dlen <= 500 * sizeof(struct can_filter);
+	}
+	return false;
+}
+
+/* An ematch tree, as tcf_em_tree_validate() takes it: a header and a
+ * list whose matches are typed 1 to the header's nmatches in order, each
+ * a tcf_ematch_hdr with a valid relation, SIMPLE on a container alone,
+ * then its kind's data.  kinds counts the matches by kind. */
+static bool ematch_tree_ok(const unsigned char *p, size_t len,
+			   unsigned int *kinds)
+{
+	const unsigned char *list = NULL;
+	size_t list_len = 0;
+	const struct nlattr *nla;
+	struct tcf_ematch_tree_hdr thdr;
+	struct tcf_ematch_hdr ehdr;
+	bool hdr = false;
+	unsigned int idx = 0;
+
+	while ((nla = fit_attr(p, len)) != NULL) {
+		size_t total = NLA_ALIGN(nla->nla_len);
+		size_t plen = nla->nla_len - NLA_HDRLEN;
+
+		switch (nla->nla_type & NLA_TYPE_MASK) {
+		case TCA_EMATCH_TREE_HDR:
+			if (plen < sizeof(thdr))
+				return false;
+			memcpy(&thdr, p + NLA_HDRLEN, sizeof(thdr));
+			hdr = true;
+			break;
+		case TCA_EMATCH_TREE_LIST:
+			list = p + NLA_HDRLEN;
+			list_len = plen;
+			break;
+		}
+		if (total >= len)
+			break;
+		p += total;
+		len -= total;
+	}
+	if (!hdr || list == NULL)
+		return false;
+	while ((nla = fit_attr(list, list_len)) != NULL) {
+		size_t total = NLA_ALIGN(nla->nla_len);
+		size_t plen = nla->nla_len - NLA_HDRLEN;
+
+		if (nla->nla_type != idx + 1 || idx >= thdr.nmatches ||
+		    plen < sizeof(ehdr))
+			return false;
+		memcpy(&ehdr, list + NLA_HDRLEN, sizeof(ehdr));
+		if (!TCF_EM_REL_VALID(ehdr.flags) ||
+		    ((ehdr.flags & TCF_EM_SIMPLE) &&
+		     ehdr.kind != TCF_EM_CONTAINER) ||
+		    !ematch_data_ok(ehdr.kind,
+				    list + NLA_HDRLEN + sizeof(ehdr),
+				    plen - sizeof(ehdr), idx, thdr.nmatches))
+			return false;
+		kinds[ehdr.kind]++;
+		idx++;
+		if (total >= list_len)
+			break;
+		list += total;
+		list_len -= total;
+	}
+	return idx == thdr.nmatches;
 }
 
 /* "Either IPv4 or IPv6" in flower_keys[]'s eth column. */
@@ -4169,6 +4283,8 @@ static void tally_cls_options(struct tfilter_shape *t,
 	size_t options_len = len;
 	const struct nlattr *nla;
 	bool ok = true, acts = false, classid = false, flagged = false;
+	bool ematches = false;
+	unsigned int em_kind[TCF_EM_MAX + 1] = { 0 }, k;
 	bool mask = false, indev = false;
 	bool to = false, from = false, iif = false;
 	__u32 to_realm = 0, from_id = 0, nhandle;
@@ -4203,6 +4319,9 @@ static void tally_cls_options(struct tfilter_shape *t,
 		} else if (type == cls_attrs[cls].classid && type != 0) {
 			classid = true;
 			ok &= plen == sizeof(val);
+		} else if (type == cls_attrs[cls].ematches && type != 0) {
+			ematches = true;
+			ok &= ematch_tree_ok(p + NLA_HDRLEN, plen, em_kind);
 		} else if (cls == CLS_MATCHALL && type == TCA_MATCHALL_FLAGS) {
 			flagged = true;
 			ok &= plen == sizeof(val) && tc_flags_take(val);
@@ -4340,6 +4459,11 @@ static void tally_cls_options(struct tfilter_shape *t,
 	t->kind[cls]++;
 	t->acts[cls] += acts;
 	t->classid[cls] += classid;
+	t->ematches[cls] += ematches;
+	for (k = 0; k <= TCF_EM_MAX; k++) {
+		t->em_kind[k] += em_kind[k];
+		t->em_matches += em_kind[k];
+	}
 	t->mall_flagged += flagged;
 	t->fw_mask += mask;
 	t->fw_indev += indev;
@@ -4410,6 +4534,9 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * array tcf_exts_validate_ex() hands tcf_action_init().  A matchall
  * filter carries flags tc_flags_valid() takes half the time and a
  * classid one time in four, a basic filter a classid half the time.  A
+ * basic, cgroup or flow filter carries an ematch tree half the time,
+ * which tcf_em_tree_validate() takes: a tenth of its matches are
+ * containers, and cmp, nbyte, u32, text and canid share the rest.  A
  * fw filter has a handle, the mark it matches, and carries a mask one
  * time in four, lo for its device one time in four and a classid half
  * the time.  A route filter has the handle its options make, a TO realm
@@ -4430,7 +4557,7 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  */
 static void expect_tfilter_shape(const struct tfilter_shape *t)
 {
-	unsigned int cls;
+	unsigned int cls, k;
 
 	expect_fraction(t->typed, t->adds, 0.84, 0.91, "RTM_NEWTFILTER",
 			"rtnl: a filter add is not a classifier with options its change() takes seven times in eight");
@@ -4455,6 +4582,19 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 	expect_fraction(t->classid[CLS_BASIC], t->kind[CLS_BASIC], 0.42, 0.58,
 			"basic filters",
 			"rtnl: a basic filter does not carry a classid half the time");
+	for (cls = 0; cls < CLS_NR; cls++)
+		if (cls_attrs[cls].ematches != 0)
+			expect_fraction(t->ematches[cls], t->kind[cls],
+					0.42, 0.58, cls_attrs[cls].kind,
+					"rtnl: a basic, cgroup or flow filter does not carry an ematch tree half the time");
+	expect_fraction(t->em_kind[TCF_EM_CONTAINER], t->em_matches, 0.06, 0.14,
+			"container ematches",
+			"rtnl: a tenth of the ematches are not containers");
+	for (k = TCF_EM_CMP; k <= TCF_EM_CANID; k++)
+		if (k != TCF_EM_META && k != TCF_EM_VLAN)
+			expect_fraction(t->em_kind[k], t->em_matches,
+					0.14, 0.22, "ematches of a kind",
+					"rtnl: the ematch kinds are not drawn evenly");
 	expect_fraction(t->fw_mask, t->kind[CLS_FW], 0.17, 0.33, "fw filters",
 			"rtnl: a fw filter does not carry a mask one time in four");
 	expect_fraction(t->fw_indev, t->kind[CLS_FW], 0.17, 0.33, "fw filters",

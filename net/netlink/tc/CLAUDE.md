@@ -5,7 +5,8 @@ its `tcf_*_init()` parse, and the `TCA_ROOT_TAB` array that
 `build_tca_root_tab_nested()` lays down for `RTM_NEWACTION` and for a filter
 add's actions.  `cls.c` builds the filter add (`append_tfilter_shape()`): a
 classifier drawn from its table, its `TCA_KIND` and the `TCA_OPTIONS` its
-change() parses, with that action array inside.  `../msg-rtnl-tc.c` keeps the payloads of the random attribute draws
+change() parses, with that action array inside, and for basic, cgroup and
+flow an ematch tree half the time (`put_ematches()`).  `../msg-rtnl-tc.c` keeps the payloads of the random attribute draws
 (`TCA_*`, `TCA_ROOT_*`, `IFLA_STATS_*`).  The one cross-file symbol of `act.c`
 is declared in `include/rtnl-tc-internal.h`, `append_tfilter_shape()` in
 `../msg-internal.h`.  The netlink headers that live beside `msg-rtnl-tc.c` are

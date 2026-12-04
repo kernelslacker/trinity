@@ -12,6 +12,10 @@
 #include <linux/rtnetlink.h>
 #include <linux/pkt_sched.h>
 #include <linux/pkt_cls.h>
+#include <linux/tc_ematch/tc_em_cmp.h>
+#include <linux/tc_ematch/tc_em_nbyte.h>
+#include <linux/tc_ematch/tc_em_text.h>
+#include <linux/can.h>
 #include <linux/if_ether.h>
 #include "bpf.h"
 #include "../msg-internal.h"
@@ -50,6 +54,148 @@ static bool put_actions(unsigned char *msg, size_t *off, size_t cap,
 }
 
 /*
+ * One match of an ematch tree, typed idx + 1 of nmatches, as
+ * tcf_em_validate() takes it: a tcf_ematch_hdr whose relation to the
+ * next match is AND or OR, END on the last, inverted one time in four,
+ * then its kind's data.  Before the last match, one in six is a
+ * container, whose reference names a later match (it may not point back
+ * or at itself); the rest are a cmp or u32 key at its ops' datalen, an
+ * nbyte needle as long as its header says, a text search for kmp or bm
+ * whose start does not come after its end (em_text_change()), and one to
+ * four canid rules.  Offsets stay small, inside a packet's headers.
+ */
+static bool put_ematch(unsigned char *msg, size_t *off, size_t cap,
+		       unsigned int idx, unsigned int nmatches)
+{
+	static const __u16 kinds[] = {
+		TCF_EM_CMP, TCF_EM_NBYTE, TCF_EM_U32, TCF_EM_TEXT, TCF_EM_CANID,
+	};
+	unsigned char buf[sizeof(struct tcf_ematch_hdr) +
+			  sizeof(struct tcf_em_text) + 16];
+	unsigned char *data = buf + sizeof(struct tcf_ematch_hdr);
+	struct tcf_ematch_hdr hdr = { 0 };
+	struct tcf_em_cmp cmp = { 0 };
+	struct tcf_em_nbyte nbyte = { 0 };
+	struct tcf_em_text text = { 0 };
+	struct tc_u32_key key;
+	struct can_filter rule;
+	size_t dlen = 0;
+	unsigned int i, n, layer;
+	__u32 ref;
+
+	hdr.matchid = idx;
+	if (idx + 1 == nmatches)
+		hdr.flags = TCF_EM_REL_END;
+	else
+		hdr.flags = RAND_BOOL() ? TCF_EM_REL_AND : TCF_EM_REL_OR;
+	if (ONE_IN(4))
+		hdr.flags |= TCF_EM_INVERT;
+	if (idx + 1 < nmatches && ONE_IN(6))
+		hdr.kind = TCF_EM_CONTAINER;
+	else
+		hdr.kind = RAND_ARRAY(kinds);
+
+	switch (hdr.kind) {
+	case TCF_EM_CONTAINER:
+		ref = RAND_RANGE(idx + 1, nmatches - 1);
+		memcpy(data, &ref, sizeof(ref));
+		dlen = sizeof(ref);
+		break;
+	case TCF_EM_CMP:
+		cmp.mask = RAND_BOOL() ? 0xffffffff : rnd_u32();
+		cmp.val = rnd_u32() & cmp.mask;
+		cmp.off = rnd_modulo_u32(64);
+		cmp.align = 1U << rnd_modulo_u32(3);
+		cmp.flags = ONE_IN(4) ? TCF_EM_CMP_TRANS : 0;
+		cmp.layer = rnd_modulo_u32(TCF_LAYER_MAX + 1);
+		cmp.opnd = rnd_modulo_u32(TCF_EM_OPND_LT + 1);
+		memcpy(data, &cmp, sizeof(cmp));
+		dlen = sizeof(cmp);
+		break;
+	case TCF_EM_NBYTE:
+		nbyte.off = rnd_modulo_u32(64);
+		nbyte.len = RAND_RANGE(1U, 16U);
+		nbyte.layer = rnd_modulo_u32(TCF_LAYER_MAX + 1);
+		memcpy(data, &nbyte, sizeof(nbyte));
+		generate_rand_bytes(data + sizeof(nbyte), nbyte.len);
+		dlen = sizeof(nbyte) + nbyte.len;
+		break;
+	case TCF_EM_U32:
+		key.mask = RAND_BOOL() ? 0xffffffff : rnd_u32();
+		key.val = rnd_u32() & key.mask;
+		key.off = 4 * rnd_modulo_u32(16);
+		key.offmask = 0;
+		memcpy(data, &key, sizeof(key));
+		dlen = sizeof(key);
+		break;
+	case TCF_EM_TEXT:
+		strcpy(text.algo, RAND_BOOL() ? "kmp" : "bm");
+		layer = rnd_modulo_u32(TCF_LAYER_MAX + 1);
+		text.from_layer = layer;
+		text.to_layer = RAND_RANGE(layer, (unsigned int) TCF_LAYER_MAX);
+		text.from_offset = rnd_modulo_u32(64);
+		text.to_offset = text.from_layer == text.to_layer ?
+			RAND_RANGE(text.from_offset, 128U) : rnd_modulo_u32(128);
+		text.pattern_len = RAND_RANGE(1U, 16U);
+		memcpy(data, &text, sizeof(text));
+		generate_rand_bytes(data + sizeof(text), text.pattern_len);
+		dlen = sizeof(text) + text.pattern_len;
+		break;
+	case TCF_EM_CANID:
+		n = RAND_RANGE(1U, 4U);
+		for (i = 0; i < n; i++) {
+			rule.can_id = rnd_u32() & (CAN_EFF_FLAG | CAN_EFF_MASK);
+			rule.can_mask = RAND_BOOL() ? CAN_EFF_MASK : rnd_u32();
+			memcpy(data + i * sizeof(rule), &rule, sizeof(rule));
+		}
+		dlen = n * sizeof(rule);
+		break;
+	}
+	memcpy(buf, &hdr, sizeof(hdr));
+	return put_nlattr(msg, off, cap, idx + 1, buf, sizeof(hdr) + dlen);
+}
+
+/*
+ * An ematch tree for basic, cgroup and flow filters, as
+ * tcf_em_tree_validate() takes it: a TCA_EMATCH_TREE_HDR whose nmatches
+ * counts the one to four matches of the TCA_EMATCH_TREE_LIST after it.
+ * A tree that does not fit is left out.
+ */
+static void put_ematches(unsigned char *msg, size_t *off, size_t cap,
+			 unsigned short type)
+{
+	struct tcf_ematch_tree_hdr thdr = { 0 };
+	size_t start = *off, list;
+	struct nlattr nla;
+	unsigned int i;
+
+	thdr.nmatches = RAND_RANGE(1U, 4U);
+	thdr.progid = TCF_EM_PROG_TC;
+	*off += NLA_HDRLEN;
+	if (*off > cap ||
+	    !put_nlattr(msg, off, cap, TCA_EMATCH_TREE_HDR, &thdr,
+			sizeof(thdr)))
+		goto undo;
+	list = *off;
+	*off += NLA_HDRLEN;
+	if (*off > cap)
+		goto undo;
+	for (i = 0; i < thdr.nmatches; i++)
+		if (!put_ematch(msg, off, cap, i, thdr.nmatches))
+			goto undo;
+
+	nla.nla_len = *off - list;
+	nla.nla_type = TCA_EMATCH_TREE_LIST | NLA_F_NESTED;
+	memcpy(msg + list, &nla, NLA_HDRLEN);
+	nla.nla_len = *off - start;
+	nla.nla_type = type | NLA_F_NESTED;
+	memcpy(msg + start, &nla, NLA_HDRLEN);
+	return;
+undo:
+	*off = start;
+}
+
+/*
  * mall_change() (mall_policy): a classid and flags beside the actions.
  * The flags are 0 or one skip bit half the time (tc_flags_valid()
  * refuses both), and a classid goes in one filter in four, naming a
@@ -79,8 +225,9 @@ static bool mall_options(unsigned char *msg, size_t *off, size_t cap,
 }
 
 /*
- * basic_change() (basic_policy): the actions, and a small classid
- * tcf_bind_filter() binds half the time.
+ * basic_change() (basic_policy): the actions, a small classid
+ * tcf_bind_filter() binds half the time, and an ematch tree half the
+ * time.
  */
 static bool basic_options(unsigned char *msg, size_t *off, size_t cap,
 			  __unused__ __u32 *handle)
@@ -94,6 +241,8 @@ static bool basic_options(unsigned char *msg, size_t *off, size_t cap,
 		put_nlattr(msg, off, cap, TCA_BASIC_CLASSID, &val,
 			   sizeof(val));
 	}
+	if (RAND_BOOL())
+		put_ematches(msg, off, cap, TCA_BASIC_EMATCHES);
 	return true;
 }
 
@@ -176,14 +325,19 @@ static bool route4_options(unsigned char *msg, size_t *off, size_t cap,
  * cls_cgroup_change() (cgroup_policy) keeps one filter per tcf_proto: a
  * handle of 0 cannot make it (-EINVAL), and a later change must name the
  * same handle (-ENOENT), so a 0 handle becomes 1, which most of a
- * tcf_proto's changes then share and so replace the filter.
+ * tcf_proto's changes then share and so replace the filter.  An ematch
+ * tree goes in half the time.
  */
 static bool cgroup_options(unsigned char *msg, size_t *off, size_t cap,
 			   __u32 *handle)
 {
 	if (*handle == 0)
 		*handle = 1;
-	return put_actions(msg, off, cap, TCA_CGROUP_ACT);
+	if (!put_actions(msg, off, cap, TCA_CGROUP_ACT))
+		return false;
+	if (RAND_BOOL())
+		put_ematches(msg, off, cap, TCA_CGROUP_EMATCHES);
+	return true;
 }
 
 /*
@@ -194,7 +348,8 @@ static bool cgroup_options(unsigned char *msg, size_t *off, size_t cap,
  * HASH mode hashes one to four keys into DIVISOR buckets, re-seeded
  * every PERTURB seconds in a quarter of them (MAP refuses PERTURB).  A
  * BASECLASS needs a nonzero minor and goes in three filters in four; one
- * on a shared block must carry it.
+ * on a shared block must carry it.  An ematch tree goes in half the
+ * time.
  */
 static bool flow_options(unsigned char *msg, size_t *off, size_t cap,
 			 __u32 *handle)
@@ -244,6 +399,8 @@ static bool flow_options(unsigned char *msg, size_t *off, size_t cap,
 		put_nlattr(msg, off, cap, TCA_FLOW_BASECLASS, &val,
 			   sizeof(val));
 	}
+	if (RAND_BOOL())
+		put_ematches(msg, off, cap, TCA_FLOW_EMATCHES);
 	return true;
 }
 
