@@ -256,13 +256,14 @@ struct frontier_per_syscall_stats {
 	 * accept sites) and strictly AFTER the per-call attribution decision
 	 * (at the post-call site), and the per-child frontier_pick_regime
 	 * stamp is owner-only.  Sized and bounds-guarded the same way the
-	 * sibling frontier_picks_per_syscall[] above is.  shm cost is
-	 * 5 * MAX_NR_SYSCALL * sizeof(unsigned long) ~= 40 KiB. */
-	unsigned long live_picks_per_syscall[MAX_NR_SYSCALL];
-	unsigned long silent_picks_per_syscall[MAX_NR_SYSCALL];
-	unsigned long productive_wins_per_syscall[MAX_NR_SYSCALL];
-	unsigned long live_misses_per_syscall[MAX_NR_SYSCALL];
-	unsigned long last_productive_window_per_syscall[MAX_NR_SYSCALL];
+	 * sibling frontier_picks_per_syscall[] above is, [nr][do32 ? 1 : 0]
+	 * like it.  shm cost is 5 * MAX_NR_SYSCALL * 2 *
+	 * sizeof(unsigned long) ~= 80 KiB. */
+	unsigned long live_picks_per_syscall[MAX_NR_SYSCALL][2];
+	unsigned long silent_picks_per_syscall[MAX_NR_SYSCALL][2];
+	unsigned long productive_wins_per_syscall[MAX_NR_SYSCALL][2];
+	unsigned long live_misses_per_syscall[MAX_NR_SYSCALL][2];
+	unsigned long last_productive_window_per_syscall[MAX_NR_SYSCALL][2];
 
 	/* Per-syscall LIVE-regime miss-streak counter.  Bumped
 	 * at the post-call frontier yield attribution path in

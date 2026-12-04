@@ -617,6 +617,11 @@ static const char want_top_syscalls_abi[] =
 	"    compat                   [arch=32] +4\n"
 	"    compat_only              [arch=32] +1\n"
 	"Per-syscall frontier yield in last 600s:\n"
+	"  frontier-yield kill-list (top 3 by live_misses, 15 total live_misses):\n"
+	"    syscall                  arch          live   silent     wins   misses   recent   last_age\n"
+	"    compat                   [arch=32]        3        0        0        9        6      never\n"
+	"    native                   [arch=64]        8        1        2        5        4          3\n"
+	"    compat_only              [arch=32]        1        0        0        1        0      never\n"
 	"Top 5 syscalls by RedQueen-sourced saves in last 600s:\n"
 	"Top 5 syscalls by PC-edge wins from RedQueen-sourced saves in last 600s:\n"
 	"Top 5 syscalls by deep-but-warm candidates in last 600s:\n"
@@ -641,6 +646,20 @@ static void scenario_top_syscalls_abi(void)
 	fp->picks_per_syscall[ABI_NR][0] = 6;
 	fp->picks_per_syscall[ABI_NR][1] = 4;
 	fp->picks_per_syscall[ABI_NR + 1][1] = 1;
+	fp->live_picks_per_syscall[ABI_NR][0] = 8;
+	fp->silent_picks_per_syscall[ABI_NR][0] = 1;
+	fp->productive_wins_per_syscall[ABI_NR][0] = 2;
+	fp->live_misses_per_syscall[ABI_NR][0] = 5;
+	fp->last_productive_window_per_syscall[ABI_NR][0] = 7;
+	fp->live_picks_per_syscall[ABI_NR][1] = 3;
+	fp->live_misses_per_syscall[ABI_NR][1] = 9;
+	fp->live_picks_per_syscall[ABI_NR + 1][1] = 1;
+	fp->live_misses_per_syscall[ABI_NR + 1][1] = 1;
+	shm->bandit_window_count = 10;
+	memset(shm->frontier_recent_count_cached[ABI_NR], 0,
+	       sizeof(shm->frontier_recent_count_cached[ABI_NR]));
+	shm->frontier_recent_count_cached[ABI_NR][PICKER_CTX_INIT][0] = 4;
+	shm->frontier_recent_count_cached[ABI_NR][PICKER_CTX_INIT][1] = 6;
 	sleep(DEFENSE_DUMP_INTERVAL_SEC);
 	capture_len = 0;
 	capture[0] = '\0';

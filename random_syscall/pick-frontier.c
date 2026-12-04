@@ -115,7 +115,7 @@ static bool frontier_live_accept(unsigned int syscallnr, bool do32,
 	 * bound the sibling frontier_picks_per_syscall[] uses. */
 	if (syscallnr < MAX_NR_SYSCALL)
 		__atomic_fetch_add(
-			&shm->stats.frontier.per_syscall.live_picks_per_syscall[syscallnr],
+			&shm->stats.frontier.per_syscall.live_picks_per_syscall[syscallnr][do32],
 			1UL, __ATOMIC_RELAXED);
 	child->frontier_pick_regime = FRONTIER_PICK_LIVE;
 	return true;
@@ -431,7 +431,7 @@ static bool frontier_silent_accept(unsigned int syscallnr, bool do32,
 	 * bound the sibling frontier_picks_per_syscall[] uses. */
 	if (syscallnr < MAX_NR_SYSCALL)
 		__atomic_fetch_add(
-			&shm->stats.frontier.per_syscall.silent_picks_per_syscall[syscallnr],
+			&shm->stats.frontier.per_syscall.silent_picks_per_syscall[syscallnr][do32],
 			1UL, __ATOMIC_RELAXED);
 	child->frontier_pick_regime = FRONTIER_PICK_SILENT;
 

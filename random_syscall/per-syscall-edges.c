@@ -165,10 +165,10 @@ void account_per_syscall_new_edges(struct childdata *child,
 	    rec->nr < MAX_NR_SYSCALL) {
 		if (new_edge_count > 0) {
 			__atomic_fetch_add(
-				&shm->stats.frontier.per_syscall.productive_wins_per_syscall[rec->nr],
+				&shm->stats.frontier.per_syscall.productive_wins_per_syscall[rec->nr][rec->do32bit],
 				1UL, __ATOMIC_RELAXED);
 			__atomic_store_n(
-				&shm->stats.frontier.per_syscall.last_productive_window_per_syscall[rec->nr],
+				&shm->stats.frontier.per_syscall.last_productive_window_per_syscall[rec->nr][rec->do32bit],
 				__atomic_load_n(&shm->bandit_window_count,
 						__ATOMIC_RELAXED),
 				__ATOMIC_RELAXED);
@@ -179,7 +179,7 @@ void account_per_syscall_new_edges(struct childdata *child,
 			unsigned long streak;
 
 			__atomic_fetch_add(
-				&shm->stats.frontier.per_syscall.live_misses_per_syscall[rec->nr],
+				&shm->stats.frontier.per_syscall.live_misses_per_syscall[rec->nr][rec->do32bit],
 				1UL, __ATOMIC_RELAXED);
 
 			/* Per-syscall LIVE-regime miss-streak

@@ -130,9 +130,10 @@ static void top_syscalls_emit_abi_pool(const char *pool_name,
 /* Per-syscall frontier-yield kill-list row.  Carries the four delta-tracked
  * F1 counters plus the two absolute snapshots (recent_weight and the
  * last-productive-window stamp) so the emitter can render one combined
- * table row per top entry without re-reading shm. */
+ * table row per top entry without re-reading shm.  @id is
+ * arch * MAX_NR_SYSCALL + nr. */
 struct frontier_yield_entry {
-	unsigned int nr;
+	unsigned int id;
 	unsigned long live_picks_delta;
 	unsigned long silent_picks_delta;
 	unsigned long wins_delta;
@@ -141,62 +142,93 @@ struct frontier_yield_entry {
 	unsigned long last_productive_window;
 };
 
-/* Companion to top_syscalls_emit_pool() for the F1 per-syscall frontier-
- * yield arrays.  Sorts the top-N by live_misses delta -- the headline kill-
- * list signal -- and emits one row per entry with the live/silent pick split,
- * the productive-wins delta, the live_misses delta, the current recent-ring
- * weight, and the age (in bandit windows) since the last productive win.
- * Zero-total-misses windows skip the row, mirroring the sibling emitter. */
-static void top_syscalls_emit_frontier_yield(
-		const unsigned long *cur_live_picks,
-		const unsigned long *prev_live_picks,
-		const unsigned long *cur_silent_picks,
-		const unsigned long *prev_silent_picks,
-		const unsigned long *cur_wins,
-		const unsigned long *prev_wins,
-		const unsigned long *cur_misses,
-		const unsigned long *prev_misses,
-		const uint32_t *recent_weight,
-		const unsigned long *last_productive_window,
-		unsigned long bandit_window_now,
-		unsigned int nr_to_scan,
-		const struct syscalltable *table,
-		bool is32bit)
+/* The four delta-tracked F1 counters as the last window left them, per
+ * (number, ABI). */
+struct frontier_yield_snapshot {
+	unsigned long live_picks[MAX_NR_SYSCALL][2];
+	unsigned long silent_picks[MAX_NR_SYSCALL][2];
+	unsigned long wins[MAX_NR_SYSCALL][2];
+	unsigned long misses[MAX_NR_SYSCALL][2];
+};
+
+/* @nr's recent-ring weight in table @abi with every picker-context slice
+ * summed: the block reports a run-wide weight beside run-wide pick and
+ * win counts. */
+static uint32_t frontier_recent_weight(unsigned int nr, unsigned int abi)
 {
+	uint32_t weight = 0;
+	unsigned int ctx;
+
+	for (ctx = 0; ctx < PICKER_NCTX; ctx++)
+		weight += __atomic_load_n(
+			&shm->frontier_recent_count_cached[nr][ctx][abi],
+			__ATOMIC_RELAXED);
+	return weight;
+}
+
+/* Companion to top_syscalls_emit_abi_pool() for the F1 per-syscall
+ * frontier-yield arrays.  Sorts the top-N (number, ABI) rows by
+ * live_misses delta -- the headline kill-list signal -- and emits one row
+ * per entry with the live/silent pick split, the productive-wins delta,
+ * the live_misses delta, the current recent-ring weight, and the age (in
+ * bandit windows) since the last productive win.  @prev is brought up to
+ * date; @arm only takes that snapshot.  Zero-total-misses windows skip
+ * the row, mirroring the sibling emitter. */
+static void top_syscalls_emit_frontier_yield(
+		struct frontier_yield_snapshot *prev,
+		unsigned long bandit_window_now,
+		const unsigned int bound[2], bool arm)
+{
+	struct frontier_per_syscall_stats *fp = &shm->stats.frontier.per_syscall;
 	struct frontier_yield_entry top[TOP_SYSCALLS_DUMP_TOPN];
 	unsigned int top_count = 0;
 	unsigned long total_misses = 0;
-	unsigned int i;
+	unsigned int arch, i;
 	int j;
 
-	for (i = 0; i < nr_to_scan; i++) {
-		unsigned long live_d = sat_sub_ul(cur_live_picks[i], prev_live_picks[i]);
-		unsigned long silent_d = sat_sub_ul(cur_silent_picks[i], prev_silent_picks[i]);
-		unsigned long wins_d = sat_sub_ul(cur_wins[i], prev_wins[i]);
-		unsigned long misses_d = sat_sub_ul(cur_misses[i], prev_misses[i]);
+	for (arch = 0; arch < 2; arch++) {
+		for (i = 0; i < bound[arch]; i++) {
+			unsigned long live = __atomic_load_n(
+				&fp->live_picks_per_syscall[i][arch], __ATOMIC_RELAXED);
+			unsigned long silent = __atomic_load_n(
+				&fp->silent_picks_per_syscall[i][arch], __ATOMIC_RELAXED);
+			unsigned long wins = __atomic_load_n(
+				&fp->productive_wins_per_syscall[i][arch], __ATOMIC_RELAXED);
+			unsigned long misses = __atomic_load_n(
+				&fp->live_misses_per_syscall[i][arch], __ATOMIC_RELAXED);
+			unsigned long live_d = sat_sub_ul(live, prev->live_picks[i][arch]);
+			unsigned long silent_d = sat_sub_ul(silent, prev->silent_picks[i][arch]);
+			unsigned long wins_d = sat_sub_ul(wins, prev->wins[i][arch]);
+			unsigned long misses_d = sat_sub_ul(misses, prev->misses[i][arch]);
 
-		if (misses_d == 0)
-			continue;
+			prev->live_picks[i][arch] = live;
+			prev->silent_picks[i][arch] = silent;
+			prev->wins[i][arch] = wins;
+			prev->misses[i][arch] = misses;
+			if (arm || misses_d == 0)
+				continue;
 
-		total_misses += misses_d;
+			total_misses += misses_d;
 
-		for (j = (int)top_count;
-		     j > 0 && misses_d > top[j - 1].misses_delta;
-		     j--) {
-			if (j < TOP_SYSCALLS_DUMP_TOPN)
-				top[j] = top[j - 1];
-		}
-		if (j < TOP_SYSCALLS_DUMP_TOPN) {
-			top[j].nr = i;
-			top[j].live_picks_delta = live_d;
-			top[j].silent_picks_delta = silent_d;
-			top[j].wins_delta = wins_d;
-			top[j].misses_delta = misses_d;
-			top[j].recent_weight = recent_weight[i];
-			top[j].last_productive_window =
-				last_productive_window[i];
-			if (top_count < TOP_SYSCALLS_DUMP_TOPN)
-				top_count++;
+			for (j = (int)top_count;
+			     j > 0 && misses_d > top[j - 1].misses_delta;
+			     j--) {
+				if (j < TOP_SYSCALLS_DUMP_TOPN)
+					top[j] = top[j - 1];
+			}
+			if (j < TOP_SYSCALLS_DUMP_TOPN) {
+				top[j].id = arch * MAX_NR_SYSCALL + i;
+				top[j].live_picks_delta = live_d;
+				top[j].silent_picks_delta = silent_d;
+				top[j].wins_delta = wins_d;
+				top[j].misses_delta = misses_d;
+				top[j].recent_weight = frontier_recent_weight(i, arch);
+				top[j].last_productive_window = __atomic_load_n(
+					&fp->last_productive_window_per_syscall[i][arch],
+					__ATOMIC_RELAXED);
+				if (top_count < TOP_SYSCALLS_DUMP_TOPN)
+					top_count++;
+			}
 		}
 	}
 
@@ -206,12 +238,14 @@ static void top_syscalls_emit_frontier_yield(
 	stats_log_write("  frontier-yield kill-list (top %u by live_misses, "
 			"%lu total live_misses):\n",
 			top_count, total_misses);
-	stats_log_write("    %-24s %8s %8s %8s %8s %8s %10s\n",
-			"syscall", "live", "silent", "wins", "misses",
+	stats_log_write("    %-24s %-9s %8s %8s %8s %8s %8s %10s\n",
+			"syscall", "arch", "live", "silent", "wins", "misses",
 			"recent", "last_age");
 	for (j = 0; j < (int)top_count; j++) {
-		const char *name = table ? print_syscall_name(top[j].nr, is32bit)
-					 : "???";
+		bool do32 = top[j].id >= MAX_NR_SYSCALL;
+		const char *name = print_syscall_name(top[j].id % MAX_NR_SYSCALL,
+						      do32);
+		const char *arch_tag = do32 ? "32" : "64";
 
 		/* last_productive_window == 0 means no productive win has ever
 		 * been attributed to this slot (F1 zero-inits the array via
@@ -220,8 +254,8 @@ static void top_syscalls_emit_frontier_yield(
 		 * the actionable signal: entry has eaten frontier picks under
 		 * the live regime and converted zero of them since boot. */
 		if (top[j].last_productive_window == 0) {
-			stats_log_write("    %-24s %8lu %8lu %8lu %8lu %8u %10s\n",
-					name,
+			stats_log_write("    %-24s [arch=%s] %8lu %8lu %8lu %8lu %8u %10s\n",
+					name, arch_tag,
 					top[j].live_picks_delta,
 					top[j].silent_picks_delta,
 					top[j].wins_delta,
@@ -240,8 +274,8 @@ static void top_syscalls_emit_frontier_yield(
 				? bandit_window_now -
 					top[j].last_productive_window
 				: 0;
-			stats_log_write("    %-24s %8lu %8lu %8lu %8lu %8u %10lu\n",
-					name,
+			stats_log_write("    %-24s [arch=%s] %8lu %8lu %8lu %8lu %8u %10lu\n",
+					name, arch_tag,
 					top[j].live_picks_delta,
 					top[j].silent_picks_delta,
 					top[j].wins_delta,
@@ -269,18 +303,8 @@ static void top_syscalls_render_frontier_picks(
 }
 
 static void top_syscalls_render_frontier_yield(
-		const unsigned long *cur_live_picks,
-		const unsigned long *prev_live_picks,
-		const unsigned long *cur_silent_picks,
-		const unsigned long *prev_silent_picks,
-		const unsigned long *cur_wins,
-		const unsigned long *prev_wins,
-		const unsigned long *cur_live_misses,
-		const unsigned long *prev_live_misses,
-		const uint32_t *cur_recent_weight,
-		const unsigned long *cur_last_productive,
-		long elapsed, unsigned int nr_to_scan,
-		const struct syscalltable *table)
+		struct frontier_yield_snapshot *prev, long elapsed,
+		const unsigned int bound[2])
 {
 	unsigned long bandit_window_now;
 
@@ -294,15 +318,8 @@ static void top_syscalls_render_frontier_yield(
 	bandit_window_now = __atomic_load_n(&shm->bandit_window_count,
 					    __ATOMIC_RELAXED);
 	stats_log_write("Per-syscall frontier yield in last %lds:\n", elapsed);
-	top_syscalls_emit_frontier_yield(
-			cur_live_picks, prev_live_picks,
-			cur_silent_picks, prev_silent_picks,
-			cur_wins, prev_wins,
-			cur_live_misses, prev_live_misses,
-			cur_recent_weight,
-			cur_last_productive,
-			bandit_window_now,
-			nr_to_scan, table, false);
+	top_syscalls_emit_frontier_yield(prev, bandit_window_now, bound,
+					 false);
 }
 
 static void top_syscalls_render_rq(
@@ -373,21 +390,12 @@ void __cold top_syscalls_periodic_dump(void)
 	static unsigned long prev_bandit[MAX_NR_SYSCALL][2];
 	static unsigned long prev_explorer[MAX_NR_SYSCALL][2];
 	static unsigned long prev_frontier_picks[MAX_NR_SYSCALL][2];
-	static unsigned long prev_frontier_live_picks[MAX_NR_SYSCALL];
-	static unsigned long prev_frontier_silent_picks[MAX_NR_SYSCALL];
-	static unsigned long prev_frontier_wins[MAX_NR_SYSCALL];
-	static unsigned long prev_frontier_live_misses[MAX_NR_SYSCALL];
+	static struct frontier_yield_snapshot prev_yield;
 	static unsigned long prev_rq_saves[MAX_NR_SYSCALL];
 	static unsigned long prev_rq_wins[MAX_NR_SYSCALL];
 	static unsigned long prev_warm_reserve[MAX_NR_SYSCALL];
 	static unsigned long prev_warm_reserve_plateau[MAX_NR_SYSCALL];
 	static struct timespec last_dump;
-	unsigned long cur_frontier_live_picks[MAX_NR_SYSCALL];
-	unsigned long cur_frontier_silent_picks[MAX_NR_SYSCALL];
-	unsigned long cur_frontier_wins[MAX_NR_SYSCALL];
-	unsigned long cur_frontier_live_misses[MAX_NR_SYSCALL];
-	unsigned long cur_frontier_last_productive[MAX_NR_SYSCALL];
-	uint32_t cur_frontier_recent_weight[MAX_NR_SYSCALL];
 	unsigned long cur_rq_saves[MAX_NR_SYSCALL];
 	unsigned long cur_rq_wins[MAX_NR_SYSCALL];
 	unsigned long cur_warm_reserve[MAX_NR_SYSCALL];
@@ -436,19 +444,8 @@ void __cold top_syscalls_periodic_dump(void)
 		top_syscalls_emit_abi_pool("frontier",
 					   shm->stats.frontier.per_syscall.picks_per_syscall,
 					   prev_frontier_picks, bound, true);
+		top_syscalls_emit_frontier_yield(&prev_yield, 0, bound, true);
 		for (i = 0; i < nr_to_scan; i++) {
-			prev_frontier_live_picks[i] = __atomic_load_n(
-				&shm->stats.frontier.per_syscall.live_picks_per_syscall[i],
-				__ATOMIC_RELAXED);
-			prev_frontier_silent_picks[i] = __atomic_load_n(
-				&shm->stats.frontier.per_syscall.silent_picks_per_syscall[i],
-				__ATOMIC_RELAXED);
-			prev_frontier_wins[i] = __atomic_load_n(
-				&shm->stats.frontier.per_syscall.productive_wins_per_syscall[i],
-				__ATOMIC_RELAXED);
-			prev_frontier_live_misses[i] = __atomic_load_n(
-				&shm->stats.frontier.per_syscall.live_misses_per_syscall[i],
-				__ATOMIC_RELAXED);
 			prev_rq_saves[i] = __atomic_load_n(
 				&shm->stats.pc_edge_source.rq_saves[i],
 				__ATOMIC_RELAXED);
@@ -470,35 +467,6 @@ void __cold top_syscalls_periodic_dump(void)
 		return;
 
 	for (i = 0; i < nr_to_scan; i++) {
-		cur_frontier_live_picks[i] = __atomic_load_n(
-			&shm->stats.frontier.per_syscall.live_picks_per_syscall[i],
-			__ATOMIC_RELAXED);
-		cur_frontier_silent_picks[i] = __atomic_load_n(
-			&shm->stats.frontier.per_syscall.silent_picks_per_syscall[i],
-			__ATOMIC_RELAXED);
-		cur_frontier_wins[i] = __atomic_load_n(
-			&shm->stats.frontier.per_syscall.productive_wins_per_syscall[i],
-			__ATOMIC_RELAXED);
-		cur_frontier_live_misses[i] = __atomic_load_n(
-			&shm->stats.frontier.per_syscall.live_misses_per_syscall[i],
-			__ATOMIC_RELAXED);
-		cur_frontier_last_productive[i] = __atomic_load_n(
-			&shm->stats.frontier.per_syscall.last_productive_window_per_syscall[i],
-			__ATOMIC_RELAXED);
-		{
-			/* Sum every picker-context slice and both ABIs:
-			 * this periodic top-syscalls block reports a per-nr
-			 * run-wide frontier weight beside pick and win
-			 * counts that have one slot per number. */
-			unsigned int ctx, abi;
-
-			cur_frontier_recent_weight[i] = 0;
-			for (ctx = 0; ctx < PICKER_NCTX; ctx++)
-				for (abi = 0; abi < 2; abi++)
-					cur_frontier_recent_weight[i] += __atomic_load_n(
-						&shm->frontier_recent_count_cached[i][ctx][abi],
-						__ATOMIC_RELAXED);
-		}
 		cur_rq_saves[i] = __atomic_load_n(
 			&shm->stats.pc_edge_source.rq_saves[i],
 			__ATOMIC_RELAXED);
@@ -523,14 +491,7 @@ void __cold top_syscalls_periodic_dump(void)
 	top_syscalls_render_frontier_picks(prev_frontier_picks, elapsed,
 					   bound);
 
-	top_syscalls_render_frontier_yield(
-			cur_frontier_live_picks, prev_frontier_live_picks,
-			cur_frontier_silent_picks, prev_frontier_silent_picks,
-			cur_frontier_wins, prev_frontier_wins,
-			cur_frontier_live_misses, prev_frontier_live_misses,
-			cur_frontier_recent_weight,
-			cur_frontier_last_productive,
-			elapsed, nr_to_scan, table);
+	top_syscalls_render_frontier_yield(&prev_yield, elapsed, bound);
 
 	top_syscalls_render_rq(cur_rq_saves, prev_rq_saves,
 			       cur_rq_wins, prev_rq_wins,
@@ -547,14 +508,6 @@ void __cold top_syscalls_periodic_dump(void)
 	 * nr_to_scan was never touched by the read loop above and stays
 	 * at its prior value (zero, since neither producers nor readers
 	 * ever address those slots). */
-	memcpy(prev_frontier_live_picks, cur_frontier_live_picks,
-	       nr_to_scan * sizeof(prev_frontier_live_picks[0]));
-	memcpy(prev_frontier_silent_picks, cur_frontier_silent_picks,
-	       nr_to_scan * sizeof(prev_frontier_silent_picks[0]));
-	memcpy(prev_frontier_wins, cur_frontier_wins,
-	       nr_to_scan * sizeof(prev_frontier_wins[0]));
-	memcpy(prev_frontier_live_misses, cur_frontier_live_misses,
-	       nr_to_scan * sizeof(prev_frontier_live_misses[0]));
 	memcpy(prev_rq_saves, cur_rq_saves,
 	       nr_to_scan * sizeof(prev_rq_saves[0]));
 	memcpy(prev_rq_wins,  cur_rq_wins,
