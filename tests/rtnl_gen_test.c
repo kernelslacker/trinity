@@ -47,10 +47,15 @@
 #include <linux/tc_act/tc_bpf.h>
 #include <linux/tc_act/tc_ct.h>
 #include <linux/tc_ematch/tc_em_cmp.h>
+#include <linux/tc_ematch/tc_em_ipt.h>
 #include <linux/tc_ematch/tc_em_meta.h>
 #include <linux/tc_ematch/tc_em_nbyte.h>
 #include <linux/tc_ematch/tc_em_text.h>
 #include <linux/can.h>
+#include <linux/netfilter.h>
+#include <linux/netfilter/x_tables.h>
+#include <linux/netfilter/xt_addrtype.h>
+#include <linux/netfilter/xt_policy.h>
 #include <linux/mpls.h>
 #include <linux/if_packet.h>
 
@@ -4072,6 +4077,92 @@ static bool meta_side_ok(__u16 kind)
 	       id == TCF_META_ID_SK_BOUND_IF;
 }
 
+/* An ipt match's data, as em_ipt_change() and the xt match's checks take
+ * it: a hook, a match name, its data and an IPv4 or IPv6 nfproto, all
+ * required; "policy" at revision 0 on PRE_ROUTING alone, an incoming
+ * policy (outgoing is refused there) of 4 elements at most; "addrtype"
+ * at revision 1, limited to one interface direction, not the output one
+ * on PRE_ROUTING or LOCAL_IN nor the input one on POST_ROUTING or
+ * LOCAL_OUT, and for IPv6 no BLACKHOLE, BROADCAST or type from PROHIBIT
+ * up; and the data the match's size, as xt_check_match() wants. */
+static bool ipt_data_ok(const unsigned char *p, size_t len)
+{
+	struct xt_addrtype_info_v1 at;
+	struct xt_policy_info pol;
+	const unsigned char *name = NULL, *data = NULL;
+	size_t name_len = 0, data_len = 0;
+	const struct nlattr *nla;
+	__u32 hook = NF_INET_NUMHOOKS;
+	__u8 rev = 0, nfproto = 0;
+	bool have_proto = false;
+
+	while ((nla = fit_attr(p, len)) != NULL) {
+		size_t total = NLA_ALIGN(nla->nla_len);
+		size_t plen = nla->nla_len - NLA_HDRLEN;
+
+		switch (nla->nla_type & NLA_TYPE_MASK) {
+		case TCA_EM_IPT_HOOK:
+			if (plen < sizeof(hook))
+				return false;
+			memcpy(&hook, p + NLA_HDRLEN, sizeof(hook));
+			break;
+		case TCA_EM_IPT_MATCH_NAME:
+			name = p + NLA_HDRLEN;
+			name_len = plen;
+			break;
+		case TCA_EM_IPT_MATCH_REVISION:
+			if (plen < 1)
+				return false;
+			rev = p[NLA_HDRLEN];
+			break;
+		case TCA_EM_IPT_NFPROTO:
+			if (plen < 1)
+				return false;
+			nfproto = p[NLA_HDRLEN];
+			have_proto = true;
+			break;
+		case TCA_EM_IPT_MATCH_DATA:
+			data = p + NLA_HDRLEN;
+			data_len = plen;
+			break;
+		}
+		if (total >= len)
+			break;
+		p += total;
+		len -= total;
+	}
+	if (name == NULL || data == NULL || !have_proto ||
+	    hook >= NF_INET_NUMHOOKS ||
+	    (nfproto != NFPROTO_IPV4 && nfproto != NFPROTO_IPV6))
+		return false;
+	if (name_len == sizeof("policy") && !memcmp(name, "policy", name_len)) {
+		if (rev != 0 || hook != NF_INET_PRE_ROUTING ||
+		    XT_ALIGN(data_len) != XT_ALIGN(sizeof(pol)))
+			return false;
+		memcpy(&pol, data, sizeof(pol));
+		return (pol.flags & XT_POLICY_MATCH_IN) &&
+		       !(pol.flags & XT_POLICY_MATCH_OUT) &&
+		       pol.len <= XT_POLICY_MAX_ELEM;
+	}
+	if (name_len != sizeof("addrtype") || memcmp(name, "addrtype", name_len) ||
+	    rev != 1 || XT_ALIGN(data_len) != XT_ALIGN(sizeof(at)))
+		return false;
+	memcpy(&at, data, sizeof(at));
+	if ((at.flags & XT_ADDRTYPE_LIMIT_IFACE_IN) &&
+	    (at.flags & XT_ADDRTYPE_LIMIT_IFACE_OUT))
+		return false;
+	if ((hook == NF_INET_PRE_ROUTING || hook == NF_INET_LOCAL_IN) &&
+	    (at.flags & XT_ADDRTYPE_LIMIT_IFACE_OUT))
+		return false;
+	if ((hook == NF_INET_POST_ROUTING || hook == NF_INET_LOCAL_OUT) &&
+	    (at.flags & XT_ADDRTYPE_LIMIT_IFACE_IN))
+		return false;
+	return nfproto != NFPROTO_IPV6 ||
+	       (!((at.source | at.dest) &
+		  (XT_ADDRTYPE_BLACKHOLE | XT_ADDRTYPE_BROADCAST)) &&
+		(at.source | at.dest) < XT_ADDRTYPE_PROHIBIT);
+}
+
 /* A meta match's data, as em_meta_change() takes it: a TCA_EM_META_HDR
  * whose sides share a type and each pass meta_side_ok(), and values
  * meta_change_data() takes, not empty, and for an int a u32 or wider. */
@@ -4124,8 +4215,8 @@ static bool meta_data_ok(const unsigned char *p, size_t len)
  * ops' datalen, an nbyte needle as long as its header says, a text
  * search for kmp or bm whose pattern fits and whose start does not come
  * after its end, a whole number of canid rules, 500 at most, a meta
- * comparison meta_data_ok() takes, and an xt_set_info exactly, for
- * ipset. */
+ * comparison meta_data_ok() takes, an xt_set_info exactly, for ipset,
+ * and an xt match ipt_data_ok() takes. */
 static bool ematch_data_ok(__u16 kind, const unsigned char *data,
 			   size_t dlen, unsigned int idx, unsigned int nmatches)
 {
@@ -4165,6 +4256,8 @@ static bool ematch_data_ok(__u16 kind, const unsigned char *data,
 		return meta_data_ok(data, dlen);
 	case TCF_EM_IPSET:
 		return dlen == 4;	/* struct xt_set_info */
+	case TCF_EM_IPT:
+		return ipt_data_ok(data, dlen);
 	}
 	return false;
 }
@@ -5167,8 +5260,8 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * classid one time in four, a basic filter a classid half the time.  A
  * basic, cgroup or flow filter carries an ematch tree half the time,
  * which tcf_em_tree_validate() takes: a tenth of its matches are
- * containers, and cmp, nbyte, u32, text, canid, meta and ipset share the
- * rest.  A
+ * containers, and cmp, nbyte, u32, text, canid, meta, ipset and ipt
+ * share the rest.  A
  * fw filter has a handle, the mark it matches, and carries a mask one
  * time in four, lo for its device one time in four and a classid half
  * the time.  A route filter has the handle its options make, a TO realm
@@ -5233,10 +5326,10 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 	expect_fraction(t->em_kind[TCF_EM_CONTAINER], t->em_matches, 0.06, 0.14,
 			"container ematches",
 			"rtnl: a tenth of the ematches are not containers");
-	for (k = TCF_EM_CMP; k <= TCF_EM_IPSET; k++)
+	for (k = TCF_EM_CMP; k <= TCF_EM_IPT; k++)
 		if (k != TCF_EM_VLAN)
 			expect_fraction(t->em_kind[k], t->em_matches,
-					0.09, 0.17, "ematches of a kind",
+					0.08, 0.15, "ematches of a kind",
 					"rtnl: the ematch kinds are not drawn evenly");
 	expect_fraction(t->fw_mask, t->kind[CLS_FW], 0.17, 0.33, "fw filters",
 			"rtnl: a fw filter does not carry a mask one time in four");

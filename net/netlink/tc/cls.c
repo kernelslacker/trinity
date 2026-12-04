@@ -13,10 +13,14 @@
 #include <linux/pkt_sched.h>
 #include <linux/pkt_cls.h>
 #include <linux/tc_ematch/tc_em_cmp.h>
+#include <linux/tc_ematch/tc_em_ipt.h>
 #include <linux/tc_ematch/tc_em_meta.h>
 #include <linux/tc_ematch/tc_em_nbyte.h>
 #include <linux/tc_ematch/tc_em_text.h>
 #include <linux/can.h>
+#include <linux/netfilter.h>
+#include <linux/netfilter/xt_addrtype.h>
+#include <linux/netfilter/xt_policy.h>
 #include <linux/netfilter/xt_set.h>
 #include <linux/if_ether.h>
 #include <linux/ppp_defs.h>
@@ -155,6 +159,66 @@ static size_t build_meta_data(unsigned char *p, size_t room)
 }
 
 /*
+ * An ipt match's data, as em_ipt_change() and the xt match's checks take
+ * it: one of the two matches it lets an ematch run, by name, revision,
+ * hook and an IPv4 or IPv6 nfproto, and data of that match's size.
+ * "policy" is revision 0 on PRE_ROUTING alone, an incoming policy (an
+ * outgoing one is refused there) of up to XT_POLICY_MAX_ELEM elements;
+ * "addrtype" is revision 1 on any hook, limited to an interface
+ * direction the hook allows, and for IPv6 to the address types below
+ * PROHIBIT but BLACKHOLE and BROADCAST.  Returns the length written.
+ */
+static size_t build_ipt_data(unsigned char *p, size_t room)
+{
+	struct xt_addrtype_info_v1 at;
+	struct xt_policy_info pol;
+	__u8 rev, nfproto = RAND_BOOL() ? NFPROTO_IPV4 : NFPROTO_IPV6;
+	bool policy = RAND_BOOL();
+	size_t off = 0;
+	__u16 types;
+	__u32 hook;
+
+	if (policy) {
+		rev = 0;
+		hook = NF_INET_PRE_ROUTING;
+		generate_rand_bytes((unsigned char *) &pol, sizeof(pol));
+		pol.flags = XT_POLICY_MATCH_IN |
+			    (rnd_u32() & (XT_POLICY_MATCH_NONE |
+					  XT_POLICY_MATCH_STRICT));
+		pol.len = rnd_modulo_u32(XT_POLICY_MAX_ELEM + 1);
+	} else {
+		rev = 1;
+		hook = rnd_modulo_u32(NF_INET_NUMHOOKS);
+		types = nfproto == NFPROTO_IPV4 ? 0xfff :
+			(XT_ADDRTYPE_PROHIBIT - 1) &
+			~(XT_ADDRTYPE_BLACKHOLE | XT_ADDRTYPE_BROADCAST);
+		at.source = rnd_u32() & types;
+		at.dest = rnd_u32() & types;
+		at.flags = rnd_u32() & (XT_ADDRTYPE_INVERT_SOURCE |
+					XT_ADDRTYPE_INVERT_DEST);
+		if (RAND_BOOL() && hook != NF_INET_POST_ROUTING &&
+		    hook != NF_INET_LOCAL_OUT)
+			at.flags |= XT_ADDRTYPE_LIMIT_IFACE_IN;
+		else if (RAND_BOOL() && hook != NF_INET_PRE_ROUTING &&
+			 hook != NF_INET_LOCAL_IN)
+			at.flags |= XT_ADDRTYPE_LIMIT_IFACE_OUT;
+	}
+	if (!put_nlattr(p, &off, room, TCA_EM_IPT_HOOK, &hook, sizeof(hook)) ||
+	    !put_nlattr(p, &off, room, TCA_EM_IPT_MATCH_NAME,
+			policy ? "policy" : "addrtype",
+			policy ? sizeof("policy") : sizeof("addrtype")) ||
+	    !put_nlattr(p, &off, room, TCA_EM_IPT_MATCH_REVISION, &rev,
+			sizeof(rev)) ||
+	    !put_nlattr(p, &off, room, TCA_EM_IPT_NFPROTO, &nfproto,
+			sizeof(nfproto)) ||
+	    !put_nlattr(p, &off, room, TCA_EM_IPT_MATCH_DATA,
+			policy ? (void *) &pol : (void *) &at,
+			policy ? sizeof(pol) : sizeof(at)))
+		return 0;
+	return off;
+}
+
+/*
  * One match of an ematch tree, typed idx + 1 of nmatches, as
  * tcf_em_validate() takes it: a tcf_ematch_hdr whose relation to the
  * next match is AND or OR, END on the last, inverted one time in four,
@@ -163,19 +227,21 @@ static size_t build_meta_data(unsigned char *p, size_t room)
  * or at itself); the rest are a cmp or u32 key at its ops' datalen, an
  * nbyte needle as long as its header says, a text search for kmp or bm
  * whose start does not come after its end (em_text_change()), one to
- * four canid rules, a meta comparison, and an ipset lookup naming a small
+ * four canid rules, a meta comparison, an ipset lookup naming a small
  * set index, which em_ipset_change() wants a set of the filter's netns
- * to have (the nfnl ipset requests make them, numbered from 0).  Offsets
- * stay small, inside a packet's headers.
+ * to have (the nfnl ipset requests make them, numbered from 0), and an
+ * xt match (build_ipt_data()).  Offsets stay small, inside a packet's
+ * headers.
  */
 static bool put_ematch(unsigned char *msg, size_t *off, size_t cap,
 		       unsigned int idx, unsigned int nmatches)
 {
 	static const __u16 kinds[] = {
 		TCF_EM_CMP, TCF_EM_NBYTE, TCF_EM_U32, TCF_EM_TEXT, TCF_EM_CANID,
-		TCF_EM_META, TCF_EM_IPSET,
+		TCF_EM_META, TCF_EM_IPSET, TCF_EM_IPT,
 	};
-	unsigned char buf[sizeof(struct tcf_ematch_hdr) + 64];
+	unsigned char buf[sizeof(struct tcf_ematch_hdr) + 64 +
+			  sizeof(struct xt_policy_info)];
 	unsigned char *data = buf + sizeof(struct tcf_ematch_hdr);
 	struct tcf_ematch_hdr hdr = { 0 };
 	struct tcf_em_cmp cmp = { 0 };
@@ -266,6 +332,11 @@ static bool put_ematch(unsigned char *msg, size_t *off, size_t cap,
 		set.flags = rnd_u32() & ((1U << (set.dim + 1)) - 1);
 		memcpy(data, &set, sizeof(set));
 		dlen = sizeof(set);
+		break;
+	case TCF_EM_IPT:
+		dlen = build_ipt_data(data, sizeof(buf) - sizeof(hdr));
+		if (dlen == 0)
+			return false;
 		break;
 	}
 	memcpy(buf, &hdr, sizeof(hdr));
