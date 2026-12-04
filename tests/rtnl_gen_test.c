@@ -47,6 +47,7 @@
 #include <linux/tc_act/tc_bpf.h>
 #include <linux/tc_act/tc_ct.h>
 #include <linux/tc_ematch/tc_em_cmp.h>
+#include <linux/tc_ematch/tc_em_meta.h>
 #include <linux/tc_ematch/tc_em_nbyte.h>
 #include <linux/tc_ematch/tc_em_text.h>
 #include <linux/can.h>
@@ -4048,11 +4049,74 @@ static bool action_array(const unsigned char *p, size_t len)
 	return n != 0;
 }
 
+/* A meta side meta_is_supported() takes: a VALUE, or an id with a
+ * collector, which for an int is any but the unimplemented SK_ROUTE_CAPS
+ * and for a var a device or bound-interface name. */
+static bool meta_side_ok(__u16 kind)
+{
+	unsigned int id = TCF_META_ID(kind);
+
+	if (id > TCF_META_ID_MAX)
+		return false;
+	if (TCF_META_TYPE(kind) == TCF_META_TYPE_INT)
+		return id != __TCF_META_ID_SK_ROUTE_CAPS;
+	return id == TCF_META_ID_VALUE || id == TCF_META_ID_DEV ||
+	       id == TCF_META_ID_SK_BOUND_IF;
+}
+
+/* A meta match's data, as em_meta_change() takes it: a TCA_EM_META_HDR
+ * whose sides share a type and each pass meta_side_ok(), and values
+ * meta_change_data() takes, not empty, and for an int a u32 or wider. */
+static bool meta_data_ok(const unsigned char *p, size_t len)
+{
+	const struct nlattr *nla;
+	struct tcf_meta_hdr hdr;
+	bool have_hdr = false, have_val[2] = { false, false };
+	size_t vlen[2] = { 0, 0 };
+	unsigned int i;
+
+	while ((nla = fit_attr(p, len)) != NULL) {
+		size_t total = NLA_ALIGN(nla->nla_len);
+		size_t plen = nla->nla_len - NLA_HDRLEN;
+		unsigned short type = nla->nla_type & NLA_TYPE_MASK;
+
+		if (type == TCA_EM_META_HDR) {
+			if (plen < sizeof(hdr))
+				return false;
+			memcpy(&hdr, p + NLA_HDRLEN, sizeof(hdr));
+			have_hdr = true;
+		} else if (type == TCA_EM_META_LVALUE ||
+			   type == TCA_EM_META_RVALUE) {
+			i = type == TCA_EM_META_RVALUE;
+			have_val[i] = true;
+			vlen[i] = plen;
+		}
+		if (total >= len)
+			break;
+		p += total;
+		len -= total;
+	}
+	if (!have_hdr ||
+	    TCF_META_TYPE(hdr.left.kind) != TCF_META_TYPE(hdr.right.kind) ||
+	    TCF_META_TYPE(hdr.left.kind) > TCF_META_TYPE_MAX ||
+	    !meta_side_ok(hdr.left.kind) || !meta_side_ok(hdr.right.kind))
+		return false;
+	for (i = 0; i < 2; i++)
+		if (have_val[i] &&
+		    (vlen[i] == 0 ||
+		     (TCF_META_TYPE(hdr.left.kind) == TCF_META_TYPE_INT &&
+		      vlen[i] != sizeof(__u32) &&
+		      vlen[i] < sizeof(unsigned long))))
+			return false;
+	return true;
+}
+
 /* One match's data, as tcf_em_validate() and its kind's change() take
  * it: a container's reference to a later match, a cmp or u32 key at its
  * ops' datalen, an nbyte needle as long as its header says, a text
  * search for kmp or bm whose pattern fits and whose start does not come
- * after its end, and a whole number of canid rules, 500 at most. */
+ * after its end, a whole number of canid rules, 500 at most, and a meta
+ * comparison meta_data_ok() takes. */
 static bool ematch_data_ok(__u16 kind, const unsigned char *data,
 			   size_t dlen, unsigned int idx, unsigned int nmatches)
 {
@@ -4088,6 +4152,8 @@ static bool ematch_data_ok(__u16 kind, const unsigned char *data,
 	case TCF_EM_CANID:
 		return dlen != 0 && dlen % sizeof(struct can_filter) == 0 &&
 		       dlen <= 500 * sizeof(struct can_filter);
+	case TCF_EM_META:
+		return meta_data_ok(data, dlen);
 	}
 	return false;
 }
@@ -4552,7 +4618,7 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * classid one time in four, a basic filter a classid half the time.  A
  * basic, cgroup or flow filter carries an ematch tree half the time,
  * which tcf_em_tree_validate() takes: a tenth of its matches are
- * containers, and cmp, nbyte, u32, text and canid share the rest.  A
+ * containers, and cmp, nbyte, u32, text, canid and meta share the rest.  A
  * fw filter has a handle, the mark it matches, and carries a mask one
  * time in four, lo for its device one time in four and a classid half
  * the time.  A route filter has the handle its options make, a TO realm
@@ -4611,9 +4677,9 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 			"container ematches",
 			"rtnl: a tenth of the ematches are not containers");
 	for (k = TCF_EM_CMP; k <= TCF_EM_CANID; k++)
-		if (k != TCF_EM_META && k != TCF_EM_VLAN)
+		if (k != TCF_EM_VLAN)
 			expect_fraction(t->em_kind[k], t->em_matches,
-					0.14, 0.22, "ematches of a kind",
+					0.11, 0.19, "ematches of a kind",
 					"rtnl: the ematch kinds are not drawn evenly");
 	expect_fraction(t->fw_mask, t->kind[CLS_FW], 0.17, 0.33, "fw filters",
 			"rtnl: a fw filter does not carry a mask one time in four");

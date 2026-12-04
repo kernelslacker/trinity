@@ -13,6 +13,7 @@
 #include <linux/pkt_sched.h>
 #include <linux/pkt_cls.h>
 #include <linux/tc_ematch/tc_em_cmp.h>
+#include <linux/tc_ematch/tc_em_meta.h>
 #include <linux/tc_ematch/tc_em_nbyte.h>
 #include <linux/tc_ematch/tc_em_text.h>
 #include <linux/can.h>
@@ -83,6 +84,74 @@ static bool put_exts(unsigned char *msg, size_t *off, size_t cap,
 }
 
 /*
+ * One side of a meta comparison of @type, as meta_is_supported() takes
+ * it: an int names any id but the unimplemented SK_ROUTE_CAPS, a var a
+ * VALUE, a device or a bound-interface name, and a right side is a VALUE
+ * three times in four.
+ */
+static struct tcf_meta_val meta_side(unsigned int type, bool right)
+{
+	static const __u16 var_ids[] = {
+		TCF_META_ID_VALUE, TCF_META_ID_DEV, TCF_META_ID_SK_BOUND_IF,
+	};
+	struct tcf_meta_val side = { 0 };
+	unsigned int id;
+
+	if (right && !ONE_IN(4))
+		id = TCF_META_ID_VALUE;
+	else if (type == TCF_META_TYPE_VAR)
+		id = RAND_ARRAY(var_ids);
+	else if ((id = rnd_modulo_u32(TCF_META_ID_MAX + 1)) ==
+		 __TCF_META_ID_SK_ROUTE_CAPS)
+		id = TCF_META_ID_VALUE;
+	side.kind = type << 12 | id;
+	side.shift = ONE_IN(4) ? rnd_modulo_u32(8) : 0;
+	side.op = rnd_modulo_u32(TCF_EM_OPND_LT + 1);
+	return side;
+}
+
+/*
+ * A meta match's data, as em_meta_change() takes it: a TCA_EM_META_HDR
+ * whose sides share a type, and for each VALUE side the value it stands
+ * for, which meta_change_data() wants non-empty: an int's u32 or u64, a
+ * var's bytes, "lo" half the time.  Returns the length written to p.
+ */
+static size_t build_meta_data(unsigned char *p, size_t room)
+{
+	unsigned char val[16];
+	struct tcf_meta_hdr hdr;
+	unsigned int type = RAND_BOOL() ? TCF_META_TYPE_INT :
+					  TCF_META_TYPE_VAR;
+	size_t off = 0, vlen;
+	unsigned int i;
+
+	hdr.left = meta_side(type, false);
+	hdr.right = meta_side(type, true);
+	if (!put_nlattr(p, &off, room, TCA_EM_META_HDR, &hdr, sizeof(hdr)))
+		return 0;
+	for (i = 0; i < 2; i++) {
+		if (TCF_META_ID((i ? hdr.right : hdr.left).kind) !=
+		    TCF_META_ID_VALUE)
+			continue;
+		if (type == TCF_META_TYPE_INT) {
+			vlen = RAND_BOOL() ? sizeof(__u32) : sizeof(__u64);
+			generate_rand_bytes(val, vlen);
+		} else if (RAND_BOOL()) {
+			vlen = sizeof("lo");
+			memcpy(val, "lo", vlen);
+		} else {
+			vlen = RAND_RANGE(1U, (unsigned int) sizeof(val));
+			generate_rand_bytes(val, vlen);
+		}
+		if (!put_nlattr(p, &off, room,
+				i ? TCA_EM_META_RVALUE : TCA_EM_META_LVALUE,
+				val, vlen))
+			return 0;
+	}
+	return off;
+}
+
+/*
  * One match of an ematch tree, typed idx + 1 of nmatches, as
  * tcf_em_validate() takes it: a tcf_ematch_hdr whose relation to the
  * next match is AND or OR, END on the last, inverted one time in four,
@@ -90,17 +159,18 @@ static bool put_exts(unsigned char *msg, size_t *off, size_t cap,
  * container, whose reference names a later match (it may not point back
  * or at itself); the rest are a cmp or u32 key at its ops' datalen, an
  * nbyte needle as long as its header says, a text search for kmp or bm
- * whose start does not come after its end (em_text_change()), and one to
- * four canid rules.  Offsets stay small, inside a packet's headers.
+ * whose start does not come after its end (em_text_change()), one to
+ * four canid rules, and a meta comparison.  Offsets stay small, inside a
+ * packet's headers.
  */
 static bool put_ematch(unsigned char *msg, size_t *off, size_t cap,
 		       unsigned int idx, unsigned int nmatches)
 {
 	static const __u16 kinds[] = {
 		TCF_EM_CMP, TCF_EM_NBYTE, TCF_EM_U32, TCF_EM_TEXT, TCF_EM_CANID,
+		TCF_EM_META,
 	};
-	unsigned char buf[sizeof(struct tcf_ematch_hdr) +
-			  sizeof(struct tcf_em_text) + 16];
+	unsigned char buf[sizeof(struct tcf_ematch_hdr) + 64];
 	unsigned char *data = buf + sizeof(struct tcf_ematch_hdr);
 	struct tcf_ematch_hdr hdr = { 0 };
 	struct tcf_em_cmp cmp = { 0 };
@@ -178,6 +248,11 @@ static bool put_ematch(unsigned char *msg, size_t *off, size_t cap,
 			memcpy(data + i * sizeof(rule), &rule, sizeof(rule));
 		}
 		dlen = n * sizeof(rule);
+		break;
+	case TCF_EM_META:
+		dlen = build_meta_data(data, sizeof(buf) - sizeof(hdr));
+		if (dlen == 0)
+			return false;
 		break;
 	}
 	memcpy(buf, &hdr, sizeof(hdr));
