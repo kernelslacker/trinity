@@ -268,25 +268,6 @@ static inline unsigned long per_syscall_calls_abi(unsigned int nr, bool do32)
 	return total;
 }
 
-/* Combined per-nr accessor, the two ABIs' slots summed, for the
- * renderers whose other columns have no ABI dim.  Same RELAXED and
- * bounds contract as the per-ABI accessors above. */
-static inline unsigned long per_syscall_edges_total(unsigned int nr)
-{
-	unsigned long total = 0;
-	unsigned int ctx;
-
-	for (ctx = 0; ctx < PICKER_NCTX; ctx++) {
-		total += __atomic_load_n(
-				&kcov_shm->per_syscall.per_syscall_edges[nr][ctx][0],
-				__ATOMIC_RELAXED);
-		total += __atomic_load_n(
-				&kcov_shm->per_syscall.per_syscall_edges[nr][ctx][1],
-				__ATOMIC_RELAXED);
-	}
-	return total;
-}
-
 
 /* Storage-neutrality asserts.  These pin sizeof(struct kcov_shared)
  * and offsetof for a set of load-bearing fields so an accidental
@@ -303,12 +284,12 @@ static inline unsigned long per_syscall_edges_total(unsigned int nr)
  *   childop_cmp  (1 array):   +256
  *   total:                    +5376
  * Absolute values:
- *   sizeof:                     26316912
+ *   sizeof:                     26325104
  *   cmp_records..:              8388680  (precedes childop_kcov)
  *   hints_flat..:               8388736  (precedes childop_kcov)
  *   per_syscall.per_syscall_edges: 8403880
- *   reexec_arms..:              26316896 */
-_Static_assert(sizeof(struct kcov_shared) == 26316912UL,
+ *   reexec_arms..:              26325088 */
+_Static_assert(sizeof(struct kcov_shared) == 26325104UL,
 	"struct kcov_shared sizeof drifted -- audit layout before updating this");
 _Static_assert(offsetof(struct kcov_shared, bucket_seen) == 0UL,
 	"kcov_shared.bucket_seen must remain the first field");
@@ -318,5 +299,5 @@ _Static_assert(offsetof(struct kcov_shared, hints_flat.cmp_hints_injected) == 83
 	"kcov_shared.hints_flat.cmp_hints_injected offset drifted");
 _Static_assert(offsetof(struct kcov_shared, per_syscall.per_syscall_edges) == 8403880UL,
 	"kcov_shared.per_syscall.per_syscall_edges offset drifted");
-_Static_assert(offsetof(struct kcov_shared, reexec_arms.reexec_new_edges_by_arm) == 26316896UL,
+_Static_assert(offsetof(struct kcov_shared, reexec_arms.reexec_new_edges_by_arm) == 26325088UL,
 	"kcov_shared last-field offset drifted -- append-only tail broken");

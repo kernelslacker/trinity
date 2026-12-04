@@ -22,6 +22,7 @@
 #include "kcov.h"
 #include "minicorpus.h"
 #include "params.h"
+#include "picker-context.h"	/* PICKER_CTX_INIT */
 #include "shm.h"
 #include "stats.h"
 #include "stats_ring.h"
@@ -466,14 +467,47 @@ static void scenario_kcov_reexec(void)
 	REEXEC_ROWS("the re-exec step's skips", stats_golden_kcov_reexec_step);
 }
 
-/* ---------- RedQueen rows per ABI ------------------------------------ */
+/* ---------- Per-syscall rows per ABI --------------------------------- */
 
 /*
  * A biarch build's two tables give one number to different syscalls, so
- * each RedQueen row names one table's syscall with its own ABI's re-execs,
- * and a compat syscall past the native table's end is listed too.
+ * each per-syscall row names one table's syscall with its own ABI's
+ * counts, and a compat syscall past the native table's end is listed too.
  */
-#define RQ_NR	3
+#define ABI_NR	3
+
+/* Tables naming different syscalls at ABI_NR, and a compat one past the
+ * native table's end. */
+static void biarch_setup(void)
+{
+	static struct syscallentry native = { .name = "native" };
+	static struct syscallentry compat = { .name = "compat" };
+	static struct syscallentry compat_only = { .name = "compat_only" };
+	static struct syscalltable native_table[ABI_NR + 1];
+	static struct syscalltable compat_table[ABI_NR + 2];
+
+	scenario_setup();
+	native_table[ABI_NR].entry = &native;
+	compat_table[ABI_NR].entry = &compat;
+	compat_table[ABI_NR + 1].entry = &compat_only;
+	biarch = true;
+	syscalls_64bit = native_table;
+	syscalls_32bit = compat_table;
+	max_nr_64bit_syscalls = ABI_NR + 1;
+	max_nr_32bit_syscalls = ABI_NR + 2;
+}
+
+/* Run @render, whose window an earlier call armed, and compare what it
+ * printed with @want. */
+static void abi_rows(void (*render)(long), const char *what,
+		     const char *want_name, const char *want)
+{
+	capture_len = 0;
+	capture[0] = '\0';
+	render(0);
+	capture_drain_output();
+	golden_expect(what, want_name, want, capture, '\n');
+}
 
 static const char want_redqueen_abi[] =
 	"KCOV RedQueen syscalls (top by per-window reexec_attempts delta):\n"
@@ -484,37 +518,49 @@ static const char want_redqueen_abi[] =
 
 static void scenario_redqueen_abi(void)
 {
-	static struct syscallentry native = { .name = "native" };
-	static struct syscallentry compat = { .name = "compat" };
-	static struct syscallentry compat_only = { .name = "compat_only" };
-	static struct syscalltable native_table[RQ_NR + 1];
-	static struct syscalltable compat_table[RQ_NR + 2];
 	struct kcov_reexec_pending_hist *h;
 
-	scenario_setup();
-	native_table[RQ_NR].entry = &native;
-	compat_table[RQ_NR].entry = &compat;
-	compat_table[RQ_NR + 1].entry = &compat_only;
-	biarch = true;
-	syscalls_64bit = native_table;
-	syscalls_32bit = compat_table;
-	max_nr_64bit_syscalls = RQ_NR + 1;
-	max_nr_32bit_syscalls = RQ_NR + 2;
-
+	biarch_setup();
+	h = &kcov_shm->reexec_pending_hist;
 	/* The first call arms the window. */
 	kcov_redqueen_observability_block_render(0);
-	h = &kcov_shm->reexec_pending_hist;
-	h->reexec_attempts_by_syscall[RQ_NR][0] = 5;
-	h->reexec_ambiguous_by_syscall[RQ_NR][0] = 1;
-	h->reexec_attempts_by_syscall[RQ_NR][1] = 7;
-	h->reexec_ambiguous_by_syscall[RQ_NR][1] = 2;
-	h->reexec_attempts_by_syscall[RQ_NR + 1][1] = 3;
-	capture_len = 0;
-	capture[0] = '\0';
-	kcov_redqueen_observability_block_render(0);
-	capture_drain_output();
-	golden_expect("the RedQueen rows of both tables", "want_redqueen_abi",
-		      want_redqueen_abi, capture, '\n');
+	h->reexec_attempts_by_syscall[ABI_NR][0] = 5;
+	h->reexec_ambiguous_by_syscall[ABI_NR][0] = 1;
+	h->reexec_attempts_by_syscall[ABI_NR][1] = 7;
+	h->reexec_ambiguous_by_syscall[ABI_NR][1] = 2;
+	h->reexec_attempts_by_syscall[ABI_NR + 1][1] = 3;
+	abi_rows(kcov_redqueen_observability_block_render,
+		 "the RedQueen rows of both tables", "want_redqueen_abi",
+		 want_redqueen_abi);
+}
+
+static const char want_cmp_rich_abi[] =
+	"KCOV CMP-rich syscalls (top by per-window cmp_inserts delta):\n"
+	"  syscall                  arch            cmp+  injected+   pc-wins+      edge+    rejcap+\n"
+	"  compat                   [arch=32]         70          6          2         11          5\n"
+	"  native                   [arch=64]         50          4          1          9          3\n"
+	"  compat_only              [arch=32]         30          0          0          0          2\n";
+
+static void scenario_cmp_rich_abi(void)
+{
+	biarch_setup();
+	/* The first call arms the window. */
+	kcov_cmp_observability_block_render(0);
+	kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[ABI_NR][0] = 50;
+	kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[ABI_NR][1] = 70;
+	kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[ABI_NR + 1][1] = 30;
+	kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[ABI_NR][0] = 4;
+	kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[ABI_NR][1] = 6;
+	kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[ABI_NR][0] = 1;
+	kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[ABI_NR][1] = 2;
+	kcov_shm->per_syscall.per_syscall_edges[ABI_NR][PICKER_CTX_INIT][0] = 9;
+	kcov_shm->per_syscall.per_syscall_edges[ABI_NR][PICKER_CTX_INIT][1] = 11;
+	kcov_shm->hint_tier.per_syscall_cmp_reject_cap[ABI_NR][0] = 3;
+	kcov_shm->hint_tier.per_syscall_cmp_reject_cap[ABI_NR][1] = 5;
+	kcov_shm->hint_tier.per_syscall_cmp_reject_cap[ABI_NR + 1][1] = 2;
+	abi_rows(kcov_cmp_observability_block_render,
+		 "the CMP-rich rows of both tables", "want_cmp_rich_abi",
+		 want_cmp_rich_abi);
 }
 
 /* ---------- Core --stats-json sections ------------------------------- */
@@ -597,6 +643,7 @@ void stats_render_self_check(void)
 	run_scenario(scenario_cmp_edges);
 	run_scenario(scenario_kcov_reexec);
 	run_scenario(scenario_redqueen_abi);
+	run_scenario(scenario_cmp_rich_abi);
 	run_scenario(scenario_json_core);
 
 	/* Every scenario runs, so one pass prints each golden to bless. */

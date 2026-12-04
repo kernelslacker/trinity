@@ -157,7 +157,7 @@ _Static_assert(CMP_HINT_AGE_BUCKETS == 7U,
  * is still the last thing the evictor will pick.
  */
 static bool pool_add_locked(struct cmp_hint_pool *pool,
-			    unsigned int nr,
+			    unsigned int nr, bool do32,
 			    unsigned long cmp_ip,
 			    unsigned long val,
 			    unsigned int size)
@@ -244,7 +244,7 @@ static bool pool_add_locked(struct cmp_hint_pool *pool,
 		__atomic_fetch_add(&kcov_shm->hint_reject.cmp_hints_save_reject_cap, 1UL,
 				   __ATOMIC_RELAXED);
 		/* Per-syscall partition of the cap-pressure counter.
-		 * Sibling of per_syscall_cmp_inserts[nr] (bumped above
+		 * Sibling of per_syscall_cmp_inserts[nr][do32] (bumped above
 		 * via cmp_hints_unique_inserts and again at the
 		 * cmp_hints_collect tail).  nr is gated to MAX_NR_SYSCALL
 		 * at cmp_hints_collect() entry; this insert path is only
@@ -252,7 +252,7 @@ static bool pool_add_locked(struct cmp_hint_pool *pool,
 		 * threads the same nr through unchanged, so the index is
 		 * in-bounds. */
 		if (nr < MAX_NR_SYSCALL)
-			__atomic_fetch_add(&kcov_shm->hint_tier.per_syscall_cmp_reject_cap[nr],
+			__atomic_fetch_add(&kcov_shm->hint_tier.per_syscall_cmp_reject_cap[nr][do32],
 					   1UL, __ATOMIC_RELAXED);
 	}
 	return true;
@@ -455,7 +455,7 @@ unsigned int cmp_hints_flush_pending(struct cmp_hint_pool *pool,
 		return 0;
 	pool_lock(pool);
 	for (j = 0; j < n; j++) {
-		if (pool_add_locked(pool, nr, batch[j].ip, batch[j].val,
+		if (pool_add_locked(pool, nr, do32, batch[j].ip, batch[j].val,
 				    batch[j].size)) {
 			inserted++;
 			/* Mirror every durable content change into the

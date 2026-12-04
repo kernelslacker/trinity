@@ -23,5 +23,7 @@ unsigned long cmp_hint_tier_durable_misses;
 unsigned long cmp_hint_durable_consumed_age[CMP_HINT_AGE_BUCKETS];
 unsigned long cmp_hint_durable_age_wins[CMP_HINT_AGE_BUCKETS];
 unsigned long cmp_hint_durable_age_misses[CMP_HINT_AGE_BUCKETS];
-unsigned long per_syscall_cmp_reject_cap[MAX_NR_SYSCALL];
+/* [nr][do32 ? 1 : 0]: a biarch build's two tables give one number to
+ * different syscalls. */
+unsigned long per_syscall_cmp_reject_cap[MAX_NR_SYSCALL][2];
 };

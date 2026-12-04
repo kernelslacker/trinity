@@ -6,7 +6,6 @@
  */
 
 #include <string.h>
-#include "arch.h"
 #include "kcov.h"
 #include "shm.h"
 #include "stats.h"
@@ -44,9 +43,9 @@ void kcov_cmp_rate_line(long elapsed, const char *name,
  * pc-wins+ and edge+ -- the row format puts those four numbers
  * side-by-side so the visual scan is single-line per syscall.
  *
- * Window snapshots live in function-static arrays (MAX_NR_SYSCALL of
- * unsigned long apiece, ~32 KiB total BSS in this TU) rather than in
- * kcov_shm: the dump consumer is single-owner (the parent's periodic
+ * Window snapshots live in function-static arrays (MAX_NR_SYSCALL x 2
+ * ABIs of unsigned long apiece, ~80 KiB total BSS in this TU) rather than
+ * in kcov_shm: the dump consumer is single-owner (the parent's periodic
  * tick), so a per-tick window state in shm would just duplicate state
  * without adding any cross-process value, and the BSS cost is paid
  * once per process, not per child.  The existing per_syscall_*_previous
@@ -56,31 +55,26 @@ void kcov_cmp_rate_line(long elapsed, const char *name,
  */
 void kcov_cmp_observability_block_render(long elapsed __unused__)
 {
-	static unsigned long prev_cmp_inserts[MAX_NR_SYSCALL];
-	static unsigned long prev_cmp_injected[MAX_NR_SYSCALL];
-	static unsigned long prev_pc_wins[MAX_NR_SYSCALL];
-	static unsigned long prev_edges[MAX_NR_SYSCALL];
-	static unsigned long prev_reject_cap[MAX_NR_SYSCALL];
+	static unsigned long prev_cmp_inserts[MAX_NR_SYSCALL][2];
+	static unsigned long prev_cmp_injected[MAX_NR_SYSCALL][2];
+	static unsigned long prev_pc_wins[MAX_NR_SYSCALL][2];
+	static unsigned long prev_edges[MAX_NR_SYSCALL][2];
+	static unsigned long prev_reject_cap[MAX_NR_SYSCALL][2];
 	static bool armed;
-	unsigned int top_nr[10];
+	unsigned int top_id[10];
 	unsigned long top_cmp[10];
 	unsigned long top_injected[10];
 	unsigned long top_pc_wins[10];
 	unsigned long top_edges[10];
 	unsigned long top_reject_cap[10];
 	unsigned int top_count = 0;
-	unsigned int nr_syscalls_to_scan;
-	const struct syscalltable *table;
+	unsigned int bound[2];
+	unsigned int arch;
 	unsigned int i;
 	unsigned int j;
 
 	if (kcov_shm == NULL)
 		return;
-
-	nr_syscalls_to_scan = biarch ? max_nr_64bit_syscalls : max_nr_syscalls;
-	if (nr_syscalls_to_scan > MAX_NR_SYSCALL)
-		nr_syscalls_to_scan = MAX_NR_SYSCALL;
-	table = biarch ? syscalls_64bit : syscalls;
 
 	memset(top_cmp, 0, sizeof(top_cmp));
 	memset(top_injected, 0, sizeof(top_injected));
@@ -88,92 +82,89 @@ void kcov_cmp_observability_block_render(long elapsed __unused__)
 	memset(top_edges, 0, sizeof(top_edges));
 	memset(top_reject_cap, 0, sizeof(top_reject_cap));
 
-	for (i = 0; i < nr_syscalls_to_scan; i++) {
-		/* Both ABIs' counts: the reject counter beside them has
-		 * no ABI dim. */
-		unsigned long cur_inserts = __atomic_load_n(
-			&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[i][0], __ATOMIC_RELAXED) +
-					    __atomic_load_n(
-			&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[i][1], __ATOMIC_RELAXED);
-		unsigned long cur_injected = __atomic_load_n(
-			&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[i][0], __ATOMIC_RELAXED) +
-					     __atomic_load_n(
-			&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[i][1], __ATOMIC_RELAXED);
-		unsigned long cur_pc_wins = __atomic_load_n(
-			&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[i][0], __ATOMIC_RELAXED) +
-					    __atomic_load_n(
-			&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[i][1], __ATOMIC_RELAXED);
-		unsigned long cur_edges = per_syscall_edges_total(i);
-		unsigned long cur_reject_cap = __atomic_load_n(
-			&kcov_shm->hint_tier.per_syscall_cmp_reject_cap[i], __ATOMIC_RELAXED);
-		unsigned long delta_inserts;
-		unsigned long delta_injected;
-		unsigned long delta_pc_wins;
-		unsigned long delta_edges;
-		unsigned long delta_reject_cap;
-		unsigned int k;
+	/* Rows are (number, ABI) pairs, each with its own ABI's counts; a
+	 * row's id is arch * MAX_NR_SYSCALL + nr. */
+	syscall_scan_bounds(bound);
+	for (arch = 0; arch < 2; arch++) {
+		for (i = 0; i < bound[arch]; i++) {
+			unsigned long cur_inserts = __atomic_load_n(
+				&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[i][arch], __ATOMIC_RELAXED);
+			unsigned long cur_injected = __atomic_load_n(
+				&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[i][arch], __ATOMIC_RELAXED);
+			unsigned long cur_pc_wins = __atomic_load_n(
+				&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[i][arch], __ATOMIC_RELAXED);
+			unsigned long cur_edges = per_syscall_edges_abi(i, arch);
+			unsigned long cur_reject_cap = __atomic_load_n(
+				&kcov_shm->hint_tier.per_syscall_cmp_reject_cap[i][arch], __ATOMIC_RELAXED);
+			unsigned long delta_inserts;
+			unsigned long delta_injected;
+			unsigned long delta_pc_wins;
+			unsigned long delta_edges;
+			unsigned long delta_reject_cap;
+			unsigned int k;
 
-		/* First window: arm the snapshot and skip emit so any
-		 * pre-existing cumulative counts (warm-start / prior epoch)
-		 * are not mis-attributed to the first dump window. */
-		if (!armed) {
-			prev_cmp_inserts[i] = cur_inserts;
-			prev_cmp_injected[i] = cur_injected;
-			prev_pc_wins[i] = cur_pc_wins;
-			prev_edges[i] = cur_edges;
-			prev_reject_cap[i] = cur_reject_cap;
-			continue;
-		}
-
-		/* Guarded unsigned subtraction.  Counters are monotonic in
-		 * the steady-state case but a cmp-hints warm-start that
-		 * lands between two dumps can publish a lower value; clamp
-		 * to zero so a one-shot warm-start doesn't underflow into a
-		 * ~ULONG_MAX delta the topn picker would pin to slot 0. */
-		delta_inserts    = sat_sub_ul(cur_inserts,    prev_cmp_inserts[i]);
-		delta_injected   = sat_sub_ul(cur_injected,   prev_cmp_injected[i]);
-		delta_pc_wins    = sat_sub_ul(cur_pc_wins,    prev_pc_wins[i]);
-		delta_edges      = sat_sub_ul(cur_edges,      prev_edges[i]);
-		delta_reject_cap = sat_sub_ul(cur_reject_cap, prev_reject_cap[i]);
-
-		prev_cmp_inserts[i] = cur_inserts;
-		prev_cmp_injected[i] = cur_injected;
-		prev_pc_wins[i] = cur_pc_wins;
-		prev_edges[i] = cur_edges;
-		prev_reject_cap[i] = cur_reject_cap;
-
-		if (delta_inserts == 0)
-			continue;
-
-		/* Rank by cmp_inserts delta: that's the producer-side
-		 * "kernel emitted distinct CMP signal for this syscall"
-		 * column, which is the one the PHASE-0 hold cares about.
-		 * Insertion sort on the arrays in lock-step so the
-		 * top-N rows stay aligned across columns.  reject_cap+
-		 * rides alongside inserts+ so the (reject_cap / inserts)
-		 * ratio reads out per row: ~0 across the top-20 means the
-		 * per-syscall pool is novelty-starved and widening the cap
-		 * will not help; high means cap-bound and expansion should. */
-		for (j = top_count; j > 0 && delta_inserts > top_cmp[j - 1]; j--) {
-			if (j < 10) {
-				top_cmp[j]        = top_cmp[j - 1];
-				top_injected[j]   = top_injected[j - 1];
-				top_pc_wins[j]    = top_pc_wins[j - 1];
-				top_edges[j]      = top_edges[j - 1];
-				top_reject_cap[j] = top_reject_cap[j - 1];
-				top_nr[j]         = top_nr[j - 1];
+			/* First window: arm the snapshot and skip emit so any
+			 * pre-existing cumulative counts (warm-start / prior epoch)
+			 * are not mis-attributed to the first dump window. */
+			if (!armed) {
+				prev_cmp_inserts[i][arch] = cur_inserts;
+				prev_cmp_injected[i][arch] = cur_injected;
+				prev_pc_wins[i][arch] = cur_pc_wins;
+				prev_edges[i][arch] = cur_edges;
+				prev_reject_cap[i][arch] = cur_reject_cap;
+				continue;
 			}
-		}
-		k = j;
-		if (k < 10) {
-			top_cmp[k]        = delta_inserts;
-			top_injected[k]   = delta_injected;
-			top_pc_wins[k]    = delta_pc_wins;
-			top_edges[k]      = delta_edges;
-			top_reject_cap[k] = delta_reject_cap;
-			top_nr[k]         = i;
-			if (top_count < 10)
-				top_count++;
+
+			/* Guarded unsigned subtraction.  Counters are monotonic in
+			 * the steady-state case but a cmp-hints warm-start that
+			 * lands between two dumps can publish a lower value; clamp
+			 * to zero so a one-shot warm-start doesn't underflow into a
+			 * ~ULONG_MAX delta the topn picker would pin to slot 0. */
+			delta_inserts    = sat_sub_ul(cur_inserts,    prev_cmp_inserts[i][arch]);
+			delta_injected   = sat_sub_ul(cur_injected,   prev_cmp_injected[i][arch]);
+			delta_pc_wins    = sat_sub_ul(cur_pc_wins,    prev_pc_wins[i][arch]);
+			delta_edges      = sat_sub_ul(cur_edges,      prev_edges[i][arch]);
+			delta_reject_cap = sat_sub_ul(cur_reject_cap, prev_reject_cap[i][arch]);
+
+			prev_cmp_inserts[i][arch] = cur_inserts;
+			prev_cmp_injected[i][arch] = cur_injected;
+			prev_pc_wins[i][arch] = cur_pc_wins;
+			prev_edges[i][arch] = cur_edges;
+			prev_reject_cap[i][arch] = cur_reject_cap;
+
+			if (delta_inserts == 0)
+				continue;
+
+			/* Rank by cmp_inserts delta: that's the producer-side
+			 * "kernel emitted distinct CMP signal for this syscall"
+			 * column, which is the one the PHASE-0 hold cares about.
+			 * Insertion sort on the arrays in lock-step so the
+			 * top-N rows stay aligned across columns.  reject_cap+
+			 * rides alongside inserts+ so the (reject_cap / inserts)
+			 * ratio reads out per row: ~0 across the top-20 means the
+			 * per-syscall pool is novelty-starved and widening the cap
+			 * will not help; high means cap-bound and expansion should. */
+			for (j = top_count; j > 0 && delta_inserts > top_cmp[j - 1]; j--) {
+				if (j < 10) {
+					top_cmp[j]        = top_cmp[j - 1];
+					top_injected[j]   = top_injected[j - 1];
+					top_pc_wins[j]    = top_pc_wins[j - 1];
+					top_edges[j]      = top_edges[j - 1];
+					top_reject_cap[j] = top_reject_cap[j - 1];
+					top_id[j]         = top_id[j - 1];
+				}
+			}
+			k = j;
+			if (k < 10) {
+				top_cmp[k]        = delta_inserts;
+				top_injected[k]   = delta_injected;
+				top_pc_wins[k]    = delta_pc_wins;
+				top_edges[k]      = delta_edges;
+				top_reject_cap[k] = delta_reject_cap;
+				top_id[k]         = arch * MAX_NR_SYSCALL + i;
+				if (top_count < 10)
+					top_count++;
+			}
 		}
 	}
 
@@ -186,15 +177,15 @@ void kcov_cmp_observability_block_render(long elapsed __unused__)
 		return;
 
 	stats_log_write("KCOV CMP-rich syscalls (top by per-window cmp_inserts delta):\n");
-	stats_log_write("  %-24s %10s %10s %10s %10s %10s\n",
-			"syscall", "cmp+", "injected+", "pc-wins+", "edge+",
+	stats_log_write("  %-24s %-9s %10s %10s %10s %10s %10s\n",
+			"syscall", "arch", "cmp+", "injected+", "pc-wins+", "edge+",
 			"rejcap+");
 	for (j = 0; j < top_count; j++) {
-		struct syscallentry *entry = table[top_nr[j]].entry;
-		const char *name = entry ? entry->name : "???";
+		bool do32 = top_id[j] >= MAX_NR_SYSCALL;
 
-		stats_log_write("  %-24s %10lu %10lu %10lu %10lu %10lu\n",
-				name, top_cmp[j], top_injected[j],
+		stats_log_write("  %-24s [arch=%s] %10lu %10lu %10lu %10lu %10lu\n",
+				print_syscall_name(top_id[j] % MAX_NR_SYSCALL, do32),
+				do32 ? "32" : "64", top_cmp[j], top_injected[j],
 				top_pc_wins[j], top_edges[j],
 				top_reject_cap[j]);
 	}
