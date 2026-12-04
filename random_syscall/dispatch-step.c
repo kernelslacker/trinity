@@ -1213,7 +1213,7 @@ static bool redqueen_reexec_step(struct childdata *child,
 		 * inner dispatch_step will actually re-run. */
 		if (rec->nr < MAX_NR_SYSCALL)
 			__atomic_fetch_add(
-				&kcov_shm->reexec_pending_hist.reexec_attempts_by_syscall[rec->nr],
+				&kcov_shm->reexec_pending_hist.reexec_attempts_by_syscall[rec->nr][rec->do32bit],
 				1UL, __ATOMIC_RELAXED);
 		/* per-childop partition of the re-exec attempt counter,
 		 * sibling of the per-syscall bump above.  Lets a re-exec

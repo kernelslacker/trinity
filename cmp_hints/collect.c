@@ -610,7 +610,7 @@ void cmp_hints_collect(unsigned long *trace_buf, unsigned int nr, bool do32)
 						 * per_syscall_cmp_inserts[nr]
 						 * bump below. */
 						__atomic_fetch_add(
-							&kcov_shm->reexec_pending_hist.reexec_ambiguous_by_syscall[nr],
+							&kcov_shm->reexec_pending_hist.reexec_ambiguous_by_syscall[nr][do32],
 							1UL, __ATOMIC_RELAXED);
 						/* per-childop partition of
 						 * the ambiguity counter,

@@ -4,8 +4,10 @@
  * Layout is offset-sensitive; do not reorder fields. */
 
 struct kcov_reexec_pending_hist {
-unsigned long reexec_attempts_by_syscall[MAX_NR_SYSCALL];
-unsigned long reexec_ambiguous_by_syscall[MAX_NR_SYSCALL];
+/* [nr][do32 ? 1 : 0]: a biarch build's two tables give one number to
+ * different syscalls. */
+unsigned long reexec_attempts_by_syscall[MAX_NR_SYSCALL][2];
+unsigned long reexec_ambiguous_by_syscall[MAX_NR_SYSCALL][2];
 unsigned long reexec_attribution_slot_hist[CMP_REDQUEEN_SLOT_HIST_NR];
 unsigned long reexec_success_by_slot[CMP_REDQUEEN_SLOT_HIST_NR];
 unsigned long typed_inject_fill_slot_hist[CMP_REDQUEEN_SLOT_HIST_NR];

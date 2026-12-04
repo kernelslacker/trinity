@@ -5,7 +5,6 @@
  */
 
 #include <string.h>
-#include "arch.h"
 #include "kcov.h"
 #include "shm.h"
 #include "stats.h"
@@ -29,10 +28,10 @@
  */
 void kcov_redqueen_observability_block_render(long elapsed __unused__)
 {
-	static unsigned long prev_attempts[MAX_NR_SYSCALL];
-	static unsigned long prev_ambiguous[MAX_NR_SYSCALL];
+	static unsigned long prev_attempts[MAX_NR_SYSCALL][2];
+	static unsigned long prev_ambiguous[MAX_NR_SYSCALL][2];
 	static bool armed;
-	unsigned int top_nr[10];
+	unsigned int top_id[10];
 	unsigned long top_attempts[10];
 	unsigned long top_ambiguous[10];
 	unsigned int top_count = 0;
@@ -42,60 +41,60 @@ void kcov_redqueen_observability_block_render(long elapsed __unused__)
 	bool any_slot = false;
 	unsigned long pick_success[REEXEC_PENDING_PICK_HIST_NR];
 	bool any_pick_success = false;
-	unsigned int nr_syscalls_to_scan;
-	const struct syscalltable *table;
+	unsigned int bound[2];
+	unsigned int arch;
 	unsigned int i;
 	unsigned int j;
 
 	if (kcov_shm == NULL)
 		return;
 
-	nr_syscalls_to_scan = biarch ? max_nr_64bit_syscalls : max_nr_syscalls;
-	if (nr_syscalls_to_scan > MAX_NR_SYSCALL)
-		nr_syscalls_to_scan = MAX_NR_SYSCALL;
-	table = biarch ? syscalls_64bit : syscalls;
-
 	memset(top_attempts, 0, sizeof(top_attempts));
 	memset(top_ambiguous, 0, sizeof(top_ambiguous));
 
-	for (i = 0; i < nr_syscalls_to_scan; i++) {
-		unsigned long cur_attempts = __atomic_load_n(
-			&kcov_shm->reexec_pending_hist.reexec_attempts_by_syscall[i], __ATOMIC_RELAXED);
-		unsigned long cur_ambig = __atomic_load_n(
-			&kcov_shm->reexec_pending_hist.reexec_ambiguous_by_syscall[i], __ATOMIC_RELAXED);
-		unsigned long delta_attempts;
-		unsigned long delta_ambig;
-		unsigned int k;
+	/* Rows are (number, ABI) pairs, each with its own ABI's re-execs;
+	 * a row's id is arch * MAX_NR_SYSCALL + nr. */
+	syscall_scan_bounds(bound);
+	for (arch = 0; arch < 2; arch++) {
+		for (i = 0; i < bound[arch]; i++) {
+			unsigned long cur_attempts = __atomic_load_n(
+				&kcov_shm->reexec_pending_hist.reexec_attempts_by_syscall[i][arch], __ATOMIC_RELAXED);
+			unsigned long cur_ambig = __atomic_load_n(
+				&kcov_shm->reexec_pending_hist.reexec_ambiguous_by_syscall[i][arch], __ATOMIC_RELAXED);
+			unsigned long delta_attempts;
+			unsigned long delta_ambig;
+			unsigned int k;
 
-		if (!armed) {
-			prev_attempts[i] = cur_attempts;
-			prev_ambiguous[i] = cur_ambig;
-			continue;
-		}
-
-		delta_attempts = sat_sub_ul(cur_attempts, prev_attempts[i]);
-		delta_ambig    = sat_sub_ul(cur_ambig,    prev_ambiguous[i]);
-
-		prev_attempts[i] = cur_attempts;
-		prev_ambiguous[i] = cur_ambig;
-
-		if (delta_attempts == 0)
-			continue;
-
-		for (j = top_count; j > 0 && delta_attempts > top_attempts[j - 1]; j--) {
-			if (j < 10) {
-				top_attempts[j]  = top_attempts[j - 1];
-				top_ambiguous[j] = top_ambiguous[j - 1];
-				top_nr[j]        = top_nr[j - 1];
+			if (!armed) {
+				prev_attempts[i][arch] = cur_attempts;
+				prev_ambiguous[i][arch] = cur_ambig;
+				continue;
 			}
-		}
-		k = j;
-		if (k < 10) {
-			top_attempts[k]  = delta_attempts;
-			top_ambiguous[k] = delta_ambig;
-			top_nr[k]        = i;
-			if (top_count < 10)
-				top_count++;
+
+			delta_attempts = sat_sub_ul(cur_attempts, prev_attempts[i][arch]);
+			delta_ambig    = sat_sub_ul(cur_ambig,    prev_ambiguous[i][arch]);
+
+			prev_attempts[i][arch] = cur_attempts;
+			prev_ambiguous[i][arch] = cur_ambig;
+
+			if (delta_attempts == 0)
+				continue;
+
+			for (j = top_count; j > 0 && delta_attempts > top_attempts[j - 1]; j--) {
+				if (j < 10) {
+					top_attempts[j]  = top_attempts[j - 1];
+					top_ambiguous[j] = top_ambiguous[j - 1];
+					top_id[j]        = top_id[j - 1];
+				}
+			}
+			k = j;
+			if (k < 10) {
+				top_attempts[k]  = delta_attempts;
+				top_ambiguous[k] = delta_ambig;
+				top_id[k]        = arch * MAX_NR_SYSCALL + i;
+				if (top_count < 10)
+					top_count++;
+			}
 		}
 	}
 
@@ -128,14 +127,15 @@ void kcov_redqueen_observability_block_render(long elapsed __unused__)
 
 	if (top_count > 0) {
 		stats_log_write("KCOV RedQueen syscalls (top by per-window reexec_attempts delta):\n");
-		stats_log_write("  %-24s %12s %12s\n",
-				"syscall", "attempts+", "ambiguous+");
+		stats_log_write("  %-24s %-9s %12s %12s\n",
+				"syscall", "arch", "attempts+", "ambiguous+");
 		for (j = 0; j < top_count; j++) {
-			struct syscallentry *entry = table[top_nr[j]].entry;
-			const char *name = entry ? entry->name : "???";
+			bool do32 = top_id[j] >= MAX_NR_SYSCALL;
 
-			stats_log_write("  %-24s %12lu %12lu\n",
-					name, top_attempts[j], top_ambiguous[j]);
+			stats_log_write("  %-24s [arch=%s] %12lu %12lu\n",
+					print_syscall_name(top_id[j] % MAX_NR_SYSCALL, do32),
+					do32 ? "32" : "64",
+					top_attempts[j], top_ambiguous[j]);
 		}
 	}
 

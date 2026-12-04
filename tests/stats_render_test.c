@@ -30,6 +30,7 @@
 #include "utils.h"		/* waitpid_eintr */
 
 #include "stats/json/internal.h"
+#include "stats/kcov/cmp/internal.h"
 #include "stats/kcov/dump-internal.h"
 
 #include "fake_parent.h"
@@ -465,6 +466,57 @@ static void scenario_kcov_reexec(void)
 	REEXEC_ROWS("the re-exec step's skips", stats_golden_kcov_reexec_step);
 }
 
+/* ---------- RedQueen rows per ABI ------------------------------------ */
+
+/*
+ * A biarch build's two tables give one number to different syscalls, so
+ * each RedQueen row names one table's syscall with its own ABI's re-execs,
+ * and a compat syscall past the native table's end is listed too.
+ */
+#define RQ_NR	3
+
+static const char want_redqueen_abi[] =
+	"KCOV RedQueen syscalls (top by per-window reexec_attempts delta):\n"
+	"  syscall                  arch         attempts+   ambiguous+\n"
+	"  compat                   [arch=32]            7            2\n"
+	"  native                   [arch=64]            5            1\n"
+	"  compat_only              [arch=32]            3            0\n";
+
+static void scenario_redqueen_abi(void)
+{
+	static struct syscallentry native = { .name = "native" };
+	static struct syscallentry compat = { .name = "compat" };
+	static struct syscallentry compat_only = { .name = "compat_only" };
+	static struct syscalltable native_table[RQ_NR + 1];
+	static struct syscalltable compat_table[RQ_NR + 2];
+	struct kcov_reexec_pending_hist *h;
+
+	scenario_setup();
+	native_table[RQ_NR].entry = &native;
+	compat_table[RQ_NR].entry = &compat;
+	compat_table[RQ_NR + 1].entry = &compat_only;
+	biarch = true;
+	syscalls_64bit = native_table;
+	syscalls_32bit = compat_table;
+	max_nr_64bit_syscalls = RQ_NR + 1;
+	max_nr_32bit_syscalls = RQ_NR + 2;
+
+	/* The first call arms the window. */
+	kcov_redqueen_observability_block_render(0);
+	h = &kcov_shm->reexec_pending_hist;
+	h->reexec_attempts_by_syscall[RQ_NR][0] = 5;
+	h->reexec_ambiguous_by_syscall[RQ_NR][0] = 1;
+	h->reexec_attempts_by_syscall[RQ_NR][1] = 7;
+	h->reexec_ambiguous_by_syscall[RQ_NR][1] = 2;
+	h->reexec_attempts_by_syscall[RQ_NR + 1][1] = 3;
+	capture_len = 0;
+	capture[0] = '\0';
+	kcov_redqueen_observability_block_render(0);
+	capture_drain_output();
+	golden_expect("the RedQueen rows of both tables", "want_redqueen_abi",
+		      want_redqueen_abi, capture, '\n');
+}
+
 /* ---------- Core --stats-json sections ------------------------------- */
 
 /*
@@ -544,6 +596,7 @@ void stats_render_self_check(void)
 	run_scenario(scenario_cmp_totals);
 	run_scenario(scenario_cmp_edges);
 	run_scenario(scenario_kcov_reexec);
+	run_scenario(scenario_redqueen_abi);
 	run_scenario(scenario_json_core);
 
 	/* Every scenario runs, so one pass prints each golden to bless. */
