@@ -155,30 +155,11 @@ void dump_live_cooldown_would_skip_per_syscall_top(void)
  * LIVE accept site or the picker.  Mode == OFF returns before any
  * output so the default-off behaviour stays byte-identical to today;
  * the writer at the LIVE-regime miss attribution path also early-
- * returns on OFF so the array stays empty there too.  Header +
- * total are printed even when the array is empty so an operator
- * running a short session can confirm the wiring fired without
- * having to grep for absence, matching the satcool / live cooldown
- * sibling discipline.
- *
- * The biarch table-scan choice mirrors the satcool / live cooldown
- * siblings: under biarch only the 64-bit table is walked, matching
- * the slot-alias shape the LIVE-regime miss writer site uses.
+ * returns on OFF so the array stays empty there too.
  */
-#define LIVE_COOL_TOPN 30
-
-void dump_live_cool_per_syscall_top(const unsigned long *arr,
-					   const char *label)
+void dump_live_cool_per_syscall_top(unsigned long (*arr)[2],
+				    const char *label)
 {
-	struct {
-		unsigned int nr;
-		unsigned long count;
-	} top[LIVE_COOL_TOPN];
-	unsigned int top_count = 0;
-	unsigned long total = 0;
-	unsigned int nr_to_scan;
-	unsigned int i;
-	int j;
 	enum frontier_live_cooldown_mode mode =
 		__atomic_load_n(&frontier_live_cooldown_mode,
 				__ATOMIC_RELAXED);
@@ -186,39 +167,7 @@ void dump_live_cool_per_syscall_top(const unsigned long *arr,
 	if (mode == FRONTIER_LIVE_COOLDOWN_MODE_OFF)
 		return;
 
-	nr_to_scan = biarch ? max_nr_64bit_syscalls : max_nr_syscalls;
-	if (nr_to_scan > MAX_NR_SYSCALL)
-		nr_to_scan = MAX_NR_SYSCALL;
-
-	memset(top, 0, sizeof(top));
-
-	for (i = 0; i < nr_to_scan; i++) {
-		unsigned long c = arr[i];
-
-		if (c == 0)
-			continue;
-
-		total += c;
-
-		for (j = (int)top_count; j > 0 && c > top[j - 1].count; j--) {
-			if (j < LIVE_COOL_TOPN)
-				top[j] = top[j - 1];
-		}
-		if (j < LIVE_COOL_TOPN) {
-			top[j].nr = i;
-			top[j].count = c;
-			if (top_count < LIVE_COOL_TOPN)
-				top_count++;
-		}
-	}
-
-	output(0, "%s per-syscall top %u:\n", label, top_count);
-	for (j = 0; j < (int)top_count; j++) {
-		const char *sname = print_syscall_name(top[j].nr, false);
-
-		output(0, "  %s=%lu\n", sname, top[j].count);
-	}
-	output(0, "%s per-syscall total: %lu\n", label, total);
+	dump_abi_per_syscall_top(arr, label);
 }
 
 /*

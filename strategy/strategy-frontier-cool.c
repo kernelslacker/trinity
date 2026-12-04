@@ -352,7 +352,7 @@ void frontier_live_cool_spare(unsigned int syscallnr, bool do32)
 			&shm->stats.frontier.discriminator.live_cool_spared_windowed,
 			1UL, __ATOMIC_RELAXED);
 		__atomic_fetch_add(
-			&shm->stats.frontier.discriminator.live_cool_would_spare_per_syscall[syscallnr],
+			&shm->stats.frontier.discriminator.live_cool_would_spare_per_syscall[syscallnr][do32],
 			1UL, __ATOMIC_RELAXED);
 		break;
 	case FRONTIER_SPARE_ARGGEN:
@@ -360,7 +360,7 @@ void frontier_live_cool_spare(unsigned int syscallnr, bool do32)
 			&shm->stats.frontier.discriminator.live_cool_spared_arggen,
 			1UL, __ATOMIC_RELAXED);
 		__atomic_fetch_add(
-			&shm->stats.frontier.discriminator.live_cool_would_spare_per_syscall[syscallnr],
+			&shm->stats.frontier.discriminator.live_cool_would_spare_per_syscall[syscallnr][do32],
 			1UL, __ATOMIC_RELAXED);
 		break;
 	case FRONTIER_SPARE_OBJPRODUCER:
@@ -368,7 +368,7 @@ void frontier_live_cool_spare(unsigned int syscallnr, bool do32)
 			&shm->stats.frontier.discriminator.live_cool_spared_objproducer,
 			1UL, __ATOMIC_RELAXED);
 		__atomic_fetch_add(
-			&shm->stats.frontier.discriminator.live_cool_would_spare_per_syscall[syscallnr],
+			&shm->stats.frontier.discriminator.live_cool_would_spare_per_syscall[syscallnr][do32],
 			1UL, __ATOMIC_RELAXED);
 		break;
 	case FRONTIER_SPARE_NONE:
@@ -376,7 +376,7 @@ void frontier_live_cool_spare(unsigned int syscallnr, bool do32)
 		__atomic_fetch_add(&shm->stats.frontier.discriminator.live_cool_would_skip,
 				   1UL, __ATOMIC_RELAXED);
 		__atomic_fetch_add(
-			&shm->stats.frontier.discriminator.live_cool_would_skip_per_syscall[syscallnr],
+			&shm->stats.frontier.discriminator.live_cool_would_skip_per_syscall[syscallnr][do32],
 			1UL, __ATOMIC_RELAXED);
 		/*
 		 * COMBINED live cooldown divergence would sit here gated on

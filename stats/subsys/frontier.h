@@ -659,7 +659,7 @@ struct frontier_discriminator_stats {
 	 *      Evaluated AFTER spared_windowed and spared_arggen so a
 	 *      candidate that fires multiple lanes is attributed to
 	 *      the more specific signal first.
-	 *  frontier_live_cool_would_skip_per_syscall[MAX_NR_SYSCALL]
+	 *  frontier_live_cool_would_skip_per_syscall[MAX_NR_SYSCALL][2]
 	 *      Cumulative per-nr: bumped at the gate keyed on the
 	 *      candidate syscall being evaluated at the would_skip
 	 *      event.  The headline SHADOW_ONLY diagnostic: top
@@ -670,7 +670,7 @@ struct frontier_discriminator_stats {
 	 *      productive syscalls show meaningful would_skip mass the
 	 *      discriminator is mis-targeting and COMBINED MUST NOT be
 	 *      promoted.
-	 *  frontier_live_cool_would_spare_per_syscall[MAX_NR_SYSCALL]
+	 *  frontier_live_cool_would_spare_per_syscall[MAX_NR_SYSCALL][2]
 	 *      Cumulative per-nr: bumped at the gate keyed on the
 	 *      candidate syscall whenever ANY spare lane fired (the
 	 *      partition sum of spared_windowed / spared_arggen /
@@ -693,14 +693,16 @@ struct frontier_discriminator_stats {
 	 * live divergence would add it after SHADOW_ONLY validates the
 	 * demote distribution against a real run.  Mirrors the off-by-
 	 * construction discipline the sibling frontier_satcool_*
-	 * counters above use. */
+	 * counters above use.  The per-syscall arrays are
+	 * [nr][do32 ? 1 : 0]: a biarch build's two tables give one number
+	 * to different syscalls. */
 	unsigned long live_cool_candidates;
 	unsigned long live_cool_would_skip;
 	unsigned long live_cool_spared_windowed;
 	unsigned long live_cool_spared_arggen;
 	unsigned long live_cool_spared_objproducer;
-	unsigned long live_cool_would_skip_per_syscall[MAX_NR_SYSCALL];
-	unsigned long live_cool_would_spare_per_syscall[MAX_NR_SYSCALL];
+	unsigned long live_cool_would_skip_per_syscall[MAX_NR_SYSCALL][2];
+	unsigned long live_cool_would_spare_per_syscall[MAX_NR_SYSCALL][2];
 
 	/* SHADOW-ONLY group-bias anti-lock-in damper accounting (gated by
 	 * frontier_group_antilock_mode != OFF AND --group-bias on the

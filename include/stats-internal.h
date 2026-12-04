@@ -114,7 +114,7 @@ void kcov_diag_emit_truncation_topn(void);
 void dump_satcool_would_skip_per_syscall_top(void);
 void dump_barren_would_skip_per_syscall_top(void);
 void dump_live_cooldown_would_skip_per_syscall_top(void);
-void dump_live_cool_per_syscall_top(const unsigned long *arr,
+void dump_live_cool_per_syscall_top(unsigned long (*arr)[2],
 				    const char *label);
 void dump_context_regular_suppressed_per_syscall_top(void);
 

@@ -61,6 +61,19 @@ static const char want_live_would_skip[] =
 	"  compat [arch=32]=2\n"
 	"frontier_live_would_skip per-syscall total: 14\n";
 
+static const char want_live_cool_skip[] =
+	"frontier_live_cool_would_skip per-syscall top 3:\n"
+	"  native [arch=64]=3\n"
+	"  compat_only [arch=32]=2\n"
+	"  compat [arch=32]=1\n"
+	"frontier_live_cool_would_skip per-syscall total: 6\n";
+
+static const char want_live_cool_spare[] =
+	"frontier_live_cool_would_spare per-syscall top 2:\n"
+	"  compat [arch=32]=5\n"
+	"  native [arch=64]=2\n"
+	"frontier_live_cool_would_spare per-syscall total: 7\n";
+
 static const char want_wall_lever[] =
 	"Top wall-lever would-suppress syscalls (running, shadow-only):\n"
 	"  compat                   [arch=32] 7\n"
@@ -110,6 +123,15 @@ void strategy_dump_self_check(void)
 	shm->stats.frontier.cooldown.live_would_skip_per_syscall[NR][0] = 7;
 	shm->stats.frontier.cooldown.live_would_skip_per_syscall[NR][1] = 2;
 	shm->stats.frontier.cooldown.live_would_skip_per_syscall[NR + 1][1] = 5;
+	/* The LIVE cooldown discriminator would have cooled the native
+	 * syscall three times, its twin once and the compat syscall past
+	 * the native table's end twice, and spared the native one twice
+	 * and its twin five times. */
+	shm->stats.frontier.discriminator.live_cool_would_skip_per_syscall[NR][0] = 3;
+	shm->stats.frontier.discriminator.live_cool_would_skip_per_syscall[NR][1] = 1;
+	shm->stats.frontier.discriminator.live_cool_would_skip_per_syscall[NR + 1][1] = 2;
+	shm->stats.frontier.discriminator.live_cool_would_spare_per_syscall[NR][0] = 2;
+	shm->stats.frontier.discriminator.live_cool_would_spare_per_syscall[NR][1] = 5;
 	fake_output_log[0] = '\0';
 	dump_stats_strategy_summary();
 	if (strstr(fake_output_log, want_wall_lever) == NULL) {
@@ -128,6 +150,11 @@ void strategy_dump_self_check(void)
 		fprintf(stderr, "\n    strategy summary printed:\n%s", fake_output_log);
 		BUG("strategy dump: a LIVE-cooldown row took its twin's count");
 	}
+	if (strstr(fake_output_log, want_live_cool_skip) == NULL ||
+	    strstr(fake_output_log, want_live_cool_spare) == NULL) {
+		fprintf(stderr, "\n    strategy summary printed:\n%s", fake_output_log);
+		BUG("strategy dump: a live-cool row took its twin's count");
+	}
 
 	memset(shm->stats.picker_bandit.wall_lever_would_suppress, 0,
 	       sizeof(shm->stats.picker_bandit.wall_lever_would_suppress));
@@ -138,6 +165,10 @@ void strategy_dump_self_check(void)
 	frontier_barren_demote_mode = barren_mode;
 	memset(shm->stats.frontier.cooldown.live_would_skip_per_syscall, 0,
 	       sizeof(shm->stats.frontier.cooldown.live_would_skip_per_syscall));
+	memset(shm->stats.frontier.discriminator.live_cool_would_skip_per_syscall, 0,
+	       sizeof(shm->stats.frontier.discriminator.live_cool_would_skip_per_syscall));
+	memset(shm->stats.frontier.discriminator.live_cool_would_spare_per_syscall, 0,
+	       sizeof(shm->stats.frontier.discriminator.live_cool_would_spare_per_syscall));
 	biarch = false;
 	syscalls_64bit = NULL;
 	syscalls_32bit = NULL;
