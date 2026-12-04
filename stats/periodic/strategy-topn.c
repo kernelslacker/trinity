@@ -10,35 +10,66 @@
 
 
 /*
+ * Top-N per-syscall distribution of one shadow counter, @label naming it:
+ * the highest-bumping (number, ABI) rows in descending order followed by
+ * a trailing total.  A biarch build's two tables give one number to
+ * different syscalls, so each row is one table's syscall with its own
+ * ABI's count, and a row's id is arch * MAX_NR_SYSCALL + nr.  The header
+ * and total are always printed (even when the array is empty) so an
+ * operator running a short or under-populated session can confirm the
+ * wiring fired without having to grep for absence.
+ */
+#define ABI_TOPN 30
+
+static void dump_abi_per_syscall_top(unsigned long (*arr)[2],
+				     const char *label)
+{
+	unsigned int top_id[ABI_TOPN];
+	unsigned long top_vals[ABI_TOPN];
+	unsigned int top_count = 0;
+	unsigned long total = 0;
+	unsigned int bound[2];
+	unsigned int arch, i, j;
+
+	syscall_scan_bounds(bound);
+	for (arch = 0; arch < 2; arch++) {
+		for (i = 0; i < bound[arch]; i++) {
+			unsigned long c = arr[i][arch];
+
+			if (c == 0)
+				continue;
+			total += c;
+			topn_push(top_vals, top_id, &top_count, ABI_TOPN, c,
+				  arch * MAX_NR_SYSCALL + i);
+		}
+	}
+
+	output(0, "%s per-syscall top %u:\n", label, top_count);
+	for (j = 0; j < top_count; j++) {
+		bool do32 = top_id[j] >= MAX_NR_SYSCALL;
+
+		output(0, "  %s [arch=%s]=%lu\n",
+		       print_syscall_name(top_id[j] % MAX_NR_SYSCALL, do32),
+		       do32 ? "32" : "64", top_vals[j]);
+	}
+	output(0, "%s per-syscall total: %lu\n", label, total);
+}
+
+/*
  * Top-N per-syscall distribution dump for the shadow-only saturation
- * cooldown.  Walks frontier_satcool_would_skip_per_syscall[] and emits
- * the highest-bumping syscalls in descending order followed by a trailing
- * total.  Called from dump_stats_strategy_summary() alongside the
- * aggregate frontier_satcool_* rows so the operator can confirm the
- * projected demote mass concentrates on the saturated-rich syscalls and
- * stays near zero on the under-explored struct-arg backlog before any
- * tuning of the magnitude threshold or promotion to a live reject.
+ * cooldown, over frontier_satcool_would_skip_per_syscall[].  Called from
+ * dump_stats_strategy_summary() alongside the aggregate
+ * frontier_satcool_* rows so the operator can confirm the projected
+ * demote mass concentrates on the saturated-rich syscalls and stays near
+ * zero on the under-explored struct-arg backlog before any tuning of the
+ * magnitude threshold or promotion to a live reject.
  *
  * Render-only: never read by the silent-regime accept site or the
  * predicate it gates.  Mode-OFF runs return before any output so the
- * default-off behaviour stays byte-identical to today; under shadow-only
- * the header + total are always printed (even when the array is empty)
- * so an operator running a short or under-populated session can
- * confirm the wiring fired without having to grep for absence.
+ * default-off behaviour stays byte-identical to today.
  */
-#define SATCOOL_TOPN 30
-
 void dump_satcool_would_skip_per_syscall_top(void)
 {
-	struct {
-		unsigned int nr;
-		unsigned long count;
-	} top[SATCOOL_TOPN];
-	unsigned int top_count = 0;
-	unsigned long total = 0;
-	unsigned int nr_to_scan;
-	unsigned int i;
-	int j;
 	enum frontier_saturation_cooldown_mode mode =
 		__atomic_load_n(&frontier_saturation_cooldown_mode,
 				__ATOMIC_RELAXED);
@@ -49,48 +80,9 @@ void dump_satcool_would_skip_per_syscall_top(void)
 	if (mode == FRONTIER_SATURATION_COOLDOWN_MODE_OFF)
 		return;
 
-	/* Match the same biarch table-scan choice the existing per-syscall
-	 * top-N path in dump_stats uses: under biarch only the 64-bit table
-	 * is walked, since the silent-regime accept site writes the index
-	 * raw and the 32/64 slot alias is the established shape for the
-	 * sibling per-syscall counters. */
-	nr_to_scan = biarch ? max_nr_64bit_syscalls : max_nr_syscalls;
-	if (nr_to_scan > MAX_NR_SYSCALL)
-		nr_to_scan = MAX_NR_SYSCALL;
-
-	memset(top, 0, sizeof(top));
-
-	for (i = 0; i < nr_to_scan; i++) {
-		unsigned long c =
-			shm->stats.frontier.per_syscall.satcool_would_skip_per_syscall[i];
-
-		if (c == 0)
-			continue;
-
-		total += c;
-
-		/* Insertion sort, descending by count, capped at SATCOOL_TOPN. */
-		for (j = (int)top_count; j > 0 && c > top[j - 1].count; j--) {
-			if (j < SATCOOL_TOPN)
-				top[j] = top[j - 1];
-		}
-		if (j < SATCOOL_TOPN) {
-			top[j].nr = i;
-			top[j].count = c;
-			if (top_count < SATCOOL_TOPN)
-				top_count++;
-		}
-	}
-
-	output(0, "frontier_satcool_would_skip per-syscall top %u:\n",
-	       top_count);
-	for (j = 0; j < (int)top_count; j++) {
-		const char *sname = print_syscall_name(top[j].nr, false);
-
-		output(0, "  %s=%lu\n", sname, top[j].count);
-	}
-	output(0, "frontier_satcool_would_skip per-syscall total: %lu\n",
-	       total);
+	dump_abi_per_syscall_top(
+		shm->stats.frontier.per_syscall.satcool_would_skip_per_syscall,
+		"frontier_satcool_would_skip");
 }
 
 /*

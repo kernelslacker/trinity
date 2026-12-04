@@ -40,6 +40,13 @@ static const struct syscalltable compat_table[NR + 2] = {
 	[NR + 1] = { .entry = &compat_only_entry },
 };
 
+static const char want_satcool[] =
+	"frontier_satcool_would_skip per-syscall top 3:\n"
+	"  compat [arch=32]=6\n"
+	"  native [arch=64]=4\n"
+	"  compat_only [arch=32]=2\n"
+	"frontier_satcool_would_skip per-syscall total: 12\n";
+
 static const char want_wall_lever[] =
 	"Top wall-lever would-suppress syscalls (running, shadow-only):\n"
 	"  compat                   [arch=32] 7\n"
@@ -51,6 +58,7 @@ void strategy_dump_self_check(void)
 {
 	unsigned long (*would_suppress)[2] =
 		shm->stats.picker_bandit.wall_lever_would_suppress;
+	struct frontier_per_syscall_stats *fp = &shm->stats.frontier.per_syscall;
 
 #ifndef ARCH_IS_BIARCH
 	/* A uniarch build has the one table. */
@@ -68,15 +76,27 @@ void strategy_dump_self_check(void)
 	would_suppress[NR][0] = 5;
 	would_suppress[NR][1] = 7;
 	would_suppress[NR + 1][1] = 3;
+	/* The saturation cooldown would have spared the native syscall four
+	 * times, its twin six, and the compat syscall past the native
+	 * table's end two. */
+	fp->satcool_would_skip_per_syscall[NR][0] = 4;
+	fp->satcool_would_skip_per_syscall[NR][1] = 6;
+	fp->satcool_would_skip_per_syscall[NR + 1][1] = 2;
 	fake_output_log[0] = '\0';
 	dump_stats_strategy_summary();
 	if (strstr(fake_output_log, want_wall_lever) == NULL) {
 		fprintf(stderr, "\n    strategy summary printed:\n%s", fake_output_log);
 		BUG("strategy dump: a wall-lever row took its twin's count");
 	}
+	if (strstr(fake_output_log, want_satcool) == NULL) {
+		fprintf(stderr, "\n    strategy summary printed:\n%s", fake_output_log);
+		BUG("strategy dump: a saturation-cooldown row took its twin's count");
+	}
 
 	memset(shm->stats.picker_bandit.wall_lever_would_suppress, 0,
 	       sizeof(shm->stats.picker_bandit.wall_lever_would_suppress));
+	memset(fp->satcool_would_skip_per_syscall, 0,
+	       sizeof(fp->satcool_would_skip_per_syscall));
 	biarch = false;
 	syscalls_64bit = NULL;
 	syscalls_32bit = NULL;

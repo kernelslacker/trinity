@@ -305,8 +305,9 @@ struct frontier_per_syscall_stats {
 	 * Sized and bounds-guarded the same way the sibling per-syscall
 	 * arrays above are.  Read by no live-path code -- observability
 	 * only, surfaced via the periodic stats dump's top-N attribution
-	 * for the saturation cooldown. */
-	unsigned long satcool_would_skip_per_syscall[MAX_NR_SYSCALL];
+	 * for the saturation cooldown.  [nr][do32 ? 1 : 0]: a biarch
+	 * build's two tables give one number to different syscalls. */
+	unsigned long satcool_would_skip_per_syscall[MAX_NR_SYSCALL][2];
 
 	/* SHADOW-ONLY per-syscall floored-barren sub-floor demote would-
 	 * skip counter.  Bumped at the silent-regime accept site alongside

@@ -111,7 +111,7 @@ void frontier_satcool_spare(unsigned int syscallnr, bool do32)
 		__atomic_fetch_add(&shm->stats.frontier.saturation.satcool_would_skip,
 				   1UL, __ATOMIC_RELAXED);
 		__atomic_fetch_add(
-			&shm->stats.frontier.per_syscall.satcool_would_skip_per_syscall[syscallnr],
+			&shm->stats.frontier.per_syscall.satcool_would_skip_per_syscall[syscallnr][do32],
 			1UL, __ATOMIC_RELAXED);
 		/*
 		 * COMBINED live-reject would sit here gated on satcool_mode
