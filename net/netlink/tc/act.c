@@ -845,7 +845,7 @@ static size_t build_sample_options(unsigned char *p, size_t avail)
  * verdict; and one TBF in eight is the compat size.  Index 1 to 8 names
  * an action an earlier call made, as gact's does.
  */
-static size_t build_police_options(unsigned char *p, size_t avail)
+size_t build_police_options(unsigned char *p, size_t avail)
 {
 	struct tc_police parm;
 	size_t off = 0;

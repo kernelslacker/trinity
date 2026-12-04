@@ -3971,21 +3971,25 @@ enum {
 	CLS_BPF, CLS_U32, CLS_FLOWER, CLS_NR
 };
 
-/* The attributes of a classifier's TCA_OPTIONS that hold its actions, its
- * classid and its ematch tree, which every classifier parses alike. */
+/* The attributes of a classifier's TCA_OPTIONS that hold its actions, the
+ * legacy police tcf_exts_validate_ex() takes in their place, its classid
+ * and its ematch tree, which every classifier parses alike. */
 static const struct {
 	const char *kind;
-	unsigned short act, classid, ematches;
+	unsigned short act, police, classid, ematches;
 } cls_attrs[CLS_NR] = {
-	[CLS_MATCHALL] = { "matchall", TCA_MATCHALL_ACT, TCA_MATCHALL_CLASSID, 0 },
-	[CLS_BASIC] = { "basic", TCA_BASIC_ACT, TCA_BASIC_CLASSID, TCA_BASIC_EMATCHES },
-	[CLS_FW] = { "fw", TCA_FW_ACT, TCA_FW_CLASSID, 0 },
-	[CLS_ROUTE] = { "route", TCA_ROUTE4_ACT, TCA_ROUTE4_CLASSID, 0 },
-	[CLS_CGROUP] = { "cgroup", TCA_CGROUP_ACT, 0, TCA_CGROUP_EMATCHES },
-	[CLS_FLOW] = { "flow", TCA_FLOW_ACT, 0, TCA_FLOW_EMATCHES },
-	[CLS_BPF] = { "bpf", TCA_BPF_ACT, TCA_BPF_CLASSID, 0 },
-	[CLS_U32] = { "u32", TCA_U32_ACT, TCA_U32_CLASSID, 0 },
-	[CLS_FLOWER] = { "flower", TCA_FLOWER_ACT, TCA_FLOWER_CLASSID, 0 },
+	[CLS_MATCHALL] = { "matchall", TCA_MATCHALL_ACT, 0, TCA_MATCHALL_CLASSID, 0 },
+	[CLS_BASIC] = { "basic", TCA_BASIC_ACT, TCA_BASIC_POLICE, TCA_BASIC_CLASSID,
+			TCA_BASIC_EMATCHES },
+	[CLS_FW] = { "fw", TCA_FW_ACT, TCA_FW_POLICE, TCA_FW_CLASSID, 0 },
+	[CLS_ROUTE] = { "route", TCA_ROUTE4_ACT, TCA_ROUTE4_POLICE,
+			TCA_ROUTE4_CLASSID, 0 },
+	[CLS_CGROUP] = { "cgroup", TCA_CGROUP_ACT, TCA_CGROUP_POLICE, 0,
+			 TCA_CGROUP_EMATCHES },
+	[CLS_FLOW] = { "flow", TCA_FLOW_ACT, TCA_FLOW_POLICE, 0, TCA_FLOW_EMATCHES },
+	[CLS_BPF] = { "bpf", TCA_BPF_ACT, TCA_BPF_POLICE, TCA_BPF_CLASSID, 0 },
+	[CLS_U32] = { "u32", TCA_U32_ACT, TCA_U32_POLICE, TCA_U32_CLASSID, 0 },
+	[CLS_FLOWER] = { "flower", TCA_FLOWER_ACT, 0, TCA_FLOWER_CLASSID, 0 },
 };
 
 struct tfilter_shape {
@@ -3994,6 +3998,7 @@ struct tfilter_shape {
 	unsigned int named[CLS_NR];	/* a KIND above with OPTIONS, by kind */
 	unsigned int kind[CLS_NR];	/* ... which its change() takes */
 	unsigned int acts[CLS_NR];	/* ... holding an action array */
+	unsigned int police[CLS_NR];	/* ... or police in its place */
 	unsigned int classid[CLS_NR];	/* ... and a classid */
 	unsigned int ematches[CLS_NR];	/* ... and an ematch tree */
 	unsigned int em_matches;	/* the matches of those trees */
@@ -4283,7 +4288,8 @@ static void tally_cls_options(struct tfilter_shape *t,
 	size_t options_len = len;
 	const struct nlattr *nla;
 	bool ok = true, acts = false, classid = false, flagged = false;
-	bool ematches = false;
+	bool ematches = false, police = false;
+	unsigned int police_parms;
 	unsigned int em_kind[TCF_EM_MAX + 1] = { 0 }, k;
 	bool mask = false, indev = false;
 	bool to = false, from = false, iif = false;
@@ -4316,6 +4322,13 @@ static void tally_cls_options(struct tfilter_shape *t,
 			acts = action_array(p + NLA_HDRLEN, plen);
 			if (acts)
 				tally_tab(actions, p + NLA_HDRLEN, plen);
+		} else if (type == cls_attrs[cls].police && type != 0) {
+			/* tcf_action_init_1() hands the nest to
+			 * tcf_police_init() as its options. */
+			police = true;
+			police_parms = actions->police_parms;
+			tally_police_options(actions, p + NLA_HDRLEN, plen);
+			ok &= actions->police_parms != police_parms;
 		} else if (type == cls_attrs[cls].classid && type != 0) {
 			classid = true;
 			ok &= plen == sizeof(val);
@@ -4458,6 +4471,7 @@ static void tally_cls_options(struct tfilter_shape *t,
 	t->typed++;
 	t->kind[cls]++;
 	t->acts[cls] += acts;
+	t->police[cls] += police;
 	t->classid[cls] += classid;
 	t->ematches[cls] += ematches;
 	for (k = 0; k <= TCF_EM_MAX; k++) {
@@ -4531,7 +4545,9 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * CAP_NET_ADMIN in the initial user namespace.  So seven filter adds in
  * eight go out as one of the classifiers above, drawn evenly: the KIND,
  * then OPTIONS its change() takes, holding one to three actions in the
- * array tcf_exts_validate_ex() hands tcf_action_init().  A matchall
+ * array tcf_exts_validate_ex() hands tcf_action_init(), or, one time in
+ * eight for a classifier that has it, the legacy police it hands
+ * tcf_police_init() in their place.  A matchall
  * filter carries flags tc_flags_valid() takes half the time and a
  * classid one time in four, a basic filter a classid half the time.  A
  * basic, cgroup or flow filter carries an ematch tree half the time,
@@ -4569,9 +4585,13 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 		expect_fraction(t->kind[cls], t->named[cls], 0.97, 1.0,
 				cls_attrs[cls].kind,
 				"rtnl: a filter of this kind carries options its change() refuses");
-		expect_fraction(t->acts[cls], t->kind[cls], 0.99, 1.0,
-				cls_attrs[cls].kind,
-				"rtnl: a filter carries no action array tcf_action_init() walks");
+		expect_fraction(t->acts[cls] + t->police[cls], t->kind[cls],
+				0.99, 1.0, cls_attrs[cls].kind,
+				"rtnl: a filter carries no action array tcf_action_init() walks, nor police");
+		if (cls_attrs[cls].police != 0)
+			expect_fraction(t->police[cls], t->kind[cls],
+					0.07, 0.18, cls_attrs[cls].kind,
+					"rtnl: a filter does not carry police one time in eight");
 	}
 	expect_fraction(t->mall_flagged, t->kind[CLS_MATCHALL], 0.42, 0.58,
 			"matchall filters",

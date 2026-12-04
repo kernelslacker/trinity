@@ -54,6 +54,35 @@ static bool put_actions(unsigned char *msg, size_t *off, size_t cap,
 }
 
 /*
+ * A classifier's actions, as put_actions() lays them down, or one time in
+ * eight its legacy police: tcf_exts_validate_ex() takes the police in
+ * place of the actions, binding a police action whose options
+ * tcf_action_init_1() hands tcf_police_init() as they stand, the
+ * TCA_OLD_COMPAT action nothing else builds.  matchall and flower have no
+ * police.
+ */
+static bool put_exts(unsigned char *msg, size_t *off, size_t cap,
+		     unsigned short act, unsigned short police)
+{
+	size_t start = *off, plen;
+	struct nlattr nla;
+
+	if (!ONE_IN(8))
+		return put_actions(msg, off, cap, act);
+	if (start + NLA_HDRLEN > cap)
+		return false;
+	plen = build_police_options(msg + start + NLA_HDRLEN,
+				    cap - start - NLA_HDRLEN);
+	if (plen == 0)
+		return false;
+	nla.nla_len = NLA_HDRLEN + plen;
+	nla.nla_type = police | NLA_F_NESTED;
+	memcpy(msg + start, &nla, NLA_HDRLEN);
+	*off = start + NLA_ALIGN(nla.nla_len);
+	return true;
+}
+
+/*
  * One match of an ematch tree, typed idx + 1 of nmatches, as
  * tcf_em_validate() takes it: a tcf_ematch_hdr whose relation to the
  * next match is AND or OR, END on the last, inverted one time in four,
@@ -234,7 +263,7 @@ static bool basic_options(unsigned char *msg, size_t *off, size_t cap,
 {
 	__u32 val;
 
-	if (!put_actions(msg, off, cap, TCA_BASIC_ACT))
+	if (!put_exts(msg, off, cap, TCA_BASIC_ACT, TCA_BASIC_POLICE))
 		return false;
 	if (RAND_BOOL()) {
 		val = TC_H_MAKE(RAND_RANGE(1U, 4U) << 16, RAND_RANGE(1U, 4U));
@@ -262,7 +291,7 @@ static bool fw_options(unsigned char *msg, size_t *off, size_t cap,
 
 	if (*handle == 0)
 		*handle = RAND_RANGE(1U, 8U);
-	if (!put_actions(msg, off, cap, TCA_FW_ACT))
+	if (!put_exts(msg, off, cap, TCA_FW_ACT, TCA_FW_POLICE))
 		return false;
 	if (ONE_IN(4)) {
 		val = ONE_IN(4) ? 0xffff : 0xffffffff;
@@ -294,7 +323,7 @@ static bool route4_options(unsigned char *msg, size_t *off, size_t cap,
 	bool has_to = !ONE_IN(4);
 
 	*handle = (has_to ? to : 0x8000) | (rnd_u32() & 0x7f00);
-	if (!put_actions(msg, off, cap, TCA_ROUTE4_ACT))
+	if (!put_exts(msg, off, cap, TCA_ROUTE4_ACT, TCA_ROUTE4_POLICE))
 		return false;
 	if (has_to)
 		put_nlattr(msg, off, cap, TCA_ROUTE4_TO, &to, sizeof(to));
@@ -333,7 +362,7 @@ static bool cgroup_options(unsigned char *msg, size_t *off, size_t cap,
 {
 	if (*handle == 0)
 		*handle = 1;
-	if (!put_actions(msg, off, cap, TCA_CGROUP_ACT))
+	if (!put_exts(msg, off, cap, TCA_CGROUP_ACT, TCA_CGROUP_POLICE))
 		return false;
 	if (RAND_BOOL())
 		put_ematches(msg, off, cap, TCA_CGROUP_EMATCHES);
@@ -363,7 +392,7 @@ static bool flow_options(unsigned char *msg, size_t *off, size_t cap,
 
 	if (*handle == 0)
 		*handle = RAND_RANGE(1U, 8U);
-	if (!put_actions(msg, off, cap, TCA_FLOW_ACT))
+	if (!put_exts(msg, off, cap, TCA_FLOW_ACT, TCA_FLOW_POLICE))
 		return false;
 	while ((unsigned int) __builtin_popcount(keys) < nkeys)
 		keys |= 1U << rnd_modulo_u32(FLOW_KEY_MAX + 1);
@@ -423,7 +452,7 @@ static bool bpf_options(unsigned char *msg, size_t *off, size_t cap,
 	__u32 val;
 	int fd;
 
-	if (!put_actions(msg, off, cap, TCA_BPF_ACT))
+	if (!put_exts(msg, off, cap, TCA_BPF_ACT, TCA_BPF_POLICE))
 		return false;
 	fd = get_rand_bpf_prog_fd_of_type(BPF_PROG_TYPE_SCHED_CLS);
 	if (fd >= 0 && RAND_BOOL()) {
@@ -480,7 +509,7 @@ static bool u32_options(unsigned char *msg, size_t *off, size_t cap,
 	unsigned int i;
 	__u32 val;
 
-	if (!put_actions(msg, off, cap, TCA_U32_ACT))
+	if (!put_exts(msg, off, cap, TCA_U32_ACT, TCA_U32_POLICE))
 		return false;
 	if (ONE_IN(4)) {
 		*handle = RAND_BOOL() ? 0 : RAND_RANGE(1U, 8U) << 20;
