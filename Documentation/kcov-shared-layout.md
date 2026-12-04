@@ -58,9 +58,11 @@ told apart from one where remote was never actually enabled:
   PC-mode fallback ioctl in turn succeeded, so the child finished the
   syscall in local mode.
 
-All bumped inside `kcov_enable_remote()` keyed on the nr it now takes
-as a parameter; childop callers (`nr >= CHILDOP_KCOV_NR_BASE`) bypass
-the bumps via the standard `nr < MAX_NR_SYSCALL` gate.
+All bumped inside `kcov_enable_remote()` keyed on the nr and ABI it
+takes as parameters, `[nr][do32]`, since a biarch build's two tables
+give one number to different syscalls; childop callers
+(`nr >= CHILDOP_KCOV_NR_BASE`) bypass the bumps via the standard
+`nr < MAX_NR_SYSCALL` gate.
 
 ## plateau
 

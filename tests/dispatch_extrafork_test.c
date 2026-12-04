@@ -53,9 +53,10 @@ static unsigned int extrafork_notes;
  */
 void kcov_enable_trace(struct kcov_child *kc) { (void)kc; }
 void kcov_enable_cmp(struct kcov_child *kc) { (void)kc; }
-void kcov_enable_remote(struct kcov_child *kc, unsigned int id, unsigned int nr)
+void kcov_enable_remote(struct kcov_child *kc, unsigned int id,
+			unsigned int nr, bool do32)
 {
-	(void)kc; (void)id; (void)nr;
+	(void)kc; (void)id; (void)nr; (void)do32;
 }
 void kcov_disable(struct kcov_child *kc) { (void)kc; }
 

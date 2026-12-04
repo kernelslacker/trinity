@@ -3,16 +3,12 @@
 #include "kcov.h"
 #include "stats-internal.h"
 #include "syscall.h"
-#include "tables.h"
 
 #include "dump-internal.h"
 
 void __cold dump_stats_kcov_block(void)
 {
 	if (kcov_shm != NULL) {
-		unsigned int nr_syscalls_to_scan;
-		const struct syscalltable *table;
-
 		dump_stats_render_kcov_base_stats();
 
 		/* CMP-hint freshness / tier observability rollup.  See the
@@ -34,16 +30,6 @@ void __cold dump_stats_kcov_block(void)
 		dump_stats_render_kcov_exit_edge_delta();
 
 		dump_stats_render_kcov_exit_edge_totals();
-
-		/* Setup shared by the top-N helpers below that walk the
-		 * native table (the top-edges / cold pass walks both tables
-		 * itself).  The biarch table choice + the MAX_NR_SYSCALL
-		 * clamp are the same for every downstream scan so they're
-		 * computed here once. */
-		nr_syscalls_to_scan = biarch ? max_nr_64bit_syscalls : max_nr_syscalls;
-		if (nr_syscalls_to_scan > MAX_NR_SYSCALL)
-			nr_syscalls_to_scan = MAX_NR_SYSCALL;
-		table = biarch ? syscalls_64bit : syscalls;
 
 		dump_stats_render_kcov_top_edges_and_cold();
 
@@ -93,7 +79,7 @@ void __cold dump_stats_kcov_block(void)
 		 * the leader across both sub-tables (HEAVY); the rate
 		 * columns show local and remote edge-call yield (edge
 		 * calls per call). */
-		dump_stats_render_kcov_remote_edge_producers(nr_syscalls_to_scan, table);
+		dump_stats_render_kcov_remote_edge_producers();
 
 		/* Per-syscall view of slots whose edge-producing calls
 		 * arrived EXCLUSIVELY on the remote arm (loc_eCalls == 0
@@ -133,7 +119,7 @@ void __cold dump_stats_kcov_block(void)
 		 * Render-only over the existing per-syscall counters
 		 * declared in include/kcov.h; no new shm, no
 		 * behaviour change. */
-		dump_stats_render_kcov_remote_enable_health(nr_syscalls_to_scan, table);
+		dump_stats_render_kcov_remote_enable_health();
 
 		/* Per-syscall view of slots whose remote-mode enable was
 		 * attempted at least REMOTE_WASTE_FLOOR times yet produced
@@ -162,7 +148,7 @@ void __cold dump_stats_kcov_block(void)
 		 * fuzzing path.  No childop variant: the per-childop
 		 * remote-enable counters the verdict needs do not exist
 		 * (childop enable accounting was intentionally deferred). */
-		dump_stats_render_kcov_remote_wasted(nr_syscalls_to_scan, table);
+		dump_stats_render_kcov_remote_wasted();
 
 		/* combined top-N
 		 * trace_truncated + cmp_trace_truncated + max_trace_size

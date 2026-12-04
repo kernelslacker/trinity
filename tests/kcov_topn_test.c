@@ -64,6 +64,34 @@ static const char want_remote_only[] =
 	"  syscall                  arch       loc_calls  rem_calls rem_eCalls rem_eCount     rate\n"
 	"  native                   [arch=64]         10          4          3          6    2.000\n";
 
+static const char want_remote_enable[] =
+	"Per-syscall remote-enable health (by req-succ gap):\n"
+	"  syscall                  arch             req       succ       fail     fb_loc        gap    gRate\n"
+	"  compat                   [arch=32]        600        400        200        200        200    0.333\n"
+	"  native                   [arch=64]        100         90         10         10         10    0.100\n";
+
+static const char want_wasted[] =
+	"Wasted-remote syscalls (req >= 512, rem_eCalls == 0):\n"
+	"  fl syscall                  arch             req       succ       fail     fb_loc  rem_calls rem_eCount\n"
+	"  -  compat                   [arch=32]        600        400        200        200          1          0\n";
+
+static const char want_producers[] =
+	"Top remote-edge producers (by rem_eCount):\n"
+	"  fl entry                    arch       loc_calls loc_eCalls loc_eCount  rem_calls rem_eCalls rem_eCount  loc_r  rem_r\n"
+	"  H  native                   [arch=64]         10          0          0          4          3          6  0.000  0.750\n";
+
+/* One ABI's remote-enable outcomes for syscall NR. */
+static void set_remote_enable(bool do32, unsigned long req,
+			      unsigned long succ, unsigned long fail)
+{
+	struct kcov_remote_enable *re = &kcov_shm->remote_enable;
+
+	re->remote_enable_requested[NR][do32] = req;
+	re->remote_enable_succeeded[NR][do32] = succ;
+	re->remote_enable_failed[NR][do32] = fail;
+	re->remote_fallback_to_local[NR][do32] = fail;
+}
+
 /* One ABI's local and remote PC samples of syscall NR. */
 static void set_pc(bool do32, unsigned long lc, unsigned long lec,
 		   unsigned long len, unsigned long rc, unsigned long rec,
@@ -154,6 +182,24 @@ void kcov_topn_self_check(void)
 	    strstr(fake_output_log, want_remote_only) == NULL) {
 		fprintf(stderr, "\n    kcov top-N printed:\n%s", fake_output_log);
 		BUG("kcov top-N: a local or remote row took its twin's samples");
+	}
+
+	/* The compat syscall asked for remote coverage past the waste
+	 * floor and found no remote edge; the native one asked less and
+	 * found some.  Each health row is its own ABI's, only the compat
+	 * syscall is wasted, and only the native one produced remote
+	 * edges. */
+	set_remote_enable(false, 100, 90, 10);
+	set_remote_enable(true, 600, 400, 200);
+	fake_output_log[0] = '\0';
+	dump_stats_render_kcov_remote_enable_health();
+	dump_stats_render_kcov_remote_wasted();
+	dump_stats_render_kcov_remote_edge_producers();
+	if (strstr(fake_output_log, want_remote_enable) == NULL ||
+	    strstr(fake_output_log, want_wasted) == NULL ||
+	    strstr(fake_output_log, want_producers) == NULL) {
+		fprintf(stderr, "\n    kcov top-N printed:\n%s", fake_output_log);
+		BUG("kcov top-N: a remote-enable row took its twin's counts");
 	}
 
 	/* Back to the empty uniarch tables fake_parent.c provides. */

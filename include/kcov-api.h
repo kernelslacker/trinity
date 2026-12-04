@@ -33,7 +33,8 @@ void kcov_child_flush_stats(struct childdata *child);
 /* Bracket the actual syscall() call with these. No-ops if !active. */
 void kcov_enable_trace(struct kcov_child *kc);
 void kcov_enable_cmp(struct kcov_child *kc);
-void kcov_enable_remote(struct kcov_child *kc, unsigned int child_id, unsigned int nr);
+void kcov_enable_remote(struct kcov_child *kc, unsigned int child_id,
+			unsigned int nr, bool do32);
 void kcov_disable(struct kcov_child *kc);
 
 /* EXTRA_FORK bypass hook.  Called from do_extrafork() after the

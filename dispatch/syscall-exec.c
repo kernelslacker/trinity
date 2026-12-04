@@ -559,7 +559,8 @@ void __do_syscall(struct syscallrecord *rec, struct syscallentry *entry,
 		if (kc != NULL && kc->mode == KCOV_MODE_CMP) {
 			kcov_enable_cmp(kc);
 		} else if (kc != NULL && kc->remote_mode) {
-			kcov_enable_remote(kc, child != NULL ? child->num : 0, rec->nr);
+			kcov_enable_remote(kc, child != NULL ? child->num : 0,
+					   rec->nr, false);
 		} else {
 			kcov_enable_trace(kc);
 		}
@@ -571,7 +572,8 @@ void __do_syscall(struct syscallrecord *rec, struct syscallentry *entry,
 		if (kc != NULL && kc->mode == KCOV_MODE_CMP) {
 			kcov_enable_cmp(kc);
 		} else if (kc != NULL && kc->remote_mode) {
-			kcov_enable_remote(kc, child != NULL ? child->num : 0, rec->nr);
+			kcov_enable_remote(kc, child != NULL ? child->num : 0,
+					   rec->nr, true);
 		} else {
 			kcov_enable_trace(kc);
 		}
