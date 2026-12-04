@@ -563,6 +563,45 @@ static void scenario_cmp_rich_abi(void)
 		 want_cmp_rich_abi);
 }
 
+static const char want_oldpool_abi[] =
+	"KCOV CMP per-syscall old-pool vs shadow-hyp pc-wins (top by injected delta):\n"
+	"  syscall                  arch            inj+    old-pc+  old-pc%    hyp-pc+ hyp-pc-tot    consume       miss\n"
+	"  compat                   [arch=32]         60         30      50%          3          3          9          5\n"
+	"  native                   [arch=64]         40         10      25%          2          2          6          4\n"
+	"  compat_only              [arch=32]         20          0       0%          0          0          0          0\n";
+
+/* One hypothesis in syscall ABI_NR's pool of table @do32. */
+static void set_hyp(bool do32, uint64_t pc_wins, uint64_t consumed,
+		    uint64_t misses)
+{
+	struct cmp_hyp_pool *p = &cmp_hints_shm->hyp_pools[ABI_NR][do32];
+
+	p->count = 1;
+	p->entries[0].pc_wins = pc_wins;
+	p->entries[0].consumed_count = consumed;
+	p->entries[0].misses = misses;
+}
+
+static void scenario_oldpool_abi(void)
+{
+	struct kcov_cmp_hint_ps *ps;
+
+	biarch_setup();
+	ps = &kcov_shm->cmp_hint_ps;
+	/* The first call arms the window. */
+	kcov_cmp_oldpool_vs_shadow_block_render(0);
+	ps->per_syscall_cmp_injected[ABI_NR][0] = 40;
+	ps->per_syscall_cmp_hint_pc_wins[ABI_NR][0] = 10;
+	ps->per_syscall_cmp_injected[ABI_NR][1] = 60;
+	ps->per_syscall_cmp_hint_pc_wins[ABI_NR][1] = 30;
+	ps->per_syscall_cmp_injected[ABI_NR + 1][1] = 20;
+	set_hyp(false, 2, 6, 4);
+	set_hyp(true, 3, 9, 5);
+	abi_rows(kcov_cmp_oldpool_vs_shadow_block_render,
+		 "the old-pool rows of both tables", "want_oldpool_abi",
+		 want_oldpool_abi);
+}
+
 /* ---------- Core --stats-json sections ------------------------------- */
 
 /*
@@ -644,6 +683,7 @@ void stats_render_self_check(void)
 	run_scenario(scenario_kcov_reexec);
 	run_scenario(scenario_redqueen_abi);
 	run_scenario(scenario_cmp_rich_abi);
+	run_scenario(scenario_oldpool_abi);
 	run_scenario(scenario_json_core);
 
 	/* Every scenario runs, so one pass prints each golden to bless. */

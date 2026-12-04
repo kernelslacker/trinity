@@ -9,7 +9,6 @@
  */
 
 #include <string.h>
-#include "arch.h"
 #include "cmp_hints.h"
 #include "kcov.h"
 #include "shm.h"
@@ -24,40 +23,38 @@
 
 /*
  * Sum the SHADOW typed-hypothesis per-syscall counters (pc_wins,
- * consumed_count, misses) across the parallel hyp_pools[nr][0/1]
- * entries for a single syscall nr.  The shadow store has no per-
+ * consumed_count, misses) across the entries of hyp_pools[nr][do32],
+ * the pool of one table's syscall: a biarch build's two tables give one
+ * number to different syscalls.  The shadow store has no per-
  * syscall scalar, but the per-hypothesis counters are bumped by
  * cmp_hyp_credit_outcome() from the same credit drain, so the per-
  * syscall sum is the natural shadow counterpart to the OLD per-
  * syscall pool scalars.  No-op when cmp_hints_shm is not attached.
  */
-void kcov_cmp_sum_hyp_counters_per_syscall(unsigned int nr,
+void kcov_cmp_sum_hyp_counters_per_syscall(unsigned int nr, bool do32,
 						  uint64_t *pc_wins,
 						  uint64_t *consumed,
 						  uint64_t *misses)
 {
-	unsigned int do32_i, e_i;
+	struct cmp_hyp_pool *p;
+	unsigned int n, e_i;
 
 	if (cmp_hints_shm == NULL)
 		return;
 
-	for (do32_i = 0; do32_i < 2; do32_i++) {
-		struct cmp_hyp_pool *p =
-			&cmp_hints_shm->hyp_pools[nr][do32_i];
-		unsigned int n = p->count;
+	p = &cmp_hints_shm->hyp_pools[nr][do32 ? 1 : 0];
+	n = p->count;
+	if (n > CMP_HYP_PER_SYSCALL)
+		n = CMP_HYP_PER_SYSCALL;
+	for (e_i = 0; e_i < n; e_i++) {
+		struct cmp_hypothesis *h = &p->entries[e_i];
 
-		if (n > CMP_HYP_PER_SYSCALL)
-			n = CMP_HYP_PER_SYSCALL;
-		for (e_i = 0; e_i < n; e_i++) {
-			struct cmp_hypothesis *h = &p->entries[e_i];
-
-			*pc_wins += __atomic_load_n(
-				&h->pc_wins, __ATOMIC_RELAXED);
-			*consumed += __atomic_load_n(
-				&h->consumed_count, __ATOMIC_RELAXED);
-			*misses += __atomic_load_n(
-				&h->misses, __ATOMIC_RELAXED);
-		}
+		*pc_wins += __atomic_load_n(
+			&h->pc_wins, __ATOMIC_RELAXED);
+		*consumed += __atomic_load_n(
+			&h->consumed_count, __ATOMIC_RELAXED);
+		*misses += __atomic_load_n(
+			&h->misses, __ATOMIC_RELAXED);
 	}
 }
 /*
@@ -65,18 +62,18 @@ void kcov_cmp_sum_hyp_counters_per_syscall(unsigned int nr,
  * injection delta, print the OLD per-syscall pool's conversion
  * (per_syscall_cmp_hint_pc_wins / per_syscall_cmp_injected) alongside
  * the SHADOW typed-hypothesis per-syscall pc-wins (summed across the
- * matching hyp_pools[nr][0/1] entries).  The two columns answer the t75
- * question directly: does the typed store predict better-converting
- * picks than the flat pool on the same syscalls the flat pool is most
- * active on.
+ * hypotheses of the matching hyp_pools[nr][do32] entry).  The two
+ * columns answer the t75 question directly: does the typed store
+ * predict better-converting picks than the flat pool on the same
+ * syscalls the flat pool is most active on.
  */
 void kcov_cmp_render_oldpool_per_syscall_topn(void)
 {
-	static unsigned long prev_per_nr_injected[MAX_NR_SYSCALL];
-	static unsigned long prev_per_nr_pc_wins[MAX_NR_SYSCALL];
-	static uint64_t prev_per_nr_hyp_pc_wins[MAX_NR_SYSCALL];
+	static unsigned long prev_per_nr_injected[MAX_NR_SYSCALL][2];
+	static unsigned long prev_per_nr_pc_wins[MAX_NR_SYSCALL][2];
+	static uint64_t prev_per_nr_hyp_pc_wins[MAX_NR_SYSCALL][2];
 
-	unsigned int top_nr[10];
+	unsigned int top_id[10];
 	unsigned long top_injected[10];
 	unsigned long top_pc_wins[10];
 	unsigned long top_pc_wins_cum[10];
@@ -87,24 +84,22 @@ void kcov_cmp_render_oldpool_per_syscall_topn(void)
 	uint64_t top_hyp_misses_cum[10];
 	unsigned int top_count = 0;
 
-	unsigned int nr_syscalls_to_scan;
-	const struct syscalltable *table;
-	unsigned int i, j;
+	unsigned int bound[2];
+	unsigned int arch, i, j;
 
 	/* Per-syscall top-N: OLD per-syscall pool conversion vs SHADOW
 	 * hypothesis pc-wins.  Rank rows by per-window injected delta -- the
 	 * "kernel actually drove cmp-hint substitution into this syscall this
 	 * window" column -- so the comparison is anchored on syscalls where
 	 * the OLD pool was active enough for the conversion ratio to be
-	 * meaningful.  Hyp pc-wins is summed across the parallel
-	 * hyp_pools[nr][0/1] entries: the shadow store has no per-syscall
+	 * meaningful.  Hyp pc-wins is summed across the hypotheses of the
+	 * row's hyp_pools[nr][do32] entry: the shadow store has no per-syscall
 	 * scalar, but the per-hypothesis pc_wins counter is bumped by
 	 * cmp_hyp_credit_outcome() from the same credit drain, so the per-
-	 * syscall sum is the natural shadow counterpart. */
-	nr_syscalls_to_scan = biarch ? max_nr_64bit_syscalls : max_nr_syscalls;
-	if (nr_syscalls_to_scan > MAX_NR_SYSCALL)
-		nr_syscalls_to_scan = MAX_NR_SYSCALL;
-	table = biarch ? syscalls_64bit : syscalls;
+	 * syscall sum is the natural shadow counterpart.  Rows are (number,
+	 * ABI) pairs, each with its own ABI's counts; a row's id is
+	 * arch * MAX_NR_SYSCALL + nr. */
+	syscall_scan_bounds(bound);
 
 	memset(top_injected, 0, sizeof(top_injected));
 	memset(top_pc_wins, 0, sizeof(top_pc_wins));
@@ -115,73 +110,63 @@ void kcov_cmp_render_oldpool_per_syscall_topn(void)
 	memset(top_hyp_consumed_cum, 0, sizeof(top_hyp_consumed_cum));
 	memset(top_hyp_misses_cum, 0, sizeof(top_hyp_misses_cum));
 
-	for (i = 0; i < nr_syscalls_to_scan; i++) {
-		/* Both ABIs' counts, as the hypothesis sums beside them
-		 * add both ABIs' pools. */
-		unsigned long cur_injected = __atomic_load_n(
-			&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[i][0],
-			__ATOMIC_RELAXED) +
-					     __atomic_load_n(
-			&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[i][1],
-			__ATOMIC_RELAXED);
-		unsigned long cur_pc_wins = __atomic_load_n(
-			&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[i][0],
-			__ATOMIC_RELAXED) +
-					    __atomic_load_n(
-			&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[i][1],
-			__ATOMIC_RELAXED);
-		uint64_t cur_hyp_pc_wins_nr = 0;
-		uint64_t cur_hyp_consumed_nr = 0;
-		uint64_t cur_hyp_misses_nr = 0;
-		unsigned long delta_injected;
-		unsigned long delta_pc_wins;
-		uint64_t delta_hyp_pc_wins_nr;
+	for (arch = 0; arch < 2; arch++) {
+		for (i = 0; i < bound[arch]; i++) {
+			unsigned long cur_injected = __atomic_load_n(
+				&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[i][arch],
+				__ATOMIC_RELAXED);
+			unsigned long cur_pc_wins = __atomic_load_n(
+				&kcov_shm->cmp_hint_ps.per_syscall_cmp_hint_pc_wins[i][arch],
+				__ATOMIC_RELAXED);
+			uint64_t cur_hyp_pc_wins_nr = 0;
+			uint64_t cur_hyp_consumed_nr = 0;
+			uint64_t cur_hyp_misses_nr = 0;
+			unsigned long delta_injected;
+			unsigned long delta_pc_wins;
+			uint64_t delta_hyp_pc_wins_nr;
 
-		kcov_cmp_sum_hyp_counters_per_syscall(i,
-						      &cur_hyp_pc_wins_nr,
-						      &cur_hyp_consumed_nr,
-						      &cur_hyp_misses_nr);
+			kcov_cmp_sum_hyp_counters_per_syscall(i, arch,
+							      &cur_hyp_pc_wins_nr,
+							      &cur_hyp_consumed_nr,
+							      &cur_hyp_misses_nr);
 
-		delta_injected = (cur_injected > prev_per_nr_injected[i]) ?
-			cur_injected - prev_per_nr_injected[i] : 0;
-		delta_pc_wins  = (cur_pc_wins  > prev_per_nr_pc_wins[i])  ?
-			cur_pc_wins  - prev_per_nr_pc_wins[i]  : 0;
-		delta_hyp_pc_wins_nr = (cur_hyp_pc_wins_nr > prev_per_nr_hyp_pc_wins[i]) ?
-			cur_hyp_pc_wins_nr - prev_per_nr_hyp_pc_wins[i] : 0;
+			delta_injected = (cur_injected > prev_per_nr_injected[i][arch]) ?
+				cur_injected - prev_per_nr_injected[i][arch] : 0;
+			delta_pc_wins  = (cur_pc_wins  > prev_per_nr_pc_wins[i][arch])  ?
+				cur_pc_wins  - prev_per_nr_pc_wins[i][arch]  : 0;
+			delta_hyp_pc_wins_nr = (cur_hyp_pc_wins_nr > prev_per_nr_hyp_pc_wins[i][arch]) ?
+				cur_hyp_pc_wins_nr - prev_per_nr_hyp_pc_wins[i][arch] : 0;
 
-		prev_per_nr_injected[i]    = cur_injected;
-		prev_per_nr_pc_wins[i]     = cur_pc_wins;
-		prev_per_nr_hyp_pc_wins[i] = cur_hyp_pc_wins_nr;
+			prev_per_nr_injected[i][arch]    = cur_injected;
+			prev_per_nr_pc_wins[i][arch]     = cur_pc_wins;
+			prev_per_nr_hyp_pc_wins[i][arch] = cur_hyp_pc_wins_nr;
 
-		if (delta_injected == 0)
-			continue;
+			if (delta_injected == 0)
+				continue;
 
-		for (j = top_count; j > 0 && delta_injected > top_injected[j - 1]; j--) {
-			if (j < 10) {
-				top_injected[j]          = top_injected[j - 1];
-				top_pc_wins[j]           = top_pc_wins[j - 1];
-				top_pc_wins_cum[j]       = top_pc_wins_cum[j - 1];
-				top_injected_cum[j]      = top_injected_cum[j - 1];
-				top_hyp_pc_wins_cum[j]   = top_hyp_pc_wins_cum[j - 1];
-				top_hyp_pc_wins_delta[j] = top_hyp_pc_wins_delta[j - 1];
-				top_hyp_consumed_cum[j]  = top_hyp_consumed_cum[j - 1];
-				top_hyp_misses_cum[j]    = top_hyp_misses_cum[j - 1];
-				top_nr[j]                = top_nr[j - 1];
+			for (j = top_count; j > 0 && delta_injected > top_injected[j - 1]; j--) {
+				if (j < 10) {
+					top_injected[j]          = top_injected[j - 1];
+					top_pc_wins[j]           = top_pc_wins[j - 1];
+					top_pc_wins_cum[j]       = top_pc_wins_cum[j - 1];
+					top_injected_cum[j]      = top_injected_cum[j - 1];
+					top_hyp_pc_wins_cum[j]   = top_hyp_pc_wins_cum[j - 1];
+					top_hyp_pc_wins_delta[j] = top_hyp_pc_wins_delta[j - 1];
+					top_hyp_consumed_cum[j]  = top_hyp_consumed_cum[j - 1];
+					top_hyp_misses_cum[j]    = top_hyp_misses_cum[j - 1];
+					top_id[j]                = top_id[j - 1];
+				}
 			}
-		}
-		{
-			unsigned int kk = j;
-
-			if (kk < 10) {
-				top_injected[kk]          = delta_injected;
-				top_pc_wins[kk]           = delta_pc_wins;
-				top_pc_wins_cum[kk]       = cur_pc_wins;
-				top_injected_cum[kk]      = cur_injected;
-				top_hyp_pc_wins_cum[kk]   = cur_hyp_pc_wins_nr;
-				top_hyp_pc_wins_delta[kk] = delta_hyp_pc_wins_nr;
-				top_hyp_consumed_cum[kk]  = cur_hyp_consumed_nr;
-				top_hyp_misses_cum[kk]    = cur_hyp_misses_nr;
-				top_nr[kk]                = i;
+			if (j < 10) {
+				top_injected[j]          = delta_injected;
+				top_pc_wins[j]           = delta_pc_wins;
+				top_pc_wins_cum[j]       = cur_pc_wins;
+				top_injected_cum[j]      = cur_injected;
+				top_hyp_pc_wins_cum[j]   = cur_hyp_pc_wins_nr;
+				top_hyp_pc_wins_delta[j] = delta_hyp_pc_wins_nr;
+				top_hyp_consumed_cum[j]  = cur_hyp_consumed_nr;
+				top_hyp_misses_cum[j]    = cur_hyp_misses_nr;
+				top_id[j]                = arch * MAX_NR_SYSCALL + i;
 				if (top_count < 10)
 					top_count++;
 			}
@@ -192,18 +177,18 @@ void kcov_cmp_render_oldpool_per_syscall_topn(void)
 		return;
 
 	stats_log_write("KCOV CMP per-syscall old-pool vs shadow-hyp pc-wins (top by injected delta):\n");
-	stats_log_write("  %-24s %10s %10s %8s %10s %10s %10s %10s\n",
-			"syscall", "inj+", "old-pc+", "old-pc%",
+	stats_log_write("  %-24s %-9s %10s %10s %8s %10s %10s %10s %10s\n",
+			"syscall", "arch", "inj+", "old-pc+", "old-pc%",
 			"hyp-pc+", "hyp-pc-tot", "consume", "miss");
 	for (j = 0; j < top_count; j++) {
-		struct syscallentry *entry = table[top_nr[j]].entry;
-		const char *name = entry ? entry->name : "???";
+		bool do32 = top_id[j] >= MAX_NR_SYSCALL;
 		unsigned int pct = top_injected_cum[j] ?
 			(unsigned int)((top_pc_wins_cum[j] * 100UL) /
 				       top_injected_cum[j]) : 0;
 
-		stats_log_write("  %-24s %10lu %10lu %7u%% %10lu %10lu %10lu %10lu\n",
-				name,
+		stats_log_write("  %-24s [arch=%s] %10lu %10lu %7u%% %10lu %10lu %10lu %10lu\n",
+				print_syscall_name(top_id[j] % MAX_NR_SYSCALL, do32),
+				do32 ? "32" : "64",
 				top_injected[j],
 				top_pc_wins[j],
 				pct,

@@ -30,7 +30,7 @@ void kcov_cmp_render_reexec_skip_reason_breakdown(long elapsed,
 						  unsigned long delta_reexec_gate_skip_rate, unsigned long cur_reexec_gate_skip_rate,
 						  unsigned long delta_reexec_gate_pass, unsigned long cur_reexec_gate_pass);
 
-void kcov_cmp_sum_hyp_counters_per_syscall(unsigned int nr,
+void kcov_cmp_sum_hyp_counters_per_syscall(unsigned int nr, bool do32,
 					   uint64_t *pc_wins,
 					   uint64_t *consumed,
 					   uint64_t *misses);
