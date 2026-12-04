@@ -360,7 +360,7 @@ void kcov_disable(struct kcov_child *kc)
 	}
 }
 
-void kcov_note_extrafork(struct kcov_child *kc, unsigned int nr)
+void kcov_note_extrafork(struct kcov_child *kc, unsigned int nr, bool do32)
 {
 	/* Denominator bump runs even when the child has no kcov (kc==NULL
 	 * or !kc->active): per_syscall_extrafork_calls[] is a count of
@@ -371,7 +371,7 @@ void kcov_note_extrafork(struct kcov_child *kc, unsigned int nr)
 	 * builds only.  MAX_NR_SYSCALL upper-bound matches every other
 	 * per_syscall_*[] writer in this file. */
 	if (kcov_shm != NULL && nr < MAX_NR_SYSCALL)
-		__atomic_fetch_add(&kcov_shm->per_syscall.per_syscall_extrafork_calls[nr],
+		__atomic_fetch_add(&kcov_shm->per_syscall.per_syscall_extrafork_calls[nr][do32],
 				   1, __ATOMIC_RELAXED);
 
 	if (kc == NULL || !kc->active)

@@ -5,8 +5,9 @@
  * fd they opened, the coupling validator keeps F_SETSIG to signals the parent
  * ignores, the kernel is handed the slots the validator vetted, a fork
  * failing in a dead pid namespace recycles the child, a compat call
- * reaches the kernel with all six arguments, and a call whose kernel-entry
- * seal fails reports no answer.
+ * reaches the kernel with all six arguments, a compat EXTRA_FORK call is
+ * counted under its own ABI, and a call whose kernel-entry seal fails
+ * reports no answer.
  */
 
 #include <errno.h>
@@ -43,8 +44,10 @@
 bool dry_run;
 unsigned int frontier_noise_sample;
 
-/* How many dispatches went through do_extrafork(). */
+/* How many dispatches went through do_extrafork(), and the ABI the last
+ * was noted under. */
 static unsigned int extrafork_notes;
+static bool extrafork_note_do32;
 
 /*
  * What __do_syscall() and do_extrafork() reach that the test binary does
@@ -60,10 +63,11 @@ void kcov_enable_remote(struct kcov_child *kc, unsigned int id,
 }
 void kcov_disable(struct kcov_child *kc) { (void)kc; }
 
-void kcov_note_extrafork(struct kcov_child *kc, unsigned int nr)
+void kcov_note_extrafork(struct kcov_child *kc, unsigned int nr, bool do32)
 {
 	(void)kc; (void)nr;
 	extrafork_notes++;
+	extrafork_note_do32 = do32;
 }
 
 void validator_rejected_bump(void) { }
@@ -439,6 +443,7 @@ static void selftest_vetted_slots_dispatched(void)
 #ifdef DO_32_SYSCALL
 /* i386 syscall numbers, as a compat call names them. */
 #define NR_GETPID_I386	20
+#define NR_GETPPID_I386	64
 #define NR_FUTEX_I386	240
 
 /* Without IA32 emulation, int $0x80 faults; probe it in a fork. */
@@ -502,6 +507,37 @@ static void selftest_compat_sixth_arg(void)
 	munmap(child, sizeof(*child));
 	munmap(word, page_size);
 }
+
+/* A compat EXTRA_FORK call is counted under the compat syscall it ran,
+ * not under its native twin, which has the same number. */
+static void selftest_compat_extrafork(void)
+{
+#ifdef __SANITIZE_ADDRESS__
+	printf("(do_extrafork is compiled out under ASAN, skipping the compat EXTRA_FORK call) ");
+#else
+	struct syscallentry entry = { .name = "probe", .flags = EXTRA_FORK };
+	struct childdata *child;
+	struct syscallrecord *rec;
+
+	if (!have_compat_calls()) {
+		printf("(no IA32 emulation, skipping the compat EXTRA_FORK call) ");
+		return;
+	}
+	child = map_child();
+	rec = &child->syscall;
+	rec->do32bit = true;
+	rec->nr = NR_GETPPID_I386;
+	extrafork_notes = 0;
+	extrafork_note_do32 = false;
+	do_syscall(rec, &entry, &child->kcov, child);
+
+	if (extrafork_notes != 1 || !extrafork_note_do32)
+		BUG("dispatch_extrafork: a compat EXTRA_FORK call was counted under the native ABI");
+	if (rec->retval != (unsigned long)getpid())
+		BUG("dispatch_extrafork: the compat grandchild's outcome did not reach the caller's record");
+	munmap(child, sizeof(*child));
+#endif
+}
 #endif
 
 /* A call whose seal fails never enters the kernel, and its record says
@@ -540,6 +576,7 @@ void dispatch_extrafork_self_check(void)
 	selftest_vetted_slots_dispatched();
 #ifdef DO_32_SYSCALL
 	selftest_compat_sixth_arg();
+	selftest_compat_extrafork();
 #endif
 	selftest_seal_failure();
 }

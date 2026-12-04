@@ -712,11 +712,11 @@ out:
 	 * kcov_collect() would re-read that count and re-account the
 	 * prior call's PCs as EXTRA_FORK coverage, skewing total_calls /
 	 * per_syscall_calls / warm-known-hits / diagnostics counters.
-	 * Pass rec->nr so the helper can also bump
-	 * per_syscall_extrafork_calls[nr]: the missing kcov_collect()
+	 * Pass rec->nr and rec->do32bit so the helper can also bump
+	 * per_syscall_extrafork_calls[nr][do32]: the missing kcov_collect()
 	 * means execve/execveat/vfork never touch per_syscall_calls[] or
 	 * per_syscall_edges[], so downstream productivity ratios need a
 	 * dedicated denominator to tell "EXTRA_FORK, coverage inherently
 	 * unmeasurable via kcov" from "dead syscall". */
-	kcov_note_extrafork(&child->kcov, rec->nr);
+	kcov_note_extrafork(&child->kcov, rec->nr, rec->do32bit);
 }

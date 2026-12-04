@@ -36,8 +36,10 @@ unsigned long per_syscall_calls[MAX_NR_SYSCALL][PICKER_NCTX][2];
  * IS dispatching them thousands of times.  Bumped once per
  * EXTRA_FORK bypass from kcov_note_extrafork() below so consumers
  * (stats.c JSON emit, downstream analysis) can distinguish "dead
- * syscall" from "coverage-inherently-unmeasurable via kcov". */
-unsigned long per_syscall_extrafork_calls[MAX_NR_SYSCALL];
+ * syscall" from "coverage-inherently-unmeasurable via kcov".
+ * [nr][do32 ? 1 : 0]: a biarch build's two tables give one number to
+ * different syscalls. */
+unsigned long per_syscall_extrafork_calls[MAX_NR_SYSCALL][2];
 /* total_calls at the syscall's last new edge, [nr][do32 ? 1 : 0]: a
  * biarch build's two tables give one number to different syscalls,
  * and the cold-skip gap of each is its own. */

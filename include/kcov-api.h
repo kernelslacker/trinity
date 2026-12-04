@@ -48,14 +48,14 @@ void kcov_disable(struct kcov_child *kc);
  *      and re-account the same PCs / cmp records against the current
  *      slot.  No-op when KCOV is disabled or the slot is inactive.
  *
- *   2. Bump per_syscall_extrafork_calls[nr] so the EXTRA_FORK dispatch
+ *   2. Bump per_syscall_extrafork_calls[nr][do32] so the EXTRA_FORK dispatch
  *      is denominator-visible: without this the syscall has neither a
  *      per_syscall_calls[] bump (kcov_collect() skipped) nor a
  *      per_syscall_edges[] bump, and downstream edges/calls ratios
  *      mis-class it as dead weight.  Does NOT try to attribute
  *      grandchild coverage back to the parent -- that is a much larger
  *      change requiring a second kcov fd on the throwaway pid. */
-void kcov_note_extrafork(struct kcov_child *kc, unsigned int nr);
+void kcov_note_extrafork(struct kcov_child *kc, unsigned int nr, bool do32);
 
 bool kcov_bracket_begin(struct kcov_child *kc);
 unsigned long kcov_bracket_end(struct kcov_child *kc,
