@@ -1537,6 +1537,12 @@ FAKE_SRCS	+= frontier_cold_weight_test.c
 PARENT_SRCS	+= $(TOP)/strategy/strategy-frontier-cool.c
 FAKE_SRCS	+= frontier_cool_test.c
 
+# strategy/strategy-frontier.c brings the frontier ring's producers and
+# frontier_recent_count(), which frontier_ring_test.c holds to the ABI of
+# the syscall that found the edge.
+PARENT_SRCS	+= $(TOP)/strategy/strategy-frontier.c
+FAKE_SRCS	+= frontier_ring_test.c
+
 # strategy/strategy-frontier-errno.c brings the errno-plateau decay
 # predicate, which frontier_errno_test.c holds to the ABI of the syscall
 # it judges.

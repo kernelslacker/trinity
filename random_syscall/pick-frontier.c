@@ -52,11 +52,11 @@
 
 /* Live-ring (max_weight > 2) accept of set_syscall_nr_coverage_frontier();
  * false means retry. */
-static bool frontier_live_accept(unsigned int syscallnr,
+static bool frontier_live_accept(unsigned int syscallnr, bool do32,
 				 unsigned long max_weight,
 				 struct childdata *child)
 {
-	unsigned long w = frontier_recent_count(syscallnr);
+	unsigned long w = frontier_recent_count(syscallnr, do32);
 	unsigned long soft_max = (unsigned long)ilog2_ul(max_weight) *
 				 FRONTIER_SOFT_SCALE;
 	unsigned long denom = soft_max + 1UL;
@@ -626,7 +626,7 @@ retry:
 	 *    explored and away from the few syscalls that already produced
 	 *    most of the saturated coverage. */
 	if (max_weight > 2) {
-		if (!frontier_live_accept(syscallnr, max_weight, child))
+		if (!frontier_live_accept(syscallnr, do32, max_weight, child))
 			goto retry;
 	} else {
 		if (!frontier_silent_accept(syscallnr, do32, child))

@@ -56,7 +56,7 @@ frontier_spare_lane_decide(unsigned int syscallnr, bool do32)
 	unsigned long cmp_now, cmp_base;
 	unsigned long errno_now, errno_base;
 
-	if (frontier_recent_count(syscallnr) != 0)
+	if (frontier_recent_count(syscallnr, do32) != 0)
 		return FRONTIER_SPARE_WINDOWED_EDGES;
 
 	/* Both ABIs' inserts, as the baseline holds them. */

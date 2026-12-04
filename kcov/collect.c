@@ -276,7 +276,7 @@ static void kcov_account_new_edge(struct kcov_child *kc, unsigned int nr,
 	 * coverage-frontier picker (when active) can bias
 	 * selection toward syscalls currently producing fresh
 	 * coverage. */
-	frontier_record_new_edge(nr);
+	frontier_record_new_edge(nr, do32);
 }
 
 /*

@@ -612,24 +612,25 @@ struct shm_s {
 
 	/* Per-syscall frontier-edge ring + cached recent-count / max.  The
 	 * coverage-frontier picker biases its uniform pick by each
-	 * syscall's recent NEW-edge count.  frontier_history[nr][slot]
-	 * counts new edges per rotation window (multi-producer, atomic
-	 * add); frontier_slot advances once per rotation; the *_cached
-	 * fields let the picker read the recent-count / max with single
-	 * RELAXED loads.  See include/strategy.h and
+	 * syscall's recent NEW-edge count.  frontier_history[nr][ctx][abi]
+	 * [slot] counts new edges per rotation window (multi-producer,
+	 * atomic add); frontier_slot advances once per rotation; the
+	 * *_cached fields let the picker read the recent-count / max with
+	 * single RELAXED loads.  See include/strategy.h and
 	 * Documentation/shm-state.md (Coverage-frontier picker state). */
-	/* [nr][picker_context][slot] and [nr][picker_context] -- the
-	 * picker_context dim splits the frontier-edge ring and its
-	 * cached sum per caller-context so a context-specific edge
+	/* [nr][picker_context][do32 ? 1 : 0][slot] and the same without
+	 * [slot] -- the picker_context dim splits the frontier-edge ring and
+	 * its cached sum per caller-context so a context-specific edge
 	 * cluster does not poison the INIT-slice weight the roulette
 	 * wheel consumes.  frontier_window_advance() rotates every
 	 * per-nr slice across every context, so an idle context's
 	 * ring/cache still ages out (a no-op sweep at baseline since
-	 * PICKER_CTX_INIT is the only writer).  Baseline: INIT slice
-	 * byte-identical to the pre-widening flat counter. */
-	uint32_t frontier_history[MAX_NR_SYSCALL][PICKER_NCTX][FRONTIER_DECAY_WINDOWS];
+	 * PICKER_CTX_INIT is the only writer).  The ABI dim keeps apart
+	 * the two syscalls a biarch build's tables give one number, as
+	 * per_syscall_edges does. */
+	uint32_t frontier_history[MAX_NR_SYSCALL][PICKER_NCTX][2][FRONTIER_DECAY_WINDOWS];
 	uint32_t frontier_slot;
-	uint32_t frontier_recent_count_cached[MAX_NR_SYSCALL][PICKER_NCTX];
+	uint32_t frontier_recent_count_cached[MAX_NR_SYSCALL][PICKER_NCTX][2];
 	unsigned int frontier_max_weight_cached;
 
 	/* EFAULT-probe cache for ioctl arg classification; open-addressing

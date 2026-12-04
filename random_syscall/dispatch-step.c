@@ -838,7 +838,8 @@ bool dispatch_step(struct childdata *child, struct syscallentry *entry,
 	    __atomic_load_n(&kcov_transition_reward_mode,
 			    __ATOMIC_RELAXED) ==
 	    KCOV_TRANSITION_REWARD_COMBINED)
-		frontier_record_transition_edge((unsigned int)rec->nr);
+		frontier_record_transition_edge((unsigned int)rec->nr,
+						rec->do32bit);
 
 	output_syscall_postfix(rec);
 

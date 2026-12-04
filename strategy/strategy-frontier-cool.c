@@ -238,7 +238,7 @@ void frontier_barren_demote(unsigned int syscallnr, bool do32)
 
 	if (edges != 0)
 		return;
-	if (frontier_recent_count(syscallnr) != 0)
+	if (frontier_recent_count(syscallnr, do32) != 0)
 		return;
 
 	__atomic_fetch_add(&shm->stats.frontier.saturation.barren_would_skip,

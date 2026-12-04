@@ -687,25 +687,25 @@ unsigned long bandit_cmp_observe(unsigned long *trace_buf, unsigned int nr,
 
 /*
  * Bump the per-syscall frontier-edge ring slot when kcov_collect
- * reports a NEW edge for syscall nr.  Called from kcov.c on the
- * found_new branch.  Out-of-range nr is silently dropped.
+ * reports a NEW edge for syscall nr of the do32 table.  Called from
+ * kcov.c on the found_new branch.  Out-of-range nr is silently dropped.
  *
  * "Frontier" here means an edge hit for the first time within the
  * current FRONTIER_DECAY_WINDOWS rotations: a syscall that keeps
  * producing first-time edges has unmined coverage worth re-exercising.
  */
-void frontier_record_new_edge(unsigned int nr);
+void frontier_record_new_edge(unsigned int nr, bool do32);
 
 /*
- * Sum of the per-syscall frontier ring across all slots, capped to
- * a sensible u32.  O(1): the running sum is maintained in
- * shm->frontier_recent_count_cached[] -- producers bump the cache on
- * each new-edge add and frontier_window_advance() ages out the
- * outgoing slot's contribution -- so this is a single relaxed load.
- * Called by the coverage-frontier picker once per syscall slot during
- * the weighted-pick walk.
+ * Sum of syscall nr's frontier ring (the do32 table's) across all
+ * slots, capped to a sensible u32.  O(1): the running sum is
+ * maintained in shm->frontier_recent_count_cached[] -- producers bump
+ * the cache on each new-edge add and frontier_window_advance() ages
+ * out the outgoing slot's contribution -- so this is a single relaxed
+ * load.  Called by the coverage-frontier picker once per syscall slot
+ * during the weighted-pick walk.
  */
-unsigned long frontier_recent_count(unsigned int nr);
+unsigned long frontier_recent_count(unsigned int nr, bool do32);
 
 /*
  * Advance the frontier-edge ring to the next slot and zero it.  Called

@@ -165,7 +165,7 @@ extern enum expensive_adaptive_mode expensive_adaptive_mode;
  * kcov_transition_reward_mode keeps "who is allowed to call this"
  * co-located with "what makes calling this meaningful".  See the
  * function body for the contract. */
-void frontier_record_transition_edge(unsigned int nr);
+void frontier_record_transition_edge(unsigned int nr, bool do32);
 
 /* KCOV trace modes */
 #define KCOV_TRACE_PC  0

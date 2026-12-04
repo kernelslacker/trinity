@@ -25,7 +25,7 @@ static uint32_t ring_sum(void)
 	unsigned int s;
 
 	for (s = 0; s < FRONTIER_DECAY_WINDOWS; s++)
-		sum += shm->frontier_history[NR][PICKER_CTX_INIT][s];
+		sum += shm->frontier_history[NR][PICKER_CTX_INIT][0][s];
 	return sum;
 }
 
@@ -34,8 +34,8 @@ static void record_edge(void)
 {
 	uint32_t slot = shm->frontier_slot & (FRONTIER_DECAY_WINDOWS - 1);
 
-	shm->frontier_history[NR][PICKER_CTX_INIT][slot]++;
-	shm->frontier_recent_count_cached[NR][PICKER_CTX_INIT]++;
+	shm->frontier_history[NR][PICKER_CTX_INIT][0][slot]++;
+	shm->frontier_recent_count_cached[NR][PICKER_CTX_INIT][0]++;
 }
 
 static void rotate_in_sync(const char *what)
@@ -43,7 +43,7 @@ static void rotate_in_sync(const char *what)
 	unsigned long clamped = shm->stats.frontier.core.underflow_prevented;
 
 	frontier_window_advance();
-	if (shm->frontier_recent_count_cached[NR][PICKER_CTX_INIT] != ring_sum())
+	if (shm->frontier_recent_count_cached[NR][PICKER_CTX_INIT][0] != ring_sum())
 		BUG(what);
 	if (shm->stats.frontier.core.underflow_prevented != clamped)
 		BUG("frontier window: a rotation took more off the weight than it held");
@@ -58,8 +58,8 @@ void frontier_window_self_check(void)
 	max_nr_syscalls = NR + 1;
 	memset(shm->frontier_history[NR], 0, sizeof(shm->frontier_history[NR]));
 	for (s = 0; s < FRONTIER_DECAY_WINDOWS; s++)
-		shm->frontier_history[NR][PICKER_CTX_INIT][s] = 4;
-	shm->frontier_recent_count_cached[NR][PICKER_CTX_INIT] = ring_sum();
+		shm->frontier_history[NR][PICKER_CTX_INIT][0][s] = 4;
+	shm->frontier_recent_count_cached[NR][PICKER_CTX_INIT][0] = ring_sum();
 	shm->frontier_slot = FRONTIER_DECAY_WINDOWS - 1;
 
 	shm->stats.frontier.per_syscall.live_miss_streak_per_syscall[NR] =

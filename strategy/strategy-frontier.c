@@ -142,9 +142,12 @@ void topo_pair_record_shadow(unsigned int nr, unsigned int reason)
  * a new PC edge (frontier_record_new_edge()) or a transition flip
  * (frontier_record_transition_edge()): bump the ring and its cached
  * sum, release the silent and LIVE-miss streaks, re-arm the no-novelty
- * baselines and ratchet the cached max.
+ * baselines and ratchet the cached max.  A biarch build's two tables
+ * give one number to different syscalls, so the ring and its sum are
+ * @do32's.
  */
-static void frontier_record_productive(unsigned int nr, unsigned int ctx)
+static void frontier_record_productive(unsigned int nr, unsigned int ctx,
+				       bool do32)
 {
 	uint32_t slot;
 	unsigned long w;
@@ -155,10 +158,10 @@ static void frontier_record_productive(unsigned int nr, unsigned int ctx)
 	/* Ring + cached sum are keyed by the caller-context stamp so a
 	 * context-specific edge cluster does not pollute the INIT-slice
 	 * roulette weight. */
-	__atomic_fetch_add(&shm->frontier_history[nr][ctx][slot], 1U,
+	__atomic_fetch_add(&shm->frontier_history[nr][ctx][do32][slot], 1U,
 			   __ATOMIC_RELAXED);
-	__atomic_fetch_add(&shm->frontier_recent_count_cached[nr][ctx], 1U,
-			   __ATOMIC_RELAXED);
+	__atomic_fetch_add(&shm->frontier_recent_count_cached[nr][ctx][do32],
+			   1U, __ATOMIC_RELAXED);
 
 	/* SHADOW-ONLY silent-streak reset.  frontier_record_new_edge() is
 	 * the canonical per-syscall new-edge productive-event hook --
@@ -245,7 +248,7 @@ static void frontier_record_productive(unsigned int nr, unsigned int ctx)
 	 * max can clobber our store with its (also-correct) value, and a
 	 * racing rotation will overwrite with the authoritative recompute.
 	 * Both outcomes leave the cache within one window's slack. */
-	w = frontier_recent_count(nr);
+	w = frontier_recent_count(nr, do32);
 	if (w > UINT_MAX)
 		w = UINT_MAX;
 	cached = __atomic_load_n(&shm->frontier_max_weight_cached,
@@ -255,14 +258,14 @@ static void frontier_record_productive(unsigned int nr, unsigned int ctx)
 				 (unsigned int)w, __ATOMIC_RELAXED);
 }
 
-void frontier_record_new_edge(unsigned int nr)
+void frontier_record_new_edge(unsigned int nr, bool do32)
 {
 	struct childdata *cc = this_child();
 
 	if (nr >= MAX_NR_SYSCALL)
 		return;
 
-	frontier_record_productive(nr, picker_ctx_of(cc));
+	frontier_record_productive(nr, picker_ctx_of(cc), do32);
 
 	/* RedQueen-source PC-edge attribution.  When the call that produced
 	 * this new edge was a replay of a corpus entry whose args were
@@ -325,15 +328,15 @@ void frontier_record_new_edge(unsigned int nr)
  * (frontier_silent_streak_per_syscall is a "consecutive cold windows"
  * counter, agnostic to PC vs transition).
  */
-void frontier_record_transition_edge(unsigned int nr)
+void frontier_record_transition_edge(unsigned int nr, bool do32)
 {
 	if (nr >= MAX_NR_SYSCALL)
 		return;
 
-	frontier_record_productive(nr, picker_ctx_of(this_child()));
+	frontier_record_productive(nr, picker_ctx_of(this_child()), do32);
 }
 
-unsigned long frontier_recent_count(unsigned int nr)
+unsigned long frontier_recent_count(unsigned int nr, bool do32)
 {
 	unsigned int ctx;
 
@@ -347,8 +350,9 @@ unsigned long frontier_recent_count(unsigned int nr)
 	 * parent-side stats paths where INIT is the safe default (and
 	 * the only context that any writer touches at baseline anyway). */
 	ctx = picker_ctx_of(this_child());
-	return __atomic_load_n(&shm->frontier_recent_count_cached[nr][ctx],
-			       __ATOMIC_RELAXED);
+	return __atomic_load_n(
+		&shm->frontier_recent_count_cached[nr][ctx][do32],
+		__ATOMIC_RELAXED);
 }
 
 /*

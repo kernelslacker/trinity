@@ -6,19 +6,19 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "arch.h"		/* biarch */
 #include "shm.h"
 #include "stats.h"
 #include "strategy.h"
-#include "syscall.h"		/* MAX_NR_SYSCALL */
-#include "tables.h"		/* max_nr_*_syscalls */
+#include "tables.h"		/* syscall_scan_bounds */
 
 /*
  * Age the retiring slot @next out of every picker-context slice of
- * @nr's ring, halving the live slots while the LIVE-miss cooldown
- * holds, and return the largest sum the slices keep.
+ * @nr's ring in table @abi (1 for compat), halving the live slots while
+ * the LIVE-miss cooldown holds, and return the largest sum the slices
+ * keep.
  */
-static unsigned long frontier_rotate_nr(unsigned int nr, uint32_t next)
+static unsigned long frontier_rotate_nr(unsigned int nr, unsigned int abi,
+					uint32_t next)
 {
 	unsigned long max_weight = 0;
 	unsigned int ctx;
@@ -70,7 +70,7 @@ static unsigned long frontier_rotate_nr(unsigned int nr, uint32_t next)
 		uint64_t take;
 
 		old_slot = __atomic_exchange_n(
-			&shm->frontier_history[nr][ctx][next],
+			&shm->frontier_history[nr][ctx][abi][next],
 			0U, __ATOMIC_RELAXED);
 
 		/* F4(X) halves the ring itself, not just the cached
@@ -90,12 +90,12 @@ static unsigned long frontier_rotate_nr(unsigned int nr, uint32_t next)
 				if (s == next)
 					continue;
 				v = __atomic_load_n(
-					&shm->frontier_history[nr][ctx][s],
+					&shm->frontier_history[nr][ctx][abi][s],
 					__ATOMIC_RELAXED);
 				if (v == 0)
 					continue;
 				__atomic_fetch_sub(
-					&shm->frontier_history[nr][ctx][s],
+					&shm->frontier_history[nr][ctx][abi][s],
 					v - v / 2, __ATOMIC_RELAXED);
 				halved += v - v / 2;
 			}
@@ -110,7 +110,7 @@ static unsigned long frontier_rotate_nr(unsigned int nr, uint32_t next)
 		 * at most a handful of retries and removes the
 		 * underflow case unconditionally. */
 		old_cached = __atomic_load_n(
-			&shm->frontier_recent_count_cached[nr][ctx],
+			&shm->frontier_recent_count_cached[nr][ctx][abi],
 			__ATOMIC_RELAXED);
 		do {
 			if (old_cached >= take)
@@ -118,7 +118,7 @@ static unsigned long frontier_rotate_nr(unsigned int nr, uint32_t next)
 			else
 				new_sum = 0;
 		} while (!__atomic_compare_exchange_n(
-				 &shm->frontier_recent_count_cached[nr][ctx],
+				 &shm->frontier_recent_count_cached[nr][ctx][abi],
 				 &old_cached, new_sum, false,
 				 __ATOMIC_RELAXED, __ATOMIC_RELAXED));
 		if (old_cached < take)
@@ -139,8 +139,8 @@ static unsigned long frontier_rotate_nr(unsigned int nr, uint32_t next)
 void frontier_window_advance(void)
 {
 	uint32_t cur, next;
-	unsigned int nr;
-	unsigned int nr_to_scan;
+	unsigned int nr, abi;
+	unsigned int bound[2];
 	unsigned long max_weight = 0;
 
 	/* Clear-then-publish, the opposite of the previous order.  The old
@@ -183,36 +183,18 @@ void frontier_window_advance(void)
 	 * work per rotation, and (worse) touched the same cache lines the
 	 * per-nr producer fetch_add paths in child processes hit, so the
 	 * dead-slot sweep also cost cross-CPU coherence traffic against
-	 * live producers.
-	 *
-	 * The ring is a shared per-nr index space under biarch: both the
-	 * 32-bit and 64-bit producer paths call frontier_record_new_edge()
-	 * with a bare syscall nr and no do32 discriminator, so under biarch
-	 * the array holds contributions from either table at the same slot.
-	 * Clamping just to max_nr_64bit_syscalls the way the top-syscalls
-	 * dump path does would leave 32-bit-only slots in the [max_nr_64bit
-	 * _syscalls, max_nr_32bit_syscalls) range never decayed -- their
-	 * cached sums would grow monotonically and their history slots
-	 * would never zero out.  So under biarch we clamp to the larger of
-	 * the two counts.  Under uniarch max_nr_syscalls is the single
-	 * populated bound.  MIN with MAX_NR_SYSCALL is kept as a hard guard
-	 * so a future bump to either count beyond the array size cannot
-	 * walk past the end. */
-	if (biarch) {
-		nr_to_scan = max_nr_64bit_syscalls > max_nr_32bit_syscalls
-				? max_nr_64bit_syscalls
-				: max_nr_32bit_syscalls;
-	} else {
-		nr_to_scan = max_nr_syscalls;
-	}
-	if (nr_to_scan > MAX_NR_SYSCALL)
-		nr_to_scan = MAX_NR_SYSCALL;
+	 * live producers.  Each ABI's slice is swept to its own table's
+	 * length, so a compat table longer than the native one still has
+	 * its tail aged out. */
+	syscall_scan_bounds(bound);
 
-	for (nr = 0; nr < nr_to_scan; nr++) {
-		unsigned long w = frontier_rotate_nr(nr, next);
+	for (abi = 0; abi < 2; abi++) {
+		for (nr = 0; nr < bound[abi]; nr++) {
+			unsigned long w = frontier_rotate_nr(nr, abi, next);
 
-		if (w > max_weight)
-			max_weight = w;
+			if (w > max_weight)
+				max_weight = w;
+		}
 	}
 
 	/* Publish the new slot only after every per-nr clear has landed.

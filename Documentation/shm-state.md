@@ -683,20 +683,22 @@ Per-syscall frontier-edge ring -- see `include/strategy.h`.  The
 coverage-frontier picker biases its uniform pick by each syscall's
 recent NEW-edge count.
 
-### `frontier_history[MAX_NR_SYSCALL][PICKER_NCTX][FRONTIER_DECAY_WINDOWS]` + `frontier_slot`
+### `frontier_history[MAX_NR_SYSCALL][PICKER_NCTX][2][FRONTIER_DECAY_WINDOWS]` + `frontier_slot`
 
-`frontier_history[nr][ctx][slot]` counts NEW edges syscall `nr` produced
-under picker context `ctx` during the rotation window mapped to `slot`.
-`ctx` is `enum picker_context` (`include/picker-context.h`): the axis
-keeps a context-specific edge cluster from poisoning the INIT slice's
-weight, and only `PICKER_CTX_INIT` is written today.  Slot is an index
-in `[0, FRONTIER_DECAY_WINDOWS)`; the slot currently being filled is
+`frontier_history[nr][ctx][abi][slot]` counts NEW edges syscall `nr` of
+table `abi` (1 for compat) produced under picker context `ctx` during
+the rotation window mapped to `slot`.  `ctx` is `enum picker_context`
+(`include/picker-context.h`): the axis keeps a context-specific edge
+cluster from poisoning the INIT slice's weight, and only
+`PICKER_CTX_INIT` is written today.  `abi` keeps apart the two syscalls
+a biarch build's tables give one number.  Slot is an index in
+`[0, FRONTIER_DECAY_WINDOWS)`; the slot currently being filled is
 `(frontier_slot & mask)`, advanced once per rotation by the
 CAS-winning child via `frontier_window_advance()`, which rotates the
-slice of every context so an idle context still ages out.  Sum across
-all slots of the INIT slice is the syscall's "recent frontier-edge
-count" -- the weight the coverage-frontier picker biases its uniform
-pick toward.
+slice of every context, each ABI's up to its own table's length, so an
+idle context still ages out.  Sum across all slots of the INIT slice
+is the syscall's "recent frontier-edge count" -- the weight the
+coverage-frontier picker biases its uniform pick toward.
 
 Bumped on the `kcov_collect` new-edge branch by every child
 (multi-producer, atomic add).  Slot rotation zeroes the new slot
@@ -704,35 +706,35 @@ before publishing the new index, so a producer racing the rotation
 either bumps the previous (still-valid) slot or the freshly cleared
 new slot -- both attribute correctly within the K-window decay.
 
-Sized `MAX_NR_SYSCALL * PICKER_NCTX * FRONTIER_DECAY_WINDOWS * 4 = 64 KiB`,
-well under the `cmp_novelty[]` block above.
+Sized `MAX_NR_SYSCALL * PICKER_NCTX * 2 * FRONTIER_DECAY_WINDOWS * 4 =
+128 KiB`, well under the `cmp_novelty[]` block above.
 
-### `frontier_recent_count_cached[MAX_NR_SYSCALL][PICKER_NCTX]`
+### `frontier_recent_count_cached[MAX_NR_SYSCALL][PICKER_NCTX][2]`
 
-Per-syscall, per-context cached recent-edge count -- running sum of
-`frontier_history[nr][ctx][*]` across the live ring, maintained
-incrementally so `frontier_recent_count(nr)` is a single RELAXED load
-instead of an `O(FRONTIER_DECAY_WINDOWS)` walk.  Producers `fetch_add
-1` here in lockstep with the per-slot bump; the window rotator
-subtracts the just-zeroed slot's contribution from this counter in the
-same pass that clears the slot.  Same RELAXED race envelope as
-`frontier_history` -- a producer add that interleaves with the
-rotation's exchange-then-subtract can leave cached one bump above the
-live sum, bounded by one window and folded back in by the next
+Per-syscall, per-context, per-ABI cached recent-edge count -- running
+sum of `frontier_history[nr][ctx][abi][*]` across the live ring,
+maintained incrementally so `frontier_recent_count(nr, do32)` is a
+single RELAXED load instead of an `O(FRONTIER_DECAY_WINDOWS)` walk.
+Producers `fetch_add 1` here in lockstep with the per-slot bump; the
+window rotator subtracts the just-zeroed slot's contribution from this
+counter in the same pass that clears the slot.  Same RELAXED race
+envelope as `frontier_history` -- a producer add that interleaves with
+the rotation's exchange-then-subtract can leave cached one bump above
+the live sum, bounded by one window and folded back in by the next
 rotation.
 
 ### `frontier_max_weight_cached`
 
-Cached max of `frontier_recent_count()` across all syscalls -- the
-rejection-sampling acceptance ratio in the coverage-frontier picker
-uses this as the bias-mass denominator.  Recomputed authoritatively on
-each window rotation, and ratcheted upward on new-edge bumps, so the
-picker reads it with a single RELAXED load instead of walking
-~`MAX_NR_SYSCALL` frontier rings (8 RELAXED loads each) per pick.
-Torn / stale values are acceptable: a slightly low cached max biases
-the picker toward heavier-weighted syscalls (under-rejecting cold
-ones); a slightly high one biases it toward uniform.  Both errors are
-bounded by one window rotation.
+Cached max of `frontier_recent_count()` across all syscalls of both
+tables -- the rejection-sampling acceptance ratio in the
+coverage-frontier picker uses this as the bias-mass denominator.
+Recomputed authoritatively on each window rotation, and ratcheted upward
+on new-edge bumps, so the picker reads it with a single RELAXED load
+instead of walking ~`MAX_NR_SYSCALL` frontier rings (8 RELAXED loads
+each) per pick.  Torn / stale values are acceptable: a slightly low
+cached max biases the picker toward heavier-weighted syscalls
+(under-rejecting cold ones); a slightly high one biases it toward
+uniform.  Both errors are bounded by one window rotation.
 
 ## Data-segment externs
 

@@ -18,9 +18,8 @@
 
 #define NR	3
 
-/* strategy/strategy.c and the rest of the frontier cluster are not
- * linked: both discriminators in SHADOW, no spare lane fires, and the
- * frontier ring is empty. */
+/* strategy/strategy.c and the spare lanes are not linked: both
+ * discriminators in SHADOW, and no spare lane fires. */
 enum frontier_saturation_cooldown_mode frontier_saturation_cooldown_mode =
 	FRONTIER_SATURATION_COOLDOWN_MODE_SHADOW_ONLY;
 enum frontier_live_cooldown_mode frontier_live_cooldown_mode =
@@ -34,12 +33,6 @@ enum frontier_spare_reason frontier_spare_lane_decide(unsigned int syscallnr,
 	(void) syscallnr;
 	(void) do32;
 	return FRONTIER_SPARE_NONE;
-}
-
-unsigned long frontier_recent_count(unsigned int nr)
-{
-	(void) nr;
-	return 0;
 }
 
 static void set_calls(bool do32, unsigned long calls)
