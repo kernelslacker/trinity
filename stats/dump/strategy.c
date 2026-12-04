@@ -257,6 +257,63 @@ static void dump_stats_render_arg_len_semantics(void)
 	}
 }
 
+/* Top-N per-syscall would-suppress breakdown under @title.  The aggregate
+ * total is the headline reclaim projection a live variant would produce;
+ * this block exposes WHICH syscalls the projection is attributable to, so
+ * the budget can be audited by-syscall (against the existing top edge /
+ * pick blocks) BEFORE any live suppression is enabled.  Mirrors the
+ * absolute-totals top-N shape and biarch table choice the per-syscall
+ * edge top-N in dump_stats() already uses: under biarch only the 64-bit
+ * table is iterated -- 32-bit nrs collide with 64-bit ones in the same
+ * index space and would shadow them in the display.  Skip-zero on the
+ * per-syscall scan + a top_count guard on the header suppress an empty
+ * top-N. */
+static void dump_wall_lever_topn(const char *title)
+{
+	unsigned int top_nr[TOP_SYSCALLS_DUMP_TOPN];
+	unsigned long top_vals[TOP_SYSCALLS_DUMP_TOPN];
+	unsigned int top_count = 0;
+	unsigned int nr_to_scan;
+	const struct syscalltable *table;
+	unsigned int i;
+	int j;
+
+	if (biarch) {
+		nr_to_scan = max_nr_64bit_syscalls;
+		table = syscalls_64bit;
+	} else {
+		nr_to_scan = max_nr_syscalls;
+		table = syscalls;
+	}
+	if (nr_to_scan > MAX_NR_SYSCALL)
+		nr_to_scan = MAX_NR_SYSCALL;
+
+	memset(top_vals, 0, sizeof(top_vals));
+	for (i = 0; i < nr_to_scan; i++) {
+		unsigned long v = __atomic_load_n(
+			&shm->stats.picker_bandit.wall_lever_would_suppress[i],
+			__ATOMIC_RELAXED);
+
+		if (v == 0)
+			continue;
+		topn_push(top_vals, top_nr, &top_count,
+			  TOP_SYSCALLS_DUMP_TOPN, v, i);
+	}
+
+	if (top_count > 0) {
+		output(0, "%s", title);
+		for (j = 0; j < (int)top_count; j++) {
+			struct syscallentry *entry =
+				table[top_nr[j]].entry;
+			const char *name = entry ? entry->name
+						 : "???";
+
+			output(0, "  %-24s %lu\n",
+			       name, top_vals[j]);
+		}
+	}
+}
+
 /* SHADOW-ONLY wall-lever.  eligible_total / would_suppress_
  * total expose the data-driven gate's projected reclaim share on every
  * plateau-active pick; baseline_calls is the fleet mean per_syscall_
@@ -272,63 +329,8 @@ static void dump_stats_render_wall_lever_eligible(void)
 		stat_row("strategy", "wall_lever_baseline_calls",
 			 __atomic_load_n(&shm->wall_lever_baseline_calls,
 					 __ATOMIC_RELAXED));
-
-		/* Top-N per-syscall would-suppress breakdown.  The aggregate
-		 * total above is the headline reclaim projection a live
-		 * variant would produce; this block exposes WHICH syscalls
-		 * the projection is attributable to, so the budget can be
-		 * audited by-syscall (against the existing top edge / pick
-		 * blocks) BEFORE any live suppression is enabled.  Mirrors
-		 * the absolute-totals top-N shape and biarch table choice
-		 * the per-syscall edge top-N in dump_stats() already uses:
-		 * under biarch only the 64-bit table is iterated -- 32-bit
-		 * nrs collide with 64-bit ones in the same index space and
-		 * would shadow them in the display. */
-		{
-			unsigned int top_nr[TOP_SYSCALLS_DUMP_TOPN];
-			unsigned long top_vals[TOP_SYSCALLS_DUMP_TOPN];
-			unsigned int top_count = 0;
-			unsigned int nr_to_scan;
-			const struct syscalltable *table;
-			unsigned int i;
-			int j;
-
-			if (biarch) {
-				nr_to_scan = max_nr_64bit_syscalls;
-				table = syscalls_64bit;
-			} else {
-				nr_to_scan = max_nr_syscalls;
-				table = syscalls;
-			}
-			if (nr_to_scan > MAX_NR_SYSCALL)
-				nr_to_scan = MAX_NR_SYSCALL;
-
-			memset(top_vals, 0, sizeof(top_vals));
-			for (i = 0; i < nr_to_scan; i++) {
-				unsigned long v = __atomic_load_n(
-					&shm->stats.picker_bandit.wall_lever_would_suppress[i],
-					__ATOMIC_RELAXED);
-
-				if (v == 0)
-					continue;
-				topn_push(top_vals, top_nr, &top_count,
-					  TOP_SYSCALLS_DUMP_TOPN, v, i);
-			}
-
-			if (top_count > 0) {
-				output(0, "Top wall-lever would-suppress "
-					  "syscalls (shadow-only):\n");
-				for (j = 0; j < (int)top_count; j++) {
-					struct syscallentry *entry =
-						table[top_nr[j]].entry;
-					const char *name = entry ? entry->name
-								 : "???";
-
-					output(0, "  %-24s %lu\n",
-					       name, top_vals[j]);
-				}
-			}
-		}
+		dump_wall_lever_topn("Top wall-lever would-suppress "
+				     "syscalls (shadow-only):\n");
 	}
 }
 
@@ -338,60 +340,15 @@ static void dump_stats_render_wall_lever_eligible(void)
  * != 0); this block surfaces the running would-suppress total and
  * its top-N per-syscall breakdown on EVERY dump so the projected
  * reclaim share + by-syscall attribution stay visible on runs
- * where the eligibility gate has not triggered yet.  Skip-zero on
- * the per-syscall scan + a top_count guard on the header suppress
- * the empty top-N; the scalar total renders unconditionally so a
- * 0 is an active "nothing accumulated" signal rather than silence.
- * Mirrors the biarch table choice + topn_push idiom used above. */
+ * where the eligibility gate has not triggered yet.  The scalar
+ * total renders unconditionally so a 0 is an active "nothing
+ * accumulated" signal rather than silence. */
 static void dump_stats_render_wall_lever_running(void)
 {
 	stat_row("strategy", "wall_lever_would_suppress_total",
 		 shm->stats.picker_bandit.wall_lever_would_suppress_total);
-	{
-		unsigned int top_nr[TOP_SYSCALLS_DUMP_TOPN];
-		unsigned long top_vals[TOP_SYSCALLS_DUMP_TOPN];
-		unsigned int top_count = 0;
-		unsigned int nr_to_scan;
-		const struct syscalltable *table;
-		unsigned int i;
-		int j;
-
-		if (biarch) {
-			nr_to_scan = max_nr_64bit_syscalls;
-			table = syscalls_64bit;
-		} else {
-			nr_to_scan = max_nr_syscalls;
-			table = syscalls;
-		}
-		if (nr_to_scan > MAX_NR_SYSCALL)
-			nr_to_scan = MAX_NR_SYSCALL;
-
-		memset(top_vals, 0, sizeof(top_vals));
-		for (i = 0; i < nr_to_scan; i++) {
-			unsigned long v = __atomic_load_n(
-				&shm->stats.picker_bandit.wall_lever_would_suppress[i],
-				__ATOMIC_RELAXED);
-
-			if (v == 0)
-				continue;
-			topn_push(top_vals, top_nr, &top_count,
-				  TOP_SYSCALLS_DUMP_TOPN, v, i);
-		}
-
-		if (top_count > 0) {
-			output(0, "Top wall-lever would-suppress "
-				  "syscalls (running, shadow-only):\n");
-			for (j = 0; j < (int)top_count; j++) {
-				struct syscallentry *entry =
-					table[top_nr[j]].entry;
-				const char *name = entry ? entry->name
-							 : "???";
-
-				output(0, "  %-24s %lu\n",
-				       name, top_vals[j]);
-			}
-		}
-	}
+	dump_wall_lever_topn("Top wall-lever would-suppress "
+			     "syscalls (running, shadow-only):\n");
 }
 
 void dump_stats_strategy_summary(void)
