@@ -729,12 +729,105 @@ static void put_flower_ip_keys(unsigned char *msg, size_t *off, size_t cap,
 }
 
 /*
+ * A flower filter's conntrack keys (fl_set_key_ct()): a state, masked
+ * three times in four by a mask that keeps its bits, so the state they
+ * leave is one fl_validate_ct_state() takes (tracked or nothing, new
+ * neither established nor a reply, invalid alone); then a zone, a mark
+ * and labels, each half the time.
+ */
+static void put_flower_ct_keys(unsigned char *msg, size_t *off, size_t cap)
+{
+	static const __u16 states[] = {
+		0,
+		TCA_FLOWER_KEY_CT_FLAGS_TRACKED,
+		TCA_FLOWER_KEY_CT_FLAGS_TRACKED | TCA_FLOWER_KEY_CT_FLAGS_NEW,
+		TCA_FLOWER_KEY_CT_FLAGS_TRACKED |
+			TCA_FLOWER_KEY_CT_FLAGS_ESTABLISHED,
+		TCA_FLOWER_KEY_CT_FLAGS_TRACKED |
+			TCA_FLOWER_KEY_CT_FLAGS_ESTABLISHED |
+			TCA_FLOWER_KEY_CT_FLAGS_REPLY,
+		TCA_FLOWER_KEY_CT_FLAGS_TRACKED |
+			TCA_FLOWER_KEY_CT_FLAGS_RELATED,
+		TCA_FLOWER_KEY_CT_FLAGS_TRACKED |
+			TCA_FLOWER_KEY_CT_FLAGS_INVALID,
+	};
+	const __u16 all = (TCA_FLOWER_KEY_CT_FLAGS_REPLY << 1) - 1;
+	__u16 state = RAND_ARRAY(states), mask;
+
+	put_nlattr(msg, off, cap, TCA_FLOWER_KEY_CT_STATE, &state,
+		   sizeof(state));
+	if (!ONE_IN(4)) {
+		mask = state | (rnd_u32() & all);
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_CT_STATE_MASK, &mask,
+			   sizeof(mask));
+	}
+	put_flower_key(msg, off, cap, TCA_FLOWER_KEY_CT_ZONE,
+		       TCA_FLOWER_KEY_CT_ZONE_MASK, 2);
+	put_flower_key(msg, off, cap, TCA_FLOWER_KEY_CT_MARK,
+		       TCA_FLOWER_KEY_CT_MARK_MASK, 4);
+	put_flower_key(msg, off, cap, TCA_FLOWER_KEY_CT_LABELS,
+		       TCA_FLOWER_KEY_CT_LABELS_MASK, 16);
+}
+
+/*
+ * The tunnel keys of a flower filter, which fl_set_key() reads whatever
+ * the protocol: outer IPv4 or IPv6 addresses, a key id, UDP ports, TOS
+ * and TTL, each half the time, and one time in four ENC_FLAGS with the
+ * mask fl_set_key_flags() wants beside it, both inside fl_policy's
+ * tunnel bits.
+ */
+static void put_flower_enc_keys(unsigned char *msg, size_t *off, size_t cap)
+{
+	const __u32 bits = TCA_FLOWER_KEY_FLAGS_TUNNEL_CSUM |
+			   TCA_FLOWER_KEY_FLAGS_TUNNEL_DONT_FRAGMENT |
+			   TCA_FLOWER_KEY_FLAGS_TUNNEL_OAM |
+			   TCA_FLOWER_KEY_FLAGS_TUNNEL_CRIT_OPT;
+	__be32 val;
+
+	if (RAND_BOOL()) {
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ENC_IPV4_SRC,
+			       TCA_FLOWER_KEY_ENC_IPV4_SRC_MASK, 4);
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ENC_IPV4_DST,
+			       TCA_FLOWER_KEY_ENC_IPV4_DST_MASK, 4);
+	} else {
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ENC_IPV6_SRC,
+			       TCA_FLOWER_KEY_ENC_IPV6_SRC_MASK, 16);
+		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ENC_IPV6_DST,
+			       TCA_FLOWER_KEY_ENC_IPV6_DST_MASK, 16);
+	}
+	if (RAND_BOOL()) {
+		val = htonl(rnd_u32());
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ENC_KEY_ID, &val,
+			   sizeof(val));
+	}
+	put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ENC_UDP_SRC_PORT,
+		       TCA_FLOWER_KEY_ENC_UDP_SRC_PORT_MASK, 2);
+	put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ENC_UDP_DST_PORT,
+		       TCA_FLOWER_KEY_ENC_UDP_DST_PORT_MASK, 2);
+	put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ENC_IP_TOS,
+		       TCA_FLOWER_KEY_ENC_IP_TOS_MASK, 1);
+	put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ENC_IP_TTL,
+		       TCA_FLOWER_KEY_ENC_IP_TTL_MASK, 1);
+	if (ONE_IN(4)) {
+		val = htonl(rnd_u32() & bits);
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ENC_FLAGS, &val,
+			   sizeof(val));
+		val = htonl(rnd_u32() & bits);
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ENC_FLAGS_MASK, &val,
+			   sizeof(val));
+	}
+}
+
+/*
  * fl_change() (fl_policy): fl_set_key() parses a key only under the
  * keys that select it, ETH_TYPE and then IP_PROTO, so a filter picks a
  * protocol first: IPv4 two times in five and IPv6 one in five, each with
  * an IP protocol and that protocol's keys (put_flower_ip_keys()), a VLAN
  * tag with an inner IPv4 or IPv6 type one in five, ARP one in ten, and
- * one in ten no ETH_TYPE.  Every filter may match MACs too.
+ * one in ten no ETH_TYPE.  Every filter may match MACs too, and
+ * conntrack and tunnel keys one time in four each; KEY_FLAGS, with the
+ * mask fl_set_key_flags() wants beside it, inside fl_policy's fragment
+ * bits, and KEY_HASH one time in eight each.
  * TCA_FLOWER_FLAGS go in one filter in four, 0 or SKIP_HW (SKIP_SW is
  * refused without hardware to take the filter), lo for its device in
  * one in eight, and a small classid in half.
@@ -743,6 +836,7 @@ static bool flower_options(unsigned char *msg, size_t *off, size_t cap,
 			   __unused__ __u32 *handle)
 {
 	unsigned int r = rnd_modulo_u32(10);
+	__be32 flags;
 	__be16 eth;
 	__u16 vid;
 	__u8 prio;
@@ -788,6 +882,30 @@ static bool flower_options(unsigned char *msg, size_t *off, size_t cap,
 			       TCA_FLOWER_KEY_ARP_SHA_MASK, 6);
 		put_flower_key(msg, off, cap, TCA_FLOWER_KEY_ARP_THA,
 			       TCA_FLOWER_KEY_ARP_THA_MASK, 6);
+	}
+	if (ONE_IN(4))
+		put_flower_ct_keys(msg, off, cap);
+	if (ONE_IN(4))
+		put_flower_enc_keys(msg, off, cap);
+	if (ONE_IN(8)) {
+		flags = htonl(rnd_u32() & (TCA_FLOWER_KEY_FLAGS_IS_FRAGMENT |
+					   TCA_FLOWER_KEY_FLAGS_FRAG_IS_FIRST));
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_FLAGS, &flags,
+			   sizeof(flags));
+		flags = htonl(rnd_u32() & (TCA_FLOWER_KEY_FLAGS_IS_FRAGMENT |
+					   TCA_FLOWER_KEY_FLAGS_FRAG_IS_FIRST));
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_FLAGS_MASK, &flags,
+			   sizeof(flags));
+	}
+	if (ONE_IN(8)) {
+		val = rnd_u32();
+		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_HASH, &val,
+			   sizeof(val));
+		if (RAND_BOOL()) {
+			val = rnd_u32();
+			put_nlattr(msg, off, cap, TCA_FLOWER_KEY_HASH_MASK,
+				   &val, sizeof(val));
+		}
 	}
 	if (ONE_IN(4)) {
 		val = RAND_BOOL() ? TCA_CLS_FLAGS_SKIP_HW : 0;

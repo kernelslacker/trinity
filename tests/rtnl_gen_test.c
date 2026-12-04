@@ -4011,6 +4011,8 @@ struct tfilter_shape {
 	unsigned int bpf_ebpf, bpf_direct;	/* bpf's on a pooled program, ... */
 	unsigned int u32_tables;	/* u32's making a hash table */
 	unsigned int flower_l4;		/* flower's matching an IP protocol */
+	unsigned int flower_ct, flower_enc;	/* ... conntrack, tunnel keys */
+	unsigned int flower_flags, flower_hash;	/* ... KEY_FLAGS, KEY_HASH */
 };
 
 /* tc_flags_valid(): known bits only, and not both skip bits. */
@@ -4224,15 +4226,25 @@ static bool ematch_tree_ok(const unsigned char *p, size_t len,
 /* "Either IPv4 or IPv6" in flower_keys[]'s eth column. */
 #define FLOWER_ETH_IP	1
 
-/* The flower keys the builder sends: each one's policy width, and the
+/* What a flower filter matches beside its protocol keys, for the tally. */
+enum {
+	FLOWER_CT = 1 << 0,	/* a conntrack key */
+	FLOWER_ENC = 1 << 1,	/* a tunnel key */
+	FLOWER_FLAGS = 1 << 2,	/* KEY_FLAGS */
+	FLOWER_HASH = 1 << 3,	/* KEY_HASH */
+};
+
+/* The flower keys the builder sends: each one's policy width, the
  * ETH_TYPE and IP_PROTO it belongs under (0: any), which fl_set_key()
  * selects it by (the addresses only by family, but a key of the other
- * family would be the builder's mistake). */
+ * family would be the builder's mistake), and the FLOWER_* match it
+ * makes beside the protocol keys. */
 static const struct {
 	unsigned short type;
 	unsigned char width;
 	__u16 eth;
 	__u8 proto;
+	unsigned char extra;
 } flower_keys[] = {
 	{ TCA_FLOWER_KEY_ETH_DST, 6, 0, 0 },
 	{ TCA_FLOWER_KEY_ETH_DST_MASK, 6, 0, 0 },
@@ -4287,17 +4299,81 @@ static const struct {
 	{ TCA_FLOWER_KEY_ARP_SHA_MASK, 6, ETH_P_ARP, 0 },
 	{ TCA_FLOWER_KEY_ARP_THA, 6, ETH_P_ARP, 0 },
 	{ TCA_FLOWER_KEY_ARP_THA_MASK, 6, ETH_P_ARP, 0 },
+	{ TCA_FLOWER_KEY_CT_STATE, 2, 0, 0, FLOWER_CT },
+	{ TCA_FLOWER_KEY_CT_STATE_MASK, 2, 0, 0, FLOWER_CT },
+	{ TCA_FLOWER_KEY_CT_ZONE, 2, 0, 0, FLOWER_CT },
+	{ TCA_FLOWER_KEY_CT_ZONE_MASK, 2, 0, 0, FLOWER_CT },
+	{ TCA_FLOWER_KEY_CT_MARK, 4, 0, 0, FLOWER_CT },
+	{ TCA_FLOWER_KEY_CT_MARK_MASK, 4, 0, 0, FLOWER_CT },
+	{ TCA_FLOWER_KEY_CT_LABELS, 16, 0, 0, FLOWER_CT },
+	{ TCA_FLOWER_KEY_CT_LABELS_MASK, 16, 0, 0, FLOWER_CT },
+	{ TCA_FLOWER_KEY_ENC_KEY_ID, 4, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_IPV4_SRC, 4, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_IPV4_SRC_MASK, 4, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_IPV4_DST, 4, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_IPV4_DST_MASK, 4, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_IPV6_SRC, 16, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_IPV6_SRC_MASK, 16, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_IPV6_DST, 16, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_IPV6_DST_MASK, 16, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_UDP_SRC_PORT, 2, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_UDP_SRC_PORT_MASK, 2, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_UDP_DST_PORT, 2, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_UDP_DST_PORT_MASK, 2, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_IP_TOS, 1, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_IP_TOS_MASK, 1, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_IP_TTL, 1, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_IP_TTL_MASK, 1, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_FLAGS, 4, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_ENC_FLAGS_MASK, 4, 0, 0, FLOWER_ENC },
+	{ TCA_FLOWER_KEY_FLAGS, 4, 0, 0, FLOWER_FLAGS },
+	{ TCA_FLOWER_KEY_FLAGS_MASK, 4, 0, 0, FLOWER_FLAGS },
+	{ TCA_FLOWER_KEY_HASH, 4, 0, 0, FLOWER_HASH },
+	{ TCA_FLOWER_KEY_HASH_MASK, 4, 0, 0, FLOWER_HASH },
 };
 
+/* fl_policy's masks for the flags keys, and the CT state bits. */
+#define FLOWER_FLAGS_BITS	(TCA_FLOWER_KEY_FLAGS_IS_FRAGMENT | \
+				 TCA_FLOWER_KEY_FLAGS_FRAG_IS_FIRST)
+#define FLOWER_ENC_FLAGS_BITS	(TCA_FLOWER_KEY_FLAGS_TUNNEL_CSUM | \
+				 TCA_FLOWER_KEY_FLAGS_TUNNEL_DONT_FRAGMENT | \
+				 TCA_FLOWER_KEY_FLAGS_TUNNEL_OAM | \
+				 TCA_FLOWER_KEY_FLAGS_TUNNEL_CRIT_OPT)
+#define FLOWER_CT_BITS		((TCA_FLOWER_KEY_CT_FLAGS_REPLY << 1) - 1)
+
+/* fl_validate_ct_state(): the state the key and mask leave. */
+static bool ct_state_takes(__u16 state)
+{
+	if (state && !(state & TCA_FLOWER_KEY_CT_FLAGS_TRACKED))
+		return false;
+	if ((state & TCA_FLOWER_KEY_CT_FLAGS_NEW) &&
+	    (state & (TCA_FLOWER_KEY_CT_FLAGS_ESTABLISHED |
+		      TCA_FLOWER_KEY_CT_FLAGS_REPLY)))
+		return false;
+	return !(state & TCA_FLOWER_KEY_CT_FLAGS_INVALID) ||
+	       !(state & ~(TCA_FLOWER_KEY_CT_FLAGS_TRACKED |
+			   TCA_FLOWER_KEY_CT_FLAGS_INVALID));
+}
+
 /* A flower filter's keys, each at its width and under the ETH_TYPE and
- * IP_PROTO it belongs to; l4 says whether it matched an IP protocol. */
-static bool flower_keys_ok(const unsigned char *p, size_t len, bool *l4)
+ * IP_PROTO it belongs to; fl_policy's masks on the flags and CT state,
+ * a mask beside each flags key, and a CT state fl_validate_ct_state()
+ * takes.  l4 says whether it matched an IP protocol, extras the FLOWER_*
+ * matches it made beside. */
+static bool flower_keys_ok(const unsigned char *p, size_t len, bool *l4,
+			   unsigned int *extras)
 {
 	const unsigned char *start = p;
 	size_t start_len = len;
 	const struct nlattr *nla;
 	__u16 eth = 0;
 	__u8 proto = 0;
+	__u16 ct_state = 0, ct_mask = 0xffff;
+	bool have_flags = false, have_flags_mask = false;
+	bool have_enc_flags = false, have_enc_flags_mask = false;
+	bool ok = true;
+	__be32 be32;
+	__u16 u16;
 	unsigned int i;
 	__be16 be;
 
@@ -4312,13 +4388,46 @@ static bool flower_keys_ok(const unsigned char *p, size_t len, bool *l4)
 		} else if (type == TCA_FLOWER_KEY_IP_PROTO &&
 			   nla->nla_len == NLA_HDRLEN + 1) {
 			proto = p[NLA_HDRLEN];
+		} else if ((type == TCA_FLOWER_KEY_CT_STATE ||
+			    type == TCA_FLOWER_KEY_CT_STATE_MASK) &&
+			   nla->nla_len == NLA_HDRLEN + sizeof(u16)) {
+			memcpy(&u16, p + NLA_HDRLEN, sizeof(u16));
+			ok &= !(u16 & ~FLOWER_CT_BITS);
+			if (type == TCA_FLOWER_KEY_CT_STATE)
+				ct_state = u16;
+			else
+				ct_mask = u16;
+		} else if ((type == TCA_FLOWER_KEY_FLAGS ||
+			    type == TCA_FLOWER_KEY_FLAGS_MASK) &&
+			   nla->nla_len == NLA_HDRLEN + sizeof(be32)) {
+			memcpy(&be32, p + NLA_HDRLEN, sizeof(be32));
+			ok &= !(ntohl(be32) & ~FLOWER_FLAGS_BITS);
+			if (type == TCA_FLOWER_KEY_FLAGS)
+				have_flags = true;
+			else
+				have_flags_mask = true;
+		} else if ((type == TCA_FLOWER_KEY_ENC_FLAGS ||
+			    type == TCA_FLOWER_KEY_ENC_FLAGS_MASK) &&
+			   nla->nla_len == NLA_HDRLEN + sizeof(be32)) {
+			memcpy(&be32, p + NLA_HDRLEN, sizeof(be32));
+			ok &= !(ntohl(be32) & ~FLOWER_ENC_FLAGS_BITS);
+			if (type == TCA_FLOWER_KEY_ENC_FLAGS)
+				have_enc_flags = true;
+			else
+				have_enc_flags_mask = true;
 		}
 		if (total >= len)
 			break;
 		p += total;
 		len -= total;
 	}
+	/* fl_set_key_flags() wants each flags key's mask beside it. */
+	if (!ok || (have_flags && !have_flags_mask) ||
+	    (have_enc_flags && !have_enc_flags_mask) ||
+	    !ct_state_takes(ct_state & ct_mask))
+		return false;
 	*l4 = proto != 0;
+	*extras = 0;
 	for (p = start, len = start_len; (nla = fit_attr(p, len)) != NULL;) {
 		size_t total = NLA_ALIGN(nla->nla_len);
 		unsigned short type = nla->nla_type & NLA_TYPE_MASK;
@@ -4335,6 +4444,7 @@ static bool flower_keys_ok(const unsigned char *p, size_t len, bool *l4)
 			if (flower_keys[i].proto != 0 &&
 			    flower_keys[i].proto != proto)
 				return false;
+			*extras |= flower_keys[i].extra;
 		}
 		if (total >= len)
 			break;
@@ -4369,6 +4479,7 @@ static void tally_cls_options(struct tfilter_shape *t,
 	bool divisor = false, sel_ok = false;
 	__u32 htid = TC_U32_ROOT;
 	bool l4 = false;
+	unsigned int flower_extras = 0;
 
 	/* fw_change(): a new filter's handle is the mark it matches;
 	 * cls_cgroup_change() and flow_change(): a new filter has one. */
@@ -4527,7 +4638,8 @@ static void tally_cls_options(struct tfilter_shape *t,
 				  TC_U32_HTID(handle) == htid));
 	/* fl_change(): keys fl_set_key() parses, as it selects them. */
 	if (cls == CLS_FLOWER)
-		ok &= flower_keys_ok(options, options_len, &l4);
+		ok &= flower_keys_ok(options, options_len, &l4,
+				     &flower_extras);
 	/* cls_bpf_change(): one program, a classic one or a sched_cls fd. */
 	if (cls == CLS_BPF)
 		ok &= fd != (nops_seen && ops != NULL) &&
@@ -4557,6 +4669,10 @@ static void tally_cls_options(struct tfilter_shape *t,
 	t->bpf_direct += direct;
 	t->u32_tables += divisor;
 	t->flower_l4 += l4;
+	t->flower_ct += !!(flower_extras & FLOWER_CT);
+	t->flower_enc += !!(flower_extras & FLOWER_ENC);
+	t->flower_flags += !!(flower_extras & FLOWER_FLAGS);
+	t->flower_hash += !!(flower_extras & FLOWER_HASH);
 }
 
 static void tally_tfilter_shape(struct tfilter_shape *t,
@@ -4632,8 +4748,10 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * makes a hash table one time in four, and is otherwise a key node with
  * a selector its keys fit, a classid half the time.  A flower filter
  * sends each key at its width under the ETH_TYPE and IP_PROTO it belongs
- * to, matches an IP protocol three times in five, and carries a classid
- * half the time.  The random draws give one of these kinds nine times in
+ * to, matches an IP protocol three times in five, conntrack and tunnel
+ * keys one time in four each, KEY_FLAGS with its mask and KEY_HASH one
+ * time in eight each, and carries a classid half the time.  The random
+ * draws give one of these kinds nine times in
  * 32 at most, and OPTIONS it takes rarely, so of the filters naming a
  * kind, all but a few percent must carry OPTIONS its change() takes.
  */
@@ -4727,6 +4845,18 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 	expect_fraction(t->flower_l4, t->kind[CLS_FLOWER], 0.52, 0.68,
 			"flower filters",
 			"rtnl: a flower filter does not match an IP protocol three times in five");
+	expect_fraction(t->flower_ct, t->kind[CLS_FLOWER], 0.17, 0.33,
+			"flower filters",
+			"rtnl: a flower filter does not match conntrack keys one time in four");
+	expect_fraction(t->flower_enc, t->kind[CLS_FLOWER], 0.17, 0.33,
+			"flower filters",
+			"rtnl: a flower filter does not match tunnel keys one time in four");
+	expect_fraction(t->flower_flags, t->kind[CLS_FLOWER], 0.07, 0.18,
+			"flower filters",
+			"rtnl: a flower filter does not match KEY_FLAGS one time in eight");
+	expect_fraction(t->flower_hash, t->kind[CLS_FLOWER], 0.07, 0.18,
+			"flower filters",
+			"rtnl: a flower filter does not match KEY_HASH one time in eight");
 	expect_fraction(t->classid[CLS_FLOWER], t->kind[CLS_FLOWER], 0.42, 0.58,
 			"flower filters",
 			"rtnl: a flower filter does not carry a classid half the time");
