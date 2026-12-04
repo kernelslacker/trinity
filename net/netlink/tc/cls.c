@@ -982,12 +982,164 @@ static void put_flower_ct_keys(unsigned char *msg, size_t *off, size_t cap)
 		       TCA_FLOWER_KEY_CT_LABELS_MASK, 16);
 }
 
+/* The shape of one filter's tunnel options, which its mask repeats. */
+struct enc_opts_shape {
+	unsigned short kind;		/* TCA_FLOWER_KEY_ENC_OPTS_* */
+	unsigned int n;			/* entries: 1 to 3 geneve, else 1 */
+	unsigned int data_len[3];	/* geneve DATA: 4 to 16 bytes in fours */
+	__u8 erspan_ver;		/* 1 or 2 */
+};
+
+/*
+ * Entry @i of the tunnel options @s, a key's or a mask's, as
+ * fl_set_<kind>_opt() takes it, flagged NLA_F_NESTED as the kinds after
+ * geneve must be: a key carries every field its kind wants, a mask each
+ * field half the time but for geneve's DATA, which is as long as the
+ * key's when it goes in, and erspan's version, which must be the key's
+ * (a v1 mask may leave it out).
+ */
+static void put_enc_opt(unsigned char *msg, size_t *off, size_t cap,
+			const struct enc_opts_shape *s, unsigned int i,
+			bool mask)
+{
+	unsigned char data[16];
+	size_t start = *off;
+	struct nlattr nla;
+	__be64 v64;
+	__be32 v32;
+	__be16 v16;
+	__u32 gbp;
+	__u8 v8;
+
+	if (start + NLA_HDRLEN > cap)
+		return;
+	*off += NLA_HDRLEN;
+	switch (s->kind) {
+	case TCA_FLOWER_KEY_ENC_OPTS_GENEVE:
+		if (!mask || RAND_BOOL()) {
+			v16 = htons(rnd_u32());
+			put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ENC_OPT_GENEVE_CLASS,
+				   &v16, sizeof(v16));
+		}
+		if (!mask || RAND_BOOL()) {
+			v8 = rnd_u32();
+			put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ENC_OPT_GENEVE_TYPE,
+				   &v8, sizeof(v8));
+		}
+		if (!mask || RAND_BOOL()) {
+			generate_rand_bytes(data, s->data_len[i]);
+			put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ENC_OPT_GENEVE_DATA,
+				   data, s->data_len[i]);
+		}
+		break;
+	case TCA_FLOWER_KEY_ENC_OPTS_VXLAN:
+		if (!mask || RAND_BOOL()) {
+			gbp = rnd_u32();
+			put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ENC_OPT_VXLAN_GBP,
+				   &gbp, sizeof(gbp));
+		}
+		break;
+	case TCA_FLOWER_KEY_ENC_OPTS_ERSPAN:
+		if (!mask || s->erspan_ver == 2 || RAND_BOOL()) {
+			v8 = s->erspan_ver;
+			put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ENC_OPT_ERSPAN_VER,
+				   &v8, sizeof(v8));
+		}
+		if (s->erspan_ver == 1) {
+			if (!mask || RAND_BOOL()) {
+				v32 = htonl(rnd_u32());
+				put_nlattr(msg, off, cap,
+					   TCA_FLOWER_KEY_ENC_OPT_ERSPAN_INDEX,
+					   &v32, sizeof(v32));
+			}
+			break;
+		}
+		if (!mask || RAND_BOOL()) {
+			v8 = RAND_BOOL();
+			put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ENC_OPT_ERSPAN_DIR,
+				   &v8, sizeof(v8));
+		}
+		if (!mask || RAND_BOOL()) {
+			v8 = rnd_modulo_u32(64);
+			put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ENC_OPT_ERSPAN_HWID,
+				   &v8, sizeof(v8));
+		}
+		break;
+	case TCA_FLOWER_KEY_ENC_OPTS_GTP:
+		if (!mask || RAND_BOOL()) {
+			v8 = rnd_u32();
+			put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ENC_OPT_GTP_PDU_TYPE,
+				   &v8, sizeof(v8));
+		}
+		if (!mask || RAND_BOOL()) {
+			v8 = rnd_modulo_u32(64);
+			put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ENC_OPT_GTP_QFI,
+				   &v8, sizeof(v8));
+		}
+		break;
+	default:	/* pfcp */
+		if (!mask || RAND_BOOL()) {
+			v8 = rnd_u32();
+			put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ENC_OPT_PFCP_TYPE,
+				   &v8, sizeof(v8));
+		}
+		if (RAND_BOOL()) {
+			v64 = rnd_u64();
+			put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ENC_OPT_PFCP_SEID,
+				   &v64, sizeof(v64));
+		}
+		break;
+	}
+	nla.nla_len = *off - start;
+	nla.nla_type = s->kind | NLA_F_NESTED;
+	memcpy(msg + start, &nla, NLA_HDRLEN);
+}
+
+/*
+ * A flower filter's tunnel options (fl_set_enc_opt()): one to three
+ * geneve options, which the kernel lets repeat, or one vxlan, erspan, gtp
+ * or pfcp option, drawn evenly; and half the time a mask, whose entries
+ * fl_set_enc_opt() walks beside the key's and holds to their kinds.
+ */
+static void put_flower_enc_opts(unsigned char *msg, size_t *off, size_t cap)
+{
+	static const unsigned short kinds[] = {
+		TCA_FLOWER_KEY_ENC_OPTS_GENEVE, TCA_FLOWER_KEY_ENC_OPTS_VXLAN,
+		TCA_FLOWER_KEY_ENC_OPTS_ERSPAN, TCA_FLOWER_KEY_ENC_OPTS_GTP,
+		TCA_FLOWER_KEY_ENC_OPTS_PFCP,
+	};
+	struct enc_opts_shape s;
+	unsigned int i, pass;
+	struct nlattr nla;
+	size_t start;
+
+	s.kind = RAND_ARRAY(kinds);
+	s.n = s.kind == TCA_FLOWER_KEY_ENC_OPTS_GENEVE ? RAND_RANGE(1U, 3U) : 1;
+	for (i = 0; i < ARRAY_SIZE(s.data_len); i++)
+		s.data_len[i] = 4 * RAND_RANGE(1U, 4U);
+	s.erspan_ver = RAND_RANGE(1U, 2U);
+	for (pass = 0; pass < 2; pass++) {
+		if (pass == 1 && RAND_BOOL())
+			break;
+		start = *off;
+		if (start + NLA_HDRLEN > cap)
+			return;
+		*off += NLA_HDRLEN;
+		for (i = 0; i < s.n; i++)
+			put_enc_opt(msg, off, cap, &s, i, pass == 1);
+		nla.nla_len = *off - start;
+		nla.nla_type = (pass == 1 ? TCA_FLOWER_KEY_ENC_OPTS_MASK :
+					    TCA_FLOWER_KEY_ENC_OPTS) | NLA_F_NESTED;
+		memcpy(msg + start, &nla, NLA_HDRLEN);
+	}
+}
+
 /*
  * The tunnel keys of a flower filter, which fl_set_key() reads whatever
  * the protocol: outer IPv4 or IPv6 addresses, a key id, UDP ports, TOS
- * and TTL, each half the time, and one time in four ENC_FLAGS with the
- * mask fl_set_key_flags() wants beside it, both inside fl_policy's
- * tunnel bits.
+ * and TTL, each half the time, one time in four ENC_FLAGS with the mask
+ * fl_set_key_flags() wants beside it, both inside fl_policy's tunnel
+ * bits, and one time in four tunnel options (put_flower_enc_opts()).
  */
 static void put_flower_enc_keys(unsigned char *msg, size_t *off, size_t cap)
 {
@@ -1029,6 +1181,8 @@ static void put_flower_enc_keys(unsigned char *msg, size_t *off, size_t cap)
 		put_nlattr(msg, off, cap, TCA_FLOWER_KEY_ENC_FLAGS_MASK, &val,
 			   sizeof(val));
 	}
+	if (ONE_IN(4))
+		put_flower_enc_opts(msg, off, cap);
 }
 
 /*

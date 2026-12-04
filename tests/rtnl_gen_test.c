@@ -4017,6 +4017,7 @@ struct tfilter_shape {
 	unsigned int flower_mpls, flower_pppoe, flower_cfm;	/* ... frames */
 	unsigned int flower_range;	/* ... matching a port range */
 	unsigned int flower_qinq, flower_lse;	/* ... CVLAN, a label stack */
+	unsigned int flower_enc_opts;	/* ... tunnel options */
 	unsigned int flower_proto[256];	/* ... by IP protocol */
 };
 
@@ -4246,6 +4247,7 @@ enum {
 	FLOWER_RANGE = 1 << 7,	/* a port range */
 	FLOWER_QINQ = 1 << 8,	/* a VLAN tag inside a VLAN tag */
 	FLOWER_LSE = 1 << 9,	/* an MPLS label stack */
+	FLOWER_ENC_OPTS = 1 << 10,	/* tunnel options */
 };
 
 /* The flower keys the builder sends: each one's policy width, the
@@ -4448,6 +4450,167 @@ static bool flower_lse_ok(const struct nlattr *lse)
 	return depth && len == 0;
 }
 
+/* The exact widths of a tunnel option's fields, by option kind and field
+ * type; 0xff is geneve's DATA, 4 to 124 bytes in fours. */
+static const unsigned char enc_opt_widths[TCA_FLOWER_KEY_ENC_OPTS_MAX + 1][5] = {
+	[TCA_FLOWER_KEY_ENC_OPTS_GENEVE] = {
+		[TCA_FLOWER_KEY_ENC_OPT_GENEVE_CLASS] = 2,
+		[TCA_FLOWER_KEY_ENC_OPT_GENEVE_TYPE] = 1,
+		[TCA_FLOWER_KEY_ENC_OPT_GENEVE_DATA] = 0xff,
+	},
+	[TCA_FLOWER_KEY_ENC_OPTS_VXLAN] = {
+		[TCA_FLOWER_KEY_ENC_OPT_VXLAN_GBP] = 4,
+	},
+	[TCA_FLOWER_KEY_ENC_OPTS_ERSPAN] = {
+		[TCA_FLOWER_KEY_ENC_OPT_ERSPAN_VER] = 1,
+		[TCA_FLOWER_KEY_ENC_OPT_ERSPAN_INDEX] = 4,
+		[TCA_FLOWER_KEY_ENC_OPT_ERSPAN_DIR] = 1,
+		[TCA_FLOWER_KEY_ENC_OPT_ERSPAN_HWID] = 1,
+	},
+	[TCA_FLOWER_KEY_ENC_OPTS_GTP] = {
+		[TCA_FLOWER_KEY_ENC_OPT_GTP_PDU_TYPE] = 1,
+		[TCA_FLOWER_KEY_ENC_OPT_GTP_QFI] = 1,
+	},
+	[TCA_FLOWER_KEY_ENC_OPTS_PFCP] = {
+		[TCA_FLOWER_KEY_ENC_OPT_PFCP_TYPE] = 1,
+		[TCA_FLOWER_KEY_ENC_OPT_PFCP_SEID] = 8,
+	},
+};
+
+/* One tunnel option of @kind, key or mask, as fl_set_<kind>_opt() parses
+ * it (geneve's nest liberally and the rest strictly; the model holds all
+ * to exact widths and known fields).  A key carries every field its kind
+ * wants; geneve's DATA is 4 to 124 bytes in fours, and a mask's as long
+ * as its key's (*data); erspan's version is 1 or 2, a mask's (1 when it
+ * leaves it out) its key's (*ver). */
+static bool enc_opt_ok(const struct nlattr *e, unsigned int kind, bool mask,
+		       size_t *data, __u8 *ver)
+{
+	const unsigned char *p = (const unsigned char *) e + NLA_HDRLEN;
+	size_t len = e->nla_len - NLA_HDRLEN, dlen = 0;
+	const struct nlattr *nla;
+	unsigned int seen = 0;
+	__u8 version = 1;
+
+	if (kind != TCA_FLOWER_KEY_ENC_OPTS_GENEVE &&
+	    !(e->nla_type & NLA_F_NESTED))
+		return false;
+	while ((nla = fit_attr(p, len)) != NULL) {
+		size_t total = NLA_ALIGN(nla->nla_len);
+		size_t plen = nla->nla_len - NLA_HDRLEN;
+		unsigned int type = nla->nla_type;
+		unsigned char want = type < 5 ? enc_opt_widths[kind][type] : 0;
+
+		if (want == 0 ||
+		    (want == 0xff ? plen < 4 || plen > 124 || plen % 4 :
+				    plen != want))
+			return false;
+		if (want == 0xff)
+			dlen = plen;
+		if (kind == TCA_FLOWER_KEY_ENC_OPTS_ERSPAN &&
+		    type == TCA_FLOWER_KEY_ENC_OPT_ERSPAN_VER)
+			version = p[NLA_HDRLEN];
+		seen |= 1U << type;
+		if (total >= len) {
+			len = 0;
+			break;
+		}
+		p += total;
+		len -= total;
+	}
+	if (len != 0)
+		return false;
+	switch (kind) {
+	case TCA_FLOWER_KEY_ENC_OPTS_GENEVE:
+		if (!mask) {
+			*data = dlen;
+			return seen == (1U << TCA_FLOWER_KEY_ENC_OPT_GENEVE_CLASS |
+					1U << TCA_FLOWER_KEY_ENC_OPT_GENEVE_TYPE |
+					1U << TCA_FLOWER_KEY_ENC_OPT_GENEVE_DATA);
+		}
+		return dlen == 0 || dlen == *data;
+	case TCA_FLOWER_KEY_ENC_OPTS_VXLAN:
+		return mask || seen;
+	case TCA_FLOWER_KEY_ENC_OPTS_ERSPAN:
+		if (mask)
+			return version == *ver;
+		*ver = version;
+		if (!(seen & 1U << TCA_FLOWER_KEY_ENC_OPT_ERSPAN_VER))
+			return false;
+		if (version == 1)
+			return seen & 1U << TCA_FLOWER_KEY_ENC_OPT_ERSPAN_INDEX;
+		return version == 2 &&
+		       (seen & 1U << TCA_FLOWER_KEY_ENC_OPT_ERSPAN_DIR) &&
+		       (seen & 1U << TCA_FLOWER_KEY_ENC_OPT_ERSPAN_HWID);
+	case TCA_FLOWER_KEY_ENC_OPTS_GTP:
+		return mask ||
+		       seen == (1U << TCA_FLOWER_KEY_ENC_OPT_GTP_PDU_TYPE |
+				1U << TCA_FLOWER_KEY_ENC_OPT_GTP_QFI);
+	}
+	return mask || (seen & 1U << TCA_FLOWER_KEY_ENC_OPT_PFCP_TYPE);
+}
+
+/* fl_set_enc_opt(): a list of geneve options or one option of another
+ * kind, geneve's adding up to 255 bytes at most, each enc_opt_ok(),
+ * kinds from 2 on flagged NLA_F_NESTED (enc_opts_policy's strict start),
+ * and a mask list, which must not be empty, walked beside it entry for
+ * entry, each of its key's kind. */
+static bool flower_enc_opts_ok(const struct nlattr *keys,
+			       const struct nlattr *masks)
+{
+	const unsigned char *kp = (const unsigned char *) keys + NLA_HDRLEN;
+	const unsigned char *mp = NULL;
+	size_t klen = keys->nla_len - NLA_HDRLEN, mlen = 0, data = 0, mtotal;
+	unsigned int kind = 0, n = 0, total_len = 0;
+	const struct nlattr *k, *m;
+	__u8 ver = 1;
+
+	if (masks != NULL) {
+		mp = (const unsigned char *) masks + NLA_HDRLEN;
+		mlen = masks->nla_len - NLA_HDRLEN;
+		if (fit_attr(mp, mlen) == NULL)
+			return false;
+	}
+	while ((k = fit_attr(kp, klen)) != NULL) {
+		size_t total = NLA_ALIGN(k->nla_len);
+		unsigned int type = k->nla_type & NLA_TYPE_MASK;
+
+		if (type < TCA_FLOWER_KEY_ENC_OPTS_GENEVE ||
+		    type > TCA_FLOWER_KEY_ENC_OPTS_PFCP ||
+		    (kind != 0 &&
+		     (kind != type || type != TCA_FLOWER_KEY_ENC_OPTS_GENEVE)) ||
+		    !enc_opt_ok(k, type, false, &data, &ver))
+			return false;
+		kind = type;
+		n++;
+		if (type == TCA_FLOWER_KEY_ENC_OPTS_GENEVE) {
+			total_len += 4 + data;
+			if (total_len > 255)
+				return false;
+		}
+		if (mlen != 0) {
+			m = fit_attr(mp, mlen);
+			if (m == NULL || (m->nla_type & NLA_TYPE_MASK) != type ||
+			    !enc_opt_ok(m, type, true, &data, &ver))
+				return false;
+			mtotal = NLA_ALIGN(m->nla_len);
+			if (mtotal >= mlen) {
+				mlen = 0;
+			} else {
+				mp += mtotal;
+				mlen -= mtotal;
+				if (fit_attr(mp, mlen) == NULL)
+					return false;
+			}
+		}
+		if (total >= klen)
+			break;
+		kp += total;
+		klen -= total;
+	}
+	return n != 0;
+}
+
 /* fl_set_key_mpls_opts(): an NLA_F_NESTED list of label stack entries,
  * each flower_lse_ok(), with no bytes left over. */
 static bool flower_mpls_opts_ok(const struct nlattr *opts)
@@ -4537,8 +4700,9 @@ static bool ct_state_takes(__u16 state)
  * fl_set_key_mpls() takes, CFM options under a CFM ETH_TYPE, an SPI
  * under ESP or AH, port ranges under TCP, UDP or SCTP whose bounds come
  * in pairs, the minimum strictly below the maximum, CVLAN keys under a
- * VLAN_ETH_TYPE that names a tag, and an MPLS label stack, without the
- * single-label keys, that flower_mpls_opts_ok() takes.  l4 is the IP
+ * VLAN_ETH_TYPE that names a tag, an MPLS label stack, without the
+ * single-label keys, that flower_mpls_opts_ok() takes, and tunnel options
+ * flower_enc_opts_ok() takes, with or without a mask.  l4 is the IP
  * protocol it matched (0: none), extras the FLOWER_* matches it made
  * beside. */
 static bool flower_keys_ok(const unsigned char *p, size_t len, __u8 *l4,
@@ -4551,6 +4715,7 @@ static bool flower_keys_ok(const unsigned char *p, size_t len, __u8 *l4,
 	__u8 proto = 0;
 	__u16 ct_state = 0, ct_mask = 0xffff;
 	const struct nlattr *cfm = NULL, *mpls_opts = NULL;
+	const struct nlattr *enc_opts = NULL, *enc_opts_mask = NULL;
 	bool cvlan = false, mpls_label = false;
 	__u16 inner_eth = 0;
 	bool spi = false, bound[2][2] = { { false } };
@@ -4590,6 +4755,10 @@ static bool flower_keys_ok(const unsigned char *p, size_t len, __u8 *l4,
 			cvlan = true;
 		} else if (type == TCA_FLOWER_KEY_MPLS_OPTS) {
 			mpls_opts = nla;
+		} else if (type == TCA_FLOWER_KEY_ENC_OPTS) {
+			enc_opts = nla;
+		} else if (type == TCA_FLOWER_KEY_ENC_OPTS_MASK) {
+			enc_opts_mask = nla;
 		} else if (type == TCA_FLOWER_KEY_MPLS_BOS &&
 			   nla->nla_len == NLA_HDRLEN + 1) {
 			ok &= p[NLA_HDRLEN] <= 1;
@@ -4650,6 +4819,10 @@ static bool flower_keys_ok(const unsigned char *p, size_t len, __u8 *l4,
 		return false;
 	if (cvlan && !flower_eth_takes(FLOWER_ETH_VLAN, inner_eth))
 		return false;
+	if (enc_opts_mask != NULL && enc_opts == NULL)
+		return false;
+	if (enc_opts != NULL && !flower_enc_opts_ok(enc_opts, enc_opts_mask))
+		return false;
 	/* fl_set_key_mpls(): a label stack or the single-label keys. */
 	if (mpls_opts != NULL &&
 	    (!flower_eth_takes(FLOWER_ETH_MPLS, eth) || mpls_label ||
@@ -4671,6 +4844,8 @@ static bool flower_keys_ok(const unsigned char *p, size_t len, __u8 *l4,
 		return false;
 	*l4 = proto;
 	*extras = mpls_opts != NULL ? FLOWER_LSE : 0;
+	if (enc_opts != NULL)
+		*extras |= FLOWER_ENC | FLOWER_ENC_OPTS;
 	if (flower_eth_takes(FLOWER_ETH_MPLS, eth))
 		*extras |= FLOWER_MPLS;
 	else if (eth == ETH_P_PPP_SES)
@@ -4924,6 +5099,7 @@ static void tally_cls_options(struct tfilter_shape *t,
 	t->flower_mpls += !!(flower_extras & FLOWER_MPLS);
 	t->flower_range += !!(flower_extras & FLOWER_RANGE);
 	t->flower_qinq += !!(flower_extras & FLOWER_QINQ);
+	t->flower_enc_opts += !!(flower_extras & FLOWER_ENC_OPTS);
 	t->flower_lse += !!(flower_extras & FLOWER_LSE);
 	t->flower_pppoe += !!(flower_extras & FLOWER_PPPOE);
 	t->flower_cfm += !!(flower_extras & FLOWER_CFM);
@@ -5001,18 +5177,18 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * half the time, and carries a classid one time in four.  A u32 filter
  * makes a hash table one time in four, and is otherwise a key node with
  * a selector its keys fit, a classid half the time.  A flower filter
- * sends each key at its width under the ETH_TYPE and IP_PROTO it belongs
- * to, matches an IP protocol nine times in sixteen, TCP, UDP, SCTP,
- * ICMP, L2TP, ESP or AH evenly, a port range in place of TCP, UDP or
- * SCTP ports one time in four, a VLAN tag inside another one time in
+ * sends each key at its width under the ETH_TYPE and IP_PROTO it
+ * belongs to, matches an IP protocol nine times in sixteen, TCP, UDP,
+ * SCTP, ICMP, L2TP, ESP or AH evenly, a port range in place of TCP, UDP
+ * or SCTP ports one time in four, a VLAN tag inside another one time in
  * sixteen, MPLS, PPPoE or CFM one time in sixteen each, half the MPLS
  * ones with a label stack in place of the single-label keys, conntrack
- * and tunnel
- * keys one time in four each, KEY_FLAGS with its mask and KEY_HASH one
- * time in eight each, and carries a classid half the time.  The random
- * draws give one of these kinds nine times in
- * 32 at most, and OPTIONS it takes rarely, so of the filters naming a
- * kind, all but a few percent must carry OPTIONS its change() takes.
+ * and tunnel keys one time in four each, a quarter of the latter with
+ * tunnel options, KEY_FLAGS with its mask and KEY_HASH one time in
+ * eight each, and carries a classid half the time.  The random draws
+ * give one of these kinds nine times in 32 at most, and OPTIONS it
+ * takes rarely, so of the filters naming a kind, all but a few percent
+ * must carry OPTIONS its change() takes.
  */
 static void expect_tfilter_shape(const struct tfilter_shape *t)
 {
@@ -5138,6 +5314,9 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 	expect_fraction(t->flower_flags, t->kind[CLS_FLOWER], 0.07, 0.18,
 			"flower filters",
 			"rtnl: a flower filter does not match KEY_FLAGS one time in eight");
+	expect_fraction(t->flower_enc_opts, t->kind[CLS_FLOWER], 0.03, 0.10,
+			"flower filters",
+			"rtnl: a flower filter does not match tunnel options one time in sixteen");
 	expect_fraction(t->flower_hash, t->kind[CLS_FLOWER], 0.07, 0.18,
 			"flower filters",
 			"rtnl: a flower filter does not match KEY_HASH one time in eight");
