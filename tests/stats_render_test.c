@@ -602,6 +602,46 @@ static void scenario_oldpool_abi(void)
 		 want_oldpool_abi);
 }
 
+static const char want_top_syscalls_abi[] =
+	"Top 5 syscalls by new edges in last 600s:\n"
+	"  bandit (15 total, top 3 = 100%):\n"
+	"    compat                   [arch=32] +7\n"
+	"    native                   [arch=64] +5\n"
+	"    compat_only              [arch=32] +3\n"
+	"  explorer (6 total, top 2 = 100%):\n"
+	"    compat                   [arch=32] +4\n"
+	"    native                   [arch=64] +2\n"
+	"Top 5 syscalls by frontier picks in last 600s:\n"
+	"Per-syscall frontier yield in last 600s:\n"
+	"Top 5 syscalls by RedQueen-sourced saves in last 600s:\n"
+	"Top 5 syscalls by PC-edge wins from RedQueen-sourced saves in last 600s:\n"
+	"Top 5 syscalls by deep-but-warm candidates in last 600s:\n"
+	"Top 5 syscalls by deep-but-warm candidates during plateau in last 600s:\n";
+
+/* The periodic top-syscalls block, whose window is DEFENSE_DUMP_INTERVAL_SEC. */
+static void scenario_top_syscalls_abi(void)
+{
+	struct picker_bandit_stats *pb;
+
+	biarch_setup();
+	pb = &shm->stats.picker_bandit;
+	/* The first call arms the window. */
+	top_syscalls_periodic_dump();
+	pb->edges_per_syscall_bandit[ABI_NR][0] = 5;
+	pb->edges_per_syscall_bandit[ABI_NR][1] = 7;
+	pb->edges_per_syscall_bandit[ABI_NR + 1][1] = 3;
+	pb->edges_per_syscall_explorer[ABI_NR][0] = 2;
+	pb->edges_per_syscall_explorer[ABI_NR][1] = 4;
+	sleep(DEFENSE_DUMP_INTERVAL_SEC);
+	capture_len = 0;
+	capture[0] = '\0';
+	top_syscalls_periodic_dump();
+	capture_drain_output();
+	golden_expect("the top-syscalls rows of both tables",
+		      "want_top_syscalls_abi", want_top_syscalls_abi,
+		      capture, '\n');
+}
+
 /* ---------- Core --stats-json sections ------------------------------- */
 
 /*
@@ -684,6 +724,7 @@ void stats_render_self_check(void)
 	run_scenario(scenario_redqueen_abi);
 	run_scenario(scenario_cmp_rich_abi);
 	run_scenario(scenario_oldpool_abi);
+	run_scenario(scenario_top_syscalls_abi);
 	run_scenario(scenario_json_core);
 
 	/* Every scenario runs, so one pass prints each golden to bless. */

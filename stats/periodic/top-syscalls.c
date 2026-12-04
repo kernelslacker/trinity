@@ -74,6 +74,59 @@ static void top_syscalls_emit_pool(const char *pool_name,
 	}
 }
 
+/*
+ * One pool's top-N by window delta, a row per (number, ABI): a biarch
+ * build's two tables give one number to different syscalls.  @prev holds
+ * @src as the last window left it, and is brought up to date; @arm only
+ * takes that snapshot, so counts from before the first window are not
+ * charged to it.  A row's id is arch * MAX_NR_SYSCALL + nr.
+ */
+static void top_syscalls_emit_abi_pool(const char *pool_name,
+				       unsigned long (*src)[2],
+				       unsigned long (*prev)[2],
+				       const unsigned int bound[2], bool arm)
+{
+	unsigned int top_id[TOP_SYSCALLS_DUMP_TOPN];
+	unsigned long top_delta[TOP_SYSCALLS_DUMP_TOPN];
+	unsigned int top_count = 0;
+	unsigned long total = 0, top_sum = 0;
+	unsigned int arch, i, j;
+
+	for (arch = 0; arch < 2; arch++) {
+		for (i = 0; i < bound[arch]; i++) {
+			unsigned long cur = __atomic_load_n(&src[i][arch],
+							    __ATOMIC_RELAXED);
+			unsigned long delta = sat_sub_ul(cur, prev[i][arch]);
+
+			prev[i][arch] = cur;
+			if (arm || delta == 0)
+				continue;
+			total += delta;
+			topn_push(top_delta, top_id, &top_count,
+				  TOP_SYSCALLS_DUMP_TOPN, delta,
+				  arch * MAX_NR_SYSCALL + i);
+		}
+	}
+
+	/* Skip the strategy block entirely when the pool contributed no
+	 * new edges this window -- a "(0 total, top 5 = 0%)" line is
+	 * noise, not signal. */
+	if (total == 0)
+		return;
+
+	for (j = 0; j < top_count; j++)
+		top_sum += top_delta[j];
+	stats_log_write("  %s (%lu total, top %u = %lu%%):\n",
+			pool_name, total, top_count, (top_sum * 100UL) / total);
+	for (j = 0; j < top_count; j++) {
+		bool do32 = top_id[j] >= MAX_NR_SYSCALL;
+
+		stats_log_write("    %-24s [arch=%s] +%lu\n",
+				print_syscall_name(top_id[j] % MAX_NR_SYSCALL, do32),
+				do32 ? "32" : "64", top_delta[j]);
+	}
+}
+
 /* Per-syscall frontier-yield kill-list row.  Carries the four delta-tracked
  * F1 counters plus the two absolute snapshots (recent_weight and the
  * last-productive-window stamp) so the emitter can render one combined
@@ -316,8 +369,8 @@ static void top_syscalls_render_warm_reserve_plateau(
 
 void __cold top_syscalls_periodic_dump(void)
 {
-	static unsigned long prev_bandit[MAX_NR_SYSCALL];
-	static unsigned long prev_explorer[MAX_NR_SYSCALL];
+	static unsigned long prev_bandit[MAX_NR_SYSCALL][2];
+	static unsigned long prev_explorer[MAX_NR_SYSCALL][2];
 	static unsigned long prev_frontier_picks[MAX_NR_SYSCALL];
 	static unsigned long prev_frontier_live_picks[MAX_NR_SYSCALL];
 	static unsigned long prev_frontier_silent_picks[MAX_NR_SYSCALL];
@@ -328,8 +381,6 @@ void __cold top_syscalls_periodic_dump(void)
 	static unsigned long prev_warm_reserve[MAX_NR_SYSCALL];
 	static unsigned long prev_warm_reserve_plateau[MAX_NR_SYSCALL];
 	static struct timespec last_dump;
-	unsigned long cur_bandit[MAX_NR_SYSCALL];
-	unsigned long cur_explorer[MAX_NR_SYSCALL];
 	unsigned long cur_frontier_picks[MAX_NR_SYSCALL];
 	unsigned long cur_frontier_live_picks[MAX_NR_SYSCALL];
 	unsigned long cur_frontier_silent_picks[MAX_NR_SYSCALL];
@@ -341,13 +392,16 @@ void __cold top_syscalls_periodic_dump(void)
 	unsigned long cur_rq_wins[MAX_NR_SYSCALL];
 	unsigned long cur_warm_reserve[MAX_NR_SYSCALL];
 	unsigned long cur_warm_reserve_plateau[MAX_NR_SYSCALL];
+	struct picker_bandit_stats *pb = &shm->stats.picker_bandit;
 	struct timespec now;
 	long elapsed;
+	unsigned int bound[2];
 	unsigned int nr_to_scan;
 	const struct syscalltable *table;
 	unsigned int i;
 
 	clock_gettime(CLOCK_MONOTONIC, &now);
+	syscall_scan_bounds(bound);
 
 	/* Match the same biarch table-scan choice the existing per-syscall
 	 * top-N path in dump_stats uses: under biarch only the 64-bit table
@@ -373,13 +427,13 @@ void __cold top_syscalls_periodic_dump(void)
 	 * first window, mirroring periodic_counter_rates_dump. */
 	if (last_dump.tv_sec == 0) {
 		last_dump = now;
+		top_syscalls_emit_abi_pool("bandit",
+					   pb->edges_per_syscall_bandit,
+					   prev_bandit, bound, true);
+		top_syscalls_emit_abi_pool("explorer",
+					   pb->edges_per_syscall_explorer,
+					   prev_explorer, bound, true);
 		for (i = 0; i < nr_to_scan; i++) {
-			prev_bandit[i]   = __atomic_load_n(
-				&shm->stats.picker_bandit.edges_per_syscall_bandit[i],
-				__ATOMIC_RELAXED);
-			prev_explorer[i] = __atomic_load_n(
-				&shm->stats.picker_bandit.edges_per_syscall_explorer[i],
-				__ATOMIC_RELAXED);
 			prev_frontier_picks[i] = __atomic_load_n(
 				&shm->stats.frontier.per_syscall.picks_per_syscall[i],
 				__ATOMIC_RELAXED);
@@ -416,12 +470,6 @@ void __cold top_syscalls_periodic_dump(void)
 		return;
 
 	for (i = 0; i < nr_to_scan; i++) {
-		cur_bandit[i]   = __atomic_load_n(
-			&shm->stats.picker_bandit.edges_per_syscall_bandit[i],
-			__ATOMIC_RELAXED);
-		cur_explorer[i] = __atomic_load_n(
-			&shm->stats.picker_bandit.edges_per_syscall_explorer[i],
-			__ATOMIC_RELAXED);
 		cur_frontier_picks[i] = __atomic_load_n(
 			&shm->stats.frontier.per_syscall.picks_per_syscall[i],
 			__ATOMIC_RELAXED);
@@ -470,10 +518,10 @@ void __cold top_syscalls_periodic_dump(void)
 
 	stats_log_write("Top %u syscalls by new edges in last %lds:\n",
 			TOP_SYSCALLS_DUMP_TOPN, elapsed);
-	top_syscalls_emit_pool("bandit", cur_bandit, prev_bandit,
-			       nr_to_scan, table, false);
-	top_syscalls_emit_pool("explorer", cur_explorer, prev_explorer,
-			       nr_to_scan, table, false);
+	top_syscalls_emit_abi_pool("bandit", pb->edges_per_syscall_bandit,
+				   prev_bandit, bound, false);
+	top_syscalls_emit_abi_pool("explorer", pb->edges_per_syscall_explorer,
+				   prev_explorer, bound, false);
 
 	top_syscalls_render_frontier_picks(cur_frontier_picks,
 					   prev_frontier_picks,
@@ -503,8 +551,6 @@ void __cold top_syscalls_periodic_dump(void)
 	 * nr_to_scan was never touched by the read loop above and stays
 	 * at its prior value (zero, since neither producers nor readers
 	 * ever address those slots). */
-	memcpy(prev_bandit,   cur_bandit,   nr_to_scan * sizeof(prev_bandit[0]));
-	memcpy(prev_explorer, cur_explorer, nr_to_scan * sizeof(prev_explorer[0]));
 	memcpy(prev_frontier_picks, cur_frontier_picks,
 	       nr_to_scan * sizeof(prev_frontier_picks[0]));
 	memcpy(prev_frontier_live_picks, cur_frontier_live_picks,

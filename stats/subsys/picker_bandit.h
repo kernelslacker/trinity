@@ -35,10 +35,12 @@ struct picker_bandit_stats {
 	/* Per-syscall new-edge attribution, split by strategy pool.
 	 * Bumped from dispatch_step's new-edge branch with the real
 	 * bucket-edge count returned by kcov_collect() -- per-call
-	 * distinct-edge weight, not 1-per-call.  ~16 KiB total; surfaced
-	 * via top_syscalls_periodic_dump() only. */
-	unsigned long edges_per_syscall_bandit[MAX_NR_SYSCALL];
-	unsigned long edges_per_syscall_explorer[MAX_NR_SYSCALL];
+	 * distinct-edge weight, not 1-per-call.  ~32 KiB total; surfaced
+	 * via top_syscalls_periodic_dump() only.  [nr][do32 ? 1 : 0]: a
+	 * biarch build's two tables give one number to different
+	 * syscalls. */
+	unsigned long edges_per_syscall_bandit[MAX_NR_SYSCALL][2];
+	unsigned long edges_per_syscall_explorer[MAX_NR_SYSCALL][2];
 
 	/* SHADOW-ONLY deep-but-warm candidate accounting.  A call
 	 * qualifies when post-collect signals show no new coverage

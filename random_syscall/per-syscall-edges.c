@@ -154,11 +154,11 @@ void account_per_syscall_new_edges(struct childdata *child,
 					  unsigned long new_edge_count)
 {
 	if (new_edge_count > 0 && rec->nr < MAX_NR_SYSCALL) {
-		unsigned long *bucket = child->is_explorer
+		unsigned long (*bucket)[2] = child->is_explorer
 			? shm->stats.picker_bandit.edges_per_syscall_explorer
 			: shm->stats.picker_bandit.edges_per_syscall_bandit;
-		__atomic_fetch_add(&bucket[rec->nr], new_edge_count,
-				   __ATOMIC_RELAXED);
+		__atomic_fetch_add(&bucket[rec->nr][rec->do32bit],
+				   new_edge_count, __ATOMIC_RELAXED);
 	}
 
 	if (child->frontier_pick_regime != FRONTIER_PICK_NONE &&
