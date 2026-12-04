@@ -3,8 +3,7 @@
  * (strategy/strategy-frontier.c).  A biarch build's two tables give one
  * number to different syscalls, so an edge one of them finds must raise
  * its own frontier weight and not its twin's, and release its own
- * LIVE-miss streak alone; the cached max is the heaviest syscall's own
- * weight.
+ * streaks alone; the cached max is the heaviest syscall's own weight.
  */
 
 #include <stdbool.h>
@@ -49,6 +48,8 @@ void frontier_ring_self_check(void)
 {
 	unsigned long *live_miss =
 		shm->stats.frontier.per_syscall.live_miss_streak_per_syscall[NR];
+	unsigned long *silent =
+		shm->stats.frontier.per_syscall.silent_streak_per_syscall[NR];
 
 	biarch = true;
 	max_nr_64bit_syscalls = NR + 1;
@@ -56,14 +57,18 @@ void frontier_ring_self_check(void)
 
 	live_miss[0] = FRONTIER_LIVE_MISS_COOLDOWN;
 	live_miss[1] = FRONTIER_LIVE_MISS_COOLDOWN;
+	silent[0] = FRONTIER_SHADOW_DECAY_STREAK;
+	silent[1] = FRONTIER_SHADOW_DECAY_STREAK;
 	frontier_record_new_edge(NR, true);
 	check_weights(0, 1, 1, "one compat edge");
-	if (live_miss[0] != FRONTIER_LIVE_MISS_COOLDOWN || live_miss[1] != 0) {
-		fprintf(stderr, "\n    frontier ring: LIVE-miss streaks native %lu, compat %lu after a compat edge",
-			live_miss[0], live_miss[1]);
-		BUG("frontier ring: an edge released its twin's LIVE-miss streak");
+	if (live_miss[0] != FRONTIER_LIVE_MISS_COOLDOWN || live_miss[1] != 0 ||
+	    silent[0] != FRONTIER_SHADOW_DECAY_STREAK || silent[1] != 0) {
+		fprintf(stderr, "\n    frontier ring: after a compat edge, LIVE-miss streaks native %lu, compat %lu; silent native %lu, compat %lu",
+			live_miss[0], live_miss[1], silent[0], silent[1]);
+		BUG("frontier ring: an edge released its twin's streaks");
 	}
 	live_miss[0] = 0;
+	silent[0] = 0;
 	frontier_record_new_edge(NR, true);
 	frontier_record_new_edge(NR, false);
 	check_weights(1, 2, 2, "two compat edges and a native one");

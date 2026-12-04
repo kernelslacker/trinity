@@ -200,7 +200,7 @@ static unsigned long frontier_cmp_route(unsigned int syscallnr, bool do32,
  * distribution stays byte-identical to today.
  *
  * True means the arm-B live reject fired and the pick retries. */
-static bool frontier_silent_decay_reject(unsigned int syscallnr,
+static bool frontier_silent_decay_reject(unsigned int syscallnr, bool do32,
 					 struct childdata *child)
 {
 	unsigned long streak;
@@ -209,7 +209,7 @@ static bool frontier_silent_decay_reject(unsigned int syscallnr,
 		return false;
 
 	streak = __atomic_add_fetch(
-		&shm->stats.frontier.per_syscall.silent_streak_per_syscall[syscallnr],
+		&shm->stats.frontier.per_syscall.silent_streak_per_syscall[syscallnr][do32],
 		1UL, __ATOMIC_RELAXED);
 	if (streak == FRONTIER_SHADOW_DECAY_STREAK)
 		__atomic_fetch_add(
@@ -258,20 +258,16 @@ static bool frontier_silent_decay_reject(unsigned int syscallnr,
 		unsigned long cmp_now, cmp_base;
 		unsigned long errno_now, errno_base;
 
-		/* Both ABIs' inserts, as the baseline holds them. */
 		cmp_now = __atomic_load_n(
-			&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[syscallnr][0],
-			__ATOMIC_RELAXED) +
-			  __atomic_load_n(
-			&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[syscallnr][1],
+			&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[syscallnr][do32],
 			__ATOMIC_RELAXED);
 		cmp_base = __atomic_load_n(
-			&shm->stats.frontier.per_syscall.silent_cmp_baseline[syscallnr],
+			&shm->stats.frontier.per_syscall.silent_cmp_baseline[syscallnr][do32],
 			__ATOMIC_RELAXED);
 		{
 			/* Sum the SUCCESS-bucket across every
-			 * picker-context slice and both ABIs so
-			 * this current-vs-baseline compare stays
+			 * picker-context slice so this
+			 * current-vs-baseline compare stays
 			 * consistent with the summed capture
 			 * at the streak-reset baseline snapshot
 			 * (frontier_record_new_edge()). */
@@ -280,14 +276,11 @@ static bool frontier_silent_decay_reject(unsigned int syscallnr,
 			errno_now = 0;
 			for (ctx = 0; ctx < PICKER_NCTX; ctx++)
 				errno_now += __atomic_load_n(
-					&kcov_shm->errno_state.per_syscall_errno[syscallnr][ctx][0][ERRNO_BUCKET_SUCCESS],
-					__ATOMIC_RELAXED) +
-					     __atomic_load_n(
-					&kcov_shm->errno_state.per_syscall_errno[syscallnr][ctx][1][ERRNO_BUCKET_SUCCESS],
+					&kcov_shm->errno_state.per_syscall_errno[syscallnr][ctx][do32][ERRNO_BUCKET_SUCCESS],
 					__ATOMIC_RELAXED);
 		}
 		errno_base = __atomic_load_n(
-			&shm->stats.frontier.per_syscall.silent_errno_success_baseline[syscallnr],
+			&shm->stats.frontier.per_syscall.silent_errno_success_baseline[syscallnr][do32],
 			__ATOMIC_RELAXED);
 
 		if (cmp_now == cmp_base &&
@@ -382,7 +375,7 @@ static bool frontier_errno_decay_reject(unsigned int syscallnr, bool do32,
 		1UL, __ATOMIC_RELAXED);
 	if (syscallnr < MAX_NR_SYSCALL) {
 		unsigned long s = __atomic_load_n(
-			&shm->stats.frontier.per_syscall.silent_streak_per_syscall[syscallnr],
+			&shm->stats.frontier.per_syscall.silent_streak_per_syscall[syscallnr][do32],
 			__ATOMIC_RELAXED);
 		if (s >= FRONTIER_SHADOW_DECAY_STREAK)
 			__atomic_fetch_add(
@@ -442,7 +435,7 @@ static bool frontier_silent_accept(unsigned int syscallnr, bool do32,
 			1UL, __ATOMIC_RELAXED);
 	child->frontier_pick_regime = FRONTIER_PICK_SILENT;
 
-	if (frontier_silent_decay_reject(syscallnr, child))
+	if (frontier_silent_decay_reject(syscallnr, do32, child))
 		return false;
 
 	/*

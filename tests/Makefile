@@ -1543,6 +1543,13 @@ FAKE_SRCS	+= frontier_cool_test.c
 PARENT_SRCS	+= $(TOP)/strategy/strategy-frontier.c
 FAKE_SRCS	+= frontier_ring_test.c
 
+# strategy/strategy-frontier-spare.c and the producer-observer bitmap it
+# consults bring frontier_spare_lane_decide(), whose arggen lane
+# frontier_spare_test.c holds to the baselines of the syscall it judges.
+PARENT_SRCS	+= $(TOP)/strategy/strategy-frontier-spare.c
+PARENT_SRCS	+= $(TOP)/strategy/strategy-frontier-bitmap.c
+FAKE_SRCS	+= frontier_spare_test.c
+
 # strategy/strategy-frontier-errno.c brings the errno-plateau decay
 # predicate, which frontier_errno_test.c holds to the ABI of the syscall
 # it judges.

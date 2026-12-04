@@ -157,14 +157,13 @@ struct frontier_per_syscall_stats {
 	 * selection.  Crossing the FRONTIER_SHADOW_DECAY_STREAK threshold
 	 * edge-triggers a one-time bump of the global
 	 * frontier_shadow_decay_candidates above, which is the headline
-	 * number for downstream consumers; the per-syscall array is kept
-	 * for top-N attribution of which syscalls are the shadow-decay
-	 * candidates.
+	 * number for downstream consumers.
 	 *
-	 * Sized and bounds-guarded the same way the sibling
-	 * frontier_picks_per_syscall[] above is.  Surfaced only via the
-	 * periodic stats dump alongside that array. */
-	unsigned long silent_streak_per_syscall[MAX_NR_SYSCALL];
+	 * [nr][do32 ? 1 : 0]: a biarch build's two tables give one number
+	 * to different syscalls, and each runs its own streak.
+	 * Bounds-guarded the same way the sibling
+	 * frontier_picks_per_syscall[] above is. */
+	unsigned long silent_streak_per_syscall[MAX_NR_SYSCALL][2];
 
 	/* No-novelty baselines paired with the silent-streak
 	 * counter above.  Snapshotted at every streak reset (in
@@ -175,15 +174,15 @@ struct frontier_per_syscall_stats {
 	 * since the streak last reset?" via a current-vs-baseline equality
 	 * test -- no new collection path is added, only the snapshot.
 	 *
-	 *  frontier_silent_cmp_baseline[nr]
-	 *      Mirror of kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr] at the most
-	 *      recent streak reset.  Current > baseline means at least one
-	 *      distinct CMP insert/evict-replace event landed for this
-	 *      syscall during the silent streak -- CMP novelty the PC-edge
-	 *      reset path did not see.
-	 *  frontier_silent_errno_success_baseline[nr]
+	 *  frontier_silent_cmp_baseline[nr][abi]
+	 *      Mirror of kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][abi] at
+	 *      the most recent streak reset.  Current > baseline means at
+	 *      least one distinct CMP insert/evict-replace event landed for
+	 *      this syscall during the silent streak -- CMP novelty the
+	 *      PC-edge reset path did not see.
+	 *  frontier_silent_errno_success_baseline[nr][abi]
 	 *      Mirror of the SUCCESS bucket of kcov_shm->errno_state.
-	 *      per_syscall_errno[nr], every context and both ABIs summed, at
+	 *      per_syscall_errno[nr][*][abi], every context summed, at
 	 *      the most recent streak reset.  Current > baseline
 	 *      means the syscall transitioned from error-only to producing
 	 *      a successful return at least once during the silent streak --
@@ -195,8 +194,8 @@ struct frontier_per_syscall_stats {
 	 * reject consumes both, so drift in either steers live selection.
 	 * Sized and bounds-guarded the same way the sibling
 	 * frontier_silent_streak_per_syscall[] above is. */
-	unsigned long silent_cmp_baseline[MAX_NR_SYSCALL];
-	unsigned long silent_errno_success_baseline[MAX_NR_SYSCALL];
+	unsigned long silent_cmp_baseline[MAX_NR_SYSCALL][2];
+	unsigned long silent_errno_success_baseline[MAX_NR_SYSCALL][2];
 
 	/* Per-syscall frontier yield accounting (kill-list feedstock).  The
 	 * scalar siblings frontier_live_picks / frontier_silent_picks above

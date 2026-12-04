@@ -143,8 +143,8 @@ void topo_pair_record_shadow(unsigned int nr, unsigned int reason)
  * (frontier_record_transition_edge()): bump the ring and its cached
  * sum, release the silent and LIVE-miss streaks, re-arm the no-novelty
  * baselines and ratchet the cached max.  A biarch build's two tables
- * give one number to different syscalls, so the ring and its sum are
- * @do32's.
+ * give one number to different syscalls, so all of it is @do32's
+ * syscall's.
  */
 static void frontier_record_productive(unsigned int nr, unsigned int ctx,
 				       bool do32)
@@ -179,7 +179,7 @@ static void frontier_record_productive(unsigned int nr, unsigned int ctx,
 	 * random_syscall/pick-frontier.c's silent-regime accept site, so
 	 * the reset also releases a syscall that reject was demoting. */
 	__atomic_store_n(
-		&shm->stats.frontier.per_syscall.silent_streak_per_syscall[nr],
+		&shm->stats.frontier.per_syscall.silent_streak_per_syscall[nr][do32],
 		0UL, __ATOMIC_RELAXED);
 
 	/* LIVE-regime miss-streak reset, paired with the
@@ -217,29 +217,23 @@ static void frontier_record_productive(unsigned int nr, unsigned int ctx,
 		unsigned long cmp_snap, errno_snap = 0;
 		unsigned int cix;
 
-		/* The streak has no ABI dim, so its baseline holds both
-		 * ABIs' inserts, as the compares against it read them. */
+		/* @do32's counters, as the streak these re-arm is that
+		 * syscall's. */
 		cmp_snap = __atomic_load_n(
-			&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][0],
-			__ATOMIC_RELAXED) +
-			   __atomic_load_n(
-			&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][1],
+			&kcov_shm->per_syscall_cmp.per_syscall_cmp_inserts[nr][do32],
 			__ATOMIC_RELAXED);
-		/* Sum SUCCESS across every picker-context slice and both
-		 * ABIs so the silent-decay compare in pick-frontier.c uses
-		 * matching "run-wide SUCCESS" semantics on both sides. */
+		/* Sum SUCCESS across every picker-context slice so the
+		 * silent-decay compare in pick-frontier.c uses matching
+		 * "run-wide SUCCESS" semantics on both sides. */
 		for (cix = 0; cix < PICKER_NCTX; cix++)
 			errno_snap += __atomic_load_n(
-				&kcov_shm->errno_state.per_syscall_errno[nr][cix][0][ERRNO_BUCKET_SUCCESS],
-				__ATOMIC_RELAXED) +
-				      __atomic_load_n(
-				&kcov_shm->errno_state.per_syscall_errno[nr][cix][1][ERRNO_BUCKET_SUCCESS],
+				&kcov_shm->errno_state.per_syscall_errno[nr][cix][do32][ERRNO_BUCKET_SUCCESS],
 				__ATOMIC_RELAXED);
 		__atomic_store_n(
-			&shm->stats.frontier.per_syscall.silent_cmp_baseline[nr],
+			&shm->stats.frontier.per_syscall.silent_cmp_baseline[nr][do32],
 			cmp_snap, __ATOMIC_RELAXED);
 		__atomic_store_n(
-			&shm->stats.frontier.per_syscall.silent_errno_success_baseline[nr],
+			&shm->stats.frontier.per_syscall.silent_errno_success_baseline[nr][do32],
 			errno_snap, __ATOMIC_RELAXED);
 	}
 

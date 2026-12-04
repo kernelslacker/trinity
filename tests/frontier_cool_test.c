@@ -18,22 +18,16 @@
 
 #define NR	3
 
-/* strategy/strategy.c and the spare lanes are not linked: both
- * discriminators in SHADOW, and no spare lane fires. */
+/* strategy/strategy.c is not linked: both discriminators in SHADOW.
+ * The spare lanes are real, and the fake parent's empty tables have the
+ * object-producer lane spare every syscall, which still counts it as a
+ * candidate. */
 enum frontier_saturation_cooldown_mode frontier_saturation_cooldown_mode =
 	FRONTIER_SATURATION_COOLDOWN_MODE_SHADOW_ONLY;
 enum frontier_live_cooldown_mode frontier_live_cooldown_mode =
 	FRONTIER_LIVE_COOLDOWN_MODE_SHADOW_ONLY;
 enum frontier_barren_demote_mode frontier_barren_demote_mode =
 	FRONTIER_BARREN_DEMOTE_MODE_OFF;
-
-enum frontier_spare_reason frontier_spare_lane_decide(unsigned int syscallnr,
-						      bool do32)
-{
-	(void) syscallnr;
-	(void) do32;
-	return FRONTIER_SPARE_NONE;
-}
 
 static void set_calls(bool do32, unsigned long calls)
 {

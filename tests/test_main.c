@@ -80,6 +80,7 @@ void remote_adaptive_self_check(void);
 void cmp_frontier_weight_self_check(void);
 void frontier_cool_self_check(void);
 void frontier_ring_self_check(void);
+void frontier_spare_self_check(void);
 void plateau_snapshot_self_check(void);
 void picker_ctx_self_check(void);
 void plateau_weights_self_check(void);
@@ -539,6 +540,11 @@ int main(int argc, char **argv)
 	printf("  frontier_ring_self_check ... ");
 	fflush(stdout);
 	frontier_ring_self_check();
+	printf("OK\n");
+
+	printf("  frontier_spare_self_check ... ");
+	fflush(stdout);
+	frontier_spare_self_check();
 	printf("OK\n");
 
 	printf("  plateau_snapshot_self_check ... ");
