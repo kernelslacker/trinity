@@ -140,8 +140,10 @@ struct frontier_per_syscall_stats {
 	 * frontier arm that has collapsed to picking the same handful of
 	 * leaders is indistinguishable from one steering across a broad
 	 * surface -- the headline pick total looks identical, only the
-	 * per-syscall distribution separates them. */
-	unsigned long picks_per_syscall[MAX_NR_SYSCALL];
+	 * per-syscall distribution separates them.  [nr][do32 ? 1 : 0]: a
+	 * biarch build's two tables give one number to different
+	 * syscalls. */
+	unsigned long picks_per_syscall[MAX_NR_SYSCALL][2];
 
 	/* Per-syscall silent-streak counter.  Bumped at the
 	 * silent-regime accept site in set_syscall_nr_coverage_frontier()

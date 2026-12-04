@@ -637,7 +637,7 @@ retry:
 	 * MAX_NR_SYSCALL bound the other per-syscall arrays use. */
 	if (syscallnr < MAX_NR_SYSCALL)
 		__atomic_fetch_add(
-			&shm->stats.frontier.per_syscall.picks_per_syscall[syscallnr],
+			&shm->stats.frontier.per_syscall.picks_per_syscall[syscallnr][do32],
 			1UL, __ATOMIC_RELAXED);
 
 	__atomic_fetch_add(&shm->stats.frontier.core.strategy_picks, 1UL,

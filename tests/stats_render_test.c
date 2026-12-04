@@ -612,6 +612,10 @@ static const char want_top_syscalls_abi[] =
 	"    compat                   [arch=32] +4\n"
 	"    native                   [arch=64] +2\n"
 	"Top 5 syscalls by frontier picks in last 600s:\n"
+	"  frontier (11 total, top 3 = 100%):\n"
+	"    native                   [arch=64] +6\n"
+	"    compat                   [arch=32] +4\n"
+	"    compat_only              [arch=32] +1\n"
 	"Per-syscall frontier yield in last 600s:\n"
 	"Top 5 syscalls by RedQueen-sourced saves in last 600s:\n"
 	"Top 5 syscalls by PC-edge wins from RedQueen-sourced saves in last 600s:\n"
@@ -622,9 +626,11 @@ static const char want_top_syscalls_abi[] =
 static void scenario_top_syscalls_abi(void)
 {
 	struct picker_bandit_stats *pb;
+	struct frontier_per_syscall_stats *fp;
 
 	biarch_setup();
 	pb = &shm->stats.picker_bandit;
+	fp = &shm->stats.frontier.per_syscall;
 	/* The first call arms the window. */
 	top_syscalls_periodic_dump();
 	pb->edges_per_syscall_bandit[ABI_NR][0] = 5;
@@ -632,6 +638,9 @@ static void scenario_top_syscalls_abi(void)
 	pb->edges_per_syscall_bandit[ABI_NR + 1][1] = 3;
 	pb->edges_per_syscall_explorer[ABI_NR][0] = 2;
 	pb->edges_per_syscall_explorer[ABI_NR][1] = 4;
+	fp->picks_per_syscall[ABI_NR][0] = 6;
+	fp->picks_per_syscall[ABI_NR][1] = 4;
+	fp->picks_per_syscall[ABI_NR + 1][1] = 1;
 	sleep(DEFENSE_DUMP_INTERVAL_SEC);
 	capture_len = 0;
 	capture[0] = '\0';

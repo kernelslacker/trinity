@@ -253,9 +253,8 @@ static void top_syscalls_emit_frontier_yield(
 }
 
 static void top_syscalls_render_frontier_picks(
-		const unsigned long *cur, const unsigned long *prev,
-		long elapsed, unsigned int nr_to_scan,
-		const struct syscalltable *table)
+		unsigned long (*prev)[2], long elapsed,
+		const unsigned int bound[2])
 {
 	/* Frontier-picker accept distribution: which syscalls ate the
 	 * coverage-frontier picks this window.  Same top-N emitter as the
@@ -264,7 +263,9 @@ static void top_syscalls_render_frontier_picks(
 	 * helper's zero-total gate. */
 	stats_log_write("Top %u syscalls by frontier picks in last %lds:\n",
 			TOP_SYSCALLS_DUMP_TOPN, elapsed);
-	top_syscalls_emit_pool("frontier", cur, prev, nr_to_scan, table, false);
+	top_syscalls_emit_abi_pool("frontier",
+				   shm->stats.frontier.per_syscall.picks_per_syscall,
+				   prev, bound, false);
 }
 
 static void top_syscalls_render_frontier_yield(
@@ -371,7 +372,7 @@ void __cold top_syscalls_periodic_dump(void)
 {
 	static unsigned long prev_bandit[MAX_NR_SYSCALL][2];
 	static unsigned long prev_explorer[MAX_NR_SYSCALL][2];
-	static unsigned long prev_frontier_picks[MAX_NR_SYSCALL];
+	static unsigned long prev_frontier_picks[MAX_NR_SYSCALL][2];
 	static unsigned long prev_frontier_live_picks[MAX_NR_SYSCALL];
 	static unsigned long prev_frontier_silent_picks[MAX_NR_SYSCALL];
 	static unsigned long prev_frontier_wins[MAX_NR_SYSCALL];
@@ -381,7 +382,6 @@ void __cold top_syscalls_periodic_dump(void)
 	static unsigned long prev_warm_reserve[MAX_NR_SYSCALL];
 	static unsigned long prev_warm_reserve_plateau[MAX_NR_SYSCALL];
 	static struct timespec last_dump;
-	unsigned long cur_frontier_picks[MAX_NR_SYSCALL];
 	unsigned long cur_frontier_live_picks[MAX_NR_SYSCALL];
 	unsigned long cur_frontier_silent_picks[MAX_NR_SYSCALL];
 	unsigned long cur_frontier_wins[MAX_NR_SYSCALL];
@@ -433,10 +433,10 @@ void __cold top_syscalls_periodic_dump(void)
 		top_syscalls_emit_abi_pool("explorer",
 					   pb->edges_per_syscall_explorer,
 					   prev_explorer, bound, true);
+		top_syscalls_emit_abi_pool("frontier",
+					   shm->stats.frontier.per_syscall.picks_per_syscall,
+					   prev_frontier_picks, bound, true);
 		for (i = 0; i < nr_to_scan; i++) {
-			prev_frontier_picks[i] = __atomic_load_n(
-				&shm->stats.frontier.per_syscall.picks_per_syscall[i],
-				__ATOMIC_RELAXED);
 			prev_frontier_live_picks[i] = __atomic_load_n(
 				&shm->stats.frontier.per_syscall.live_picks_per_syscall[i],
 				__ATOMIC_RELAXED);
@@ -470,9 +470,6 @@ void __cold top_syscalls_periodic_dump(void)
 		return;
 
 	for (i = 0; i < nr_to_scan; i++) {
-		cur_frontier_picks[i] = __atomic_load_n(
-			&shm->stats.frontier.per_syscall.picks_per_syscall[i],
-			__ATOMIC_RELAXED);
 		cur_frontier_live_picks[i] = __atomic_load_n(
 			&shm->stats.frontier.per_syscall.live_picks_per_syscall[i],
 			__ATOMIC_RELAXED);
@@ -523,9 +520,8 @@ void __cold top_syscalls_periodic_dump(void)
 	top_syscalls_emit_abi_pool("explorer", pb->edges_per_syscall_explorer,
 				   prev_explorer, bound, false);
 
-	top_syscalls_render_frontier_picks(cur_frontier_picks,
-					   prev_frontier_picks,
-					   elapsed, nr_to_scan, table);
+	top_syscalls_render_frontier_picks(prev_frontier_picks, elapsed,
+					   bound);
 
 	top_syscalls_render_frontier_yield(
 			cur_frontier_live_picks, prev_frontier_live_picks,
@@ -551,8 +547,6 @@ void __cold top_syscalls_periodic_dump(void)
 	 * nr_to_scan was never touched by the read loop above and stays
 	 * at its prior value (zero, since neither producers nor readers
 	 * ever address those slots). */
-	memcpy(prev_frontier_picks, cur_frontier_picks,
-	       nr_to_scan * sizeof(prev_frontier_picks[0]));
 	memcpy(prev_frontier_live_picks, cur_frontier_live_picks,
 	       nr_to_scan * sizeof(prev_frontier_live_picks[0]));
 	memcpy(prev_frontier_silent_picks, cur_frontier_silent_picks,
