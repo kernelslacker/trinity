@@ -13,6 +13,129 @@
 #include "syscall.h"		/* MAX_NR_SYSCALL */
 #include "tables.h"		/* max_nr_*_syscalls */
 
+/*
+ * Age the retiring slot @next out of every picker-context slice of
+ * @nr's ring, halving the live slots while the LIVE-miss cooldown
+ * holds, and return the largest sum the slices keep.
+ */
+static unsigned long frontier_rotate_nr(unsigned int nr, uint32_t next)
+{
+	unsigned long max_weight = 0;
+	unsigned int ctx;
+	bool cool_this_nr = false;
+
+	/* F4(X) per-nr cooldown predicate.  Reuses the F3 per-syscall
+	 * LIVE-regime miss-streak (frontier_live_miss_streak_per_syscall
+	 * -- bumped strictly after a zero-edge LIVE-regime pick at the
+	 * random_syscall_step attribution path, reset on any productive
+	 * event via the existing frontier_record_new_edge() /
+	 * frontier_record_transition_edge() hooks): when the streak has
+	 * crossed FRONTIER_LIVE_MISS_COOLDOWN this nr is a wall-mover
+	 * candidate, and the halving step below drives its cached sum
+	 * toward zero so frontier_max_weight_cached falls and the
+	 * picker reaches the silent decay path on it.
+	 *
+	 * Loaded once per nr per rotation (NOT inside the CAS loop --
+	 * the streak does not change with our CAS retry; only the
+	 * cached running sum does).  A racing random_syscall_step bump
+	 * that raises the streak across the threshold between this
+	 * load and the cached-sum update is picked up by the NEXT
+	 * rotation -- bounded one-window lag, same as every other
+	 * rotation-boundary attribution.  Hoisted above the per-context
+	 * inner sweep because the miss-streak is per-nr, not per-context,
+	 * so every context slice sees the same cool-this-nr verdict. */
+	{
+		unsigned long streak;
+
+		streak = __atomic_load_n(
+			&shm->stats.frontier.per_syscall.live_miss_streak_per_syscall[nr],
+			__ATOMIC_RELAXED);
+		if (streak >= FRONTIER_LIVE_MISS_COOLDOWN)
+			cool_this_nr = true;
+	}
+
+	/* Rotate every picker-context slice of this nr's ring.  The
+	 * per-context slices are disjoint memory, so a stale value in
+	 * an idle context (baseline: PICKER_CTX_USERNS) is preserved
+	 * across rotations unless we age it out here.  At baseline the
+	 * USERNS slice is all-zero so the sweep is a no-op past the
+	 * INIT slice; the loop is present so a future context that
+	 * starts writing does not carry stale ring contributions
+	 * indefinitely. */
+	for (ctx = 0; ctx < PICKER_NCTX; ctx++) {
+		uint32_t old_slot;
+		uint32_t old_cached;
+		uint32_t new_sum;
+		uint64_t halved = 0;
+		uint64_t take;
+
+		old_slot = __atomic_exchange_n(
+			&shm->frontier_history[nr][ctx][next],
+			0U, __ATOMIC_RELAXED);
+
+		/* F4(X) halves the ring itself, not just the cached
+		 * sum: the sum is the ring's, and a sum halved alone
+		 * has later rotations subtract slots it no longer
+		 * holds, clamping it to zero and wiping fresh edges.
+		 * Each live slot gives up half of what it held when
+		 * read, and the sum takes the same total off below.
+		 * A producer's add to the current slot meanwhile
+		 * stays on both. */
+		if (cool_this_nr) {
+			unsigned int s;
+
+			for (s = 0; s < FRONTIER_DECAY_WINDOWS; s++) {
+				uint32_t v;
+
+				if (s == next)
+					continue;
+				v = __atomic_load_n(
+					&shm->frontier_history[nr][ctx][s],
+					__ATOMIC_RELAXED);
+				if (v == 0)
+					continue;
+				__atomic_fetch_sub(
+					&shm->frontier_history[nr][ctx][s],
+					v - v / 2, __ATOMIC_RELAXED);
+				halved += v - v / 2;
+			}
+		}
+		take = old_slot + halved;
+
+		/* CAS loop so a concurrent producer's fetch_add
+		 * against the cached counter cannot be lost and
+		 * cannot underflow the sum.  Producers should not
+		 * be racing this nr at this point (frontier_slot
+		 * still names the previous slot) but the loop costs
+		 * at most a handful of retries and removes the
+		 * underflow case unconditionally. */
+		old_cached = __atomic_load_n(
+			&shm->frontier_recent_count_cached[nr][ctx],
+			__ATOMIC_RELAXED);
+		do {
+			if (old_cached >= take)
+				new_sum = old_cached - (uint32_t) take;
+			else
+				new_sum = 0;
+		} while (!__atomic_compare_exchange_n(
+				 &shm->frontier_recent_count_cached[nr][ctx],
+				 &old_cached, new_sum, false,
+				 __ATOMIC_RELAXED, __ATOMIC_RELAXED));
+		if (old_cached < take)
+			__atomic_add_fetch(
+				&shm->stats.frontier.core.underflow_prevented,
+				1UL, __ATOMIC_RELAXED);
+		if (halved != 0)
+			__atomic_add_fetch(
+				&shm->stats.frontier.cooldown.live_cooldown_decays,
+				1UL, __ATOMIC_RELAXED);
+		if (new_sum > max_weight)
+			max_weight = new_sum;
+	}
+
+	return max_weight;
+}
+
 void frontier_window_advance(void)
 {
 	uint32_t cur, next;
@@ -86,117 +209,10 @@ void frontier_window_advance(void)
 		nr_to_scan = MAX_NR_SYSCALL;
 
 	for (nr = 0; nr < nr_to_scan; nr++) {
-		unsigned int ctx;
-		bool cool_this_nr = false;
+		unsigned long w = frontier_rotate_nr(nr, next);
 
-		/* F4(X) per-nr cooldown predicate.  Reuses the F3 per-syscall
-		 * LIVE-regime miss-streak (frontier_live_miss_streak_per_syscall
-		 * -- bumped strictly after a zero-edge LIVE-regime pick at the
-		 * random_syscall_step attribution path, reset on any productive
-		 * event via the existing frontier_record_new_edge() /
-		 * frontier_record_transition_edge() hooks): when the streak has
-		 * crossed FRONTIER_LIVE_MISS_COOLDOWN this nr is a wall-mover
-		 * candidate, and the halving step below drives its cached sum
-		 * toward zero so frontier_max_weight_cached falls and the
-		 * picker reaches the silent decay path on it.
-		 *
-		 * Loaded once per nr per rotation (NOT inside the CAS loop --
-		 * the streak does not change with our CAS retry; only the
-		 * cached running sum does).  A racing random_syscall_step bump
-		 * that raises the streak across the threshold between this
-		 * load and the cached-sum update is picked up by the NEXT
-		 * rotation -- bounded one-window lag, same as every other
-		 * rotation-boundary attribution.  Hoisted above the per-context
-		 * inner sweep because the miss-streak is per-nr, not per-context,
-		 * so every context slice sees the same cool-this-nr verdict. */
-		{
-			unsigned long streak;
-
-			streak = __atomic_load_n(
-				&shm->stats.frontier.per_syscall.live_miss_streak_per_syscall[nr],
-				__ATOMIC_RELAXED);
-			if (streak >= FRONTIER_LIVE_MISS_COOLDOWN)
-				cool_this_nr = true;
-		}
-
-		/* Rotate every picker-context slice of this nr's ring.  The
-		 * per-context slices are disjoint memory, so a stale value in
-		 * an idle context (baseline: PICKER_CTX_USERNS) is preserved
-		 * across rotations unless we age it out here.  At baseline the
-		 * USERNS slice is all-zero so the sweep is a no-op past the
-		 * INIT slice; the loop is present so a future context that
-		 * starts writing does not carry stale ring contributions
-		 * indefinitely. */
-		for (ctx = 0; ctx < PICKER_NCTX; ctx++) {
-			uint32_t old_slot;
-			uint32_t old_cached;
-			uint32_t new_sum;
-			uint64_t halved = 0;
-			uint64_t take;
-
-			old_slot = __atomic_exchange_n(
-				&shm->frontier_history[nr][ctx][next],
-				0U, __ATOMIC_RELAXED);
-
-			/* F4(X) halves the ring itself, not just the cached
-			 * sum: the sum is the ring's, and a sum halved alone
-			 * has later rotations subtract slots it no longer
-			 * holds, clamping it to zero and wiping fresh edges.
-			 * Each live slot gives up half of what it held when
-			 * read, and the sum takes the same total off below.
-			 * A producer's add to the current slot meanwhile
-			 * stays on both. */
-			if (cool_this_nr) {
-				unsigned int s;
-
-				for (s = 0; s < FRONTIER_DECAY_WINDOWS; s++) {
-					uint32_t v;
-
-					if (s == next)
-						continue;
-					v = __atomic_load_n(
-						&shm->frontier_history[nr][ctx][s],
-						__ATOMIC_RELAXED);
-					if (v == 0)
-						continue;
-					__atomic_fetch_sub(
-						&shm->frontier_history[nr][ctx][s],
-						v - v / 2, __ATOMIC_RELAXED);
-					halved += v - v / 2;
-				}
-			}
-			take = old_slot + halved;
-
-			/* CAS loop so a concurrent producer's fetch_add
-			 * against the cached counter cannot be lost and
-			 * cannot underflow the sum.  Producers should not
-			 * be racing this nr at this point (frontier_slot
-			 * still names the previous slot) but the loop costs
-			 * at most a handful of retries and removes the
-			 * underflow case unconditionally. */
-			old_cached = __atomic_load_n(
-				&shm->frontier_recent_count_cached[nr][ctx],
-				__ATOMIC_RELAXED);
-			do {
-				if (old_cached >= take)
-					new_sum = old_cached - (uint32_t) take;
-				else
-					new_sum = 0;
-			} while (!__atomic_compare_exchange_n(
-					 &shm->frontier_recent_count_cached[nr][ctx],
-					 &old_cached, new_sum, false,
-					 __ATOMIC_RELAXED, __ATOMIC_RELAXED));
-			if (old_cached < take)
-				__atomic_add_fetch(
-					&shm->stats.frontier.core.underflow_prevented,
-					1UL, __ATOMIC_RELAXED);
-			if (halved != 0)
-				__atomic_add_fetch(
-					&shm->stats.frontier.cooldown.live_cooldown_decays,
-					1UL, __ATOMIC_RELAXED);
-			if (new_sum > max_weight)
-				max_weight = new_sum;
-		}
+		if (w > max_weight)
+			max_weight = w;
 	}
 
 	/* Publish the new slot only after every per-nr clear has landed.
