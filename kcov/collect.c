@@ -288,23 +288,12 @@ static void kcov_account_warm_known(unsigned int nr, bool do32,
 {
 	/* Kernel executed code for this syscall but every PC
 	 * was already in bucket_seen[] (warm-loaded or
-	 * earlier-this-run).  Track separately from
-	 * per_syscall_edges so cold-skip / anti-prior / picker
-	 * consumers can tell a quietly-exercised syscall from
-	 * one that has never fired this run. */
-	__atomic_fetch_add(
-		&kcov_shm->per_syscall.per_syscall_warm_known_hits[nr], 1,
-		__ATOMIC_RELAXED);
-	/* Per-child staging bump for the dump-side run-wide
-	 * warm-known-hits counter.  Same batched-flush model
-	 * as kcov_collect()'s total_calls / remote_calls /
-	 * total_pcs staging; no stamp-role consumer reads
-	 * kcov_shm->per_syscall.total_warm_known_hits, so the staged
-	 * per-child delta is authoritative for the dump path
-	 * -- the shm atomic is not bumped.  The per-syscall
-	 * split above stays on the shm atomic -- it's an nr-
-	 * indexed array, not a cross-child cacheline-bounce
-	 * scalar. */
+	 * earlier-this-run).  Per-child staging bump for the
+	 * dump-side run-wide warm-known-hits counter, the same
+	 * batched-flush model as kcov_collect()'s total_calls /
+	 * remote_calls / total_pcs staging: no per-call branch
+	 * reads it, so the delta drained into parent_stats is
+	 * the only copy. */
 	{
 		struct childdata *cc = this_child();
 

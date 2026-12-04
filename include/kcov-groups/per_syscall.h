@@ -54,24 +54,6 @@ unsigned long per_syscall_edges_previous[MAX_NR_SYSCALL][2];
  * per_syscall_calls[] overrides them as soon as it accumulates. */
 unsigned long per_syscall_edges_prior[MAX_NR_SYSCALL][2];
 unsigned long per_syscall_calls_prior[MAX_NR_SYSCALL][2];
-/* Per-syscall warm-known hit counter.  Bumped from kcov_collect()
- * when the kernel emitted PCs into the trace buffer for this
- * call (count > 0) but no new bucket bit flipped (found_new ==
- * false) -- i.e. the syscall is exercising kernel code that's
- * already in bucket_seen[].  Useful both as a liveness signal
- * (the syscall is doing real work even if no new coverage) and
- * as a divisor for productivity ratios.  Conflates "warm from
- * prior session" with "already-seen this run"; the loss matters
- * less than the cold-skip gate's need to distinguish dead
- * syscalls from quietly-exercised ones. */
-unsigned long per_syscall_warm_known_hits[MAX_NR_SYSCALL];
-/* Sum of per_syscall_warm_known_hits[] across all nr.  Run-wide
- * counter for the periodic stats dump so the warm-known signal
- * is visible without iterating MAX_NR_SYSCALL slots.  Write-dead:
- * migrated to the per-child stats_ring drain into
- * parent_stats.total_warm_known_hits; the field is retained so
- * the shared-mapping ABI does not shift. */
-unsigned long total_warm_known_hits;
 /* Per-syscall SHADOW-ONLY clean-vs-noisy attribution counters.  The
  * existing per_syscall_edges[] is a per-thread, per-call, trace-
  * isolated "clean" signal (kcov_collect() bumps it only on the

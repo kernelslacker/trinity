@@ -187,10 +187,7 @@ enum stats_field {
 	 * parent_stats.total_warm_known_hits via the stats_ring on the
 	 * found-new-edge piggyback or the syscalls-since-flush cadence
 	 * cap.  Dump-only reader, no per-call branch reads it, so the
-	 * batched delta is the authoritative dump-path value; the
-	 * kcov_shm->per_syscall.total_warm_known_hits slot has no stamp-role
-	 * consumer, which is why re-bumping it on every call would
-	 * only cost a shared-cacheline write with no reader to serve. */
+	 * batched delta is the only copy. */
 	STATS_FIELD_WARM_KNOWN_HITS,
 	/* cmp_hints_try_get_ex() bumps these on every consumer call that
 	 * passed the cmp_hints_shm / nr guard and reached the pool-snapshot
@@ -400,13 +397,9 @@ struct stats_aggregate {
 	 * kcov_collect() calls that returned coverage where every PC was
 	 * already in bucket_seen[] (warm-loaded or seen earlier this run).
 	 * Reported by the periodic stats dump as a liveness signal;
-	 * staging on childdata->local_stats keeps the hot kcov_shm
-	 * cacheline out of the per-call path, and because no stamp-role
-	 * consumer references kcov_shm->per_syscall.total_warm_known_hits the staged
-	 * delta is the authoritative value for this counter.  The
-	 * per-syscall split lives in kcov_shm->per_syscall.per_syscall_warm_known_hits[]
-	 * and is left untouched here -- only the cross-child run-wide
-	 * counter migrates. */
+	 * staging on childdata->local_stats keeps a shared cacheline out
+	 * of the per-call path, and the staged delta is the only copy of
+	 * this counter. */
 	unsigned long total_warm_known_hits;
 
 	/* Drained from STATS_FIELD_CMP_HINTS_TRY_GET_ATTEMPTS /

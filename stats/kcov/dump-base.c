@@ -26,10 +26,7 @@ static void dump_stats_render_kcov_transition_edges(void)
 
 void dump_stats_render_kcov_warm_known_hits(void)
 {
-		/* total_warm_known_hits migrated off the kcov_shm
-		 * atomic onto the per-child staged counter drained
-		 * into parent_stats; the shm field is write-dead but
-		 * kept for shared-mapping ABI stability.  See
+		/* Staged per child and drained into parent_stats; see
 		 * stats_ring.h. */
 		unsigned long warm_known = parent_stats.total_warm_known_hits;
 		if (warm_known > 0)
