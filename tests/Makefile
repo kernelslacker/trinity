@@ -1550,9 +1550,11 @@ PARENT_SRCS	+= $(TOP)/strategy/strategy-frontier-spare.c
 PARENT_SRCS	+= $(TOP)/strategy/strategy-frontier-bitmap.c
 FAKE_SRCS	+= frontier_spare_test.c
 
-# stats/kcov/dump-topn.c brings the KCOV top-Ns, whose edge rows
-# kcov_topn_test.c holds to the table and ABI of the syscall they name.
+# stats/kcov/dump-topn.c and dump-remote.c bring the KCOV top-Ns and
+# remote views, whose rows kcov_topn_test.c holds to the table and ABI
+# of the syscall they name.
 PARENT_SRCS	+= $(TOP)/stats/kcov/dump-topn.c
+PARENT_SRCS	+= $(TOP)/stats/kcov/dump-remote.c
 FAKE_SRCS	+= kcov_topn_test.c
 
 # strategy/strategy-frontier-errno.c brings the errno-plateau decay

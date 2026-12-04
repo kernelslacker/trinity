@@ -79,7 +79,7 @@ void __cold dump_stats_kcov_block(void)
 		 * above can't answer that question.  Silent when no slot has
 		 * any combined activity; columns: calls / edge-calls /
 		 * raw-edge-count per mode. */
-		dump_stats_render_kcov_per_syscall_dedup_topn(nr_syscalls_to_scan, table);
+		dump_stats_render_kcov_per_syscall_dedup_topn();
 		dump_stats_render_kcov_kcov_probe_costs();
 
 		/* Per-syscall + per-childop view of remote-edge yield,
@@ -108,7 +108,7 @@ void __cold dump_stats_kcov_block(void)
 		 * exclusively-remote syscalls are paying for the cost of
 		 * remote-mode collection.  Render-only over the existing
 		 * per-syscall local|remote counters; no new shm. */
-		dump_stats_render_kcov_remote_only_winners(nr_syscalls_to_scan, table);
+		dump_stats_render_kcov_remote_only_winners();
 
 		/* Per-syscall remote-enable health, sorted by the
 		 * req - succ gap.  The four counters partition the

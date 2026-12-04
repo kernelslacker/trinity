@@ -1,9 +1,9 @@
 /*
- * Self-check for the KCOV edge and noisy-attribution top-Ns
- * (stats/kcov/dump-topn.c).  A biarch build's two tables give one number
- * to different syscalls, so each row names one table's syscall with its
- * own ABI's counts, and a compat syscall past the native table's end is
- * listed too.
+ * Self-check for the KCOV edge, noisy-attribution and local-versus-
+ * remote top-Ns (stats/kcov/dump-topn.c, dump-remote.c).  A biarch
+ * build's two tables give one number to different syscalls, so each row
+ * names one table's syscall with its own ABI's counts, and a compat
+ * syscall past the native table's end is listed too.
  */
 
 #include <stdbool.h>
@@ -52,6 +52,32 @@ static const char want_noisy[] =
 	"  name                     arch         samples      clean      est_noisy clean/est_noisy    clean_local spare_lane\n"
 	"  compat                   [arch=32]          5          7              8          87.5%              5   windowed\n"
 	"  native                   [arch=64]          3          5             40          12.5%              4   windowed\n";
+
+static const char want_local_remote[] =
+	"Local vs remote PC yield per syscall (top by combined calls):\n"
+	"  syscall                  arch       loc_calls loc_eCalls loc_eCount  rem_calls rem_eCalls rem_eCount\n"
+	"  compat                   [arch=32]         20          5          9          1          0          0\n"
+	"  native                   [arch=64]         10          0          0          4          3          6\n";
+
+static const char want_remote_only[] =
+	"Remote-only edge winners (by rem_eCount/rem_eCalls):\n"
+	"  syscall                  arch       loc_calls  rem_calls rem_eCalls rem_eCount     rate\n"
+	"  native                   [arch=64]         10          4          3          6    2.000\n";
+
+/* One ABI's local and remote PC samples of syscall NR. */
+static void set_pc(bool do32, unsigned long lc, unsigned long lec,
+		   unsigned long len, unsigned long rc, unsigned long rec,
+		   unsigned long ren)
+{
+	struct kcov_pc_ctx *pc = &kcov_shm->pc_ctx;
+
+	pc->local_pc_calls[NR][do32] = lc;
+	pc->local_pc_edge_calls[NR][do32] = lec;
+	pc->local_pc_edge_count[NR][do32] = len;
+	pc->remote_pc_calls[NR][do32] = rc;
+	pc->remote_pc_edge_calls[NR][do32] = rec;
+	pc->remote_pc_edge_count[NR][do32] = ren;
+}
 
 static void render(void)
 {
@@ -115,6 +141,20 @@ void kcov_topn_self_check(void)
 	frontier_noise_sample = 0;
 	shm->frontier_recent_count_cached[NR][PICKER_CTX_INIT][0] = 0;
 	shm->frontier_recent_count_cached[NR][PICKER_CTX_INIT][1] = 0;
+
+	/* The native syscall's edges came from its remote samples alone,
+	 * its twin's from local ones: each row is its own ABI's, and only
+	 * the native syscall is a remote-only winner. */
+	set_pc(false, 10, 0, 0, 4, 3, 6);
+	set_pc(true, 20, 5, 9, 1, 0, 0);
+	fake_output_log[0] = '\0';
+	dump_stats_render_kcov_per_syscall_dedup_topn();
+	dump_stats_render_kcov_remote_only_winners();
+	if (strstr(fake_output_log, want_local_remote) == NULL ||
+	    strstr(fake_output_log, want_remote_only) == NULL) {
+		fprintf(stderr, "\n    kcov top-N printed:\n%s", fake_output_log);
+		BUG("kcov top-N: a local or remote row took its twin's samples");
+	}
 
 	/* Back to the empty uniarch tables fake_parent.c provides. */
 	biarch = false;

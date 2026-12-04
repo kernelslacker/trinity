@@ -6,13 +6,16 @@
 #include "stats.h"
 #include "stats-internal.h"
 #include "syscall.h"
+#include "tables.h"		/* print_syscall_name, syscall_scan_bounds */
 #include "trinity.h"
 
 #include "dump-internal.h"
 
-/* The per-syscall views below walk the native table, so each row adds
- * both ABIs' local and remote counts under the native name, as the
- * remote-enable counters beside them hold one slot per number. */
+/* The remote-edge producers, remote-enable health and wasted-remote
+ * views below walk the native table, so each row adds both ABIs' local
+ * and remote counts under the native name, as the remote-enable
+ * counters beside them hold one slot per number; the remote-only
+ * winners list (number, ABI) rows. */
 
 /* Helpers shared by the "Top remote-edge producers" view in
  * dump_stats_kcov_block().  The view emits one row per top syscall
@@ -164,63 +167,69 @@ void dump_stats_render_kcov_remote_edge_producers(unsigned int nr_syscalls_to_sc
 			       rc, rec, ren, lrate, rrate);
 		}
 }
-void dump_stats_render_kcov_remote_only_winners(unsigned int nr_syscalls_to_scan, const struct syscalltable *table)
+void dump_stats_render_kcov_remote_only_winners(void)
 {
-	unsigned int i, j;
+	unsigned int nr_per_arch[2];
+	unsigned int arch, i, j;
 
-		unsigned int ro_top_nr[10];
+		unsigned int ro_top_id[10];
 		unsigned long ro_top_rate[10];
 		unsigned int ro_top_count = 0;
 
 		memset(ro_top_rate, 0, sizeof(ro_top_rate));
 
-		for (i = 0; i < nr_syscalls_to_scan; i++) {
-			unsigned long lec =
-				__atomic_load_n(&kcov_shm->pc_ctx.local_pc_edge_calls[i][0], __ATOMIC_RELAXED) +
-				__atomic_load_n(&kcov_shm->pc_ctx.local_pc_edge_calls[i][1], __ATOMIC_RELAXED);
-			unsigned long rec =
-				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_calls[i][0], __ATOMIC_RELAXED) +
-				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_calls[i][1], __ATOMIC_RELAXED);
-			unsigned long ren, rate;
+		/* Rows are (number, ABI) pairs, each judged by its own
+		 * ABI's samples. */
+		syscall_scan_bounds(nr_per_arch);
+		for (arch = 0; arch < 2; arch++) {
+			for (i = 0; i < nr_per_arch[arch]; i++) {
+				unsigned long lec = __atomic_load_n(
+					&kcov_shm->pc_ctx.local_pc_edge_calls[i][arch],
+					__ATOMIC_RELAXED);
+				unsigned long rec = __atomic_load_n(
+					&kcov_shm->pc_ctx.remote_pc_edge_calls[i][arch],
+					__ATOMIC_RELAXED);
+				unsigned long ren, rate;
 
-			if (lec != 0 || rec == 0)
-				continue;
-			ren =
-				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_count[i][0], __ATOMIC_RELAXED) +
-				__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_count[i][1], __ATOMIC_RELAXED);
-			/* rec > 0 here; ren >= rec by
-			 * construction so rate is >= 1.000. */
-			rate = (ren * 1000UL) / rec;
-			topn_push(ro_top_rate, ro_top_nr,
-				  &ro_top_count, 10, rate, i);
+				if (lec != 0 || rec == 0)
+					continue;
+				ren = __atomic_load_n(
+					&kcov_shm->pc_ctx.remote_pc_edge_count[i][arch],
+					__ATOMIC_RELAXED);
+				/* rec > 0 here; ren >= rec by
+				 * construction so rate is >= 1.000. */
+				rate = (ren * 1000UL) / rec;
+				topn_push(ro_top_rate, ro_top_id,
+					  &ro_top_count, 10, rate,
+					  arch * MAX_NR_SYSCALL + i);
+			}
 		}
 
 		if (ro_top_count > 0) {
 			output(0, "Remote-only edge winners (by rem_eCount/rem_eCalls):\n");
-			output(0, "  %-24s %10s %10s %10s %10s %8s\n",
-			       "syscall", "loc_calls", "rem_calls",
+			output(0, "  %-24s %-9s %10s %10s %10s %10s %8s\n",
+			       "syscall", "arch", "loc_calls", "rem_calls",
 			       "rem_eCalls", "rem_eCount", "rate");
 			for (j = 0; j < ro_top_count; j++) {
-				struct syscallentry *entry =
-					table[ro_top_nr[j]].entry;
-				const char *name = entry ? entry->name : "???";
-				unsigned int nr = ro_top_nr[j];
+				bool do32 = ro_top_id[j] >= MAX_NR_SYSCALL;
+				unsigned int nr = ro_top_id[j] % MAX_NR_SYSCALL;
 				unsigned long milli = ro_top_rate[j];
-				unsigned long lc =
-					__atomic_load_n(&kcov_shm->pc_ctx.local_pc_calls[nr][0], __ATOMIC_RELAXED) +
-					__atomic_load_n(&kcov_shm->pc_ctx.local_pc_calls[nr][1], __ATOMIC_RELAXED);
-				unsigned long rc =
-					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_calls[nr][0], __ATOMIC_RELAXED) +
-					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_calls[nr][1], __ATOMIC_RELAXED);
-				unsigned long rec =
-					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_calls[nr][0], __ATOMIC_RELAXED) +
-					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_calls[nr][1], __ATOMIC_RELAXED);
-				unsigned long ren =
-					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_count[nr][0], __ATOMIC_RELAXED) +
-					__atomic_load_n(&kcov_shm->pc_ctx.remote_pc_edge_count[nr][1], __ATOMIC_RELAXED);
+				unsigned long lc = __atomic_load_n(
+					&kcov_shm->pc_ctx.local_pc_calls[nr][do32],
+					__ATOMIC_RELAXED);
+				unsigned long rc = __atomic_load_n(
+					&kcov_shm->pc_ctx.remote_pc_calls[nr][do32],
+					__ATOMIC_RELAXED);
+				unsigned long rec = __atomic_load_n(
+					&kcov_shm->pc_ctx.remote_pc_edge_calls[nr][do32],
+					__ATOMIC_RELAXED);
+				unsigned long ren = __atomic_load_n(
+					&kcov_shm->pc_ctx.remote_pc_edge_count[nr][do32],
+					__ATOMIC_RELAXED);
 
-				output(0, "  %-24s %10lu %10lu %10lu %10lu %4lu.%03lu\n",
-				       name, lc, rc, rec, ren,
+				output(0, "  %-24s [arch=%s] %10lu %10lu %10lu %10lu %4lu.%03lu\n",
+				       print_syscall_name(nr, do32),
+				       do32 ? "32" : "64", lc, rc, rec, ren,
 				       milli / 1000, milli % 1000);
 			}
 		}
