@@ -273,7 +273,7 @@ void frontier_record_new_edge(unsigned int nr, bool do32)
 	 * function-scope `cc` above so the this_child() lookup fires once. */
 	if (cc != NULL && cc->replay_rq_sourced)
 		__atomic_fetch_add(
-			&shm->stats.pc_edge_source.rq_pcedge_wins[nr],
+			&shm->stats.pc_edge_source.rq_pcedge_wins[nr][do32],
 			1UL, __ATOMIC_RELAXED);
 
 	/* errno-gradient-save conversion counter.  Sibling of the

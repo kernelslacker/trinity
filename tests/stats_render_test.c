@@ -623,7 +623,14 @@ static const char want_top_syscalls_abi[] =
 	"    native                   [arch=64]        8        1        2        5        4          3\n"
 	"    compat_only              [arch=32]        1        0        0        1        0      never\n"
 	"Top 5 syscalls by RedQueen-sourced saves in last 600s:\n"
+	"  rq-saves (6 total, top 3 = 100%):\n"
+	"    native                   [arch=64] +3\n"
+	"    compat                   [arch=32] +2\n"
+	"    compat_only              [arch=32] +1\n"
 	"Top 5 syscalls by PC-edge wins from RedQueen-sourced saves in last 600s:\n"
+	"  rq-pcedge-wins (5 total, top 2 = 100%):\n"
+	"    compat                   [arch=32] +4\n"
+	"    native                   [arch=64] +1\n"
 	"Top 5 syscalls by deep-but-warm candidates in last 600s:\n"
 	"Top 5 syscalls by deep-but-warm candidates during plateau in last 600s:\n";
 
@@ -660,6 +667,11 @@ static void scenario_top_syscalls_abi(void)
 	       sizeof(shm->frontier_recent_count_cached[ABI_NR]));
 	shm->frontier_recent_count_cached[ABI_NR][PICKER_CTX_INIT][0] = 4;
 	shm->frontier_recent_count_cached[ABI_NR][PICKER_CTX_INIT][1] = 6;
+	shm->stats.pc_edge_source.rq_saves[ABI_NR][0] = 3;
+	shm->stats.pc_edge_source.rq_saves[ABI_NR][1] = 2;
+	shm->stats.pc_edge_source.rq_saves[ABI_NR + 1][1] = 1;
+	shm->stats.pc_edge_source.rq_pcedge_wins[ABI_NR][0] = 1;
+	shm->stats.pc_edge_source.rq_pcedge_wins[ABI_NR][1] = 4;
 	sleep(DEFENSE_DUMP_INTERVAL_SEC);
 	capture_len = 0;
 	capture[0] = '\0';

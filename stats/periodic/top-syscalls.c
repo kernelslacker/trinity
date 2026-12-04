@@ -323,13 +323,11 @@ static void top_syscalls_render_frontier_yield(
 }
 
 static void top_syscalls_render_rq(
-		const unsigned long *cur_saves,
-		const unsigned long *prev_saves,
-		const unsigned long *cur_wins,
-		const unsigned long *prev_wins,
-		long elapsed, unsigned int nr_to_scan,
-		const struct syscalltable *table)
+		unsigned long (*prev_saves)[2], unsigned long (*prev_wins)[2],
+		long elapsed, const unsigned int bound[2])
 {
+	struct pc_edge_source_stats *src = &shm->stats.pc_edge_source;
+
 	/* RedQueen-source corpus saves vs the PC-edge wins those saves
 	 * later produce, per-syscall.  The two top-Ns answer the
 	 * harvest->edge bottleneck question: which syscalls are RedQueen
@@ -341,13 +339,13 @@ static void top_syscalls_render_rq(
 	stats_log_write("Top %u syscalls by RedQueen-sourced saves "
 			"in last %lds:\n",
 			TOP_SYSCALLS_DUMP_TOPN, elapsed);
-	top_syscalls_emit_pool("rq-saves", cur_saves, prev_saves,
-			       nr_to_scan, table, false);
+	top_syscalls_emit_abi_pool("rq-saves", src->rq_saves, prev_saves,
+				   bound, false);
 	stats_log_write("Top %u syscalls by PC-edge wins from "
 			"RedQueen-sourced saves in last %lds:\n",
 			TOP_SYSCALLS_DUMP_TOPN, elapsed);
-	top_syscalls_emit_pool("rq-pcedge-wins", cur_wins, prev_wins,
-			       nr_to_scan, table, false);
+	top_syscalls_emit_abi_pool("rq-pcedge-wins", src->rq_pcedge_wins,
+				   prev_wins, bound, false);
 }
 
 static void top_syscalls_render_warm_reserve(
@@ -391,13 +389,11 @@ void __cold top_syscalls_periodic_dump(void)
 	static unsigned long prev_explorer[MAX_NR_SYSCALL][2];
 	static unsigned long prev_frontier_picks[MAX_NR_SYSCALL][2];
 	static struct frontier_yield_snapshot prev_yield;
-	static unsigned long prev_rq_saves[MAX_NR_SYSCALL];
-	static unsigned long prev_rq_wins[MAX_NR_SYSCALL];
+	static unsigned long prev_rq_saves[MAX_NR_SYSCALL][2];
+	static unsigned long prev_rq_wins[MAX_NR_SYSCALL][2];
 	static unsigned long prev_warm_reserve[MAX_NR_SYSCALL];
 	static unsigned long prev_warm_reserve_plateau[MAX_NR_SYSCALL];
 	static struct timespec last_dump;
-	unsigned long cur_rq_saves[MAX_NR_SYSCALL];
-	unsigned long cur_rq_wins[MAX_NR_SYSCALL];
 	unsigned long cur_warm_reserve[MAX_NR_SYSCALL];
 	unsigned long cur_warm_reserve_plateau[MAX_NR_SYSCALL];
 	struct picker_bandit_stats *pb = &shm->stats.picker_bandit;
@@ -445,13 +441,13 @@ void __cold top_syscalls_periodic_dump(void)
 					   shm->stats.frontier.per_syscall.picks_per_syscall,
 					   prev_frontier_picks, bound, true);
 		top_syscalls_emit_frontier_yield(&prev_yield, 0, bound, true);
+		top_syscalls_emit_abi_pool("rq-saves",
+					   shm->stats.pc_edge_source.rq_saves,
+					   prev_rq_saves, bound, true);
+		top_syscalls_emit_abi_pool("rq-pcedge-wins",
+					   shm->stats.pc_edge_source.rq_pcedge_wins,
+					   prev_rq_wins, bound, true);
 		for (i = 0; i < nr_to_scan; i++) {
-			prev_rq_saves[i] = __atomic_load_n(
-				&shm->stats.pc_edge_source.rq_saves[i],
-				__ATOMIC_RELAXED);
-			prev_rq_wins[i] = __atomic_load_n(
-				&shm->stats.pc_edge_source.rq_pcedge_wins[i],
-				__ATOMIC_RELAXED);
 			prev_warm_reserve[i] = __atomic_load_n(
 				&shm->stats.picker_bandit.warm_reserve_candidates[i],
 				__ATOMIC_RELAXED);
@@ -467,12 +463,6 @@ void __cold top_syscalls_periodic_dump(void)
 		return;
 
 	for (i = 0; i < nr_to_scan; i++) {
-		cur_rq_saves[i] = __atomic_load_n(
-			&shm->stats.pc_edge_source.rq_saves[i],
-			__ATOMIC_RELAXED);
-		cur_rq_wins[i] = __atomic_load_n(
-			&shm->stats.pc_edge_source.rq_pcedge_wins[i],
-			__ATOMIC_RELAXED);
 		cur_warm_reserve[i] = __atomic_load_n(
 			&shm->stats.picker_bandit.warm_reserve_candidates[i],
 			__ATOMIC_RELAXED);
@@ -493,9 +483,7 @@ void __cold top_syscalls_periodic_dump(void)
 
 	top_syscalls_render_frontier_yield(&prev_yield, elapsed, bound);
 
-	top_syscalls_render_rq(cur_rq_saves, prev_rq_saves,
-			       cur_rq_wins, prev_rq_wins,
-			       elapsed, nr_to_scan, table);
+	top_syscalls_render_rq(prev_rq_saves, prev_rq_wins, elapsed, bound);
 
 	top_syscalls_render_warm_reserve(cur_warm_reserve, prev_warm_reserve,
 					 elapsed, nr_to_scan, table);
@@ -508,10 +496,6 @@ void __cold top_syscalls_periodic_dump(void)
 	 * nr_to_scan was never touched by the read loop above and stays
 	 * at its prior value (zero, since neither producers nor readers
 	 * ever address those slots). */
-	memcpy(prev_rq_saves, cur_rq_saves,
-	       nr_to_scan * sizeof(prev_rq_saves[0]));
-	memcpy(prev_rq_wins,  cur_rq_wins,
-	       nr_to_scan * sizeof(prev_rq_wins[0]));
 	memcpy(prev_warm_reserve, cur_warm_reserve,
 	       nr_to_scan * sizeof(prev_warm_reserve[0]));
 	memcpy(prev_warm_reserve_plateau, cur_warm_reserve_plateau,

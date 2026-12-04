@@ -27,9 +27,11 @@ struct pc_edge_source_stats {
 	 * downstream PC-edge wins.  Observability only -- no selection /
 	 * reward / injection path consumes either array.  RELAXED add-fetch:
 	 * cumulative diagnostic, window deltas come from the dump's
-	 * snapshot+diff against the previous tick. */
-	unsigned long rq_saves[MAX_NR_SYSCALL];
-	unsigned long rq_pcedge_wins[MAX_NR_SYSCALL];
+	 * snapshot+diff against the previous tick.  [nr][do32 ? 1 : 0]: a
+	 * biarch build's two tables give one number to different
+	 * syscalls. */
+	unsigned long rq_saves[MAX_NR_SYSCALL][2];
+	unsigned long rq_pcedge_wins[MAX_NR_SYSCALL][2];
 
 	/* Per-syscall errno-sourced provenance attribution.  The
 	 * errno-gradient-save SHADOW/LIVE trigger scalars live in

@@ -28,6 +28,8 @@
 #include "utils-proc.h"		/* crc32 */
 
 /* Owned by persist/minicorpus-accounting.c in production. */
+extern struct childdata *fake_this_child;	/* fake_shm.c */
+
 bool this_replay_source_tracked;
 unsigned int this_replay_source_nr;
 unsigned int this_replay_source_slot;
@@ -443,6 +445,31 @@ static void load_zeroes_stale_slots(const char *path)
 		check_slots(slot_cases[i].nr, slot_cases[i].stale);
 }
 
+/* A save made under a RedQueen re-exec is counted for the syscall of the
+ * record's ABI: a biarch build's two tables give one number to different
+ * syscalls. */
+static void rq_saves_count_by_abi(void)
+{
+	unsigned long *rq = shm->stats.pc_edge_source.rq_saves[NR_SHARED];
+	struct childdata *child = calloc(1, sizeof(*child));
+	struct syscallrecord rec;
+
+	if (child == NULL)
+		BUG("minicorpus rq: calloc failed");
+	memset(minicorpus_shm, 0, sizeof(*minicorpus_shm));
+	memset(&rec, 0, sizeof(rec));
+	rec.nr = NR_SHARED;
+	rec.do32bit = true;
+	child->in_reexec = true;
+	fake_this_child = child;
+	minicorpus_save_with_reason(&rec, CORPUS_SAVE_REASON_PC);
+	fake_this_child = NULL;
+	free(child);
+	if (rq[1] != 1 || rq[0] != 0)
+		BUG("minicorpus rq: a compat save was counted for its native twin");
+	rq[1] = 0;
+}
+
 /* A call with no arguments has nothing to replay: saving one only
  * fills its ring with entries that replay counts as torn reads. */
 static void save_skips_calls_without_args(void)
@@ -649,6 +676,7 @@ void minicorpus_abi_self_check(void)
 	save_zeroes_stale_slots();
 	load_zeroes_stale_slots(path);
 	save_skips_calls_without_args();
+	rq_saves_count_by_abi();
 	load_refuses_calls_without_args(path);
 	absent_probe_judges_by_abi();
 	probe_skips_calls_the_save_lane_refuses();
