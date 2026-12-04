@@ -220,8 +220,11 @@ enum stats_field {
 	 * see whether typed inject is aimed at the movers or away from them,
 	 * a signal PER_SYSCALL_CMP_RETURNED (raw + typed conflated) can't
 	 * answer.  Bumped from the same accept-gated commit point the scalar
-	 * bumps from, and gated on nr < MAX_NR_SYSCALL at the drain. */
-	STATS_FIELD_PER_SYSCALL_CMP_HYP_LIVE_INJECTED,	/* aux = syscall nr */
+	 * bumps from, and gated on nr < MAX_NR_SYSCALL at the drain.  Split
+	 * 64/32 like RANGE_REJECTS_PER_SYSCALL_{64,32}: a biarch build's two
+	 * tables give one number to different syscalls. */
+	STATS_FIELD_PER_SYSCALL_CMP_HYP_LIVE_INJECTED_64,	/* aux = syscall nr */
+	STATS_FIELD_PER_SYSCALL_CMP_HYP_LIVE_INJECTED_32,	/* aux = syscall nr */
 	/* log_mm_syscall_post_gate_heap_slip() observed an mm-syscall arg
 	 * that passed range_overlaps_libc_heap() but a fresh sbrk(0)
 	 * proved to lie inside the live brk arena -- the gate's cached
@@ -421,13 +424,14 @@ struct stats_aggregate {
 	unsigned long per_syscall_cmp_attempts[MAX_NR_SYSCALL];
 	unsigned long per_syscall_cmp_returned[MAX_NR_SYSCALL];
 
-	/* Drained from STATS_FIELD_PER_SYSCALL_CMP_HYP_LIVE_INJECTED.  Per-nr
+	/* Drained from STATS_FIELD_PER_SYSCALL_CMP_HYP_LIVE_INJECTED_{64,32}
+	 * into [nr][do32 ? 1 : 0].  Per-nr
 	 * partition of the scalar kcov_shm->cmp_hyp_lifecycle.cmp_hyp_live_injected: counts
 	 * only typed-inject (hypothesis-store) live injects, so
 	 * per_syscall_cmp_returned[nr] - per_syscall_cmp_hyp_live_injected[nr]
 	 * isolates the raw-pool arm's per-nr yield.  Same write-only-by-child
 	 * discipline as the two per_syscall_cmp_* siblings above. */
-	unsigned long per_syscall_cmp_hyp_live_injected[MAX_NR_SYSCALL];
+	unsigned long per_syscall_cmp_hyp_live_injected[MAX_NR_SYSCALL][2];
 
 	/* Drained from STATS_FIELD_MM_GATE_POST_SLIP.  Per-run total of
 	 * mm-syscall sanitiser slips: addrs that range_overlaps_libc_heap

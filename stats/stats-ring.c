@@ -288,9 +288,13 @@ static void apply_slot(const void *p, void *cb_ctx __unused__)
 		if (aux < MAX_NR_SYSCALL)
 			parent_stats.per_syscall_cmp_returned[aux] += delta;
 		break;
-	case STATS_FIELD_PER_SYSCALL_CMP_HYP_LIVE_INJECTED:
+	case STATS_FIELD_PER_SYSCALL_CMP_HYP_LIVE_INJECTED_64:
 		if (aux < MAX_NR_SYSCALL)
-			parent_stats.per_syscall_cmp_hyp_live_injected[aux] += delta;
+			parent_stats.per_syscall_cmp_hyp_live_injected[aux][0] += delta;
+		break;
+	case STATS_FIELD_PER_SYSCALL_CMP_HYP_LIVE_INJECTED_32:
+		if (aux < MAX_NR_SYSCALL)
+			parent_stats.per_syscall_cmp_hyp_live_injected[aux][1] += delta;
 		break;
 	case STATS_FIELD_MM_GATE_POST_SLIP:
 		parent_stats.mm_gate_post_slip += delta;

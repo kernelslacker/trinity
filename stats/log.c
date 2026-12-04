@@ -444,7 +444,7 @@ static void stats_timeseries_emit_table(const struct syscalltable *table,
 		 * no cross-thread writer. */
 		if (nr < MAX_NR_SYSCALL)
 			cmp_hyp_live_injected =
-				parent_stats.per_syscall_cmp_hyp_live_injected[nr];
+				parent_stats.per_syscall_cmp_hyp_live_injected[nr][arch_ix];
 
 		if (nr < MAX_NR_SYSCALL) {
 			edges_gained = stats_ts_window_delta(

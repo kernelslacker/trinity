@@ -381,7 +381,8 @@ static bool cmp_try_get_durable_tier(unsigned int nr, bool do32,
 					 * conflated) cannot answer. */
 					if (hyp_injected)
 						(void) stats_ring_enqueue(return_child->stats_ring,
-									  STATS_FIELD_PER_SYSCALL_CMP_HYP_LIVE_INJECTED,
+									  do32 ? STATS_FIELD_PER_SYSCALL_CMP_HYP_LIVE_INJECTED_32
+									       : STATS_FIELD_PER_SYSCALL_CMP_HYP_LIVE_INJECTED_64,
 									  (uint16_t)nr, 1);
 				}
 			}

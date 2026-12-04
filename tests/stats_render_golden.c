@@ -1335,15 +1335,15 @@ const char stats_golden_json_core[] =
 	"\"alloc_track_lookup_array_fallback_hit\":16351,"
 	"\"pagecache_canary_corrupt_caught\":16878,"
 	"\"objpool_array_stale_caught\":16895,"
-	"\"lock_word_scribbled\":9087941,"
-	"\"lossless_slot_implausible\":9087924,"
+	"\"lock_word_scribbled\":9105349,"
+	"\"lossless_slot_implausible\":9105332,"
 	"\"lock_held_scribble\":16640,"
 	"\"chain_replay_len_corrupt\":803332},"
 	"\"shared_buffer\":{\"args_redirected\":9000136,"
 	"\"range_overlaps_shared_rejects\":9000238,"
 	"\"libc_heap_redirected\":9000153,"
 	"\"libc_heap_embedded_redirected\":9000170,"
-	"\"mm_gate_post_slip\":9087822},"
+	"\"mm_gate_post_slip\":9105230},"
 	"\"prctl_futex_hash\":{\"set_slots_ebusy\":12696}}}\n";
 
 const char stats_golden_cmp_edge_up[] =
