@@ -4016,6 +4016,7 @@ struct tfilter_shape {
 	unsigned int flower_flags, flower_hash;	/* ... KEY_FLAGS, KEY_HASH */
 	unsigned int flower_mpls, flower_pppoe, flower_cfm;	/* ... frames */
 	unsigned int flower_range;	/* ... matching a port range */
+	unsigned int flower_qinq, flower_lse;	/* ... CVLAN, a label stack */
 	unsigned int flower_proto[256];	/* ... by IP protocol */
 };
 
@@ -4227,10 +4228,11 @@ static bool ematch_tree_ok(const unsigned char *p, size_t len,
 	return idx == thdr.nmatches;
 }
 
-/* "Either IPv4 or IPv6" and "either MPLS unicast or multicast" in
- * flower_keys[]'s eth column. */
+/* "Either IPv4 or IPv6", "either MPLS unicast or multicast" and "a VLAN
+ * tag, 802.1Q or 802.1AD" in flower_keys[]'s eth column. */
 #define FLOWER_ETH_IP	1
 #define FLOWER_ETH_MPLS	2
+#define FLOWER_ETH_VLAN	3
 
 /* What a flower filter matches beside its protocol keys, for the tally. */
 enum {
@@ -4242,6 +4244,8 @@ enum {
 	FLOWER_PPPOE = 1 << 5,	/* a PPPoE session frame */
 	FLOWER_CFM = 1 << 6,	/* a CFM frame */
 	FLOWER_RANGE = 1 << 7,	/* a port range */
+	FLOWER_QINQ = 1 << 8,	/* a VLAN tag inside a VLAN tag */
+	FLOWER_LSE = 1 << 9,	/* an MPLS label stack */
 };
 
 /* The flower keys the builder sends: each one's policy width, the
@@ -4254,7 +4258,7 @@ static const struct {
 	unsigned char width;
 	__u16 eth;
 	__u8 proto;
-	unsigned char extra;
+	unsigned short extra;
 } flower_keys[] = {
 	{ TCA_FLOWER_KEY_ETH_DST, 6, 0, 0 },
 	{ TCA_FLOWER_KEY_ETH_DST_MASK, 6, 0, 0 },
@@ -4296,9 +4300,14 @@ static const struct {
 	{ TCA_FLOWER_KEY_ICMPV6_TYPE_MASK, 1, ETH_P_IPV6, IPPROTO_ICMPV6 },
 	{ TCA_FLOWER_KEY_ICMPV6_CODE, 1, ETH_P_IPV6, IPPROTO_ICMPV6 },
 	{ TCA_FLOWER_KEY_ICMPV6_CODE_MASK, 1, ETH_P_IPV6, IPPROTO_ICMPV6 },
-	{ TCA_FLOWER_KEY_VLAN_ID, 2, ETH_P_8021Q, 0 },
-	{ TCA_FLOWER_KEY_VLAN_PRIO, 1, ETH_P_8021Q, 0 },
-	{ TCA_FLOWER_KEY_VLAN_ETH_TYPE, 2, ETH_P_8021Q, 0 },
+	{ TCA_FLOWER_KEY_VLAN_ID, 2, FLOWER_ETH_VLAN, 0 },
+	{ TCA_FLOWER_KEY_VLAN_PRIO, 1, FLOWER_ETH_VLAN, 0 },
+	{ TCA_FLOWER_KEY_VLAN_ETH_TYPE, 2, FLOWER_ETH_VLAN, 0 },
+	/* under a VLAN_ETH_TYPE that names a tag, which flower_keys_ok()
+	 * checks */
+	{ TCA_FLOWER_KEY_CVLAN_ID, 2, FLOWER_ETH_VLAN, 0, FLOWER_QINQ },
+	{ TCA_FLOWER_KEY_CVLAN_PRIO, 1, FLOWER_ETH_VLAN, 0, FLOWER_QINQ },
+	{ TCA_FLOWER_KEY_CVLAN_ETH_TYPE, 2, FLOWER_ETH_VLAN, 0, FLOWER_QINQ },
 	{ TCA_FLOWER_KEY_ARP_SIP, 4, ETH_P_ARP, 0 },
 	{ TCA_FLOWER_KEY_ARP_SIP_MASK, 4, ETH_P_ARP, 0 },
 	{ TCA_FLOWER_KEY_ARP_TIP, 4, ETH_P_ARP, 0 },
@@ -4377,7 +4386,90 @@ static bool flower_eth_takes(__u16 want, __u16 eth)
 		return eth == ETH_P_IP || eth == ETH_P_IPV6;
 	if (want == FLOWER_ETH_MPLS)
 		return eth == ETH_P_MPLS_UC || eth == ETH_P_MPLS_MC;
+	if (want == FLOWER_ETH_VLAN)
+		return eth == ETH_P_8021Q || eth == ETH_P_8021AD;
 	return want == 0 || want == eth;
+}
+
+/* One label stack entry, as fl_set_key_mpls_lse() parses it strictly:
+ * an NLA_F_NESTED attribute whose depth, required, is 1 to
+ * FLOW_DIS_MPLS_MAX (7), beside a TTL and the ranges fl_set_key_mpls()
+ * holds the single-label keys to. */
+static bool flower_lse_ok(const struct nlattr *lse)
+{
+	const unsigned char *p = (const unsigned char *) lse + NLA_HDRLEN;
+	size_t len = lse->nla_len - NLA_HDRLEN;
+	const struct nlattr *nla;
+	bool depth = false;
+	__u32 label;
+
+	if (!(lse->nla_type & NLA_F_NESTED))
+		return false;
+	while ((nla = fit_attr(p, len)) != NULL) {
+		size_t total = NLA_ALIGN(nla->nla_len);
+		size_t plen = nla->nla_len - NLA_HDRLEN;
+		__u8 v = plen != 0 ? p[NLA_HDRLEN] : 0;
+
+		switch (nla->nla_type) {
+		case TCA_FLOWER_KEY_MPLS_OPT_LSE_DEPTH:
+			if (plen != 1 || v < 1 || v > 7)
+				return false;
+			depth = true;
+			break;
+		case TCA_FLOWER_KEY_MPLS_OPT_LSE_TTL:
+			if (plen != 1)
+				return false;
+			break;
+		case TCA_FLOWER_KEY_MPLS_OPT_LSE_BOS:
+			if (plen != 1 || v > 1)
+				return false;
+			break;
+		case TCA_FLOWER_KEY_MPLS_OPT_LSE_TC:
+			if (plen != 1 || v > 7)
+				return false;
+			break;
+		case TCA_FLOWER_KEY_MPLS_OPT_LSE_LABEL:
+			if (plen != sizeof(label))
+				return false;
+			memcpy(&label, p + NLA_HDRLEN, sizeof(label));
+			if (label > 0xfffff)
+				return false;
+			break;
+		default:
+			return false;
+		}
+		if (total >= len) {
+			len = 0;
+			break;
+		}
+		p += total;
+		len -= total;
+	}
+	return depth && len == 0;
+}
+
+/* fl_set_key_mpls_opts(): an NLA_F_NESTED list of label stack entries,
+ * each flower_lse_ok(), with no bytes left over. */
+static bool flower_mpls_opts_ok(const struct nlattr *opts)
+{
+	const unsigned char *p = (const unsigned char *) opts + NLA_HDRLEN;
+	size_t len = opts->nla_len - NLA_HDRLEN;
+	const struct nlattr *nla;
+
+	if (!(opts->nla_type & NLA_F_NESTED))
+		return false;
+	while ((nla = fit_attr(p, len)) != NULL) {
+		size_t total = NLA_ALIGN(nla->nla_len);
+
+		if ((nla->nla_type & NLA_TYPE_MASK) !=
+		    TCA_FLOWER_KEY_MPLS_OPTS_LSE || !flower_lse_ok(nla))
+			return false;
+		if (total > len)
+			return false;
+		p += total;
+		len -= total;
+	}
+	return len == 0;
 }
 
 /* fl_set_key_cfm(): a strict nla_parse_nested() of an NLA_F_NESTED
@@ -4443,8 +4535,10 @@ static bool ct_state_takes(__u16 state)
  * a mask beside each flags key, a CT state fl_validate_ct_state()
  * takes, an MPLS label, traffic class and bottom of stack
  * fl_set_key_mpls() takes, CFM options under a CFM ETH_TYPE, an SPI
- * under ESP or AH, and port ranges under TCP, UDP or SCTP whose bounds
- * come in pairs, the minimum strictly below the maximum.  l4 is the IP
+ * under ESP or AH, port ranges under TCP, UDP or SCTP whose bounds come
+ * in pairs, the minimum strictly below the maximum, CVLAN keys under a
+ * VLAN_ETH_TYPE that names a tag, and an MPLS label stack, without the
+ * single-label keys, that flower_mpls_opts_ok() takes.  l4 is the IP
  * protocol it matched (0: none), extras the FLOWER_* matches it made
  * beside. */
 static bool flower_keys_ok(const unsigned char *p, size_t len, __u8 *l4,
@@ -4456,7 +4550,9 @@ static bool flower_keys_ok(const unsigned char *p, size_t len, __u8 *l4,
 	__u16 eth = 0;
 	__u8 proto = 0;
 	__u16 ct_state = 0, ct_mask = 0xffff;
-	const struct nlattr *cfm = NULL;
+	const struct nlattr *cfm = NULL, *mpls_opts = NULL;
+	bool cvlan = false, mpls_label = false;
+	__u16 inner_eth = 0;
 	bool spi = false, bound[2][2] = { { false } };
 	__u16 bounds[2][2] = { { 0 } };
 	unsigned int r, b;
@@ -4473,6 +4569,10 @@ static bool flower_keys_ok(const unsigned char *p, size_t len, __u8 *l4,
 		size_t total = NLA_ALIGN(nla->nla_len);
 		unsigned short type = nla->nla_type & NLA_TYPE_MASK;
 
+		mpls_label |= type == TCA_FLOWER_KEY_MPLS_TTL ||
+			      type == TCA_FLOWER_KEY_MPLS_BOS ||
+			      type == TCA_FLOWER_KEY_MPLS_TC ||
+			      type == TCA_FLOWER_KEY_MPLS_LABEL;
 		if (type == TCA_FLOWER_KEY_ETH_TYPE &&
 		    nla->nla_len == NLA_HDRLEN + sizeof(be)) {
 			memcpy(&be, p + NLA_HDRLEN, sizeof(be));
@@ -4480,6 +4580,16 @@ static bool flower_keys_ok(const unsigned char *p, size_t len, __u8 *l4,
 		} else if (type == TCA_FLOWER_KEY_IP_PROTO &&
 			   nla->nla_len == NLA_HDRLEN + 1) {
 			proto = p[NLA_HDRLEN];
+		} else if (type == TCA_FLOWER_KEY_VLAN_ETH_TYPE &&
+			   nla->nla_len == NLA_HDRLEN + sizeof(be)) {
+			memcpy(&be, p + NLA_HDRLEN, sizeof(be));
+			inner_eth = ntohs(be);
+		} else if (type == TCA_FLOWER_KEY_CVLAN_ID ||
+			   type == TCA_FLOWER_KEY_CVLAN_PRIO ||
+			   type == TCA_FLOWER_KEY_CVLAN_ETH_TYPE) {
+			cvlan = true;
+		} else if (type == TCA_FLOWER_KEY_MPLS_OPTS) {
+			mpls_opts = nla;
 		} else if (type == TCA_FLOWER_KEY_MPLS_BOS &&
 			   nla->nla_len == NLA_HDRLEN + 1) {
 			ok &= p[NLA_HDRLEN] <= 1;
@@ -4538,6 +4648,13 @@ static bool flower_keys_ok(const unsigned char *p, size_t len, __u8 *l4,
 	}
 	if (spi && proto != IPPROTO_ESP && proto != IPPROTO_AH)
 		return false;
+	if (cvlan && !flower_eth_takes(FLOWER_ETH_VLAN, inner_eth))
+		return false;
+	/* fl_set_key_mpls(): a label stack or the single-label keys. */
+	if (mpls_opts != NULL &&
+	    (!flower_eth_takes(FLOWER_ETH_MPLS, eth) || mpls_label ||
+	     !flower_mpls_opts_ok(mpls_opts)))
+		return false;
 	for (r = 0; r < 2; r++) {
 		if (!bound[r][0] && !bound[r][1])
 			continue;
@@ -4553,7 +4670,7 @@ static bool flower_keys_ok(const unsigned char *p, size_t len, __u8 *l4,
 	    (cfm != NULL && (eth != ETH_P_CFM || !flower_cfm_ok(cfm))))
 		return false;
 	*l4 = proto;
-	*extras = 0;
+	*extras = mpls_opts != NULL ? FLOWER_LSE : 0;
 	if (flower_eth_takes(FLOWER_ETH_MPLS, eth))
 		*extras |= FLOWER_MPLS;
 	else if (eth == ETH_P_PPP_SES)
@@ -4806,6 +4923,8 @@ static void tally_cls_options(struct tfilter_shape *t,
 	t->flower_hash += !!(flower_extras & FLOWER_HASH);
 	t->flower_mpls += !!(flower_extras & FLOWER_MPLS);
 	t->flower_range += !!(flower_extras & FLOWER_RANGE);
+	t->flower_qinq += !!(flower_extras & FLOWER_QINQ);
+	t->flower_lse += !!(flower_extras & FLOWER_LSE);
 	t->flower_pppoe += !!(flower_extras & FLOWER_PPPOE);
 	t->flower_cfm += !!(flower_extras & FLOWER_CFM);
 }
@@ -4885,8 +5004,10 @@ static void tally_tfilter_shape(struct tfilter_shape *t,
  * sends each key at its width under the ETH_TYPE and IP_PROTO it belongs
  * to, matches an IP protocol nine times in sixteen, TCP, UDP, SCTP,
  * ICMP, L2TP, ESP or AH evenly, a port range in place of TCP, UDP or
- * SCTP ports one time in four, and MPLS, PPPoE or CFM one time in
- * sixteen each, conntrack and tunnel
+ * SCTP ports one time in four, a VLAN tag inside another one time in
+ * sixteen, MPLS, PPPoE or CFM one time in sixteen each, half the MPLS
+ * ones with a label stack in place of the single-label keys, conntrack
+ * and tunnel
  * keys one time in four each, KEY_FLAGS with its mask and KEY_HASH one
  * time in eight each, and carries a classid half the time.  The random
  * draws give one of these kinds nine times in
@@ -4993,6 +5114,12 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 	expect_fraction(t->flower_range, t->kind[CLS_FLOWER], 0.03, 0.10,
 			"flower filters",
 			"rtnl: a flower filter with ports does not match a port range one time in four");
+	expect_fraction(t->flower_qinq, t->kind[CLS_FLOWER], 0.03, 0.10,
+			"flower filters",
+			"rtnl: a flower filter does not match a VLAN tag inside another one time in sixteen");
+	expect_fraction(t->flower_lse, t->kind[CLS_FLOWER], 0.01, 0.06,
+			"flower filters",
+			"rtnl: a flower filter does not match an MPLS label stack one time in 32");
 	expect_fraction(t->flower_mpls, t->kind[CLS_FLOWER], 0.03, 0.10,
 			"flower filters",
 			"rtnl: a flower filter does not match MPLS one time in sixteen");
