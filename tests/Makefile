@@ -899,8 +899,9 @@ PARENT_SRCS	+= $(TOP)/syscalls/socket/accept.c \
 # capped pool they put a file or directory in; it drives the post handlers
 # of syscalls/ioctl.c, linked above, syscalls/io_uring/io_uring_setup.c,
 # linked below, syscalls/poll/epoll_create.c, syscalls/pidfd/pidfd_open.c,
-# syscalls/signal/signalfd.c and syscalls/fs/mount/open_tree.c the same
-# way, the last through fds/mount.c's post_mount_fd().
+# syscalls/signal/signalfd.c, syscalls/fs/mount/open_tree.c, fsopen.c and
+# fspick.c the same way, open_tree through fds/mount.c's post_mount_fd()
+# and the other two through fds/fs_ctx.c's post_fs_ctx_fd().
 # syscalls/fs/ctime-rule.c brings the rule openat's O_PATH oracle judges a
 # held ctime by, which ctime_rule_test.c checks.
 PARENT_SRCS	+= $(TOP)/syscalls/fs/open.c \
@@ -911,6 +912,8 @@ PARENT_SRCS	+= $(TOP)/syscalls/fs/open.c \
 		   $(TOP)/syscalls/perf/perf_event_open.c \
 		   $(TOP)/syscalls/signal/signalfd.c \
 		   $(TOP)/syscalls/fs/mount/open_tree.c \
+		   $(TOP)/syscalls/fs/mount/fsopen.c \
+		   $(TOP)/syscalls/fs/mount/fspick.c \
 		   $(TOP)/fds/mount.c \
 		   $(TOP)/fds/fds-pool.c \
 		   $(TOP)/dispatch/syscall-retfd.c

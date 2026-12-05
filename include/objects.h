@@ -182,6 +182,10 @@ struct iommufdobj {
 
 struct fsctxobj {
 	int fd;
+	/* The filesystem type fsopen named, cut to fit, so fsconfig can draw
+	 * keys that type parses; empty for a context fspick made, or one a
+	 * pool took back without its name. */
+	char fstype[16];
 };
 
 struct signalfdobj {

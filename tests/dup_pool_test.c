@@ -3,10 +3,10 @@
  * call returns, run as shipped against a fake object pool: dup, dup2, dup3,
  * fcntl(F_DUPFD*), pidfd_getfd, the socket producers, the open family, the
  * pidfs namespace getters, bpf's BPF_PROG_STREAM_OPEN, the typed producers,
- * open_tree, epoll_create, io_uring_setup, pidfd_open and signalfd, close
- * and close_range, and the key serials keyctl pools.  Whatever object a
- * number held is retired, copy pooled or not, and a retire never closes
- * the number.
+ * open_tree, epoll_create, fsopen, fspick, io_uring_setup, pidfd_open and
+ * signalfd, close and close_range, and the key serials keyctl pools.
+ * Whatever object a number held is retired, copy pooled or not, and a
+ * retire never closes the number.
  */
 
 #include <errno.h>
@@ -3471,6 +3471,64 @@ static unsigned long run_epoll_create(struct syscallentry *entry,
 	return rec.retval;
 }
 
+/* Run @entry's post handler on a call that named @a1 and returned
+ * @retval. */
+static unsigned long run_post_a1(const struct syscallentry *entry,
+				 unsigned long a1, unsigned long retval)
+{
+	static struct syscallrecord rec;
+
+	memset(&rec, 0, sizeof(rec));
+	rec.a1 = a1;
+	rec.retval = retval;
+
+	forget_calls();
+	entry->post(&rec);
+	return rec.retval;
+}
+
+/* fsopen pools its context as fspick does, and records the filesystem
+ * type a1 named, cut to the field, so fsconfig can draw keys that type
+ * parses; fspick, whose a1 is a directory fd, records none. */
+static void fsopen_records_the_type_it_named(void)
+{
+	static char overlay[] = "overlay";
+	static char longname[] = "a-filesystem-type-name-past-the-field";
+	struct pool_entry *e;
+	unsigned long ret;
+	size_t cap;
+	int fd;
+
+	reset();
+	fd = eventfd(0, 0);
+	if (fd < 0)
+		BUG("fd pool: cannot make a descriptor to pool");
+	ret = run_post_a1(&syscall_fsopen, (unsigned long) overlay,
+			  (unsigned long) fd);
+	e = pool_find(fd, OBJ_FD_FS_CTX);
+	check("the context was not pooled", "fsopen",
+	      e != NULL && e->local && ret == (unsigned long) fd);
+	check("the context does not name its type", "fsopen",
+	      e != NULL && strcmp(e->obj.fsctxobj.fstype, "overlay") == 0);
+
+	reset();
+	run_post_a1(&syscall_fsopen, (unsigned long) longname,
+		    (unsigned long) fd);
+	e = pool_find(fd, OBJ_FD_FS_CTX);
+	cap = sizeof(e->obj.fsctxobj.fstype) - 1;
+	check("a long type name was not cut to the field", "fsopen",
+	      e != NULL && strlen(e->obj.fsctxobj.fstype) == cap &&
+	      strncmp(e->obj.fsctxobj.fstype, longname, cap) == 0);
+
+	reset();
+	run_post_a1(&syscall_fspick, (unsigned long) overlay,
+		    (unsigned long) fd);
+	e = pool_find(fd, OBJ_FD_FS_CTX);
+	check("fspick's context names a type", "fspick",
+	      e != NULL && e->obj.fsctxobj.fstype[0] == '\0');
+	close(fd);
+}
+
 /* epoll_create and epoll_create1 pool their fd as a local epoll object
  * that says which call made it, with what flags. */
 static void epoll_create_pools_an_epoll_object(void)
@@ -4652,6 +4710,7 @@ void dup_pool_self_check(void)
 	typed_fd_the_pool_cannot_own_is_closed();
 	open_tree_pools_a_namespace_fd_as_a_file();
 	epoll_create_pools_an_epoll_object();
+	fsopen_records_the_type_it_named();
 	typed_producers_pools_are_capped();
 	signalfd_publishes_only_a_new_fd();
 	keyctl_pools_only_owned_keyrings();
