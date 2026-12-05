@@ -2,6 +2,7 @@
  *  SYSCALL_DEFINE5(fsconfig, int, fd, unsigned int, cmd, const char __user *, _key, const void __user *, _value, int, aux)
  */
 #include <fcntl.h>
+#include <stdio.h>
 #include <string.h>
 #include "fd.h"
 #include "object-types.h"
@@ -10,6 +11,10 @@
 #include "random.h"
 #include "rnd.h"
 #include "sanitise.h"
+#include "sanitiser-fd.h"
+
+extern char *pick_sacrificial_target(void);
+extern int make_sacrificial_mount_paths(void);
 
 #ifndef _LINUX_MOUNT_H
 enum fsconfig_command {
@@ -61,6 +66,64 @@ static const char *string_values[] = {
 	"continue", "remount-ro", "panic", "defaults",
 	"/dev/sda1", "/dev/loop0", "tmpfs", "noinherit",
 };
+
+/*
+ * overlayfs's keys (ovl_parameter_spec, fs/overlayfs/params.c), for a
+ * context fsopen made for "overlay", whose ovl_parse_param() refuses
+ * every other key the VFS does not take first.  The flags go by
+ * SET_FLAG (override_creds is a fsparam_flag_no, so nooverride_creds
+ * too), the enums by SET_STRING with one of their values.
+ * ovl_fs_params_verify(), which FSCONFIG_CMD_CREATE runs before it
+ * looks at a layer, refuses the conflicting combinations: metacopy=on
+ * against an explicit redirect_dir short of on, nfs_export=on against
+ * index=off, metacopy=on or data-only layers, userxattr against
+ * metacopy=on or a redirect_dir of follow or on, and
+ * redirect_dir=nofollow with data-only layers, followdata without them.
+ */
+static const char *ovl_flag_keys[] = {
+	"default_permissions", "userxattr", "volatile",
+	"override_creds", "nooverride_creds",
+};
+
+static const char *ovl_bool[] = { "on", "off" };
+static const char *ovl_redirect_dir[] = {
+	"off", "follow", "followdata", "nofollow", "on",
+};
+static const char *ovl_uuid[] = { "off", "null", "auto", "on" };
+static const char *ovl_xino[] = { "off", "auto", "on" };
+static const char *ovl_verity[] = { "off", "on", "require" };
+static const char *ovl_fsync[] = { "volatile", "auto", "strict" };
+
+static const struct {
+	const char *key;
+	const char **values;
+	unsigned int nr_values;
+} ovl_enum_keys[] = {
+	{ "redirect_dir", ovl_redirect_dir, ARRAY_SIZE(ovl_redirect_dir) },
+	{ "index", ovl_bool, ARRAY_SIZE(ovl_bool) },
+	{ "uuid", ovl_uuid, ARRAY_SIZE(ovl_uuid) },
+	{ "nfs_export", ovl_bool, ARRAY_SIZE(ovl_bool) },
+	{ "xino", ovl_xino, ARRAY_SIZE(ovl_xino) },
+	{ "metacopy", ovl_bool, ARRAY_SIZE(ovl_bool) },
+	{ "verity", ovl_verity, ARRAY_SIZE(ovl_verity) },
+	{ "fsync", ovl_fsync, ARRAY_SIZE(ovl_fsync) },
+};
+
+/*
+ * A lower layer's key.  lowerdir+ and datadir+ take a directory by name
+ * (SET_STRING) or by an open fd (SET_FD), as fsparam_file_or_string
+ * does, which refuses SET_PATH; data-only layers have to follow the
+ * regular ones.  lowerdir, the legacy colon-separated list, takes a
+ * name alone, and comes rarely, as neither + key may follow it.
+ */
+static const char *ovl_layer_key(bool by_name)
+{
+	unsigned int r = rnd_modulo_u32(8);
+
+	if (by_name && r == 0)
+		return "lowerdir";
+	return r < 3 ? "datadir+" : "lowerdir+";
+}
 
 static void fill_flag_key(char *buf, size_t n)
 {
@@ -186,6 +249,70 @@ static void build_valid_payload(struct syscallrecord *rec, unsigned long cmd)
 	}
 }
 
+/*
+ * A payload of overlayfs's keys for @cmd on an overlay context; false
+ * leaves a cmd that takes none of them, or a draw that found no room or
+ * no dir, to the generic payload.  The lower layers are the sacrificial
+ * mount dirs, which an overlay with no upper layer only reads.  upperdir
+ * and workdir are left out: FSCONFIG_CMD_CREATE makes work and index
+ * dirs inside them, which a shared dir would collect.
+ */
+static bool build_overlay_payload(struct syscallrecord *rec, unsigned long cmd)
+{
+	unsigned int i;
+	char *key, *val;
+	int fd;
+
+	if (cmd != FSCONFIG_SET_FLAG && cmd != FSCONFIG_SET_STRING &&
+	    cmd != FSCONFIG_SET_FD)
+		return false;
+	key = (char *) get_writable_address(32);
+	if (key == NULL)
+		return false;
+
+	switch (cmd) {
+	case FSCONFIG_SET_FLAG:
+		snprintf(key, 32, "%s", RAND_ARRAY(ovl_flag_keys));
+		rec->a4 = 0;
+		rec->a5 = 0;
+		break;
+
+	case FSCONFIG_SET_STRING:
+		if (RAND_BOOL()) {
+			i = rnd_modulo_u32(ARRAY_SIZE(ovl_enum_keys));
+			val = (char *) get_writable_address(32);
+			if (val == NULL)
+				return false;
+			snprintf(key, 32, "%s", ovl_enum_keys[i].key);
+			snprintf(val, 32, "%s", ovl_enum_keys[i].values[
+				 rnd_modulo_u32(ovl_enum_keys[i].nr_values)]);
+		} else {
+			val = pick_sacrificial_target();
+			if (val == NULL)
+				return false;
+			snprintf(key, 32, "%s", ovl_layer_key(true));
+		}
+		rec->a4 = (unsigned long) val;
+		rec->a5 = 0;
+		break;
+
+	default:	/* FSCONFIG_SET_FD */
+		val = pick_sacrificial_target();
+		if (val == NULL)
+			return false;
+		fd = open(val, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+		if (fd < 0)
+			return false;
+		sanitiser_own_fd(rec, fd);
+		snprintf(key, 32, "%s", ovl_layer_key(false));
+		rec->a4 = 0;
+		rec->a5 = (unsigned long) fd;
+		break;
+	}
+	rec->a3 = (unsigned long) key;
+	return true;
+}
+
 static void build_mismatched_payload(struct syscallrecord *rec, unsigned long cmd)
 {
 	char *key, *val;
@@ -267,10 +394,18 @@ static void build_mismatched_payload(struct syscallrecord *rec, unsigned long cm
 
 static void sanitise_fsconfig(struct syscallrecord *rec)
 {
+	struct object *ctx;
 	unsigned long cmd;
 	unsigned int pick;
+	bool overlay;
 
 	swap_in_own_fs_ctx(rec);
+	/* Only a context of the child's own can be overlay's: init opens
+	 * tmpfs, ramfs and proc ones. */
+	ctx = find_local_object_by_fd(OBJ_FD_FS_CTX, (int) rec->a1);
+	overlay = ctx != NULL &&
+		  strncmp(ctx->fsctxobj.fstype, "overlay",
+			  sizeof(ctx->fsctxobj.fstype)) == 0;
 
 	/*
 	 * Cmd / payload distribution:
@@ -284,7 +419,8 @@ static void sanitise_fsconfig(struct syscallrecord *rec)
 	if (pick < 7) {
 		cmd = fsconfig_ops[rnd_modulo_u32(ARRAY_SIZE(fsconfig_ops))];
 		rec->a2 = cmd;
-		build_valid_payload(rec, cmd);
+		if (!overlay || !build_overlay_payload(rec, cmd))
+			build_valid_payload(rec, cmd);
 	} else if (pick < 9) {
 		cmd = fsconfig_ops[rnd_modulo_u32(ARRAY_SIZE(fsconfig_ops))];
 		rec->a2 = cmd;
@@ -347,7 +483,9 @@ struct syscallentry syscall_fsconfig = {
 	.arg_params[1].list = ARGLIST(fsconfig_ops),
 	.group = GROUP_VFS_MOUNT,
 	.flags = NEEDS_ROOT | KCOV_REMOTE_HEAVY,
+	.init = make_sacrificial_mount_paths,
 	.sanitise = sanitise_fsconfig,
+	.cleanup = cleanup_sanitiser_fd,
 	.ret_objtype_via_post = post_fsconfig_record_fsctx_ready,
 	.rettype = RET_ZERO_SUCCESS,
 	/*

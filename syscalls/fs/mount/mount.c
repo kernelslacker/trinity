@@ -118,7 +118,12 @@ int make_sacrificial_mount_paths(void)
 	return 0;
 }
 
-static char *pick_sacrificial_target(void)
+/*
+ * A copy of one of the sacrificial dirs in the call's pool, or NULL when
+ * there are none.  fsconfig names them as overlayfs's lower layers too.
+ */
+char *pick_sacrificial_target(void);
+char *pick_sacrificial_target(void)
 {
 	char *target;
 	const char *src;
