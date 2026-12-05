@@ -1,19 +1,23 @@
 /*
- * Self-check for the iovec count oracle handle_syscall_ret() runs
- * (dispatch/syscall-post.c): import_iovec() refuses a count past
- * UIO_MAXIOV, so a call that succeeds with one is an anomaly, judged by
- * the count the kernel saw, of which a compat call's kernel sees the low
- * 32 bits alone.
+ * Self-check for iovec counts past 32 bits: the iovec generator
+ * (args/handle_arg.c) sets bit 32 of a native call's count now and then,
+ * the array sized for the low word, and the oracle handle_syscall_ret()
+ * runs (dispatch/syscall-post.c) counts a call that succeeds with a count
+ * past UIO_MAXIOV, which import_iovec() refuses, judged by the count the
+ * kernel saw, of which a compat call's kernel sees the low 32 bits alone.
  */
 
 #include <limits.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/uio.h>
 
+#include "args-internal.h"	/* handle_arg_iovec */
 #include "debug.h"		/* BUG */
 #include "kcov.h"
+#include "sanitise.h"		/* range_in_iovec_pool */
 #include "shm.h"
 #include "stats.h"
 #include "syscall.h"
@@ -64,10 +68,51 @@ static unsigned long judged(struct syscallentry *entry, bool do32,
 	return shm->stats.oracle.iovec_oracle_anomalies - before;
 }
 
+/*
+ * Over @draws draws of readv_like's iovec from table @do32, how many
+ * counts set bit 32.  A count is a drawn word, past which only bit 32 is
+ * ever set, and a native call's array holds the word's entries.
+ */
+static unsigned int high_counts(bool do32, unsigned int draws)
+{
+	struct syscallrecord rec;
+	unsigned int k, highs = 0;
+
+	for (k = 0; k < draws; k++) {
+		unsigned long iov, word;
+
+		memset(&rec, 0, sizeof(rec));
+		rec.do32bit = do32;
+		iov = handle_arg_iovec(&readv_like, &rec, 2);
+		word = rec.a3 & 0xffffffffUL;
+		if ((rec.a3 >> 32) > 1 || word > UIO_MAXIOV + 1)
+			BUG("iovec draw: a count past the drawn word and bit 32");
+		if (rec.a3 >> 32)
+			highs++;
+		if (do32)
+			continue;
+		if (word > UIO_MAXIOV)
+			word = UIO_MAXIOV;
+		if (word == 0 ? iov != 0 :
+		    !range_in_iovec_pool(iov, word * sizeof(struct iovec)))
+			BUG("iovec draw: the array does not hold the drawn word");
+	}
+	return highs;
+}
+
 void iovec_oracle_self_check(void);
 void iovec_oracle_self_check(void)
 {
 	const unsigned long hi = 1UL << 32;
+	unsigned int highs;
+
+	highs = high_counts(false, 1024);
+	if (highs == 0 || highs > 1024 / 8) {
+		fprintf(stderr, "\n    bit 32 set on %u of 1024\n", highs);
+		BUG("iovec draw: bit 32 never, or too often, set on a native count");
+	}
+	if (high_counts(true, 1024) != 0)
+		BUG("iovec draw: bit 32 set on a compat count");
 
 	kcov_shm = calloc(1, sizeof(*kcov_shm));
 	if (kcov_shm == NULL)

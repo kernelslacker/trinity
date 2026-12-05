@@ -357,7 +357,18 @@ static unsigned long handle_arg_iovec_dir(struct syscallentry *entry,
 	else
 		num_entries = UIO_MAXIOV + 1;
 
-	publish_paired_length(entry, rec, argnum, num_entries);
+	/*
+	 * One native call in thirty-two sets bit 32 of the count it
+	 * publishes over the drawn word, with the array still sized for that
+	 * word: a kernel that narrows the count to 32 bits before its
+	 * UIO_MAXIOV check imports the word's entries where it should refuse
+	 * the call, which iovec_count_oracle() counts.  A compat call's count
+	 * is 32 bits wide in the ABI.  Every reader of the count bounds its
+	 * walk by UIO_MAXIOV, which keeps it inside the array's pool slice.
+	 */
+	publish_paired_length(entry, rec, argnum,
+			      !rec->do32bit && ONE_IN(32) ?
+			      num_entries | (1UL << 32) : num_entries);
 	/*
 	 * A compat call's kernel reads 32-bit entries at the low 32
 	 * bits of the pointer, so it gets the compat pool twin; a
