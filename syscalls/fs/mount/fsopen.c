@@ -1,9 +1,12 @@
 /*
  *  SYSCALL_DEFINE2(fsopen, const char __user *, _fs_name, unsigned int, flags)
  */
+#include <stdio.h>
 #include <string.h>
+#include "fstype.h"
 #include "kernel/mount.h"
 #include "objects.h"
+#include "random.h"
 #include "rnd.h"
 #include "sanitise.h"
 
@@ -14,6 +17,16 @@ static unsigned long fsopen_flags[] = {
 static void sanitise_fsopen(struct syscallrecord *rec)
 {
 	unsigned int flagpick;
+
+	/*
+	 * One call in eight names overlayfs, which the name pool draws about
+	 * one call in thirty: fsconfig has overlay's own keys for such a
+	 * context, and overlay is FS_USERNS_MOUNT, so a lane child can create
+	 * one of its own.  The name goes in the pool's buffer, which a1 holds
+	 * unless that could not be had.
+	 */
+	if (rec->a1 != 0 && ONE_IN(8))
+		snprintf((char *) rec->a1, FSTYPE_NAME_BUFSZ, "overlay");
 
 	/*
 	 * Flags distribution:

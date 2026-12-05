@@ -4,7 +4,7 @@
  * alone, so each sanitiser swaps in one the child opened itself on a coin
  * flip, and never one whose fd is gone.  fsconfig draws overlayfs's own
  * keys and values for a context fsopen made for "overlay", and for no
- * other.
+ * other, and fsopen names overlay now and then.
  */
 
 #include <fcntl.h>
@@ -16,6 +16,7 @@
 
 #include "debug.h"		/* BUG */
 #include "fake_objects.h"	/* fake_get_objhead */
+#include "fstype.h"		/* FSTYPE_NAME_BUFSZ */
 #include "kernel/mount.h"	/* FSCONFIG_SET_FLAG, ... */
 #include "objects.h"
 #include "syscall.h"
@@ -256,6 +257,39 @@ static void overlay_vocabulary(void)
 	memset(own.fsctxobj.fstype, 0, sizeof(own.fsctxobj.fstype));
 }
 
+/*
+ * fsopen names overlayfs on some calls and leaves the pool's name on the
+ * rest, and writes nothing when the name buffer could not be had.
+ */
+static void fsopen_names_overlay_at_times(void)
+{
+	static char name[FSTYPE_NAME_BUFSZ];
+	struct syscallrecord rec;
+	unsigned int k, overlays = 0;
+
+	for (k = 0; k < 256; k++) {
+		snprintf(name, sizeof(name), "tmpfs");
+		memset(&rec, 0, sizeof(rec));
+		rec.a1 = (unsigned long) name;
+		syscall_fsopen.sanitise(&rec);
+		if (rec.a1 != (unsigned long) name)
+			BUG("fs_ctx: fsopen moved its name buffer");
+		if (strcmp(name, "overlay") == 0)
+			overlays++;
+		else if (strcmp(name, "tmpfs") != 0)
+			BUG("fs_ctx: fsopen named neither overlay nor the pool's type");
+
+		memset(&rec, 0, sizeof(rec));
+		syscall_fsopen.sanitise(&rec);
+		if (rec.a1 != 0)
+			BUG("fs_ctx: fsopen made up a name buffer");
+	}
+	if (overlays == 0 || overlays == 256) {
+		fprintf(stderr, "\n    overlay %u of 256\n", overlays);
+		BUG("fs_ctx: fsopen never or always named overlay");
+	}
+}
+
 void fs_ctx_self_check(void);
 void fs_ctx_self_check(void)
 {
@@ -271,6 +305,7 @@ void fs_ctx_self_check(void)
 	swaps_in_own(&syscall_fsconfig);
 	swaps_in_own(&syscall_fsmount);
 	overlay_vocabulary();
+	fsopen_names_overlay_at_times();
 
 	fake_random_fd = -1;
 	fake_find_local_object_by_fd = NULL;
