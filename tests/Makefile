@@ -1585,6 +1585,10 @@ FAKE_SRCS	+= wedge_topn_test.c
 PARENT_SRCS	+= $(TOP)/dispatch/syscall-return.c
 FAKE_SRCS	+= errno_gradient_test.c
 
+# iovec_oracle_test.c runs the same handle_syscall_ret() on iovec calls
+# whose count is past UIO_MAXIOV.
+FAKE_SRCS	+= iovec_oracle_test.c
+
 # fds/fs_ctx.c, syscalls/fs/mount/fsconfig.c and fsmount.c bring the
 # filesystem-context pool and the two calls that take a context, whose
 # sanitisers fs_ctx_test.c runs against a pool of the child's own.

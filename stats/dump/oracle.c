@@ -110,6 +110,7 @@ static const struct oracle_anomaly_row oracle_anomaly_rows[] = {
 	ORACLE_ANOMALY_ROW("oracle",  oracle.readlink_oracle_anomalies,               "readlink_anomalies"),
 	ORACLE_ANOMALY_ROW("oracle",  oracle.readlinkat_oracle_anomalies,             "readlinkat_anomalies"),
 	ORACLE_ANOMALY_ROW("oracle",  oracle.sysfs_oracle_anomalies,                  "sysfs_anomalies"),
+	ORACLE_ANOMALY_ROW("oracle",  oracle.iovec_oracle_anomalies,                  "iovec_anomalies"),
 };
 
 #undef ORACLE_ANOMALY_ROW

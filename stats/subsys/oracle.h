@@ -120,6 +120,12 @@ struct oracle_stats {
 	unsigned long readlinkat_oracle_anomalies;
 	unsigned long sysfs_oracle_anomalies;
 	/*
+	 * A call that succeeded with an iovec count, the value of an
+	 * ARG_IOVECLEN slot, past UIO_MAXIOV, which import_iovec() refuses
+	 * with EINVAL: the kernel narrowed the count before it checked it.
+	 */
+	unsigned long iovec_oracle_anomalies;
+	/*
 	 * Fired when post_openat() holds a lookup of the call but cannot
 	 * judge the fd, because the path's binding moved between the lookup
 	 * before the call and the one after it.  A non-zero value means

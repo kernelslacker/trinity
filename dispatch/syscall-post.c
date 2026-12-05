@@ -7,6 +7,7 @@
 #include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <sys/uio.h>		/* UIO_MAXIOV */
 #include <unistd.h>
 
 #include "arch.h"		/* biarch */
@@ -147,6 +148,38 @@ void validate_ret_bound(const struct syscallentry *entry,
 	if (s < b->min || s > b->max)
 		output(1, "ret-bound: %s rettype=%d retval=%ld outside [%ld, %ld]\n",
 		       entry->name, rt, s, b->min, b->max);
+}
+
+/*
+ * Count a call that succeeded with an iovec count, the value of an
+ * ARG_IOVECLEN slot, past UIO_MAXIOV.  import_iovec() refuses such a
+ * count with EINVAL, so a success means the kernel narrowed the count
+ * before it checked it: one that keeps the low 32 bits imports that
+ * word's entries.  The count is the one the kernel saw, from the
+ * dispatch snapshot, of which a compat call's kernel takes the low 32
+ * bits alone.  Informational, like the bound checks above.
+ */
+void iovec_count_oracle(const struct syscallentry *entry,
+			struct syscallrecord *rec)
+{
+	unsigned int i;
+
+	if (rec->retval == -1UL || !rec->dispatch_args_valid)
+		return;
+
+	for (i = 0; i < entry->num_args && i < 6; i++) {
+		unsigned long count = rec->dispatch_args[i];
+
+		if (entry->argtype[i] != ARG_IOVECLEN)
+			continue;
+		if (rec->do32bit)
+			count = (uint32_t) count;
+		if (count <= UIO_MAXIOV)
+			continue;
+		__atomic_add_fetch(&shm->stats.oracle.iovec_oracle_anomalies,
+				   1, __ATOMIC_RELAXED);
+		return;
+	}
 }
 
 /*

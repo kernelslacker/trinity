@@ -482,6 +482,7 @@ static void syscall_ret_post_phase(struct syscallrecord *rec,
 	if (__atomic_load_n(&rec->state, __ATOMIC_ACQUIRE) == AFTER) {
 		enforce_count_bound(entry, rec);
 		validate_ret_bound(entry, rec);
+		iovec_count_oracle(entry, rec);
 
 		/* Post-derived secondary-object registrar runs ahead of
 		 * entry->post: per-syscall .post handlers (pipe,

@@ -55,6 +55,8 @@ void enforce_count_bound(const struct syscallentry *entry,
 			 struct syscallrecord *rec);
 void validate_ret_bound(const struct syscallentry *entry,
 			struct syscallrecord *rec);
+void iovec_count_oracle(const struct syscallentry *entry,
+			struct syscallrecord *rec);
 void deactivate_enosys(struct syscallentry *entry);
 
 struct childdata;
