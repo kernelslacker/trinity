@@ -232,6 +232,7 @@ bool fd_poll_can_block(int fd);
 int get_random_fd(void);
 int get_new_random_fd(void);
 int get_typed_fd(enum argtype type);
+void swap_in_own_fs_ctx(struct syscallrecord *rec);
 
 /*
  * Protected-fd registry consulted by close / dup2 / dup3 / close_range

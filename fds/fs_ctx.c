@@ -112,6 +112,26 @@ static int get_rand_fs_ctx_fd(void)
 	return -1;
 }
 
+/*
+ * On a coin flip, point @rec's a1 at a filesystem context the child opened
+ * itself, by fsopen or fspick, when its pool holds one whose fd is still
+ * there.  get_typed_fd() hands out the parent's contexts alone, which
+ * belong to the user namespace the parent made them in: a lane child,
+ * which administers only its own, fails mount_capable() asking one of
+ * them for a superblock (FSCONFIG_CMD_CREATE), so fsmount, which wants
+ * one made, never mounts a parent's context either.
+ */
+void swap_in_own_fs_ctx(struct syscallrecord *rec)
+{
+	struct object *obj;
+
+	if (!RAND_BOOL())
+		return;
+	obj = get_random_object(OBJ_FD_FS_CTX, OBJ_LOCAL);
+	if (objpool_check(obj, OBJ_FD_FS_CTX) && obj->fsctxobj.fd >= 0)
+		rec->a1 = (unsigned long) obj->fsctxobj.fd;
+}
+
 /* Same refusal contract as post_mount_fd(). */
 void post_fs_ctx_fd(struct syscallrecord *rec)
 {

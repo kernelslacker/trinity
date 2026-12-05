@@ -1,6 +1,7 @@
 /*
  *  SYSCALL_DEFINE3(fsmount, int, fs_fd, unsigned int, flags, unsigned int, attr_flags)
  */
+#include "fd.h"
 #include "kernel/mount.h"
 #include "object-types.h"
 #include "random.h"
@@ -38,6 +39,8 @@ static unsigned long fsmount_atime_modes[] = {
 
 static void sanitise_fsmount(struct syscallrecord *rec)
 {
+	swap_in_own_fs_ctx(rec);
+
 	/*
 	 * ARG_LIST has already OR'd a random subset of the non-atime flags
 	 * into rec->a2.  Roughly half the time, also request a specific

@@ -270,6 +270,8 @@ static void sanitise_fsconfig(struct syscallrecord *rec)
 	unsigned long cmd;
 	unsigned int pick;
 
+	swap_in_own_fs_ctx(rec);
+
 	/*
 	 * Cmd / payload distribution:
 	 *   70%  real cmd + matching payload (drives the per-cmd handlers)

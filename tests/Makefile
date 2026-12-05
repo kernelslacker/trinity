@@ -1582,6 +1582,14 @@ FAKE_SRCS	+= wedge_topn_test.c
 PARENT_SRCS	+= $(TOP)/dispatch/syscall-return.c
 FAKE_SRCS	+= errno_gradient_test.c
 
+# fds/fs_ctx.c, syscalls/fs/mount/fsconfig.c and fsmount.c bring the
+# filesystem-context pool and the two calls that take a context, whose
+# sanitisers fs_ctx_test.c runs against a pool of the child's own.
+PARENT_SRCS	+= $(TOP)/fds/fs_ctx.c \
+		   $(TOP)/syscalls/fs/mount/fsconfig.c \
+		   $(TOP)/syscalls/fs/mount/fsmount.c
+FAKE_SRCS	+= fs_ctx_test.c
+
 # strategy/strategy-frontier-errno.c brings the errno-plateau decay
 # predicate, which frontier_errno_test.c holds to the ABI of the syscall
 # it judges.
