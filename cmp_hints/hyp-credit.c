@@ -5,6 +5,7 @@
  * cmp_hyp_credit_consume.  The pool is read lock-free with RELAXED loads.
  */
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "cmp_hints.h"
@@ -92,47 +93,21 @@ static unsigned long *cmp_hyp_outcome_flat(enum cmp_hyp_outcome outcome)
 	}
 }
 
-void cmp_hyp_credit_outcome(const struct cmp_hint_consumed_entry *e,
-			    enum cmp_hyp_outcome outcome)
+/*
+ * Per-syscall + per-kind outcome partition.  Strictly additive
+ * mirrors of the flat outcome counter the caller just bumped; the
+ * per-syscall arrays are paired with per_syscall_cmp_injected /
+ * per_syscall_cmp_hint_pc_wins so the cmp-frontier weight can
+ * route on a real conversion rate, and the per-kind arrays let
+ * the periodic dump answer "which kind is actually converting"
+ * without a separate hyp-pool walk.  Only the outcome channels
+ * that exist as per-syscall partitions today bump per-syscall;
+ * per-kind covers every kind-relevant outcome.
+ */
+static void cmp_hyp_credit_partition(const struct cmp_hypothesis *h,
+				     enum cmp_hyp_outcome outcome,
+				     unsigned int nr, bool do32)
 {
-	struct cmp_hypothesis *h;
-	uint64_t *field;
-	unsigned long *flat;
-	unsigned int nr = e->nr;
-	bool do32 = e->do32 != 0;
-
-	if ((unsigned int)outcome >= CMP_HYP_OUTCOME_NR)
-		return;
-
-	/* Lock-free read against the parallel hyp_pool grid.  Writers
-	 * (cmp_hyp_observe) run under the matching durable cmp_hint_pool
-	 * lock, so a torn count or a half-written entry is possible from
-	 * this side; either at worst fails the slot check and drops the
-	 * credit, never indexes off the array. */
-	h = cmp_hyp_injected_from(e);
-	if (h == NULL)
-		return;
-
-	field = cmp_hyp_outcome_field(h, outcome);
-	if (field == NULL)
-		return;
-	__atomic_fetch_add(field, 1UL, __ATOMIC_RELAXED);
-
-	flat = cmp_hyp_outcome_flat(outcome);
-	if (flat != NULL)
-		__atomic_fetch_add(flat, 1UL, __ATOMIC_RELAXED);
-
-	/*
-	 * Per-syscall + per-kind outcome partition.  Strictly additive
-	 * mirrors of the flat outcome counter just bumped above; the
-	 * per-syscall arrays are paired with per_syscall_cmp_injected /
-	 * per_syscall_cmp_hint_pc_wins so the cmp-frontier weight can
-	 * route on a real conversion rate, and the per-kind arrays let
-	 * the periodic dump answer "which kind is actually converting"
-	 * without a separate hyp-pool walk.  Only the outcome channels
-	 * that exist as per-syscall partitions today bump per-syscall;
-	 * per-kind covers every kind-relevant outcome.
-	 */
 	if (kcov_shm != NULL) {
 		unsigned long *per_nr_field = NULL;
 
@@ -190,144 +165,179 @@ void cmp_hyp_credit_outcome(const struct cmp_hint_consumed_entry *e,
 				__atomic_fetch_add(per_kind_field, 1UL, __ATOMIC_RELAXED);
 		}
 	}
+}
+
+/*
+ * Scoring pass.  Recompute h->score_bucket from the per-hyp
+ * evidence counters the caller just bumped, and evaluate the would-
+ * promote / would-demote predicates the state transition below
+ * acts on.  The bucket write is u8 and never read by the
+ * pick/inject path; the kcov_shm arrays are SHADOW telemetry.
+ *
+ * Counters are loaded RELAXED -- they race with concurrent
+ * credit_outcome() calls on the same hyp from sibling children.
+ * A torn read at worst computes a slightly stale bucket / mis-
+ * attributes one promote-vs-demote bump; both lanes converge as
+ * subsequent credits land.
+ *
+ *   wins = pc_wins + transition_wins + corpus_save_wins
+ *   pen  = misses + disabled_skips + destructive_skips + context_skips
+ *
+ * cmp_novelty_wins is intentionally excluded from both sides per the
+ * [11-feedback-loop] discipline that keeps CMP-novelty separate from
+ * PC-edge conversion.
+ *
+ * Bucketing (8 bands, fits in u8):
+ *   0  idle  (wins == 0 && pen == 0)
+ *   1  penalty-only (wins == 0, pen >= 1)
+ *   2  heavy net-negative (pen >= wins + 4)
+ *   3  slight net-negative (wins < pen < wins + 4)
+ *   4  break-even (wins == pen, both >= 1)
+ *   5  small net-positive (1 <= wins - pen < 4)
+ *   6  moderate net-positive (4 <= wins - pen < 16)
+ *   7  strong net-positive (wins - pen >= 16)
+ *
+ * Underflow on `wins - pen` is guarded by the pen-side branches
+ * above it -- bands 5..7 only execute when wins > pen.
+ */
+static void cmp_hyp_rescore(struct cmp_hypothesis *h)
+{
+	uint64_t pc = __atomic_load_n(&h->pc_wins, __ATOMIC_RELAXED);
+	uint64_t tr = __atomic_load_n(&h->transition_wins,
+				      __ATOMIC_RELAXED);
+	uint64_t cs = __atomic_load_n(&h->corpus_save_wins,
+				      __ATOMIC_RELAXED);
+	uint64_t ms = __atomic_load_n(&h->misses, __ATOMIC_RELAXED);
+	uint64_t ds = __atomic_load_n(&h->disabled_skips,
+				      __ATOMIC_RELAXED);
+	uint64_t xs = __atomic_load_n(&h->destructive_skips,
+				      __ATOMIC_RELAXED);
+	uint64_t ks = __atomic_load_n(&h->context_skips,
+				      __ATOMIC_RELAXED);
+	uint64_t wins = pc + tr + cs;
+	uint64_t pen = ms + ds + xs + ks;
+	uint8_t bucket;
+	bool would_promote = (pc | tr | cs) != 0;
+	bool would_demote = !would_promote && ms >= 8;
+
+	if (wins == 0)
+		bucket = (pen == 0) ? 0 : 1;
+	else if (pen >= wins + 4)
+		bucket = 2;
+	else if (pen > wins)
+		bucket = 3;
+	else if (pen == wins)
+		bucket = 4;
+	else if (wins - pen < 4)
+		bucket = 5;
+	else if (wins - pen < 16)
+		bucket = 6;
+	else
+		bucket = 7;
+	__atomic_store_n(&h->score_bucket, bucket, __ATOMIC_RELAXED);
+
+	if (kcov_shm != NULL)
+		__atomic_fetch_add(
+			&kcov_shm->cmp_hyp_results.cmp_hyp_score_bucket_census[bucket],
+			1UL, __ATOMIC_RELAXED);
+
+	if (kcov_shm != NULL && h->kind < CMP_HYP_KIND_NR) {
+		if (would_promote)
+			__atomic_fetch_add(
+				&kcov_shm->cmp_hyp_results.cmp_hyp_would_promote_by_kind[h->kind],
+				1UL, __ATOMIC_RELAXED);
+		else if (would_demote)
+			__atomic_fetch_add(
+				&kcov_shm->cmp_hyp_results.cmp_hyp_would_demote_by_kind[h->kind],
+				1UL, __ATOMIC_RELAXED);
+	}
 
 	/*
-	 * Scoring pass.  Recompute h->score_bucket from the per-hyp
-	 * evidence counters just bumped above, and evaluate the would-
-	 * promote / would-demote predicates the state transition below
-	 * acts on.  The bucket write is u8 and never read by the
-	 * pick/inject path; the kcov_shm arrays are SHADOW telemetry.
+	 * Live h->state mutation, driven off the would_promote /
+	 * would_demote predicates above; the picker
+	 * (cmp_hyp_would_pick_locked()) and the inject arm's
+	 * PROMOTED-bypass channel route on h->state.
 	 *
-	 * Counters are loaded RELAXED -- they race with concurrent
-	 * credit_outcome() calls on the same hyp from sibling children.
-	 * A torn read at worst computes a slightly stale bucket / mis-
-	 * attributes one promote-vs-demote bump; both lanes converge as
-	 * subsequent credits land.
+	 *   OBSERVED + would_promote  -> PROMOTED  (first win)
+	 *   DEMOTED  + would_promote  -> OBSERVED  (revive --
+	 *                                earn promotion again)
+	 *   OBSERVED + would_demote   -> DEMOTED
+	 *   DEMOTED  + sustained miss -> RETIRED   (>= retire
+	 *                                threshold misses, still
+	 *                                no wins -- dead end)
 	 *
-	 *   wins = pc_wins + transition_wins + corpus_save_wins
-	 *   pen  = misses + disabled_skips + destructive_skips + context_skips
-	 *
-	 * cmp_novelty_wins is intentionally excluded from both sides per the
-	 * [11-feedback-loop] discipline that keeps CMP-novelty separate from
-	 * PC-edge conversion.
-	 *
-	 * Bucketing (8 bands, fits in u8):
-	 *   0  idle  (wins == 0 && pen == 0)
-	 *   1  penalty-only (wins == 0, pen >= 1)
-	 *   2  heavy net-negative (pen >= wins + 4)
-	 *   3  slight net-negative (wins < pen < wins + 4)
-	 *   4  break-even (wins == pen, both >= 1)
-	 *   5  small net-positive (1 <= wins - pen < 4)
-	 *   6  moderate net-positive (4 <= wins - pen < 16)
-	 *   7  strong net-positive (wins - pen >= 16)
-	 *
-	 * Underflow on `wins - pen` is guarded by the pen-side branches
-	 * above it -- bands 5..7 only execute when wins > pen.
+	 * RELAXED load/store mirrors the score_bucket store
+	 * directly above: concurrent credit_outcome calls on the
+	 * same hypothesis from sibling children race; a torn
+	 * write at worst mis-attributes a single transition;
+	 * the state machine is monotonic in the long run and
+	 * subsequent credits converge.  PROMOTED only reverts
+	 * via DEMOTED (an explicit miss-stream); DEMOTED ->
+	 * RETIRED is terminal.  TESTING is left as a future
+	 * intermediate -- a per-pick mutation that does not fit
+	 * the credit-side hook.
 	 */
 	{
-		uint64_t pc = __atomic_load_n(&h->pc_wins, __ATOMIC_RELAXED);
-		uint64_t tr = __atomic_load_n(&h->transition_wins,
-					      __ATOMIC_RELAXED);
-		uint64_t cs = __atomic_load_n(&h->corpus_save_wins,
-					      __ATOMIC_RELAXED);
-		uint64_t ms = __atomic_load_n(&h->misses, __ATOMIC_RELAXED);
-		uint64_t ds = __atomic_load_n(&h->disabled_skips,
-					      __ATOMIC_RELAXED);
-		uint64_t xs = __atomic_load_n(&h->destructive_skips,
-					      __ATOMIC_RELAXED);
-		uint64_t ks = __atomic_load_n(&h->context_skips,
-					      __ATOMIC_RELAXED);
-		uint64_t wins = pc + tr + cs;
-		uint64_t pen = ms + ds + xs + ks;
-		uint8_t bucket;
-		bool would_promote = (pc | tr | cs) != 0;
-		bool would_demote = !would_promote && ms >= 8;
+		uint8_t old_state = __atomic_load_n(&h->state,
+						    __ATOMIC_RELAXED);
+		uint8_t new_state = old_state;
 
-		if (wins == 0)
-			bucket = (pen == 0) ? 0 : 1;
-		else if (pen >= wins + 4)
-			bucket = 2;
-		else if (pen > wins)
-			bucket = 3;
-		else if (pen == wins)
-			bucket = 4;
-		else if (wins - pen < 4)
-			bucket = 5;
-		else if (wins - pen < 16)
-			bucket = 6;
-		else
-			bucket = 7;
-		__atomic_store_n(&h->score_bucket, bucket, __ATOMIC_RELAXED);
+		if (would_promote && old_state == CMP_HYP_STATE_OBSERVED)
+			new_state = CMP_HYP_STATE_PROMOTED;
+		else if (would_promote && old_state == CMP_HYP_STATE_DEMOTED)
+			new_state = CMP_HYP_STATE_OBSERVED;
+		else if (would_demote && old_state == CMP_HYP_STATE_OBSERVED)
+			new_state = CMP_HYP_STATE_DEMOTED;
+		else if (old_state == CMP_HYP_STATE_DEMOTED &&
+			 ms >= CMP_HYP_RETIRE_MISS_THRESHOLD &&
+			 (pc | tr | cs) == 0)
+			new_state = CMP_HYP_STATE_RETIRED;
 
-		if (kcov_shm != NULL)
-			__atomic_fetch_add(
-				&kcov_shm->cmp_hyp_results.cmp_hyp_score_bucket_census[bucket],
-				1UL, __ATOMIC_RELAXED);
-
-		if (kcov_shm != NULL && h->kind < CMP_HYP_KIND_NR) {
-			if (would_promote)
+		if (new_state != old_state) {
+			__atomic_store_n(&h->state, new_state,
+					 __ATOMIC_RELAXED);
+			if (kcov_shm != NULL &&
+			    old_state < CMP_HYP_STATE_NR &&
+			    new_state < CMP_HYP_STATE_NR)
 				__atomic_fetch_add(
-					&kcov_shm->cmp_hyp_results.cmp_hyp_would_promote_by_kind[h->kind],
+					&kcov_shm->cmp_hyp_results.cmp_hyp_state_transitions[old_state][new_state],
 					1UL, __ATOMIC_RELAXED);
-			else if (would_demote)
-				__atomic_fetch_add(
-					&kcov_shm->cmp_hyp_results.cmp_hyp_would_demote_by_kind[h->kind],
-					1UL, __ATOMIC_RELAXED);
-		}
-
-		/*
-		 * Live h->state mutation, driven off the would_promote /
-		 * would_demote predicates above; the picker
-		 * (cmp_hyp_would_pick_locked()) and the inject arm's
-		 * PROMOTED-bypass channel route on h->state.
-		 *
-		 *   OBSERVED + would_promote  -> PROMOTED  (first win)
-		 *   DEMOTED  + would_promote  -> OBSERVED  (revive --
-		 *                                earn promotion again)
-		 *   OBSERVED + would_demote   -> DEMOTED
-		 *   DEMOTED  + sustained miss -> RETIRED   (>= retire
-		 *                                threshold misses, still
-		 *                                no wins -- dead end)
-		 *
-		 * RELAXED load/store mirrors the score_bucket store
-		 * directly above: concurrent credit_outcome calls on the
-		 * same hypothesis from sibling children race; a torn
-		 * write at worst mis-attributes a single transition;
-		 * the state machine is monotonic in the long run and
-		 * subsequent credits converge.  PROMOTED only reverts
-		 * via DEMOTED (an explicit miss-stream); DEMOTED ->
-		 * RETIRED is terminal.  TESTING is left as a future
-		 * intermediate -- a per-pick mutation that does not fit
-		 * the credit-side hook.
-		 */
-		{
-			uint8_t old_state = __atomic_load_n(&h->state,
-							    __ATOMIC_RELAXED);
-			uint8_t new_state = old_state;
-
-			if (would_promote && old_state == CMP_HYP_STATE_OBSERVED)
-				new_state = CMP_HYP_STATE_PROMOTED;
-			else if (would_promote && old_state == CMP_HYP_STATE_DEMOTED)
-				new_state = CMP_HYP_STATE_OBSERVED;
-			else if (would_demote && old_state == CMP_HYP_STATE_OBSERVED)
-				new_state = CMP_HYP_STATE_DEMOTED;
-			else if (old_state == CMP_HYP_STATE_DEMOTED &&
-				 ms >= CMP_HYP_RETIRE_MISS_THRESHOLD &&
-				 (pc | tr | cs) == 0)
-				new_state = CMP_HYP_STATE_RETIRED;
-
-			if (new_state != old_state) {
-				__atomic_store_n(&h->state, new_state,
-						 __ATOMIC_RELAXED);
-				if (kcov_shm != NULL &&
-				    old_state < CMP_HYP_STATE_NR &&
-				    new_state < CMP_HYP_STATE_NR)
-					__atomic_fetch_add(
-						&kcov_shm->cmp_hyp_results.cmp_hyp_state_transitions[old_state][new_state],
-						1UL, __ATOMIC_RELAXED);
-			}
 		}
 	}
+}
+
+void cmp_hyp_credit_outcome(const struct cmp_hint_consumed_entry *e,
+			    enum cmp_hyp_outcome outcome)
+{
+	struct cmp_hypothesis *h;
+	uint64_t *field;
+	unsigned long *flat;
+	unsigned int nr = e->nr;
+	bool do32 = e->do32 != 0;
+
+	if ((unsigned int)outcome >= CMP_HYP_OUTCOME_NR)
+		return;
+
+	/* Lock-free read against the parallel hyp_pool grid.  Writers
+	 * (cmp_hyp_observe) run under the matching durable cmp_hint_pool
+	 * lock, so a torn count or a half-written entry is possible from
+	 * this side; either at worst fails the slot check and drops the
+	 * credit, never indexes off the array. */
+	h = cmp_hyp_injected_from(e);
+	if (h == NULL)
+		return;
+
+	field = cmp_hyp_outcome_field(h, outcome);
+	if (field == NULL)
+		return;
+	__atomic_fetch_add(field, 1UL, __ATOMIC_RELAXED);
+
+	flat = cmp_hyp_outcome_flat(outcome);
+	if (flat != NULL)
+		__atomic_fetch_add(flat, 1UL, __ATOMIC_RELAXED);
+
+	cmp_hyp_credit_partition(h, outcome, nr, do32);
+	cmp_hyp_rescore(h);
 }
 
 /*
