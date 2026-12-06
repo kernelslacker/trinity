@@ -768,15 +768,13 @@ static const char want_covjump[] =
 	"COVJUMP: distinct_edges +2007 over 10000 calls (>=2000) prev=500 "
 	"now=2507 hypothesis=NONE arm=arm1 syscalls=[read,mmap,close] "
 	"childops=[?:30,?:9,?:7,?:2] saves(pc/cmp)=+3/+1 "
-	"chain(save/replay)=+4/+2 tags=[none]\n"
+	"chain(save/replay)=+4/+2\n"
 	"COVJUMP: distinct_edges +2001 over 40000 calls (>=2000) prev=5007 "
 	"now=7008 hypothesis=NONE arm=arm1 syscalls=[read,mmap,close] "
-	"childops=[?:4] saves(pc/cmp)=+5/+0 chain(save/replay)=+0/+1 "
-	"tags=[none]\n"
+	"childops=[?:4] saves(pc/cmp)=+5/+0 chain(save/replay)=+0/+1\n"
 	"COVJUMP: distinct_edges +2002 over 40000 calls (>=2000) prev=7108 "
 	"now=9110 hypothesis=NONE arm=arm1 syscalls=[read,mmap,close] "
-	"childops=[?:11] saves(pc/cmp)=+0/+0 chain(save/replay)=+0/+0 "
-	"tags=[none]\n";
+	"childops=[?:11] saves(pc/cmp)=+0/+0 chain(save/replay)=+0/+0\n";
 
 static void scenario_covjump(void)
 {

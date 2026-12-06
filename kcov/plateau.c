@@ -45,34 +45,6 @@
  * when many children cross the boundary in the same instant.
  */
 
-/* Childop sets behind the four breadcrumb tags.  Every set is empty, so
- * none of the tags can fire. */
-static const enum child_op_type covjump_bridge_ops[] = {
-};
-static const enum child_op_type covjump_conntrack_ops[] = {
-};
-static const enum child_op_type covjump_mld_ops[] = {
-};
-static const enum child_op_type covjump_mempress_ops[] = {
-};
-
-static bool covjump_any_delta(const enum child_op_type *ops, unsigned int n,
-			      const unsigned long *now,
-			      const unsigned long *snap)
-{
-	unsigned int i;
-
-	for (i = 0; i < n; i++) {
-		unsigned int op = (unsigned int)ops[i];
-
-		if (op >= KCOV_CHILDOP_NR_MAX)
-			continue;
-		if (now[op] > snap[op])
-			return true;
-	}
-	return false;
-}
-
 static void covjump_seed_snapshot(unsigned long call_nr, unsigned long edges_now)
 {
 	unsigned int op;
@@ -126,13 +98,11 @@ void kcov_covjump_breadcrumb_maybe(unsigned long call_nr)
 	unsigned long top_delta[KCOV_COVJUMP_RECENT_N];
 	char syscalls_buf[256];
 	char childops_buf[256];
-	char tag_buf[64];
 	unsigned int top_n = 0;
 	unsigned int op, i;
 	struct childdata *cc;
 	enum plateau_hypothesis hyp;
 	int arm;
-	bool bridge_hit, conntrack_hit, mld_hit, mempress_hit;
 
 	if (kcov_shm == NULL)
 		return;
@@ -251,19 +221,6 @@ void kcov_covjump_breadcrumb_maybe(unsigned long call_nr)
 		}
 	}
 
-	bridge_hit = covjump_any_delta(covjump_bridge_ops,
-		sizeof(covjump_bridge_ops) / sizeof(covjump_bridge_ops[0]),
-		now_childop, snap_childop);
-	conntrack_hit = covjump_any_delta(covjump_conntrack_ops,
-		sizeof(covjump_conntrack_ops) / sizeof(covjump_conntrack_ops[0]),
-		now_childop, snap_childop);
-	mld_hit = covjump_any_delta(covjump_mld_ops,
-		sizeof(covjump_mld_ops) / sizeof(covjump_mld_ops[0]),
-		now_childop, snap_childop);
-	mempress_hit = covjump_any_delta(covjump_mempress_ops,
-		sizeof(covjump_mempress_ops) / sizeof(covjump_mempress_ops[0]),
-		now_childop, snap_childop);
-
 	/* Recent per-child syscall names from THIS child's syscall_ring
 	 * (the CAS winner -- one of many in-flight children).  Bounded to
 	 * KCOV_COVJUMP_RECENT_N entries; head-1 is the most recent. */
@@ -326,38 +283,9 @@ void kcov_covjump_breadcrumb_maybe(unsigned long call_nr)
 
 	hyp = strategy_plateau_hypothesis_current();
 	arm = __atomic_load_n(&shm->current_strategy, __ATOMIC_RELAXED);
-	tag_buf[0] = '\0';
-	{
-		size_t pos = 0;
-		int n;
-
-		if (bridge_hit) {
-			n = snprintf(tag_buf + pos, sizeof(tag_buf) - pos,
-				     "bridge");
-			if (n > 0) pos += (size_t)n;
-		}
-		if (conntrack_hit && pos < sizeof(tag_buf)) {
-			n = snprintf(tag_buf + pos, sizeof(tag_buf) - pos,
-				     "%sconntrack", pos == 0 ? "" : ",");
-			if (n > 0) pos += (size_t)n;
-		}
-		if (mld_hit && pos < sizeof(tag_buf)) {
-			n = snprintf(tag_buf + pos, sizeof(tag_buf) - pos,
-				     "%smld", pos == 0 ? "" : ",");
-			if (n > 0) pos += (size_t)n;
-		}
-		if (mempress_hit && pos < sizeof(tag_buf)) {
-			/* Last tag in the chain -- no further appends, so we
-			 * neither capture snprintf's return nor advance pos. */
-			(void) snprintf(tag_buf + pos, sizeof(tag_buf) - pos,
-					"%smempress", pos == 0 ? "" : ",");
-		}
-	}
-	if (tag_buf[0] == '\0')
-		snprintf(tag_buf, sizeof(tag_buf), "none");
 
 	stats_log_write(
-		"COVJUMP: distinct_edges +%lu over %lu calls (>=%lu) prev=%lu now=%lu hypothesis=%s arm=%s syscalls=[%s] childops=[%s] saves(pc/cmp)=+%lu/+%lu chain(save/replay)=+%lu/+%lu tags=[%s]\n",
+		"COVJUMP: distinct_edges +%lu over %lu calls (>=%lu) prev=%lu now=%lu hypothesis=%s arm=%s syscalls=[%s] childops=[%s] saves(pc/cmp)=+%lu/+%lu chain(save/replay)=+%lu/+%lu\n",
 		delta, sample_calls, KCOV_COVJUMP_DELTA_THRESHOLD,
 		edges_prev, edges_now,
 		strategy_plateau_hypothesis_name(hyp),
@@ -366,8 +294,7 @@ void kcov_covjump_breadcrumb_maybe(unsigned long call_nr)
 		sat_sub_ul(saves_pc_now, saves_pc_snap),
 		sat_sub_ul(saves_cmp_now, saves_cmp_snap),
 		sat_sub_ul(chain_saves_now, chain_saves_snap),
-		sat_sub_ul(chain_replays_now, chain_replays_snap),
-		tag_buf);
+		sat_sub_ul(chain_replays_now, chain_replays_snap));
 
 refresh_snapshot:
 	covjump_seed_snapshot(call_nr, edges_now);
