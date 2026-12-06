@@ -84,6 +84,113 @@ static void covjump_seed_snapshot(unsigned long call_nr, unsigned long edges_now
 	}
 }
 
+/*
+ * Recent per-child syscall names from THIS child's syscall_ring
+ * (the CAS winner -- one of many in-flight children).  Bounded to
+ * KCOV_COVJUMP_RECENT_N entries; head-1 is the most recent.
+ */
+static void covjump_recent_syscalls(char *buf, size_t len)
+{
+	struct childdata *cc;
+	unsigned int i;
+
+	buf[0] = '\0';
+	cc = this_child();
+	if (cc != NULL) {
+		struct child_syscall_ring *ring = &cc->syscall_ring;
+		uint32_t head = __atomic_load_n(&ring->head, __ATOMIC_RELAXED);
+		size_t pos = 0;
+
+		for (i = 0; i < KCOV_COVJUMP_RECENT_N; i++) {
+			uint32_t slot;
+			const struct chronicle_slot *s;
+			const char *name;
+			int n;
+
+			if (head == 0 && i == 0)
+				break;
+			slot = (head + CHILD_SYSCALL_RING_SIZE - 1 - i)
+				% CHILD_SYSCALL_RING_SIZE;
+			s = &ring->recent[slot];
+			if (!s->valid)
+				break;
+			name = print_syscall_name(s->nr, s->do32bit);
+			if (name == NULL)
+				name = "?";
+			n = snprintf(buf + pos, len - pos,
+				     "%s%s", pos == 0 ? "" : ",", name);
+			if (n < 0 || (size_t)n >= len - pos)
+				break;
+			pos += (size_t)n;
+		}
+	}
+	if (buf[0] == '\0')
+		snprintf(buf, len, "none");
+}
+
+/*
+ * The KCOV_COVJUMP_RECENT_N childops that ran most in the window, by
+ * invocation delta (@now_childop against @snap_childop), as name:delta
+ * pairs, or "none".
+ */
+static void covjump_top_childops(char *buf, size_t len,
+				 const unsigned long *now_childop,
+				 const unsigned long *snap_childop)
+{
+	unsigned int top_idx[KCOV_COVJUMP_RECENT_N];
+	unsigned long top_delta[KCOV_COVJUMP_RECENT_N];
+	unsigned int top_n = 0;
+	unsigned int op, i;
+	size_t pos = 0;
+
+	/* Top-N childops by per-window invocation delta.  Trivial
+	 * insertion sort over the small KCOV_COVJUMP_RECENT_N tail. */
+	for (i = 0; i < KCOV_COVJUMP_RECENT_N; i++) {
+		top_idx[i] = 0;
+		top_delta[i] = 0;
+	}
+	for (op = 0; op < (unsigned int)NR_CHILD_OP_TYPES; op++) {
+		unsigned long d;
+
+		if (now_childop[op] <= snap_childop[op])
+			continue;
+		d = now_childop[op] - snap_childop[op];
+		for (i = 0; i < KCOV_COVJUMP_RECENT_N; i++) {
+			if (d > top_delta[i]) {
+				unsigned int j;
+
+				for (j = KCOV_COVJUMP_RECENT_N - 1; j > i; j--) {
+					top_delta[j] = top_delta[j - 1];
+					top_idx[j] = top_idx[j - 1];
+				}
+				top_delta[i] = d;
+				top_idx[i] = op;
+				if (top_n < KCOV_COVJUMP_RECENT_N)
+					top_n++;
+				break;
+			}
+		}
+	}
+
+	buf[0] = '\0';
+	for (i = 0; i < top_n; i++) {
+		const char *name = alt_op_name(
+			(enum child_op_type)top_idx[i]);
+		int n;
+
+		if (name == NULL)
+			name = "?";
+		n = snprintf(buf + pos, len - pos,
+			     "%s%s:%lu", pos == 0 ? "" : ",",
+			     name, top_delta[i]);
+		if (n < 0 || (size_t)n >= len - pos)
+			break;
+		pos += (size_t)n;
+	}
+	if (buf[0] == '\0')
+		snprintf(buf, len, "none");
+}
+
 void kcov_covjump_breadcrumb_maybe(unsigned long call_nr)
 {
 	unsigned long expected_start, edges_now, edges_prev, delta;
@@ -94,13 +201,9 @@ void kcov_covjump_breadcrumb_maybe(unsigned long call_nr)
 	unsigned long chain_saves_now = 0, chain_replays_now = 0;
 	unsigned long saves_pc_snap, saves_cmp_snap;
 	unsigned long chain_saves_snap, chain_replays_snap;
-	unsigned int top_idx[KCOV_COVJUMP_RECENT_N];
-	unsigned long top_delta[KCOV_COVJUMP_RECENT_N];
 	char syscalls_buf[256];
 	char childops_buf[256];
-	unsigned int top_n = 0;
-	unsigned int op, i;
-	struct childdata *cc;
+	unsigned int op;
 	enum plateau_hypothesis hyp;
 	int arm;
 
@@ -192,94 +295,9 @@ void kcov_covjump_breadcrumb_maybe(unsigned long call_nr)
 			__ATOMIC_RELAXED);
 	}
 
-	/* Top-N childops by per-window invocation delta.  Trivial
-	 * insertion sort over the small KCOV_COVJUMP_RECENT_N tail. */
-	for (i = 0; i < KCOV_COVJUMP_RECENT_N; i++) {
-		top_idx[i] = 0;
-		top_delta[i] = 0;
-	}
-	for (op = 0; op < (unsigned int)NR_CHILD_OP_TYPES; op++) {
-		unsigned long d;
-
-		if (now_childop[op] <= snap_childop[op])
-			continue;
-		d = now_childop[op] - snap_childop[op];
-		for (i = 0; i < KCOV_COVJUMP_RECENT_N; i++) {
-			if (d > top_delta[i]) {
-				unsigned int j;
-
-				for (j = KCOV_COVJUMP_RECENT_N - 1; j > i; j--) {
-					top_delta[j] = top_delta[j - 1];
-					top_idx[j] = top_idx[j - 1];
-				}
-				top_delta[i] = d;
-				top_idx[i] = op;
-				if (top_n < KCOV_COVJUMP_RECENT_N)
-					top_n++;
-				break;
-			}
-		}
-	}
-
-	/* Recent per-child syscall names from THIS child's syscall_ring
-	 * (the CAS winner -- one of many in-flight children).  Bounded to
-	 * KCOV_COVJUMP_RECENT_N entries; head-1 is the most recent. */
-	syscalls_buf[0] = '\0';
-	cc = this_child();
-	if (cc != NULL) {
-		struct child_syscall_ring *ring = &cc->syscall_ring;
-		uint32_t head = __atomic_load_n(&ring->head, __ATOMIC_RELAXED);
-		size_t pos = 0;
-
-		for (i = 0; i < KCOV_COVJUMP_RECENT_N; i++) {
-			uint32_t slot;
-			const struct chronicle_slot *s;
-			const char *name;
-			int n;
-
-			if (head == 0 && i == 0)
-				break;
-			slot = (head + CHILD_SYSCALL_RING_SIZE - 1 - i)
-				% CHILD_SYSCALL_RING_SIZE;
-			s = &ring->recent[slot];
-			if (!s->valid)
-				break;
-			name = print_syscall_name(s->nr, s->do32bit);
-			if (name == NULL)
-				name = "?";
-			n = snprintf(syscalls_buf + pos,
-				     sizeof(syscalls_buf) - pos,
-				     "%s%s", pos == 0 ? "" : ",", name);
-			if (n < 0 || (size_t)n >= sizeof(syscalls_buf) - pos)
-				break;
-			pos += (size_t)n;
-		}
-	}
-	if (syscalls_buf[0] == '\0')
-		snprintf(syscalls_buf, sizeof(syscalls_buf), "none");
-
-	childops_buf[0] = '\0';
-	{
-		size_t pos = 0;
-
-		for (i = 0; i < top_n; i++) {
-			const char *name = alt_op_name(
-				(enum child_op_type)top_idx[i]);
-			int n;
-
-			if (name == NULL)
-				name = "?";
-			n = snprintf(childops_buf + pos,
-				     sizeof(childops_buf) - pos,
-				     "%s%s:%lu", pos == 0 ? "" : ",",
-				     name, top_delta[i]);
-			if (n < 0 || (size_t)n >= sizeof(childops_buf) - pos)
-				break;
-			pos += (size_t)n;
-		}
-	}
-	if (childops_buf[0] == '\0')
-		snprintf(childops_buf, sizeof(childops_buf), "none");
+	covjump_recent_syscalls(syscalls_buf, sizeof(syscalls_buf));
+	covjump_top_childops(childops_buf, sizeof(childops_buf),
+			     now_childop, snap_childop);
 
 	hyp = strategy_plateau_hypothesis_current();
 	arm = __atomic_load_n(&shm->current_strategy, __ATOMIC_RELAXED);
