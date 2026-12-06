@@ -351,6 +351,83 @@ static bool deferred_free_reject_outside_heap(void *ptr, void *caller_pc)
 }
 
 /*
+ * Ground-truth check: refuse to enqueue a pointer that __zmalloc()
+ * never produced.  Catches the bad-free class where a sibling stomp
+ * (or kernel write into a mistakenly-aliased rec field) overwrites
+ * a snapshot/arg slot with a heap-region-shaped value that defeats
+ * the heuristic guard above.  Eight ASAN bad-frees in a recent run
+ * all matched this shape: 8-byte aligned, in user VA, sitting inside
+ * the heap arena, but not at any malloc-returned offset.
+ *
+ * Non-consuming probe: the alloc_track entry is left in place so it
+ * remains the authoritative ownership gate at actual-free time
+ * (free_ring_entry / gen_arena_retire_one).  Defer of the consume
+ * is what lets a stomp that swaps ring[i].ptr to an interior or
+ * stale heap-shaped value be rejected at free time -- the interior
+ * pointer matches no alloc_track slot, df_alloc_track_consume misses,
+ * and the slot is leaked instead of handed to free().  The
+ * companion free-time consume is in free_ring_entry and, for an
+ * evicted ptr, gen_arena_retire_one.
+ */
+static bool deferred_free_reject_untracked(void *ptr, void *caller_pc)
+{
+	static unsigned long unknown_drops;
+	unsigned long n;
+
+	if (alloc_track_lookup(ptr))
+		return false;
+
+	n = ++unknown_drops;
+	if ((n % 1000) == 1) {
+		char pcbuf[128];
+		outputerr("deferred_free_enqueue: rejected ptr=%p "
+			  "(not a tracked allocation) caller=%s "
+			  "[%lu cumulative]\n", ptr,
+			  pc_to_string(caller_pc, pcbuf, sizeof(pcbuf)), n);
+	}
+	deferred_free_reject_bump(caller_pc);
+	__atomic_add_fetch(&shm->stats.deferred_free.reject_untracked, 1, __ATOMIC_RELAXED);
+	return true;
+}
+
+/*
+ * Refuse to enqueue a pointer that lands inside one of trinity's
+ * own mmap'd shared regions.  ASAN catches these as bad-free
+ * (libasan: "attempting free on address which was not malloc()-ed"),
+ * non-ASAN runs silently corrupt the glibc allocator.  Either way
+ * the underlying bug is some arg generator handing back a tracked-
+ * mmap pointer for an arg slot whose argtype (PATHNAME, IOVEC,
+ * SOCKADDR) generic_free_arg expects to be heap-allocated.
+ *
+ * Logging the caller PC so we can still find the offending
+ * generator -- the guard fixes the symptom but the rejection log
+ * is the breadcrumb to the root cause.  Limited to one print per
+ * 1000 rejects to keep noise sane.
+ *
+ * This range check runs BEFORE df_ring_unlock() so we don't pay the
+ * mprotect cost on rejected enqueues.
+ */
+static bool deferred_free_reject_shared_region(void *ptr, void *caller_pc)
+{
+	static unsigned long rejects;
+	unsigned long n;
+
+	if (!range_overlaps_shared((unsigned long)ptr, 1))
+		return false;
+
+	n = ++rejects;
+	if ((n % 1000) == 1) {
+		char pcbuf[128];
+		outputerr("deferred_free_enqueue: rejected ptr=%p "
+			  "(overlaps shared region) caller=%s "
+			  "[%lu cumulative]\n", ptr,
+			  pc_to_string(caller_pc, pcbuf, sizeof(pcbuf)), n);
+	}
+	__atomic_add_fetch(&shm->stats.deferred_free.reject_shared_region, 1, __ATOMIC_RELAXED);
+	return true;
+}
+
+/*
  * Make room by moving the lowest-TTL entry into the generation arena.
  * Not a rare path: TTLs count batched ticks, so an entry lives 80-800
  * syscalls and the ring is typically full -- most enqueues evict.
@@ -455,70 +532,11 @@ static void deferred_free_enqueue_internal(void *ptr, void *caller_pc,
 	if (deferred_free_reject_outside_heap(ptr, caller_pc))
 		return;
 
-	/*
-	 * Ground-truth check: refuse to enqueue a pointer that __zmalloc()
-	 * never produced.  Catches the bad-free class where a sibling stomp
-	 * (or kernel write into a mistakenly-aliased rec field) overwrites
-	 * a snapshot/arg slot with a heap-region-shaped value that defeats
-	 * the heuristic guard above.  Eight ASAN bad-frees in a recent run
-	 * all matched this shape: 8-byte aligned, in user VA, sitting inside
-	 * the heap arena, but not at any malloc-returned offset.
-	 *
-	 * Non-consuming probe: the alloc_track entry is left in place so it
-	 * remains the authoritative ownership gate at actual-free time
-	 * (free_ring_entry / gen_arena_retire_one).  Defer of the consume
-	 * is what lets a stomp that swaps ring[i].ptr to an interior or
-	 * stale heap-shaped value be rejected at free time -- the interior
-	 * pointer matches no alloc_track slot, df_alloc_track_consume misses,
-	 * and the slot is leaked instead of handed to free().  The
-	 * companion free-time consume is in free_ring_entry and, for an
-	 * evicted ptr, gen_arena_retire_one.
-	 */
-	if (!alloc_track_lookup(ptr)) {
-		static unsigned long unknown_drops;
-		unsigned long n = ++unknown_drops;
-		if ((n % 1000) == 1) {
-			char pcbuf[128];
-			outputerr("deferred_free_enqueue: rejected ptr=%p "
-				  "(not a tracked allocation) caller=%s "
-				  "[%lu cumulative]\n", ptr,
-				  pc_to_string(caller_pc, pcbuf, sizeof(pcbuf)), n);
-		}
-		deferred_free_reject_bump(caller_pc);
-		__atomic_add_fetch(&shm->stats.deferred_free.reject_untracked, 1, __ATOMIC_RELAXED);
+	if (deferred_free_reject_untracked(ptr, caller_pc))
 		return;
-	}
 
-	/*
-	 * Refuse to enqueue a pointer that lands inside one of trinity's
-	 * own mmap'd shared regions.  ASAN catches these as bad-free
-	 * (libasan: "attempting free on address which was not malloc()-ed"),
-	 * non-ASAN runs silently corrupt the glibc allocator.  Either way
-	 * the underlying bug is some arg generator handing back a tracked-
-	 * mmap pointer for an arg slot whose argtype (PATHNAME, IOVEC,
-	 * SOCKADDR) generic_free_arg expects to be heap-allocated.
-	 *
-	 * Logging the caller PC so we can still find the offending
-	 * generator -- the guard fixes the symptom but the rejection log
-	 * is the breadcrumb to the root cause.  Limited to one print per
-	 * 1000 rejects to keep noise sane.
-	 *
-	 * This range check runs BEFORE df_ring_unlock() so we don't pay the
-	 * mprotect cost on rejected enqueues.
-	 */
-	if (range_overlaps_shared((unsigned long)ptr, 1)) {
-		static unsigned long rejects;
-		unsigned long n = ++rejects;
-		if ((n % 1000) == 1) {
-			char pcbuf[128];
-			outputerr("deferred_free_enqueue: rejected ptr=%p "
-				  "(overlaps shared region) caller=%s "
-				  "[%lu cumulative]\n", ptr,
-				  pc_to_string(caller_pc, pcbuf, sizeof(pcbuf)), n);
-		}
-		__atomic_add_fetch(&shm->stats.deferred_free.reject_shared_region, 1, __ATOMIC_RELAXED);
+	if (deferred_free_reject_shared_region(ptr, caller_pc))
 		return;
-	}
 
 	/*
 	 * A pointer the generation arena holds still passes the lookup
