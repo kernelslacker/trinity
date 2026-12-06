@@ -1,9 +1,10 @@
 /*
  * Golden check for the periodic KCOV CMP dump, the end-of-run KCOV
- * block's re-exec rows and the core --stats-json emitters: every counter
- * gets a value of its own, the renderers run, and their text must match
- * stats_render_golden.c byte for byte.  Scenarios run in forked children
- * because the renderers keep their window state in function statics.
+ * block's re-exec rows, the coverage-jump breadcrumb and the core
+ * --stats-json emitters: every counter gets a value of its own, the
+ * renderers run, and their text must match its golden byte for byte.
+ * Scenarios run in forked children because the renderers keep their
+ * window state in function statics.
  */
 
 #include <stdarg.h>
@@ -17,15 +18,19 @@
 #include <unistd.h>
 
 #include "arch.h"		/* biarch */
+#include "child.h"
 #include "cmp_hints.h"
 #include "debug.h"		/* BUG */
 #include "kcov.h"
+#include "kcov-internal.h"	/* kcov_covjump_breadcrumb_maybe */
 #include "minicorpus.h"
 #include "params.h"
 #include "picker-context.h"	/* PICKER_CTX_INIT */
+#include "sequence.h"		/* chain_corpus_shm */
 #include "shm.h"
 #include "stats.h"
 #include "stats_ring.h"
+#include "strategy.h"		/* STRATEGY_RANDOM */
 #include "syscall.h"
 #include "tables.h"		/* syscalls, max_nr_syscalls */
 #include "utils.h"		/* waitpid_eintr */
@@ -93,6 +98,15 @@ int kcov_pc_diag_format(char *buf, size_t bufsz)
 	if (!fake_diag_on)
 		return 0;
 	return snprintf(buf, bufsz, " pc_enable=EBADF/2");
+}
+
+/* strategy/strategy.c is not linked: an arm goes by its number. */
+const char *strategy_name(int arm)
+{
+	static char name[16];
+
+	snprintf(name, sizeof(name), "arm%d", arm);
+	return name;
 }
 
 static bool fake_chaos_active;
@@ -738,6 +752,106 @@ static void scenario_json_core(void)
 		      stats_golden_json_core, json, ',');
 }
 
+/* ---------- Coverage-jump breadcrumb --------------------------------- */
+
+extern struct childdata *fake_this_child;	/* fake_shm.c */
+
+/*
+ * kcov_covjump_breadcrumb_maybe(): the first call opens a window and a
+ * call inside it does nothing; a window whose distinct edges grew by the
+ * threshold logs one COVJUMP line of what moved in it, the recent
+ * syscalls newest first and the childops that ran most.  A jump inside
+ * the rate cap and a window under the threshold log nothing, but each
+ * opens the next window, so what moved in them is not logged later.
+ */
+static const char want_covjump[] =
+	"COVJUMP: distinct_edges +2007 over 10000 calls (>=2000) prev=500 "
+	"now=2507 hypothesis=NONE arm=arm1 syscalls=[read,mmap,close] "
+	"childops=[?:30,?:9,?:7,?:2] saves(pc/cmp)=+3/+1 "
+	"chain(save/replay)=+4/+2 tags=[none]\n"
+	"COVJUMP: distinct_edges +2001 over 40000 calls (>=2000) prev=5007 "
+	"now=7008 hypothesis=NONE arm=arm1 syscalls=[read,mmap,close] "
+	"childops=[?:4] saves(pc/cmp)=+5/+0 chain(save/replay)=+0/+1 "
+	"tags=[none]\n"
+	"COVJUMP: distinct_edges +2002 over 40000 calls (>=2000) prev=7108 "
+	"now=9110 hypothesis=NONE arm=arm1 syscalls=[read,mmap,close] "
+	"childops=[?:11] saves(pc/cmp)=+0/+0 chain(save/replay)=+0/+0 "
+	"tags=[none]\n";
+
+static void scenario_covjump(void)
+{
+	static const unsigned int recent[] = { 3, 9, 0 };	/* close, mmap, read */
+	static const unsigned long ran[] = { 30, 9, 7, 2, 1 };
+	const unsigned long window = KCOV_COVJUMP_WINDOW_CALLS;
+	const unsigned long jump = KCOV_COVJUMP_DELTA_THRESHOLD;
+	unsigned long *edges, *saves;
+	struct childdata *child = calloc(1, sizeof(*child));
+	struct chain_corpus_ring *chain = calloc(1, sizeof(*chain));
+	unsigned int i;
+
+	if (child == NULL || chain == NULL)
+		BUG("stats render: cannot allocate the breadcrumb's child");
+	scenario_setup();
+	__atomic_store_n(&shm->current_strategy, STRATEGY_RANDOM, __ATOMIC_RELEASE);
+	strategy_plateau_hypothesis_enter();
+	for (i = 0; i < ARRAY_SIZE(recent); i++) {
+		child->syscall_ring.recent[i].nr = recent[i];
+		child->syscall_ring.recent[i].valid = true;
+	}
+	child->syscall_ring.head = ARRAY_SIZE(recent);
+	fake_this_child = child;
+	chain_corpus_shm = chain;
+	chain->save_count = 10;
+	chain->replay_count = 20;
+	saves = minicorpus_shm->saves_by_reason;
+	saves[CORPUS_SAVE_REASON_PC] = 10;
+	saves[CORPUS_SAVE_REASON_CMP] = 20;
+	edges = &kcov_shm->coverage.distinct_edges;
+	*edges = 500;
+	capture_len = 0;
+	capture[0] = '\0';
+
+	kcov_covjump_breadcrumb_maybe(1000);
+	kcov_covjump_breadcrumb_maybe(1000 + window - 1);
+
+	*edges += jump + 7;
+	saves[CORPUS_SAVE_REASON_PC] += 3;
+	saves[CORPUS_SAVE_REASON_CMP] += 1;
+	chain->save_count += 4;
+	chain->replay_count += 2;
+	for (i = 0; i < ARRAY_SIZE(ran); i++)
+		shm->stats.childop.invocations[i] += ran[i];
+	kcov_covjump_breadcrumb_maybe(1000 + window);
+
+	/* Inside the rate cap. */
+	*edges += jump + 500;
+	chain->save_count += 8;
+	kcov_covjump_breadcrumb_maybe(1000 + 2 * window);
+
+	*edges += jump + 1;
+	saves[CORPUS_SAVE_REASON_PC] += 5;
+	chain->replay_count += 1;
+	shm->stats.childop.invocations[1] += 4;
+	kcov_covjump_breadcrumb_maybe(1000 + window + KCOV_COVJUMP_RATE_CAP_CALLS);
+
+	/* Under the threshold. */
+	*edges += 100;
+	saves[CORPUS_SAVE_REASON_CMP] += 6;
+	kcov_covjump_breadcrumb_maybe(1000 + 2 * window + KCOV_COVJUMP_RATE_CAP_CALLS);
+
+	*edges += jump + 2;
+	shm->stats.childop.invocations[2] += 11;
+	kcov_covjump_breadcrumb_maybe(1000 + window + 2 * KCOV_COVJUMP_RATE_CAP_CALLS);
+
+	capture_drain_output();
+	golden_expect("the coverage-jump breadcrumb", "want_covjump",
+		      want_covjump, capture, '\n');
+	chain_corpus_shm = NULL;
+	fake_this_child = NULL;
+	free(chain);
+	free(child);
+}
+
 /* ---------- Driver --------------------------------------------------- */
 
 static unsigned int scenarios_failed;
@@ -776,6 +890,7 @@ void stats_render_self_check(void)
 	run_scenario(scenario_oldpool_abi);
 	run_scenario(scenario_top_syscalls_abi);
 	run_scenario(scenario_json_core);
+	run_scenario(scenario_covjump);
 
 	/* Every scenario runs, so one pass prints each golden to bless. */
 	if (scenarios_failed != 0)

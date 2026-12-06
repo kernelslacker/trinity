@@ -1611,6 +1611,10 @@ FAKE_SRCS	+= remote_adaptive_test.c
 # strategy/strategy-plateau.c brings plateau_snapshot_capture(), whose
 # per-group split plateau_snapshot_test.c holds to both biarch tables.
 PARENT_SRCS	+= $(TOP)/strategy/strategy-plateau.c
+
+# kcov/plateau.c brings the coverage-jump breadcrumb, whose COVJUMP line
+# stats_render_test.c holds to a golden.
+PARENT_SRCS	+= $(TOP)/kcov/plateau.c
 FAKE_SRCS	+= plateau_snapshot_test.c
 
 # picker_ctx_test.c holds the anti-prior and wall-lever gates in
