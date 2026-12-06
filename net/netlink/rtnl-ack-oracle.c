@@ -9,6 +9,7 @@
  */
 
 #include <errno.h>
+#include <stdbool.h>
 #include <sys/socket.h>
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
@@ -118,6 +119,136 @@ void rtnl_oracle_sample(unsigned short nlmsg_type, unsigned char *msg)
 }
 
 /*
+ * Bin the kernel's verdict on the probe: @e is its NLMSG_ERROR's error,
+ * 0 on success, negated errno on failure.
+ */
+static void rtnl_oracle_bin_verdict(int e)
+{
+	int grp;
+
+	/*
+	 * RTM group index: (nlmsg_type - RTM_BASE) / 4.
+	 * Clamped to [-1, MAX_GROUPS); -1 means out of the RTM range
+	 * (e.g. a chaos-mode random type below RTM_BASE).  The lower bound
+	 * is tested on the type: the division truncates toward zero, so
+	 * the three types just below RTM_BASE come out as group 0.
+	 */
+	grp = ((int)(unsigned short)oracle_state.nlmsg_type - RTM_BASE) / 4;
+	if (oracle_state.nlmsg_type < RTM_BASE ||
+	    grp >= RTNL_ACK_ORACLE_MAX_GROUPS)
+		grp = -1;
+
+	if (e == 0) {
+		__atomic_add_fetch(&shm->stats.rtnl_ack_oracle.accepted,
+				   1, __ATOMIC_RELAXED);
+		__atomic_add_fetch(&shm->stats.netlink_nested_attrs_accepted,
+				   1, __ATOMIC_RELAXED);
+		if (grp >= 0)
+			__atomic_add_fetch(
+				&shm->stats.rtnl_ack_oracle
+				 .type_accepted_per_group[grp],
+				1, __ATOMIC_RELAXED);
+	} else if (e == -EINVAL) {
+		__atomic_add_fetch(&shm->stats.rtnl_ack_oracle.einval,
+				   1, __ATOMIC_RELAXED);
+	} else if (e == -ERANGE) {
+		__atomic_add_fetch(&shm->stats.rtnl_ack_oracle.erange,
+				   1, __ATOMIC_RELAXED);
+	} else if (e == -EOPNOTSUPP) {
+		__atomic_add_fetch(&shm->stats.rtnl_ack_oracle.eopnotsupp,
+				   1, __ATOMIC_RELAXED);
+	} else if (e == -EPERM) {
+		__atomic_add_fetch(&shm->stats.rtnl_ack_oracle.eperm,
+				   1, __ATOMIC_RELAXED);
+	} else {
+		__atomic_add_fetch(&shm->stats.rtnl_ack_oracle.other,
+				   1, __ATOMIC_RELAXED);
+	}
+}
+
+/*
+ * Walk the messages packed into one received datagram, @nleft bytes
+ * of @rbuf.  Returns true once the probe is settled: its NLMSG_ERROR
+ * found and binned, or cut short.
+ */
+static bool rtnl_oracle_walk_datagram(unsigned char *rbuf, ssize_t nleft)
+{
+	struct nlmsghdr *nlh;
+	struct nlmsgerr *err;
+	int inner_loop_ran = 0;
+
+	/*
+	 * Walk every message packed into this datagram.
+	 * inner_loop_ran is set to 1 on the first iteration so we can
+	 * detect the case where NLMSG_OK fails immediately (e.g. an
+	 * oversized single message clipped to 4096 bytes whose header
+	 * indicates a longer payload) and count that uncounted budget
+	 * slot into stale_unparsed.
+	 */
+	for (nlh = (struct nlmsghdr *)(void *)rbuf;
+	     NLMSG_OK(nlh, nleft);
+	     nlh = NLMSG_NEXT(nlh, nleft)) {
+		inner_loop_ran = 1;
+
+		if (nlh->nlmsg_type == NLMSG_DONE) {
+			/*
+			 * NLMSG_DONE from an unsampled dump in the
+			 * queue.  NLM_F_DUMP is excluded from sampling
+			 * so this cannot belong to our probe.
+			 */
+			__atomic_add_fetch(
+				&shm->stats.rtnl_ack_oracle.stale_done,
+				1, __ATOMIC_RELAXED);
+			continue;
+		}
+
+		if (nlh->nlmsg_type != NLMSG_ERROR) {
+			/* data or multipart payload message */
+			__atomic_add_fetch(
+				&shm->stats.rtnl_ack_oracle.stale_other,
+				1, __ATOMIC_RELAXED);
+			continue;
+		}
+
+		/* Found NLMSG_ERROR: check payload is intact */
+		if (nlh->nlmsg_len < NLMSG_HDRLEN + sizeof(struct nlmsgerr)) {
+			__atomic_add_fetch(
+				&shm->stats.rtnl_ack_oracle.bad_framing,
+				1, __ATOMIC_RELAXED);
+			return true; /* truncated ACK -- framing failure, not a dropped probe */
+		}
+
+		err = (struct nlmsgerr *)NLMSG_DATA(nlh);
+		/*
+		 * Correlate by sequence number: the NLMSG_ERROR
+		 * payload echoes the original nlmsghdr, whose
+		 * nlmsg_seq must match the one we recorded at sample
+		 * time.  A mismatch means this reply belongs to a
+		 * different (unsampled) message that happened to have
+		 * NLM_F_ACK set; treat it as stale and keep draining.
+		 */
+		if (err->msg.nlmsg_seq != oracle_state.nlmsg_seq) {
+			/* NLMSG_ERROR for a different probe: another path
+			 * in this process used NLM_F_ACK.  Count into
+			 * stale_foreign_ack; a rising rate confirms foreign
+			 * NLM_F_ACK traffic is polluting the receive queue. */
+			__atomic_add_fetch(
+				&shm->stats.rtnl_ack_oracle.stale_foreign_ack,
+				1, __ATOMIC_RELAXED);
+			continue;
+		}
+
+		rtnl_oracle_bin_verdict(err->error);
+		return true;
+	}
+	if (!inner_loop_ran)
+		__atomic_add_fetch(
+			&shm->stats.rtnl_ack_oracle.stale_unparsed,
+			1, __ATOMIC_RELAXED);
+	return false;
+}
+
+/*
  * rtnl_oracle_drain - drain the ACK reply after the real sendmsg.
  *
  * Called from the proto->post_send hook in syscalls/socket/send.c after
@@ -137,11 +268,9 @@ void rtnl_oracle_sample(unsigned short nlmsg_type, unsigned char *msg)
 void rtnl_oracle_drain(int fd, int send_ok)
 {
 	unsigned char rbuf[4096];
-	struct nlmsghdr *nlh;
-	struct nlmsgerr *err;
 	ssize_t nleft;
 	ssize_t n;
-	int e, grp, i;
+	int i;
 
 	if (!oracle_state.active)
 		return;
@@ -200,7 +329,7 @@ void rtnl_oracle_drain(int fd, int send_ok)
 	 * bytes), and the remaining stale_* counters cover the inner-loop
 	 * paths.  A slot that reaches the end of the outer body without any
 	 * stale_* increment means the inner loop ran but every message fell
-	 * through to got_ack — which terminates the function before the
+	 * through to the verdict — which terminates the function before the
 	 * outer loop continues.
 	 */
 	for (i = 0; i < RTNL_ACK_ORACLE_DRAIN_MAX; i++) {
@@ -282,122 +411,10 @@ void rtnl_oracle_drain(int fd, int send_ok)
 		nleft = (ssize_t)((size_t)n <= sizeof(rbuf)
 				  ? (size_t)n : sizeof(rbuf));
 
-		/*
-		 * Walk every message packed into this datagram.
-		 * inner_loop_ran is set to 1 on the first iteration so we can
-		 * detect the case where NLMSG_OK fails immediately (e.g. an
-		 * oversized single message clipped to 4096 bytes whose header
-		 * indicates a longer payload) and count that uncounted budget
-		 * slot into stale_unparsed.
-		 */
-		{
-		int inner_loop_ran = 0;
-		for (nlh = (struct nlmsghdr *)(void *)rbuf;
-		     NLMSG_OK(nlh, nleft);
-		     nlh = NLMSG_NEXT(nlh, nleft)) {
-			inner_loop_ran = 1;
-
-			if (nlh->nlmsg_type == NLMSG_DONE) {
-				/*
-				 * NLMSG_DONE from an unsampled dump in the
-				 * queue.  NLM_F_DUMP is excluded from sampling
-				 * so this cannot belong to our probe.
-				 */
-				__atomic_add_fetch(
-					&shm->stats.rtnl_ack_oracle.stale_done,
-					1, __ATOMIC_RELAXED);
-				continue;
-			}
-
-			if (nlh->nlmsg_type != NLMSG_ERROR) {
-				/* data or multipart payload message */
-				__atomic_add_fetch(
-					&shm->stats.rtnl_ack_oracle.stale_other,
-					1, __ATOMIC_RELAXED);
-				continue;
-			}
-
-			/* Found NLMSG_ERROR: check payload is intact */
-			if (nlh->nlmsg_len < NLMSG_HDRLEN + sizeof(struct nlmsgerr)) {
-				__atomic_add_fetch(
-					&shm->stats.rtnl_ack_oracle.bad_framing,
-					1, __ATOMIC_RELAXED);
-				return; /* truncated ACK -- framing failure, not a dropped probe */
-			}
-
-			err = (struct nlmsgerr *)NLMSG_DATA(nlh);
-			/*
-			 * Correlate by sequence number: the NLMSG_ERROR
-			 * payload echoes the original nlmsghdr, whose
-			 * nlmsg_seq must match the one we recorded at sample
-			 * time.  A mismatch means this reply belongs to a
-			 * different (unsampled) message that happened to have
-			 * NLM_F_ACK set; treat it as stale and keep draining.
-			 */
-			if (err->msg.nlmsg_seq != oracle_state.nlmsg_seq) {
-				/* NLMSG_ERROR for a different probe: another path
-				 * in this process used NLM_F_ACK.  Count into
-				 * stale_foreign_ack; a rising rate confirms foreign
-				 * NLM_F_ACK traffic is polluting the receive queue. */
-				__atomic_add_fetch(
-					&shm->stats.rtnl_ack_oracle.stale_foreign_ack,
-					1, __ATOMIC_RELAXED);
-				continue;
-			}
-
-			e = err->error; /* 0 on success, negated errno on failure */
-			goto got_ack;
-		}
-		if (!inner_loop_ran)
-			__atomic_add_fetch(
-				&shm->stats.rtnl_ack_oracle.stale_unparsed,
-				1, __ATOMIC_RELAXED);
-		} /* end inner block */
+		if (rtnl_oracle_walk_datagram(rbuf, nleft))
+			return;
 	}
 	/* Exhausted the drain limit without seeing NLMSG_ERROR */
-	goto out_noreply;
-
-got_ack:
-	/*
-	 * RTM group index: (nlmsg_type - RTM_BASE) / 4.
-	 * Clamped to [-1, MAX_GROUPS); -1 means out of the RTM range
-	 * (e.g. a chaos-mode random type below RTM_BASE).  The lower bound
-	 * is tested on the type: the division truncates toward zero, so
-	 * the three types just below RTM_BASE come out as group 0.
-	 */
-	grp = ((int)(unsigned short)oracle_state.nlmsg_type - RTM_BASE) / 4;
-	if (oracle_state.nlmsg_type < RTM_BASE ||
-	    grp >= RTNL_ACK_ORACLE_MAX_GROUPS)
-		grp = -1;
-
-	if (e == 0) {
-		__atomic_add_fetch(&shm->stats.rtnl_ack_oracle.accepted,
-				   1, __ATOMIC_RELAXED);
-		__atomic_add_fetch(&shm->stats.netlink_nested_attrs_accepted,
-				   1, __ATOMIC_RELAXED);
-		if (grp >= 0)
-			__atomic_add_fetch(
-				&shm->stats.rtnl_ack_oracle
-				 .type_accepted_per_group[grp],
-				1, __ATOMIC_RELAXED);
-	} else if (e == -EINVAL) {
-		__atomic_add_fetch(&shm->stats.rtnl_ack_oracle.einval,
-				   1, __ATOMIC_RELAXED);
-	} else if (e == -ERANGE) {
-		__atomic_add_fetch(&shm->stats.rtnl_ack_oracle.erange,
-				   1, __ATOMIC_RELAXED);
-	} else if (e == -EOPNOTSUPP) {
-		__atomic_add_fetch(&shm->stats.rtnl_ack_oracle.eopnotsupp,
-				   1, __ATOMIC_RELAXED);
-	} else if (e == -EPERM) {
-		__atomic_add_fetch(&shm->stats.rtnl_ack_oracle.eperm,
-				   1, __ATOMIC_RELAXED);
-	} else {
-		__atomic_add_fetch(&shm->stats.rtnl_ack_oracle.other,
-				   1, __ATOMIC_RELAXED);
-	}
-	return;
-
 out_noreply:
 	if (i == RTNL_ACK_ORACLE_DRAIN_MAX)
 		__atomic_add_fetch(
