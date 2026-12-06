@@ -361,10 +361,13 @@ got_ack:
 	/*
 	 * RTM group index: (nlmsg_type - RTM_BASE) / 4.
 	 * Clamped to [-1, MAX_GROUPS); -1 means out of the RTM range
-	 * (e.g. a chaos-mode random type below RTM_BASE).
+	 * (e.g. a chaos-mode random type below RTM_BASE).  The lower bound
+	 * is tested on the type: the division truncates toward zero, so
+	 * the three types just below RTM_BASE come out as group 0.
 	 */
 	grp = ((int)(unsigned short)oracle_state.nlmsg_type - RTM_BASE) / 4;
-	if (grp < 0 || grp >= RTNL_ACK_ORACLE_MAX_GROUPS)
+	if (oracle_state.nlmsg_type < RTM_BASE ||
+	    grp >= RTNL_ACK_ORACLE_MAX_GROUPS)
 		grp = -1;
 
 	if (e == 0) {

@@ -136,9 +136,11 @@ static void check_drain(void)
 		{ -EPERM, { .eperm = 1 } },
 		{ -ENOENT, { .other = 1 } },
 	};
-	/* Below RTM_BASE, and past the last group the stats keep. */
+	/* Below RTM_BASE, where the kernel ACKs any request it skips as a
+	 * control message, and past the last group the stats keep. */
 	static const unsigned short ungrouped[] = {
-		RTM_BASE - 11, RTM_BASE + 4 * RTNL_ACK_ORACLE_MAX_GROUPS,
+		RTM_BASE - 11, RTM_BASE - 1,
+		RTM_BASE + 4 * RTNL_ACK_ORACLE_MAX_GROUPS,
 	};
 	size_t len;
 	unsigned int i;
