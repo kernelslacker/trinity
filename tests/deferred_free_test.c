@@ -8,6 +8,7 @@
 
 #include <errno.h>
 #include <setjmp.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1076,6 +1077,52 @@ static void fixture_retrack_clears_stale_slot(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* Fixture 16: Refused pointers stay with the caller                  */
+/*                                                                     */
+/* A pointer alloc_track never saw, and a tracked one inside a shared */
+/* region, are each refused under their own counter: neither takes a  */
+/* ring slot or is freed, and the tracked one keeps its alloc_track   */
+/* slot.                                                               */
+/* ------------------------------------------------------------------ */
+
+extern bool fake_overlaps_shared;	/* fake_shm.c */
+
+static void fixture_refused_pointers(void)
+{
+	void *untracked = malloc(16);
+	void *shared = malloc(16);
+	unsigned long base_untracked, base_shared;
+	uint64_t occupied;
+
+	DF_ASSERT(untracked != NULL && shared != NULL);
+	deferred_alloc_track(shared, 16);
+	occupied = df_rc->occupied_mask;
+	base_untracked = shm->stats.deferred_free.reject_untracked;
+	base_shared = shm->stats.deferred_free.reject_shared_region;
+
+	deferred_free_enqueue(untracked);
+	DF_ASSERT(shm->stats.deferred_free.reject_untracked == base_untracked + 1);
+	DF_ASSERT(shm->stats.deferred_free.reject_shared_region == base_shared);
+
+	fake_overlaps_shared = true;
+	deferred_free_enqueue(shared);
+	fake_overlaps_shared = false;
+	DF_ASSERT(shm->stats.deferred_free.reject_shared_region == base_shared + 1);
+	DF_ASSERT(shm->stats.deferred_free.reject_untracked == base_untracked + 1);
+
+	DF_ASSERT(df_rc->occupied_mask == occupied);
+	DF_ASSERT(alloc_track_lookup(shared));
+
+	/* Both chunks are still live and the caller's to free; a free behind
+	 * our back would show under ASAN here. */
+	memset(untracked, 0, 16);
+	memset(shared, 0, 16);
+	free(untracked);
+	DF_ASSERT(df_alloc_track_consume(shared));
+	free(shared);
+}
+
+/* ------------------------------------------------------------------ */
 /* Suite entry point                                                   */
 /* ------------------------------------------------------------------ */
 
@@ -1177,5 +1224,10 @@ void deferred_free_ownership_self_check(void)
 	printf("    fixture 15 (retrack_clears_stale_slot) ... ");
 	fflush(stdout);
 	fixture_retrack_clears_stale_slot();
+	printf("OK\n");
+
+	printf("    fixture 16 (refused_pointers) ... ");
+	fflush(stdout);
+	fixture_refused_pointers();
 	printf("OK\n");
 }
