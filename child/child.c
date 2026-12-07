@@ -582,6 +582,39 @@ static void childop_note_invocation(enum child_op_type op, int ret)
 }
 
 /*
+ * What a child holds when its loop ends, whichever way it ended:
+ * flush and release it before the child exits.
+ */
+static void child_exit_cleanup(struct childdata *child, int childno)
+{
+	deferred_free_flush();
+	check_fd_leaks(child);
+	/* Drain any per-child kcov stats staged below the kcov_collect()
+	 * cadence threshold before tearing the kcov fd down -- otherwise a
+	 * child that exits / is killed / is recycled cold loses up to
+	 * KCOV_LOCAL_STATS_FLUSH_SYSCALLS worth of total_calls / remote_calls
+	 * / total_pcs.  kcov_cleanup_child() takes struct kcov_child * and
+	 * cannot reach child->local_stats, which is why the flush belongs
+	 * here on the full childdata.  The flush is gated per-field on
+	 * (delta > 0) so it is safe to call with nothing staged. */
+	kcov_child_flush_stats(child);
+	kcov_cleanup_child(&child->kcov);
+	inode_spewer_cleanup();
+
+	if (child->fail_nth_fd != -1) {
+		close(child->fail_nth_fd);
+		child->fail_nth_fd = -1;
+	}
+
+	if (child->tainted_fd != -1) {
+		close(child->tainted_fd);
+		child->tainted_fd = -1;
+	}
+
+	debugf("child %d %d exiting.\n", childno, mypid());
+}
+
+/*
  * This is the child main loop, entered after init_child has completed
  * from the fork_children() loop.
  */
@@ -1097,29 +1130,5 @@ void child_process(struct childdata *child, int childno)
 	}
 
 out:
-	deferred_free_flush();
-	check_fd_leaks(child);
-	/* Drain any per-child kcov stats staged below the kcov_collect()
-	 * cadence threshold before tearing the kcov fd down -- otherwise a
-	 * child that exits / is killed / is recycled cold loses up to
-	 * KCOV_LOCAL_STATS_FLUSH_SYSCALLS worth of total_calls / remote_calls
-	 * / total_pcs.  kcov_cleanup_child() takes struct kcov_child * and
-	 * cannot reach child->local_stats, which is why the flush belongs
-	 * here on the full childdata.  The flush is gated per-field on
-	 * (delta > 0) so it is safe to call with nothing staged. */
-	kcov_child_flush_stats(child);
-	kcov_cleanup_child(&child->kcov);
-	inode_spewer_cleanup();
-
-	if (child->fail_nth_fd != -1) {
-		close(child->fail_nth_fd);
-		child->fail_nth_fd = -1;
-	}
-
-	if (child->tainted_fd != -1) {
-		close(child->tainted_fd);
-		child->tainted_fd = -1;
-	}
-
-	debugf("child %d %d exiting.\n", childno, mypid());
+	child_exit_cleanup(child, childno);
 }
