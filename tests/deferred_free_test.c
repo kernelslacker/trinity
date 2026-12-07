@@ -48,10 +48,16 @@ int __wrap_mprotect(void *addr, size_t len, int prot);
  * When g_mprotect_fail_rc_unlock > 0, that many calls opening the
  * ring_control page (df_rc, with PROT_WRITE) fail with ENOMEM, as a
  * refused VMA split would.  Used by fixture 13.
+ *
+ * When g_mprotect_fail_ring_unlock > 0, that many calls opening the
+ * ring itself (df_rc->ring, with PROT_WRITE) fail with
+ * g_mprotect_ring_unlock_errno.  Used by fixture 17.
  */
 static volatile int  g_mprotect_fail_countdown;
 static volatile bool g_mprotect_fail_permanent;
 static volatile int  g_mprotect_fail_rc_unlock;
+static volatile int  g_mprotect_fail_ring_unlock;
+static volatile int  g_mprotect_ring_unlock_errno;
 
 int __wrap_mprotect(void *addr, size_t len, int prot)
 {
@@ -59,6 +65,12 @@ int __wrap_mprotect(void *addr, size_t len, int prot)
 	    (prot & PROT_WRITE)) {
 		g_mprotect_fail_rc_unlock--;
 		errno = ENOMEM;
+		return -1;
+	}
+	if (g_mprotect_fail_ring_unlock > 0 && addr == (void *) df_rc->ring &&
+	    (prot & PROT_WRITE)) {
+		g_mprotect_fail_ring_unlock--;
+		errno = g_mprotect_ring_unlock_errno;
 		return -1;
 	}
 	if ((prot == PROT_READ || prot == PROT_NONE) &&
@@ -1123,6 +1135,136 @@ static void fixture_refused_pointers(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* Fixture 17: The pressure fallbacks free, or leak for _or_leak      */
+/*                                                                     */
+/* A pointer the ring cannot take -- its unlock fails, an ENOMEM       */
+/* unlock disposes it, it is already disposed, or every slot is full   */
+/* with nothing to evict -- is freed now through the ownership gate by */
+/* deferred_free_enqueue(), and left allocated and tracked by          */
+/* deferred_free_enqueue_or_leak(), which counts pre_dispatch_leaked.  */
+/* The VMA cap's fallback needs a max_map_count under 128, which a     */
+/* test cannot set.  Batching is off so every unlock is a real         */
+/* mprotect.                                                           */
+/* ------------------------------------------------------------------ */
+
+enum df_pressure {
+	PRESSURE_UNLOCK_FAIL,
+	PRESSURE_UNLOCK_ENOMEM,
+	PRESSURE_NO_RING,
+	PRESSURE_RING_FULL,
+	PRESSURE_NR,
+};
+
+static void pressure_arm(enum df_pressure how)
+{
+	switch (how) {
+	case PRESSURE_UNLOCK_FAIL:
+	case PRESSURE_UNLOCK_ENOMEM:
+		g_mprotect_ring_unlock_errno =
+			how == PRESSURE_UNLOCK_FAIL ? EACCES : ENOMEM;
+		g_mprotect_fail_ring_unlock = 1;
+		break;
+	case PRESSURE_NO_RING:
+		df_ring_dispose_after_enomem();
+		break;
+	case PRESSURE_RING_FULL:
+		/* Every slot claimed and every pointer scribbled to NULL. */
+		DF_ASSERT(df_rc_unlock() == 0);
+		df_rc->occupied_mask = ~0ULL;
+		df_rc_lock();
+		break;
+	case PRESSURE_NR:
+		break;
+	}
+}
+
+/* Undo pressure_arm(), leaving an empty ring.  A disposed ring gets a
+ * fresh PROT_NONE mapping, as deferred_free_init() leaves it. */
+static void pressure_disarm(enum df_pressure how)
+{
+	void *ring;
+
+	switch (how) {
+	case PRESSURE_UNLOCK_FAIL:
+		DF_ASSERT(g_mprotect_fail_ring_unlock == 0);
+		DF_ASSERT(df_rc->ring != NULL);
+		break;
+	case PRESSURE_UNLOCK_ENOMEM:
+	case PRESSURE_NO_RING:
+		DF_ASSERT(g_mprotect_fail_ring_unlock == 0);
+		DF_ASSERT(df_rc->ring == NULL);
+		ring = mmap(NULL, df_rc->ring_bytes, PROT_NONE,
+			    MAP_PRIVATE | MAP_ANON, -1, 0);
+		DF_ASSERT(ring != MAP_FAILED);
+		DF_ASSERT(df_rc_unlock() == 0);
+		df_rc->ring = ring;
+		df_rc_lock();
+		break;
+	case PRESSURE_RING_FULL:
+		DF_ASSERT(df_rc_unlock() == 0);
+		df_rc->occupied_mask = 0;
+		df_rc_lock();
+		break;
+	case PRESSURE_NR:
+		break;
+	}
+}
+
+static void check_pressure_fallback(enum df_pressure how, bool leak)
+{
+	unsigned long leaked = shm->stats.deferred_free.pre_dispatch_leaked;
+	unsigned long untracked = shm->stats.deferred_free.reject_untracked;
+	unsigned long enomem = shm->stats.deferred_free.enomem_drain;
+	unsigned char *p = malloc(16);
+
+	DF_ASSERT(p != NULL);
+	memset(p, 0xA5, 16);
+	deferred_alloc_track(p, 16);
+
+	pressure_arm(how);
+	if (leak)
+		deferred_free_enqueue_or_leak(p);
+	else
+		deferred_free_enqueue(p);
+	pressure_disarm(how);
+
+	DF_ASSERT(df_rc->occupied_mask == 0);
+	DF_ASSERT(shm->stats.deferred_free.reject_untracked == untracked);
+	DF_ASSERT(shm->stats.deferred_free.enomem_drain ==
+		  enomem + (how == PRESSURE_UNLOCK_ENOMEM));
+	if (!leak) {
+		/* The gate consumed its slot before freeing it. */
+		DF_ASSERT(!alloc_track_lookup(p));
+		DF_ASSERT(shm->stats.deferred_free.pre_dispatch_leaked == leaked);
+		return;
+	}
+
+	DF_ASSERT(shm->stats.deferred_free.pre_dispatch_leaked == leaked + 1);
+	DF_ASSERT(alloc_track_lookup(p));
+	/* Still live and the caller's: a free behind our back would show
+	 * under ASAN here. */
+	DF_ASSERT(p[15] == 0xA5);
+	DF_ASSERT(df_alloc_track_consume(p));
+	free(p);
+}
+
+static void fixture_pressure_fallbacks(void)
+{
+	bool batch = deferred_free_batch;
+	unsigned int how;
+
+	deferred_free_batch = false;
+	deferred_free_flush();
+
+	for (how = 0; how < PRESSURE_NR; how++) {
+		check_pressure_fallback(how, false);
+		check_pressure_fallback(how, true);
+	}
+
+	deferred_free_batch = batch;
+}
+
+/* ------------------------------------------------------------------ */
 /* Suite entry point                                                   */
 /* ------------------------------------------------------------------ */
 
@@ -1229,5 +1371,10 @@ void deferred_free_ownership_self_check(void)
 	printf("    fixture 16 (refused_pointers) ... ");
 	fflush(stdout);
 	fixture_refused_pointers();
+	printf("OK\n");
+
+	printf("    fixture 17 (pressure_fallbacks) ... ");
+	fflush(stdout);
+	fixture_pressure_fallbacks();
 	printf("OK\n");
 }
