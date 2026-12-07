@@ -600,10 +600,6 @@ static void probe_skips_calls_the_save_lane_refuses(void)
 			 (int) PLATEAU_HYPOTHESIS_NONE, __ATOMIC_RELAXED);
 }
 
-/* main/params/state.c is not linked: the default trace buffer, which
- * no probe below comes near. */
-unsigned int kcov_trace_size = KCOV_TRACE_SIZE;
-
 /* Did one call of NR_SHARED under @do32, walking @pcs first-seen PCs,
  * count as deep but warm? */
 static bool deep_warm(struct childdata *child, bool do32, unsigned long pcs)

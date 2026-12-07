@@ -116,9 +116,6 @@ bool cmp_hints_chaos_query(void)
 	return fake_chaos_active;
 }
 
-enum redqueen_pending_pick_mode_t redqueen_pending_pick_mode_arg =
-	REDQUEEN_PENDING_PICK_FIRST;
-
 const char *redqueen_pending_pick_name(enum redqueen_pending_pick_mode_t mode)
 {
 	return mode == REDQUEEN_PENDING_PICK_RANDOM ? "random" : "first";
@@ -285,6 +282,8 @@ static void scenario_setup(void)
 	fake_output_log[0] = '\0';
 	fake_diag_on = false;
 	fake_chaos_active = false;
+	/* Not the default policy, so the RedQueen header is seen to name it. */
+	redqueen_pending_pick_mode_arg = REDQUEEN_PENDING_PICK_FIRST;
 
 	memset(&shm->stats, 0, sizeof(shm->stats));
 	memset(&parent_stats, 0, sizeof(parent_stats));

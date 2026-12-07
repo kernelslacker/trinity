@@ -14,9 +14,6 @@
 #include "syscall.h"		/* struct syscallentry */
 #include "utils.h"		/* ARRAY_SIZE */
 
-/* Owned by main/params/state.c in production; the throttle reads it. */
-bool cred_throttle;
-
 static int classify(const char *name)
 {
 	struct syscallentry entry = { .name = name };

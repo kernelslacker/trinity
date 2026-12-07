@@ -21,9 +21,6 @@
 #include "params.h"		/* writer_watch_addr */
 #include "writer-watch.h"
 
-/* Owned by main/params/state.c in production. */
-unsigned long writer_watch_addr;
-
 extern bool (*fake_syscall)(long number, const unsigned long a[6],
 			    long *ret);	/* landlock_test.c */
 

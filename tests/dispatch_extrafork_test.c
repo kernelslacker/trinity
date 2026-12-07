@@ -40,10 +40,6 @@
 #include "tmpdir.h"		/* change_tmp_dir */
 #include "utils.h"		/* get_num_fds */
 
-/* Owned by main/params/, which the test binary does not link. */
-bool dry_run;
-unsigned int frontier_noise_sample;
-
 /* How many dispatches went through do_extrafork(), and the ABI the last
  * was noted under. */
 static unsigned int extrafork_notes;

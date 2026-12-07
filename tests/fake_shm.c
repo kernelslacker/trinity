@@ -32,10 +32,6 @@
 static struct shm_s fake_shm_storage;
 struct shm_s *shm = &fake_shm_storage;
 
-/* Batch-mode protection-change optimisation: always disabled in the
- * test binary (no mprotect brackets needed). */
-bool deferred_free_batch = false;
-
 /* System page size: 4 KiB placeholder.  deferred_free_init() is not
  * called by any test fixture today, so the value is never used in
  * anger; it must be non-zero so PAGE_MASK arithmetic does not

@@ -18,10 +18,6 @@
 #include "pathnames.h"		/* generate_filelist, get_filename, fileindex */
 #include "utils.h"		/* waitpid_eintr */
 
-/* Owned by main/params/state.c in production. */
-char *victim_paths[MAX_VICTIM_PATHS];
-unsigned int nr_victim_paths;
-
 /* More directories than the pool table once held. */
 #define NR_DIRS		6
 /* Draws, all of which miss a pool one time in about 10^79. */

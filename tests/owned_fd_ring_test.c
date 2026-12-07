@@ -25,9 +25,9 @@
 
 /*
  * What account_fd_and_group() reaches besides the rings, none of it under
- * test: the two knobs it reads stay off, and the live-fd push is counted.
+ * test: the antilock knob stays off, as group_bias does, and the live-fd
+ * push is counted.
  */
-bool group_bias;
 enum frontier_group_antilock_mode frontier_group_antilock_mode;
 
 static unsigned int pushes;

@@ -17,9 +17,6 @@
 #include "net.h"
 #include "params.h"
 
-bool no_domains[TRINITY_PF_MAX];
-bool do_specific_domain;
-unsigned int specific_domain;
 const struct protoptr net_protocols[TRINITY_PF_MAX];
 
 /*

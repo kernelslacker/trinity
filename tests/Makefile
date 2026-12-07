@@ -372,7 +372,8 @@ REAL_SRCS	:= \
 	$(TOP)/child/child-pidns-init.c \
 	$(TOP)/lib/userns-bootstrap.c \
 	$(TOP)/mm/fault-read.c \
-	$(TOP)/mm/fault-write.c
+	$(TOP)/mm/fault-write.c \
+	$(TOP)/main/params/state.c
 
 # Parent TUs, linked for reset_epoch_state(), the shutdown wait, the
 # reaper, the zombie reaper, fork_children() and replace_child(), the
@@ -389,7 +390,7 @@ REAL_SRCS	:= \
 # type-graph observer the substitution feeds.
 # random_syscall/fd-group.c brings account_fd_and_group(), which
 # owned_fd_ring_test.c runs over the real owned-fd rings; the live-fd
-# ring push and the two knobs it reads are faked there.
+# ring push and the antilock knob it reads are faked there.
 # ioctls/loop.c brings the loop group's sanitiser, which registers itself
 # at load time; fake_ioctls.c fakes the ioctl registry it reaches.
 # ioctls/pidfd.c, vfio.c, vduse.c and drm.c bring the groups with a cmd

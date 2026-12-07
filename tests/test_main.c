@@ -12,6 +12,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "params.h"			/* deferred_free_batch */
 #include "rnd.h"
 #include "rnd_stream_golden.h"		/* rnd_stream_golden_check */
 #include "sanitise.h"			/* alloc_iovec_init, low_pool_init */
@@ -216,6 +217,11 @@ int main(int argc, char **argv)
 	 * from main() before any fork; the test binary never forks so
 	 * the current pid is trivially the mainpid for the whole run. */
 	mainpid = getpid();
+
+	/* The deferred-free fixtures expect every lock and unlock to be a
+	 * real mprotect: batching starts off, and a fixture that turns it
+	 * on turns it off again. */
+	deferred_free_batch = false;
 
 	/* alloc_iovec()'s pool, made once as init_shm makes it before any
 	 * fork: the arg-coupling and post-oracle suites both draw iovec

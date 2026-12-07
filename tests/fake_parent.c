@@ -55,20 +55,10 @@ struct fd_event_ring **expected_fd_event_rings;
 struct stats_ring **expected_stats_rings;
 struct stats_published *shm_published;
 
-/* Owned by main/trinity-warmstart.c, utils/self_cgroup_events.c and
- * main/params/state.c in production. */
+/* Owned by main/trinity-warmstart.c and utils/self_cgroup_events.c in
+ * production. */
 struct rlimit max_files_rlimit;
 unsigned int fork_throttle_us;
-bool fork_pressure_drain;
-bool no_warm_start;
-char *warm_start_path;
-bool no_kcov_warm_start;
-bool no_cmp_hints_warm_start;
-bool no_chain_warm_start;
-bool no_startup_isolation;
-unsigned long epoch_iterations;
-unsigned int epoch_timeout;
-unsigned int max_runtime;
 
 /* Owned by tables/tables-uniarch.c and tables-biarch.c in production.
  * Empty, so get_syscall_entry() finds no entry. */

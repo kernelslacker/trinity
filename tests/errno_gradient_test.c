@@ -27,10 +27,6 @@
  * None of it matters to the calls made here, which return no fd, take no
  * arena and save nothing.
  */
-bool corpus_save_errno_grad_live;
-bool writer_pin_sweep;
-unsigned int writer_pin_stride;
-
 void arena_liveness_probe(struct syscallentry *entry,
 			  struct syscallrecord *rec)
 {

@@ -27,8 +27,7 @@
 #include "signals.h"		/* trinity_stderr_memfd, trinity_buglog_dir_fd */
 #include "taint.h"		/* trinity_tainted_fd_cached */
 
-/* Owned by main/params/state.c and dispatch/pids.c in production. */
-bool show_stats;
+/* Owned by dispatch/pids.c in production. */
 pid_t cached_pid;
 
 /* Live only in a running fuzzer: the registry sees them as not open. */

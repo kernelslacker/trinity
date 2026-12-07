@@ -23,9 +23,6 @@
 
 #include "fake_parent.h"
 
-/* Owned by main/params/state.c in production. */
-unsigned char verbosity = 1;
-
 static void start_scenario(void)
 {
 	fake_parent_reset();
