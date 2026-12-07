@@ -214,6 +214,39 @@ static void check_fd_leaks(struct childdata *child)
 }
 
 /*
+ * Catch-up sibling refreeze: a new sibling that ran init_child
+ * since our last sweep bumped shm->sibling_freeze_gen.  Re-run
+ * the mprotect sweep to pull that sibling's childdata into our
+ * PROT_READ set so a stray value-result kernel write of ours
+ * can't land there.  ACQUIRE pairs with the RELEASE bump in
+ * init_child.  No-op (single relaxed-equivalent load) on the
+ * common case where no sibling spawned.
+ */
+static void refreeze_new_siblings(struct childdata *child, int childno)
+{
+	unsigned int gen = __atomic_load_n(&shm->sibling_freeze_gen,
+					   __ATOMIC_ACQUIRE);
+
+	if (gen != child->last_seen_freeze_gen) {
+		struct timespec _rf0, _rf1;
+		long _rfns;
+
+		clock_gettime(CLOCK_MONOTONIC, &_rf0);
+		freeze_sibling_childdata(childno);
+		clock_gettime(CLOCK_MONOTONIC, &_rf1);
+		child->last_seen_freeze_gen = gen;
+		_rfns = (_rf1.tv_sec - _rf0.tv_sec) * 1000000000L
+			+ (_rf1.tv_nsec - _rf0.tv_nsec);
+		__atomic_add_fetch(&shm->stats.diag.sibling_refreeze_count, 1,
+				   __ATOMIC_RELAXED);
+		if (_rfns > 0)
+			__atomic_add_fetch(&shm->stats.diag.sibling_refreeze_ns,
+					   (unsigned long)_rfns,
+					   __ATOMIC_RELAXED);
+	}
+}
+
+/*
  * This is the child main loop, entered after init_child has completed
  * from the fork_children() loop.
  */
@@ -291,32 +324,7 @@ void child_process(struct childdata *child, int childno)
 		}
 		deferred_free_debug_assert_sealed();
 
-		/* Catch-up sibling refreeze: a new sibling that ran init_child
-		 * since our last sweep bumped shm->sibling_freeze_gen.  Re-run
-		 * the mprotect sweep to pull that sibling's childdata into our
-		 * PROT_READ set so a stray value-result kernel write of ours
-		 * can't land there.  ACQUIRE pairs with the RELEASE bump in
-		 * init_child.  No-op (single relaxed-equivalent load) on the
-		 * common case where no sibling spawned. */
-		unsigned int gen = __atomic_load_n(&shm->sibling_freeze_gen,
-						   __ATOMIC_ACQUIRE);
-		if (gen != child->last_seen_freeze_gen) {
-			struct timespec _rf0, _rf1;
-			long _rfns;
-
-			clock_gettime(CLOCK_MONOTONIC, &_rf0);
-			freeze_sibling_childdata(childno);
-			clock_gettime(CLOCK_MONOTONIC, &_rf1);
-			child->last_seen_freeze_gen = gen;
-			_rfns = (_rf1.tv_sec - _rf0.tv_sec) * 1000000000L
-				+ (_rf1.tv_nsec - _rf0.tv_nsec);
-			__atomic_add_fetch(&shm->stats.diag.sibling_refreeze_count, 1,
-					   __ATOMIC_RELAXED);
-			if (_rfns > 0)
-				__atomic_add_fetch(&shm->stats.diag.sibling_refreeze_ns,
-						   (unsigned long)_rfns,
-						   __ATOMIC_RELAXED);
-		}
+		refreeze_new_siblings(child, childno);
 
 		/* SIGALRM: the blocking syscall returned EINTR.
 		 * Check for stalled-on-fd, detect stalls, and
