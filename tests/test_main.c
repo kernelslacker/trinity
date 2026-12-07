@@ -191,6 +191,7 @@ void nfc_sockopt_self_check(void);
 void phonet_sockopt_self_check(void);
 void atm_sockopt_self_check(void);
 void setsockopt_self_check(void);
+void params_self_check(void);
 
 #define DEFAULT_TEST_SEED	0xa17e57ULL
 
@@ -1103,6 +1104,11 @@ int main(int argc, char **argv)
 	printf("  setsockopt_self_check ... ");
 	fflush(stdout);
 	setsockopt_self_check();
+	printf("OK\n");
+
+	printf("  params_self_check ... ");
+	fflush(stdout);
+	params_self_check();
 	printf("OK\n");
 
 	return 0;

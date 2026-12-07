@@ -1641,6 +1641,16 @@ FAKE_SRCS	+= kill_pid_test.c
 # built.
 FAKE_SRCS	+= prctl_test.c
 
+# main/params/ brings parse_args() and the clamp_default_*() helpers,
+# whose options and derived defaults params_test.c runs in forked
+# children; state.c is linked above with the PURE modules.  params_test.c
+# fakes the strategy, kcov and table symbols the parsers store into or
+# hand a value to, and wraps exit() so a child the parser ends leaves
+# through _exit(), without the atexit handlers test-bin registered.
+PARENT_SRCS	+= $(filter-out $(TOP)/main/params/state.c,$(wildcard $(TOP)/main/params/*.c))
+FAKE_SRCS	+= params_test.c
+LDFLAGS		+= -Wl,--wrap=exit
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

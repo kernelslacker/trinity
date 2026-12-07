@@ -116,11 +116,6 @@ bool cmp_hints_chaos_query(void)
 	return fake_chaos_active;
 }
 
-const char *redqueen_pending_pick_name(enum redqueen_pending_pick_mode_t mode)
-{
-	return mode == REDQUEEN_PENDING_PICK_RANDOM ? "random" : "first";
-}
-
 /* ---------- Golden comparison ---------------------------------------- */
 
 static unsigned int golden_failures;
