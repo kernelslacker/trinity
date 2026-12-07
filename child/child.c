@@ -247,6 +247,53 @@ static void refreeze_new_siblings(struct childdata *child, int childno)
 }
 
 /*
+ * Act on the SIGALRM and SIGXCPU the watchdog handlers flagged since
+ * the last iteration.  Returns true when the child must exit.
+ */
+static bool handle_watchdog_signals(struct childdata *child, int childno)
+{
+	/* SIGALRM: the blocking syscall returned EINTR.
+	 * Check for stalled-on-fd, detect stalls, and
+	 * count the timeout as an op. */
+	if (sigalrm_pending) {
+		/* Per-op timeout_observed bump.  pick_op_type() runs
+		 * further down the iter, so child->op_type here still
+		 * holds the prior iter's pick -- i.e. the op whose
+		 * `alarm(1)` is firing.  CHILD_OP_SYSCALL is skipped:
+		 * NEED_ALARM syscalls arm their alarm inside
+		 * random_syscall_step(), not at the alt-op site, so
+		 * they have no per-op childop_outcome bucket.  Bounds-
+		 * checked because op_type lives in shm and a
+		 * scribbled-arena writer could land out of range. */
+		enum child_op_type armed = child->op_type;
+		if ((int)armed >= 0 && armed < NR_CHILD_OP_TYPES &&
+		    armed != CHILD_OP_SYSCALL)
+			__atomic_add_fetch(
+				&shm->stats.childop.timeout_observed[armed],
+				1, __ATOMIC_RELAXED);
+		sigalrm_pending = 0;
+		alarm(0);
+		if (check_stall(child))
+			return true;
+		if (__atomic_load_n(&child->kill_count, __ATOMIC_RELAXED) > 0) {
+			output(1, "[%d] Missed a kill signal, exiting\n", mypid());
+			return true;
+		}
+	}
+
+	if (xcpu_pending) {
+		child->xcpu_count++;
+		xcpu_pending = 0;
+		if (child->xcpu_count == 100) {
+			debugf("Child %d [%d] got 100 XCPUs. Exiting child.\n",
+				childno, __atomic_load_n(&pids[childno], __ATOMIC_RELAXED));
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
  * This is the child main loop, entered after init_child has completed
  * from the fork_children() loop.
  */
@@ -326,44 +373,8 @@ void child_process(struct childdata *child, int childno)
 
 		refreeze_new_siblings(child, childno);
 
-		/* SIGALRM: the blocking syscall returned EINTR.
-		 * Check for stalled-on-fd, detect stalls, and
-		 * count the timeout as an op. */
-		if (sigalrm_pending) {
-			/* Per-op timeout_observed bump.  pick_op_type() runs
-			 * further down the iter, so child->op_type here still
-			 * holds the prior iter's pick -- i.e. the op whose
-			 * `alarm(1)` is firing.  CHILD_OP_SYSCALL is skipped:
-			 * NEED_ALARM syscalls arm their alarm inside
-			 * random_syscall_step(), not at the alt-op site, so
-			 * they have no per-op childop_outcome bucket.  Bounds-
-			 * checked because op_type lives in shm and a
-			 * scribbled-arena writer could land out of range. */
-			enum child_op_type armed = child->op_type;
-			if ((int)armed >= 0 && armed < NR_CHILD_OP_TYPES &&
-			    armed != CHILD_OP_SYSCALL)
-				__atomic_add_fetch(
-					&shm->stats.childop.timeout_observed[armed],
-					1, __ATOMIC_RELAXED);
-			sigalrm_pending = 0;
-			alarm(0);
-			if (check_stall(child))
-				goto out;
-			if (__atomic_load_n(&child->kill_count, __ATOMIC_RELAXED) > 0) {
-				output(1, "[%d] Missed a kill signal, exiting\n", mypid());
-				goto out;
-			}
-		}
-
-		if (xcpu_pending) {
-			child->xcpu_count++;
-			xcpu_pending = 0;
-			if (child->xcpu_count == 100) {
-				debugf("Child %d [%d] got 100 XCPUs. Exiting child.\n",
-					childno, __atomic_load_n(&pids[childno], __ATOMIC_RELAXED));
-				goto out;
-			}
-		}
+		if (handle_watchdog_signals(child, childno))
+			goto out;
 
 		/* If the parent reseeded, we should reflect the latest seed too. */
 		if (__atomic_load_n(&shm->seed, __ATOMIC_RELAXED) != child->seed) {
