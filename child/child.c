@@ -214,6 +214,25 @@ static void check_fd_leaks(struct childdata *child)
 }
 
 /*
+ * Seal the deferred-free regions at one of child_process()'s kernel-entry
+ * chokepoints, named by @where.  A seal that fails is counted and logged,
+ * and false tells the loop to end the child.
+ */
+static bool seal_at_chokepoint(const char *where)
+{
+	if (!deferred_free_seal_all()) {
+		__atomic_add_fetch(
+			&shm->stats.syscall_dispatch.seal_fail_aborts,
+			1, __ATOMIC_RELAXED);
+		outputerr("deferred_free: seal failed at %s "
+			  "chokepoint; aborting child\n", where);
+		return false;
+	}
+	deferred_free_debug_assert_sealed();
+	return true;
+}
+
+/*
  * Catch-up sibling refreeze: a new sibling that ran init_child
  * since our last sweep bumped shm->sibling_freeze_gen.  Re-run
  * the mprotect sweep to pull that sibling's childdata into our
@@ -682,15 +701,8 @@ void child_process(struct childdata *child, int childno)
 		 * deferred-free state or dispatches, so the next kernel
 		 * entry cannot see a stale window.  No-op with the flag
 		 * OFF. */
-		if (!deferred_free_seal_all()) {
-			__atomic_add_fetch(
-				&shm->stats.syscall_dispatch.seal_fail_aborts,
-				1, __ATOMIC_RELAXED);
-			outputerr("deferred_free: seal failed at loop-top "
-				  "chokepoint; aborting child\n");
+		if (!seal_at_chokepoint("loop-top"))
 			goto out;
-		}
-		deferred_free_debug_assert_sealed();
 
 		refreeze_new_siblings(child, childno);
 
@@ -964,15 +976,8 @@ void child_process(struct childdata *child, int childno)
 		 * deferred-free page silently scribbles instead of
 		 * faulting on the PROT_READ/PROT_NONE tripwire.  No-op
 		 * with --no-deferred-free-batch. */
-		if (!deferred_free_seal_all()) {
-			__atomic_add_fetch(
-				&shm->stats.syscall_dispatch.seal_fail_aborts,
-				1, __ATOMIC_RELAXED);
-			outputerr("deferred_free: seal failed at childop "
-				  "dispatch chokepoint; aborting child\n");
+		if (!seal_at_chokepoint("childop dispatch"))
 			goto out;
-		}
-		deferred_free_debug_assert_sealed();
 
 		ret = op_fn ? op_fn(child) : run_sequence_chain(child);
 
