@@ -490,6 +490,29 @@ static void childop_note_fd_rise(enum child_op_type op, int fd_probe_before,
 }
 
 /*
+ * After @op's dispatch, read the kernel taint mask again and pin a bit
+ * that turned since @tainted_before to the op.
+ */
+static void childop_note_taint(struct childdata *child,
+			       enum child_op_type op, unsigned long tainted_before)
+{
+	unsigned long tainted_after =
+		read_tainted_mask(child->tainted_fd);
+	unsigned long delta = tainted_after ^ tainted_before;
+
+	if (delta) {
+		pre_crash_ring_record_taint(child, delta,
+					    tainted_after,
+					    (unsigned int) op,
+					    child->op_nr);
+		__atomic_add_fetch(
+			&shm->stats.childop.taint_transitions[op],
+			1, __ATOMIC_RELAXED);
+	}
+	child->last_tainted = tainted_after;
+}
+
+/*
  * This is the child main loop, entered after init_child has completed
  * from the fork_children() loop.
  */
@@ -923,21 +946,8 @@ void child_process(struct childdata *child, int childno)
 					   1UL, __ATOMIC_RELAXED);
 		}
 
-		if (watch_taint) {
-			unsigned long tainted_after =
-				read_tainted_mask(child->tainted_fd);
-			unsigned long delta = tainted_after ^ tainted_before;
-			if (delta) {
-				pre_crash_ring_record_taint(child, delta,
-							    tainted_after,
-							    (unsigned int) op,
-							    child->op_nr);
-				__atomic_add_fetch(
-					&shm->stats.childop.taint_transitions[op],
-					1, __ATOMIC_RELAXED);
-			}
-			child->last_tainted = tainted_after;
-		}
+		if (watch_taint)
+			childop_note_taint(child, op, tainted_before);
 
 		if (is_alt_op) {
 			/* Per-op timeout_missed bump: the op returned before
