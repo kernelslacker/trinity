@@ -1037,6 +1037,93 @@ void redqueen_pin_field(struct syscallrecord *rec,
 }
 
 /*
+ * The gates a re-exec of @p passes before it costs anything: the
+ * per-window cap, then the entry, its re-exec safety, whether the
+ * caller may still issue it, and whether the slot can take the
+ * constant.  Each refusal is counted.  Returns the entry, or NULL.
+ */
+static struct syscallentry *redqueen_reexec_gate(struct childdata *child,
+						 const struct reexec_pending *p)
+{
+	struct syscallrecord *rec = &child->syscall;
+	struct syscallentry *entry;
+
+	/* Per-window cap.  Reset to a fresh window
+	 * once REDQUEEN_REEXEC_WINDOW_OPS child iterations have elapsed
+	 * since the last reset; cap exceedance within a window short-
+	 * circuits before any of the more expensive entry resolution. */
+	if (child->op_nr - child->reexec_window_start_op >=
+	    REDQUEEN_REEXEC_WINDOW_OPS) {
+		child->reexec_window_start_op = child->op_nr;
+		child->reexec_count_window = 0;
+	}
+	if (child->reexec_count_window >= REDQUEEN_REEXEC_WINDOW_CAP) {
+		if (kcov_shm != NULL)
+			__atomic_fetch_add(&kcov_shm->reexec_flat.reexec_window_cap_hit,
+					   1UL, __ATOMIC_RELAXED);
+		return NULL;
+	}
+
+	entry = get_syscall_entry(rec->nr, rec->do32bit);
+	if (entry == NULL) {
+		if (kcov_shm != NULL)
+			__atomic_fetch_add(&kcov_shm->reexec_step.reexec_step_skip_entry_null,
+					   1UL, __ATOMIC_RELAXED);
+		return NULL;
+	}
+
+	/* Destructive-syscall gate: sanitise-bearing entries replay would
+	 * either re-allocate (and leak) heap state for slots whose previous
+	 * sanitise has already been freed by .cleanup, or stomp the captured
+	 * pin with the re-sanitise's preferred value.  Same gate
+	 * replay_syscall_step uses for the same reason.  Layered with the
+	 * AVOID_REEXEC denylist for sanitise-free entries whose effects are
+	 * still destructive to the calling child or to global state.
+	 *
+	 * The sanitise-bearing exclusion is bypassed when EITHER the static
+	 * entry-level REEXEC_SANITISE_OK is set (every arm of this
+	 * sanitise is re-exec safe) OR the parent dispatch's sanitise arm
+	 * lit the per-invocation rec->flags REEXEC_OK bit (op-multiplexed
+	 * sanitisers whose safety varies per (cmd, arg) discriminator
+	 * publish the bit from the arm that ran).
+	 * rec->flags is reset in generate_syscall_args() before sanitise
+	 * runs, so the bit here reflects the arm that actually shaped the
+	 * dispatched call, not a stale inherit from a prior dispatch.
+	 * AVOID_REEXEC is unconditional -- an entry on that denylist is
+	 * never re-exec'd regardless of the dynamic bit. */
+	if ((entry->sanitise != NULL &&
+	     !(entry->flags & REEXEC_SANITISE_OK) &&
+	     !(rec->flags & REEXEC_OK)) ||
+	    (entry->flags & AVOID_REEXEC)) {
+		if (kcov_shm != NULL)
+			__atomic_fetch_add(&kcov_shm->reexec_flat.reexec_skipped_destructive,
+					   1UL, __ATOMIC_RELAXED);
+		return NULL;
+	}
+
+	if (!validate_specific_syscall_silent(
+			rec->do32bit ? syscalls_32bit :
+			(biarch ? syscalls_64bit : syscalls),
+			(int)rec->nr)) {
+		if (kcov_shm != NULL)
+			__atomic_fetch_add(&kcov_shm->reexec_flat.reexec_skipped_validate_silent,
+					   1UL, __ATOMIC_RELAXED);
+		return NULL;
+	}
+
+	/* A pin the value mask refuses is skipped as a bad slot: the slot
+	 * cannot take the constant. */
+	if (p->slot == 0 || p->slot > entry->num_args ||
+	    redqueen_pin_refused(entry, p)) {
+		if (kcov_shm != NULL)
+			__atomic_fetch_add(&kcov_shm->reexec_step.reexec_step_skip_bad_slot,
+					   1UL, __ATOMIC_RELAXED);
+		return NULL;
+	}
+	return entry;
+}
+
+/*
  * Greedy CMP RedQueen re-exec step.  Mirrors replay_syscall_step's
  * contract: resolve the entry, gate on sanitise-free (heap-pointer-
  * laundering inside generic_sanitise would either resurrect freed
@@ -1068,78 +1155,9 @@ static bool redqueen_reexec_step(struct childdata *child,
 	bool saved_kernel_entered, saved_validator_rejected;
 	bool ok;
 
-	/* Per-window cap.  Reset to a fresh window
-	 * once REDQUEEN_REEXEC_WINDOW_OPS child iterations have elapsed
-	 * since the last reset; cap exceedance within a window short-
-	 * circuits before any of the more expensive entry resolution. */
-	if (child->op_nr - child->reexec_window_start_op >=
-	    REDQUEEN_REEXEC_WINDOW_OPS) {
-		child->reexec_window_start_op = child->op_nr;
-		child->reexec_count_window = 0;
-	}
-	if (child->reexec_count_window >= REDQUEEN_REEXEC_WINDOW_CAP) {
-		if (kcov_shm != NULL)
-			__atomic_fetch_add(&kcov_shm->reexec_flat.reexec_window_cap_hit,
-					   1UL, __ATOMIC_RELAXED);
+	entry = redqueen_reexec_gate(child, p);
+	if (entry == NULL)
 		return FAIL;
-	}
-
-	entry = get_syscall_entry(rec->nr, rec->do32bit);
-	if (entry == NULL) {
-		if (kcov_shm != NULL)
-			__atomic_fetch_add(&kcov_shm->reexec_step.reexec_step_skip_entry_null,
-					   1UL, __ATOMIC_RELAXED);
-		return FAIL;
-	}
-
-	/* Destructive-syscall gate: sanitise-bearing entries replay would
-	 * either re-allocate (and leak) heap state for slots whose previous
-	 * sanitise has already been freed by .cleanup, or stomp the captured
-	 * pin with the re-sanitise's preferred value.  Same gate
-	 * replay_syscall_step uses for the same reason.  Layered with the
-	 * AVOID_REEXEC denylist for sanitise-free entries whose effects are
-	 * still destructive to the calling child or to global state.
-	 *
-	 * The sanitise-bearing exclusion is bypassed when EITHER the static
-	 * entry-level REEXEC_SANITISE_OK is set (every arm of this
-	 * sanitise is re-exec safe) OR the parent dispatch's sanitise arm
-	 * lit the per-invocation rec->flags REEXEC_OK bit (op-multiplexed
-	 * sanitisers whose safety varies per (cmd, arg) discriminator
-	 * publish the bit from the arm that ran).
-	 * rec->flags is reset in generate_syscall_args() before sanitise
-	 * runs, so the bit here reflects the arm that actually shaped the
-	 * dispatched call, not a stale inherit from a prior dispatch.
-	 * AVOID_REEXEC is unconditional -- an entry on that denylist is
-	 * never re-exec'd regardless of the dynamic bit. */
-	if ((entry->sanitise != NULL &&
-	     !(entry->flags & REEXEC_SANITISE_OK) &&
-	     !(rec->flags & REEXEC_OK)) ||
-	    (entry->flags & AVOID_REEXEC)) {
-		if (kcov_shm != NULL)
-			__atomic_fetch_add(&kcov_shm->reexec_flat.reexec_skipped_destructive,
-					   1UL, __ATOMIC_RELAXED);
-		return FAIL;
-	}
-
-	if (!validate_specific_syscall_silent(
-			rec->do32bit ? syscalls_32bit :
-			(biarch ? syscalls_64bit : syscalls),
-			(int)rec->nr)) {
-		if (kcov_shm != NULL)
-			__atomic_fetch_add(&kcov_shm->reexec_flat.reexec_skipped_validate_silent,
-					   1UL, __ATOMIC_RELAXED);
-		return FAIL;
-	}
-
-	/* A pin the value mask refuses is skipped as a bad slot: the slot
-	 * cannot take the constant. */
-	if (p->slot == 0 || p->slot > entry->num_args ||
-	    redqueen_pin_refused(entry, p)) {
-		if (kcov_shm != NULL)
-			__atomic_fetch_add(&kcov_shm->reexec_step.reexec_step_skip_bad_slot,
-					   1UL, __ATOMIC_RELAXED);
-		return FAIL;
-	}
 
 	/* Snapshot the rec fields the re-exec's dispatch_step will rewrite.
 	 * Restore on exit so a caller that reads rec after the helper
