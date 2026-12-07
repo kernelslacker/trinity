@@ -425,6 +425,47 @@ static bool unshare_random_namespaces(int childno)
 }
 
 /*
+ * Drop every capability before the fuzz loop.  The trinity binary
+ * may carry CAP_SYS_ADMIN as a file capability (granted via
+ * `make setcap` so the parent/watchdog can read /proc/<pid>/stack);
+ * fork() preserves that across the permitted+effective sets, so a
+ * naive child would fuzz with CAP_SYS_ADMIN — a broader, more
+ * privileged surface than the deliberate non-root model.  Clear
+ * permitted+effective+inheritable here, unconditionally: the
+ * non-root path is exactly the one that inherits the file cap.
+ * Bare syscall(__NR_capset, ...) on purpose — trinity_raw_syscall()
+ * honours -x exclusions, which must not skip a security op.
+ * Ambient is already empty (file caps never populate it).
+ *
+ * Enforcement is asymmetric: the root path is the only one that
+ * can actually enter the fuzz loop still holding CAP_SYS_ADMIN
+ * (or more) if the drop is silently skipped, so a failure there
+ * is fatal -- the isolation invariant above must not be broken.
+ * On the non-root path a failure is a genuine no-op (the child
+ * was never privileged); log it and continue.
+ */
+static void drop_all_capabilities(void)
+{
+	struct __user_cap_header_struct hdr = {
+		.version = _LINUX_CAPABILITY_VERSION_3,
+		.pid = 0,
+	};
+	struct __user_cap_data_struct data[2] = { {0}, {0} };
+
+	if (syscall(__NR_capset, &hdr, data) != 0) {
+		int saved_errno = errno;
+
+		if (orig_uid == 0) {
+			outputerr("child: capset(empty) failed on root path: %s\n",
+				  strerror(saved_errno));
+			_exit(EXIT_FAILURE);
+		}
+		outputerr("child: capset(empty) failed (non-root, continuing): %s\n",
+			  strerror(saved_errno));
+	}
+}
+
+/*
  * Sandbox / namespace bring-up.  Runs after the parent has
  * rendezvoused with us and the per-child object pools are up; runs
  * before any fuzz-driven runtime config (kcov, syscall picker,
@@ -496,45 +537,7 @@ void init_child_setup_sandbox(struct childdata *child, int childno)
 			_exit(EXIT_MAIN_DISAPPEARED);
 	}
 
-	/*
-	 * Drop every capability before the fuzz loop.  The trinity binary
-	 * may carry CAP_SYS_ADMIN as a file capability (granted via
-	 * `make setcap` so the parent/watchdog can read /proc/<pid>/stack);
-	 * fork() preserves that across the permitted+effective sets, so a
-	 * naive child would fuzz with CAP_SYS_ADMIN — a broader, more
-	 * privileged surface than the deliberate non-root model.  Clear
-	 * permitted+effective+inheritable here, unconditionally: the
-	 * non-root path is exactly the one that inherits the file cap.
-	 * Bare syscall(__NR_capset, ...) on purpose — trinity_raw_syscall()
-	 * honours -x exclusions, which must not skip a security op.
-	 * Ambient is already empty (file caps never populate it).
-	 *
-	 * Enforcement is asymmetric: the root path is the only one that
-	 * can actually enter the fuzz loop still holding CAP_SYS_ADMIN
-	 * (or more) if the drop is silently skipped, so a failure there
-	 * is fatal -- the isolation invariant above must not be broken.
-	 * On the non-root path a failure is a genuine no-op (the child
-	 * was never privileged); log it and continue.
-	 */
-	{
-		struct __user_cap_header_struct hdr = {
-			.version = _LINUX_CAPABILITY_VERSION_3,
-			.pid = 0,
-		};
-		struct __user_cap_data_struct data[2] = { {0}, {0} };
-
-		if (syscall(__NR_capset, &hdr, data) != 0) {
-			int saved_errno = errno;
-
-			if (orig_uid == 0) {
-				outputerr("child: capset(empty) failed on root path: %s\n",
-					  strerror(saved_errno));
-				_exit(EXIT_FAILURE);
-			}
-			outputerr("child: capset(empty) failed (non-root, continuing): %s\n",
-				  strerror(saved_errno));
-		}
-	}
+	drop_all_capabilities();
 
 	/*
 	 * Start the init of the pid namespace unshared above, now that our
