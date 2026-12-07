@@ -98,33 +98,6 @@ unsigned long derive_max_children_cap(enum max_children_binding *out_binding)
 	return cap;
 }
 
-/*
- * Compute the default explorer-pool size when --explorer-children was not
- * passed.  The default is mode-aware: a quarter of the slots left once
- * the dedicated alt-op slots are carved off, (max_children -
- * alt_op_children)/4, under PICKER_BANDIT_UCB1, zero under every other
- * picker mode.
- *
- * The explorer pool exists to provide a strategy-independent baseline
- * alongside the bandit's learned policy, with its coverage discoveries
- * recorded separately and excluded from the bandit's reward signal.
- * That role only makes sense when the bandit is the active picker --
- * under round-robin or any other deterministic picker the explorer
- * slots would silently divert 25% of the fleet to STRATEGY_RANDOM and
- * the active strategy would only actually run on 75% of children, which
- * contradicts what --strategy advertises.  Default to zero outside
- * bandit mode so non-bandit pickers run pure.
- *
- * The operator can still force a non-zero pool in any mode by passing
- * --explorer-children=N; that path is unconditional and only the upper
- * ceiling, (max_children - alt_op_children)/2, is enforced -- more than
- * half of the remaining slots being explorers would leave the bandit
- * pool too small for UCB1 to differentiate arms, and even in non-bandit
- * modes the same imbalance argument applies to the active strategy.
- *
- * Called from main() after clamp_default_max_children() so max_children
- * is final.  Mirrors the alt_op_children clamp pattern in trinity.c.
- */
 /* Default-fill canary_slots when the operator did not pass
  * --canary-slots.  Called from main() after parse_args has finalised
  * alt_op_children so the derived value tracks the final pool size.
@@ -164,6 +137,33 @@ void clamp_default_alt_op_children(void)
 	alt_op_children = (max_children / 8 < 2) ? 2 : max_children / 8;
 }
 
+/*
+ * Compute the default explorer-pool size when --explorer-children was not
+ * passed.  The default is mode-aware: a quarter of the slots left once
+ * the dedicated alt-op slots are carved off, (max_children -
+ * alt_op_children)/4, under PICKER_BANDIT_UCB1, zero under every other
+ * picker mode.
+ *
+ * The explorer pool exists to provide a strategy-independent baseline
+ * alongside the bandit's learned policy, with its coverage discoveries
+ * recorded separately and excluded from the bandit's reward signal.
+ * That role only makes sense when the bandit is the active picker --
+ * under round-robin or any other deterministic picker the explorer
+ * slots would silently divert 25% of the fleet to STRATEGY_RANDOM and
+ * the active strategy would only actually run on 75% of children, which
+ * contradicts what --strategy advertises.  Default to zero outside
+ * bandit mode so non-bandit pickers run pure.
+ *
+ * The operator can still force a non-zero pool in any mode by passing
+ * --explorer-children=N; that path is unconditional and only the upper
+ * ceiling, (max_children - alt_op_children)/2, is enforced -- more than
+ * half of the remaining slots being explorers would leave the bandit
+ * pool too small for UCB1 to differentiate arms, and even in non-bandit
+ * modes the same imbalance argument applies to the active strategy.
+ *
+ * Called from main() after clamp_default_max_children() so max_children
+ * is final.  Mirrors the alt_op_children clamp pattern in trinity.c.
+ */
 void clamp_default_explorer_children(void)
 {
 	/* Explorer slots are reserved AFTER the dedicated alt-op slots
