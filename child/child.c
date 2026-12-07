@@ -294,6 +294,43 @@ static bool handle_watchdog_signals(struct childdata *child, int childno)
 }
 
 /*
+ * Pick an op type for this iteration.  Dedicated alt-op
+ * children (--alt-op-children=N reserves the first N
+ * slots) keep the op_type stamped by the parent at fork
+ * time and skip the random picker entirely; any other
+ * child uses the default 95% syscall / 5% alt-op mix.
+ */
+static void choose_op_type(struct childdata *child, bool use_dedicated_op)
+{
+	if (use_dedicated_op == false)
+		child->op_type = pick_op_type();
+
+	/* --dry-run only neutralizes the syscall-dispatch path (the
+	 * __do_syscall gate synthesizes -1/ENOSYS without entering the
+	 * kernel).  Childops issue real syscalls directly and bypass
+	 * that gate, so force every iteration -- both the dedicated
+	 * alt-op children and the 5% alt-op mix -- onto CHILD_OP_SYSCALL
+	 * under dry_run, leaving the mode genuinely syscall-free apart
+	 * from the well-formed fd-provider setup. */
+	if (dry_run)
+		child->op_type = CHILD_OP_SYSCALL;
+
+	/* -c <syscall>, -r <num>, and -g <group> scope the run to a
+	 * specific syscall (or a random subset, or a group) for
+	 * isolation / bisection runs.  The alt-op childops bypass the
+	 * syscall-table gate and issue their own unrelated syscalls;
+	 * the 5% leak from pick_op_type (and any dedicated alt-op slot
+	 * from --alt-op-children) would contribute coverage, crashes,
+	 * and brk/VMA churn that pollute the per-target signal.  Force
+	 * CHILD_OP_SYSCALL so the run is actually isolated to the
+	 * targeted syscall set; mirrors the dry_run override above and
+	 * catches the dedicated alt-op slot same way. */
+	if (do_specific_syscall || random_selection ||
+	    desired_group != GROUP_NONE)
+		child->op_type = CHILD_OP_SYSCALL;
+}
+
+/*
  * This is the child main loop, entered after init_child has completed
  * from the fork_children() loop.
  */
@@ -424,37 +461,7 @@ void child_process(struct childdata *child, int childno)
 		 * be recycled by the allocator for the next sanitise. */
 		deferred_free_tick();
 
-		/* Pick an op type for this iteration.  Dedicated alt-op
-		 * children (--alt-op-children=N reserves the first N
-		 * slots) keep the op_type stamped by the parent at fork
-		 * time and skip the random picker entirely; any other
-		 * child uses the default 95% syscall / 5% alt-op mix. */
-		if (use_dedicated_op == false)
-			child->op_type = pick_op_type();
-
-		/* --dry-run only neutralizes the syscall-dispatch path (the
-		 * __do_syscall gate synthesizes -1/ENOSYS without entering the
-		 * kernel).  Childops issue real syscalls directly and bypass
-		 * that gate, so force every iteration -- both the dedicated
-		 * alt-op children and the 5% alt-op mix -- onto CHILD_OP_SYSCALL
-		 * under dry_run, leaving the mode genuinely syscall-free apart
-		 * from the well-formed fd-provider setup. */
-		if (dry_run)
-			child->op_type = CHILD_OP_SYSCALL;
-
-		/* -c <syscall>, -r <num>, and -g <group> scope the run to a
-		 * specific syscall (or a random subset, or a group) for
-		 * isolation / bisection runs.  The alt-op childops bypass the
-		 * syscall-table gate and issue their own unrelated syscalls;
-		 * the 5% leak from pick_op_type (and any dedicated alt-op slot
-		 * from --alt-op-children) would contribute coverage, crashes,
-		 * and brk/VMA churn that pollute the per-target signal.  Force
-		 * CHILD_OP_SYSCALL so the run is actually isolated to the
-		 * targeted syscall set; mirrors the dry_run override above and
-		 * catches the dedicated alt-op slot same way. */
-		if (do_specific_syscall || random_selection ||
-		    desired_group != GROUP_NONE)
-			child->op_type = CHILD_OP_SYSCALL;
+		choose_op_type(child, use_dedicated_op);
 
 		/* Snapshot op_type once per iter.  child->op_type lives in
 		 * shared memory and can be scribbled by a poisoned-arena
