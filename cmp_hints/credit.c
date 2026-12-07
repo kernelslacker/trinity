@@ -86,6 +86,110 @@ void cmp_hints_feedback_reset_stash(void)
 	child->cmp_hints_consumed_count = 0;
 }
 
+/*
+ * SHADOW zero-PC-win hard-cool budget census -- see
+ * CMP_HINT_ZERO_WIN_BUDGET_T + struct cmp_hint_pool's
+ * zero_win_streak field for the model.  Only per-syscall pool
+ * stash entries participate; the shared-tier sentinel kind is
+ * skipped.
+ *
+ * PC-WIN: exchange-clear the streak and, if the pre-clear
+ * value was already past the budget, count this credit as
+ * a hint the hypothetical cool would have forfeited (the
+ * lost-win lane of _would_save).
+ * PC-MISS: bump the streak; the exact-T post-value marks
+ * the retirement crossing (_would_retire), post-values past
+ * T count as injections the retirement would have
+ * prevented (the saved-miss lane of _would_save).
+ *
+ * cmp_hints_shm null-check mirrors the helper guard in
+ * cmp_hint_credit_entry_per_syscall above; kcov_shm
+ * null-check keeps this measurement-only branch inert when
+ * observability is disabled.  Live pool selection ignores
+ * zero_win_streak, so this branch is byte-identical for the
+ * injection arm.
+ */
+static void cmp_hint_zero_win_census(const struct cmp_hint_consumed_entry *e,
+				     bool outcome_win)
+{
+	if (cmp_hints_shm != NULL && kcov_shm != NULL &&
+	    e->pool_kind == CMP_HINT_POOL_PER_SYSCALL &&
+	    e->nr < MAX_NR_SYSCALL) {
+		struct cmp_hint_pool *pool =
+			&cmp_hints_shm->pools[e->nr][e->do32 != 0 ? 1U : 0U];
+
+		if (outcome_win) {
+			uint32_t before = __atomic_exchange_n(
+				&pool->zero_win_streak, 0U,
+				__ATOMIC_RELAXED);
+
+			if (before >= CMP_HINT_ZERO_WIN_BUDGET_T)
+				__atomic_fetch_add(
+					&kcov_shm->cmp_hint_pool.cmp_hint_pool_zero_win_would_save,
+					1UL, __ATOMIC_RELAXED);
+		} else {
+			uint32_t after = __atomic_add_fetch(
+				&pool->zero_win_streak, 1U,
+				__ATOMIC_RELAXED);
+
+			if (after == CMP_HINT_ZERO_WIN_BUDGET_T)
+				__atomic_fetch_add(
+					&kcov_shm->cmp_hint_pool.cmp_hint_pool_zero_win_would_retire,
+					1UL, __ATOMIC_RELAXED);
+			else if (after > CMP_HINT_ZERO_WIN_BUDGET_T)
+				__atomic_fetch_add(
+					&kcov_shm->cmp_hint_pool.cmp_hint_pool_zero_win_would_save,
+					1UL, __ATOMIC_RELAXED);
+		}
+	}
+}
+
+/*
+ * Per-tier + per-age conversion partition.  The flat
+ * cmp_hint_wins / cmp_hint_misses counters bump once per
+ * parent dispatch, in cmp_hints_feedback_credit_pc(); the
+ * per-stash-entry partition here
+ * is what isolates the freshness signal -- a single
+ * dispatch may have stashed hints from multiple tiers /
+ * age buckets and each lands the outcome on its own
+ * sourcing channel.  Recent-served stash entries roll up
+ * under the recent tier counter and skip the age
+ * histogram (the ring has no per-entry LRU stamp).
+ * Durable-served stash entries roll up under the durable
+ * tier counter and bump the age-bucketed wins/misses
+ * indexed by the bucket stamped on the stash entry at pick
+ * time.  Defensive
+ * clamp on age_bucket mirrors the clamp in
+ * cmp_hints_stash_consumed for the same reason -- a
+ * corrupted stash entry that survived the in-stash clamp
+ * is harmlessly dropped onto the last bucket here.
+ */
+static void cmp_hint_credit_tier(const struct cmp_hint_consumed_entry *e,
+				 bool outcome_win)
+{
+	if (kcov_shm == NULL)
+		return;
+	if (e->served_from_recent) {
+		__atomic_fetch_add(outcome_win ?
+				   &kcov_shm->hint_tier.cmp_hint_tier_recent_wins :
+				   &kcov_shm->hint_tier.cmp_hint_tier_recent_misses,
+				   1UL, __ATOMIC_RELAXED);
+	} else {
+		uint8_t bucket = e->age_bucket;
+
+		if (bucket >= CMP_HINT_AGE_BUCKETS)
+			bucket = (uint8_t)(CMP_HINT_AGE_BUCKETS - 1U);
+		__atomic_fetch_add(outcome_win ?
+				   &kcov_shm->hint_tier.cmp_hint_tier_durable_wins :
+				   &kcov_shm->hint_tier.cmp_hint_tier_durable_misses,
+				   1UL, __ATOMIC_RELAXED);
+		__atomic_fetch_add(outcome_win ?
+				   &kcov_shm->hint_tier.cmp_hint_durable_age_wins[bucket] :
+				   &kcov_shm->hint_tier.cmp_hint_durable_age_misses[bucket],
+				   1UL, __ATOMIC_RELAXED);
+	}
+}
+
 void cmp_hints_feedback_credit_pc(bool outcome_win)
 {
 	struct childdata *child = this_child();
@@ -174,58 +278,7 @@ void cmp_hints_feedback_credit_pc(bool outcome_win)
 				&kcov_shm->hint_callsite.cmp_hint_callsite_misses[e->callsite],
 				1UL, __ATOMIC_RELAXED);
 
-		/* SHADOW zero-PC-win hard-cool budget census -- see
-		 * CMP_HINT_ZERO_WIN_BUDGET_T + struct cmp_hint_pool's
-		 * zero_win_streak field for the model.  Only per-syscall pool
-		 * stash entries participate; the shared-tier sentinel kind is
-		 * skipped.
-		 *
-		 * PC-WIN: exchange-clear the streak and, if the pre-clear
-		 * value was already past the budget, count this credit as
-		 * a hint the hypothetical cool would have forfeited (the
-		 * lost-win lane of _would_save).
-		 * PC-MISS: bump the streak; the exact-T post-value marks
-		 * the retirement crossing (_would_retire), post-values past
-		 * T count as injections the retirement would have
-		 * prevented (the saved-miss lane of _would_save).
-		 *
-		 * cmp_hints_shm null-check mirrors the helper guard in
-		 * cmp_hint_credit_entry_per_syscall above; kcov_shm
-		 * null-check keeps this measurement-only branch inert when
-		 * observability is disabled.  Live pool selection ignores
-		 * zero_win_streak, so this branch is byte-identical for the
-		 * injection arm.
-		 */
-		if (cmp_hints_shm != NULL && kcov_shm != NULL &&
-		    e->pool_kind == CMP_HINT_POOL_PER_SYSCALL &&
-		    e->nr < MAX_NR_SYSCALL) {
-			struct cmp_hint_pool *pool =
-				&cmp_hints_shm->pools[e->nr][e->do32 != 0 ? 1U : 0U];
-
-			if (outcome_win) {
-				uint32_t before = __atomic_exchange_n(
-					&pool->zero_win_streak, 0U,
-					__ATOMIC_RELAXED);
-
-				if (before >= CMP_HINT_ZERO_WIN_BUDGET_T)
-					__atomic_fetch_add(
-						&kcov_shm->cmp_hint_pool.cmp_hint_pool_zero_win_would_save,
-						1UL, __ATOMIC_RELAXED);
-			} else {
-				uint32_t after = __atomic_add_fetch(
-					&pool->zero_win_streak, 1U,
-					__ATOMIC_RELAXED);
-
-				if (after == CMP_HINT_ZERO_WIN_BUDGET_T)
-					__atomic_fetch_add(
-						&kcov_shm->cmp_hint_pool.cmp_hint_pool_zero_win_would_retire,
-						1UL, __ATOMIC_RELAXED);
-				else if (after > CMP_HINT_ZERO_WIN_BUDGET_T)
-					__atomic_fetch_add(
-						&kcov_shm->cmp_hint_pool.cmp_hint_pool_zero_win_would_save,
-						1UL, __ATOMIC_RELAXED);
-			}
-		}
+		cmp_hint_zero_win_census(e, outcome_win);
 
 		/* Typed-hypothesis outcome credit, gated on hyp_injected.
 		 *
@@ -249,44 +302,7 @@ void cmp_hints_feedback_credit_pc(bool outcome_win)
 					       CMP_HYP_OUTCOME_PC_WIN :
 					       CMP_HYP_OUTCOME_MISS);
 
-		/* Per-tier + per-age conversion partition.  The flat
-		 * cmp_hint_wins / cmp_hint_misses counters above bump once
-		 * per parent dispatch; the per-stash-entry partition here
-		 * is what isolates the freshness signal -- a single
-		 * dispatch may have stashed hints from multiple tiers /
-		 * age buckets and each lands the outcome on its own
-		 * sourcing channel.  Recent-served stash entries roll up
-		 * under the recent tier counter and skip the age
-		 * histogram (the ring has no per-entry LRU stamp).
-		 * Durable-served stash entries roll up under the durable
-		 * tier counter and bump the age-bucketed wins/misses
-		 * indexed by the bucket stamped on the stash entry at pick
-		 * time.  Defensive
-		 * clamp on age_bucket mirrors the clamp in
-		 * cmp_hints_stash_consumed for the same reason -- a
-		 * corrupted stash entry that survived the in-stash clamp
-		 * is harmlessly dropped onto the last bucket here. */
-		if (kcov_shm == NULL)
-			continue;
-		if (e->served_from_recent) {
-			__atomic_fetch_add(outcome_win ?
-					   &kcov_shm->hint_tier.cmp_hint_tier_recent_wins :
-					   &kcov_shm->hint_tier.cmp_hint_tier_recent_misses,
-					   1UL, __ATOMIC_RELAXED);
-		} else {
-			uint8_t bucket = e->age_bucket;
-
-			if (bucket >= CMP_HINT_AGE_BUCKETS)
-				bucket = (uint8_t)(CMP_HINT_AGE_BUCKETS - 1U);
-			__atomic_fetch_add(outcome_win ?
-					   &kcov_shm->hint_tier.cmp_hint_tier_durable_wins :
-					   &kcov_shm->hint_tier.cmp_hint_tier_durable_misses,
-					   1UL, __ATOMIC_RELAXED);
-			__atomic_fetch_add(outcome_win ?
-					   &kcov_shm->hint_tier.cmp_hint_durable_age_wins[bucket] :
-					   &kcov_shm->hint_tier.cmp_hint_durable_age_misses[bucket],
-					   1UL, __ATOMIC_RELAXED);
-		}
+		cmp_hint_credit_tier(e, outcome_win);
 	}
 
 	child->cmp_hints_consumed_count = 0;
