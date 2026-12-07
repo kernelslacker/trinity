@@ -64,6 +64,88 @@ static inline unsigned long bandit_ema_decay(unsigned long x_x1000)
 }
 
 /*
+ * Transition-reward window delta.  Read from shm->stats directly
+ * rather than threaded through a new parameter so
+ * bandit_record_pull()'s signature (and its declaration in
+ * include/strategy.h) stays unchanged.  The transition window-start snapshot is reseeded
+ * during the rotation handler in maybe_rotate_strategy (random-
+ * syscall.c) at the same RELAXED cadence as the pc_edge_*_at_
+ * window_start pair; computing the delta here is symmetric to how
+ * maybe_rotate_strategy computes pc_edge_calls / pc_edge_count
+ * before calling in.
+ *
+ * trans_term divides the raw transition delta by TRANSITION_BANDIT_
+ * REWARD_WEIGHT_RECIPROCAL (= 4, a 0.25 secondary weight matching
+ * the CMP-term shape) and is added only under COMBINED mode.  The
+ * per-call cap that prevents one pathological trace from
+ * monopolizing the window lives at the source bump in random-
+ * syscall.c (TRANSITION_PER_CALL_REWARD_CAP); no additional cap
+ * is needed here.  Under SHADOW_ONLY/OFF trans_term stays zero so
+ * the bandit reward total is byte-identical to the pre-knob
+ * baseline.
+ */
+static unsigned long bandit_transition_term(int arm)
+{
+	if (__atomic_load_n(&kcov_transition_reward_mode,
+			    __ATOMIC_RELAXED) ==
+	    KCOV_TRANSITION_REWARD_COMBINED) {
+		unsigned long trans_now = __atomic_load_n(
+			&shm->stats.transition_edge.count_by_strategy[arm],
+			__ATOMIC_RELAXED);
+		unsigned long trans_start = __atomic_load_n(
+			&shm->stats.transition_edge.count_at_window_start,
+			__ATOMIC_RELAXED);
+		unsigned long trans_delta = (trans_now >= trans_start) ?
+					     (trans_now - trans_start) : 0UL;
+
+		return trans_delta /
+		       TRANSITION_BANDIT_REWARD_WEIGHT_RECIPROCAL;
+	}
+	return 0;
+}
+
+/*
+ * Discounted "recent" series update.  Decay every arm's counters
+ * by gamma = 1 - alpha first, THEN credit the active arm with one
+ * effective pull and the window's reward.  Decaying all arms (not
+ * just the pulled one) is what keeps the UCB1 explore-term
+ * denominator meaningful under discounting -- an arm that stops
+ * being picked must see its effective sample count shrink so the
+ * picker eventually re-tries it.  Single writer (CAS-serialised
+ * rotation path) so plain reads of the old values are safe;
+ * RELEASE stores back so the parent-side dump's RELAXED loads see
+ * complete values rather than torn intermediates.  This update
+ * runs alongside the lifetime fields bandit_record_pull() bumps;
+ * ucb1_score() reads the
+ * recent series for both exploit and explore terms (D-UCB), while
+ * cold-start in pick_next_strategy() reads the lifetime by-reason
+ * aggregate (sum across r of bandit_pulls_by_reason[i][r]) -- "never
+ * observed by any path, including SR_PLATEAU_FORCE" rather than
+ * "not observed lately" -- and the lifetime fields also back
+ * dump_strategy_stats.
+ */
+static void bandit_recent_update(int arm, unsigned long total)
+{
+	int i;
+
+	for (i = 0; i < NR_STRATEGIES; i++) {
+		unsigned long p = __atomic_load_n(&shm->recent_pulls_x1000[i],
+						  __ATOMIC_RELAXED);
+		unsigned long r = __atomic_load_n(&shm->recent_reward_x1000[i],
+						  __ATOMIC_RELAXED);
+
+		__atomic_store_n(&shm->recent_pulls_x1000[i],
+				 bandit_ema_decay(p), __ATOMIC_RELAXED);
+		__atomic_store_n(&shm->recent_reward_x1000[i],
+				 bandit_ema_decay(r), __ATOMIC_RELAXED);
+	}
+	__atomic_fetch_add(&shm->recent_pulls_x1000[arm], BANDIT_EMA_SCALE,
+			   __ATOMIC_RELAXED);
+	__atomic_fetch_add(&shm->recent_reward_x1000[arm],
+			   total * BANDIT_EMA_SCALE, __ATOMIC_RELAXED);
+}
+
+/*
  * Record the just-finished window: bump pull count for the arm that
  * was active, add its edge yield plus the CMP-novelty term to the
  * cumulative reward, and update the diagnostic CMP-share running sum.
@@ -109,7 +191,6 @@ void bandit_record_pull(int arm, enum strategy_selection_reason reason,
 	enum bandit_reward_edge_count_mode ec_mode;
 	unsigned long total;
 	unsigned int chaos_idx;
-	int i;
 
 	if (arm < 0 || arm >= NR_STRATEGIES)
 		return;
@@ -118,42 +199,7 @@ void bandit_record_pull(int arm, enum strategy_selection_reason reason,
 
 	cmp_term = cmp_new_constants / CMP_BANDIT_REWARD_WEIGHT_RECIPROCAL;
 
-	/* Transition-reward window delta.  Read from shm->stats directly
-	 * rather than threaded through a new parameter so the function
-	 * signature (and its declaration in include/strategy.h) stays
-	 * unchanged.  The transition window-start snapshot is reseeded
-	 * during the rotation handler in maybe_rotate_strategy (random-
-	 * syscall.c) at the same RELAXED cadence as the pc_edge_*_at_
-	 * window_start pair; computing the delta here is symmetric to how
-	 * maybe_rotate_strategy computes pc_edge_calls / pc_edge_count
-	 * before calling in.
-	 *
-	 * trans_term divides the raw transition delta by TRANSITION_BANDIT_
-	 * REWARD_WEIGHT_RECIPROCAL (= 4, a 0.25 secondary weight matching
-	 * the CMP-term shape) and is added only under COMBINED mode.  The
-	 * per-call cap that prevents one pathological trace from
-	 * monopolizing the window lives at the source bump in random-
-	 * syscall.c (TRANSITION_PER_CALL_REWARD_CAP); no additional cap
-	 * is needed here.  Under SHADOW_ONLY/OFF trans_term stays zero so
-	 * the bandit reward total is byte-identical to the pre-knob
-	 * baseline. */
-	if (__atomic_load_n(&kcov_transition_reward_mode,
-			    __ATOMIC_RELAXED) ==
-	    KCOV_TRANSITION_REWARD_COMBINED) {
-		unsigned long trans_now = __atomic_load_n(
-			&shm->stats.transition_edge.count_by_strategy[arm],
-			__ATOMIC_RELAXED);
-		unsigned long trans_start = __atomic_load_n(
-			&shm->stats.transition_edge.count_at_window_start,
-			__ATOMIC_RELAXED);
-		unsigned long trans_delta = (trans_now >= trans_start) ?
-					     (trans_now - trans_start) : 0UL;
-
-		trans_term = trans_delta /
-			     TRANSITION_BANDIT_REWARD_WEIGHT_RECIPROCAL;
-	} else {
-		trans_term = 0;
-	}
+	trans_term = bandit_transition_term(arm);
 
 	/* Blended edge-count secondary reward.  Read the mode once so
 	 * shadow accounting and the fold-into-total decision cannot drift
@@ -249,38 +295,7 @@ void bandit_record_pull(int arm, enum strategy_selection_reason reason,
 		__atomic_fetch_add(&shm->stats.picker_bandit.edge_count_reward_added,
 				   1UL, __ATOMIC_RELAXED);
 
-	/* Discounted "recent" series update.  Decay every arm's counters
-	 * by gamma = 1 - alpha first, THEN credit the active arm with one
-	 * effective pull and the window's reward.  Decaying all arms (not
-	 * just the pulled one) is what keeps the UCB1 explore-term
-	 * denominator meaningful under discounting -- an arm that stops
-	 * being picked must see its effective sample count shrink so the
-	 * picker eventually re-tries it.  Single writer (CAS-serialised
-	 * rotation path) so plain reads of the old values are safe;
-	 * RELEASE stores back so the parent-side dump's RELAXED loads see
-	 * complete values rather than torn intermediates.  This update
-	 * runs alongside the lifetime fields above; ucb1_score() reads the
-	 * recent series for both exploit and explore terms (D-UCB), while
-	 * cold-start in pick_next_strategy() reads the lifetime by-reason
-	 * aggregate (sum across r of bandit_pulls_by_reason[i][r]) -- "never
-	 * observed by any path, including SR_PLATEAU_FORCE" rather than
-	 * "not observed lately" -- and the lifetime fields also back
-	 * dump_strategy_stats. */
-	for (i = 0; i < NR_STRATEGIES; i++) {
-		unsigned long p = __atomic_load_n(&shm->recent_pulls_x1000[i],
-						  __ATOMIC_RELAXED);
-		unsigned long r = __atomic_load_n(&shm->recent_reward_x1000[i],
-						  __ATOMIC_RELAXED);
-
-		__atomic_store_n(&shm->recent_pulls_x1000[i],
-				 bandit_ema_decay(p), __ATOMIC_RELAXED);
-		__atomic_store_n(&shm->recent_reward_x1000[i],
-				 bandit_ema_decay(r), __ATOMIC_RELAXED);
-	}
-	__atomic_fetch_add(&shm->recent_pulls_x1000[arm], BANDIT_EMA_SCALE,
-			   __ATOMIC_RELAXED);
-	__atomic_fetch_add(&shm->recent_reward_x1000[arm],
-			   total * BANDIT_EMA_SCALE, __ATOMIC_RELAXED);
+	bandit_recent_update(arm, total);
 
 	if (cmp_term == 0)
 		return;
