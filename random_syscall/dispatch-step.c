@@ -1124,6 +1124,91 @@ static struct syscallentry *redqueen_reexec_gate(struct childdata *child,
 }
 
 /*
+ * Count a re-exec attempt, and the distinct edges it opened, against its
+ * plateau_burst arm; one that turned up new comparison operands also
+ * counts as a win, by operands, arm, pinned slot and pending entry.
+ */
+static void redqueen_reexec_account(struct childdata *child,
+				    const struct reexec_pending *p,
+				    unsigned int pending_idx,
+				    unsigned long inner_new_cmp,
+				    unsigned long inner_new_edges)
+{
+	if (kcov_shm != NULL) {
+		unsigned int arm = child->burst_drain_arm_b ? 1U : 0U;
+
+		/* Per-arm attempt denominator for the plateau_burst
+		 * A/B measure.  Bumped on every attempt regardless of
+		 * inner_new_cmp so the per-arm ratio
+		 *   reexec_new_edges_by_arm[arm] /
+		 *   reexec_attempts_by_arm[arm]
+		 * has a clean denominator on both cohorts. */
+		__atomic_fetch_add(&kcov_shm->reexec_arms.reexec_attempts_by_arm[arm],
+				   1UL, __ATOMIC_RELAXED);
+
+		/* Per-arm distinct-edge lift for the plateau_burst
+		 * A/B measure.  Bumped unconditionally by the inner
+		 * transition-edge delta (0 attempts contribute 0 --
+		 * cheaper than a branch that skips the add). */
+		__atomic_fetch_add(&kcov_shm->reexec_arms.reexec_new_edges_by_arm[arm],
+				   inner_new_edges, __ATOMIC_RELAXED);
+		__atomic_fetch_add(&kcov_shm->reexec_arms.reexec_new_edges_total,
+				   inner_new_edges, __ATOMIC_RELAXED);
+	}
+
+	if (kcov_shm != NULL && inner_new_cmp > 0) {
+		unsigned int arm = child->burst_drain_arm_b ? 1U : 0U;
+
+		/* Discrete count of attempts that produced novelty
+		 * (PHASE 0 measurement).  Sibling of reexec_attempts
+		 * (the denominator) and reexec_new_cmps_total (the
+		 * SUM of inner_new_cmp).  The existing sum / attempts
+		 * pair conflates hit-rate with mean-novelty-per-win;
+		 * this discrete bump splits them. */
+		__atomic_fetch_add(&kcov_shm->reexec_flat.reexec_attempts_with_new_cmp,
+				   1UL, __ATOMIC_RELAXED);
+		__atomic_fetch_add(&kcov_shm->reexec_flat.reexec_new_cmps_total,
+				   inner_new_cmp, __ATOMIC_RELAXED);
+		/* Per-arm CMP-novelty lift for the plateau_burst A/B
+		 * measure: sibling of reexec_new_edges_by_arm above so
+		 * a run can compare arm ratios on either the edge-lift
+		 * (primary) or the CMP-novelty (secondary) axis. */
+		__atomic_fetch_add(&kcov_shm->reexec_arms.reexec_new_cmps_by_arm[arm],
+				   inner_new_cmp, __ATOMIC_RELAXED);
+		/* per-slot success counter.  Pair
+		 * with reexec_attribution_slot_hist (the per-slot
+		 * attempt-attribution histogram) to read per-slot
+		 * success rate -- a slot that attracts the bulk of
+		 * attributions but produces no novelty wins is
+		 * wasted re-exec budget.  p->slot is 1-based and
+		 * was bounds-checked at the consumer-side
+		 * (p->slot <= entry->num_args) gate in
+		 * redqueen_reexec_gate(). */
+		if (p->slot >= 1 &&
+		    p->slot <= CMP_REDQUEEN_SLOT_HIST_NR)
+			__atomic_fetch_add(
+				&kcov_shm->reexec_pending_hist.reexec_success_by_slot[p->slot - 1],
+				1UL, __ATOMIC_RELAXED);
+		/* Per-pending-buffer-index success counter, the
+		 * A/B signal for --redqueen-pending-pick.  The
+		 * caller's pick site clamps pending_idx to
+		 * [0, child->reexec_pending_count) and the
+		 * reexec_pending_count==0 short-circuit one level
+		 * above guarantees count > 0 there, so a sane
+		 * caller always lands in range -- the explicit
+		 * REEXEC_PENDING_PICK_HIST_NR clamp here is
+		 * defence in depth against a future caller
+		 * passing an out-of-range index (or a corrupted
+		 * reexec_pending_count value reaching
+		 * rnd_modulo_u32 and rolling past the bound). */
+		if (pending_idx < REEXEC_PENDING_PICK_HIST_NR)
+			__atomic_fetch_add(
+				&kcov_shm->reexec_pending_hist.reexec_pending_pick_success[pending_idx],
+				1UL, __ATOMIC_RELAXED);
+	}
+}
+
+/*
  * Greedy CMP RedQueen re-exec step.  Mirrors replay_syscall_step's
  * contract: resolve the entry, gate on sanitise-free (heap-pointer-
  * laundering inside generic_sanitise would either resurrect freed
@@ -1257,77 +1342,8 @@ static bool redqueen_reexec_step(struct childdata *child,
 		ok = dispatch_step(child, entry, NULL, &inner_new_cmp,
 				   &inner_new_edges);
 
-		if (kcov_shm != NULL) {
-			unsigned int arm = child->burst_drain_arm_b ? 1U : 0U;
-
-			/* Per-arm attempt denominator for the plateau_burst
-			 * A/B measure.  Bumped on every attempt regardless of
-			 * inner_new_cmp so the per-arm ratio
-			 *   reexec_new_edges_by_arm[arm] /
-			 *   reexec_attempts_by_arm[arm]
-			 * has a clean denominator on both cohorts. */
-			__atomic_fetch_add(&kcov_shm->reexec_arms.reexec_attempts_by_arm[arm],
-					   1UL, __ATOMIC_RELAXED);
-
-			/* Per-arm distinct-edge lift for the plateau_burst
-			 * A/B measure.  Bumped unconditionally by the inner
-			 * transition-edge delta (0 attempts contribute 0 --
-			 * cheaper than a branch that skips the add). */
-			__atomic_fetch_add(&kcov_shm->reexec_arms.reexec_new_edges_by_arm[arm],
-					   inner_new_edges, __ATOMIC_RELAXED);
-			__atomic_fetch_add(&kcov_shm->reexec_arms.reexec_new_edges_total,
-					   inner_new_edges, __ATOMIC_RELAXED);
-		}
-
-		if (kcov_shm != NULL && inner_new_cmp > 0) {
-			unsigned int arm = child->burst_drain_arm_b ? 1U : 0U;
-
-			/* Discrete count of attempts that produced novelty
-			 * (PHASE 0 measurement).  Sibling of reexec_attempts
-			 * (the denominator) and reexec_new_cmps_total (the
-			 * SUM of inner_new_cmp).  The existing sum / attempts
-			 * pair conflates hit-rate with mean-novelty-per-win;
-			 * this discrete bump splits them. */
-			__atomic_fetch_add(&kcov_shm->reexec_flat.reexec_attempts_with_new_cmp,
-					   1UL, __ATOMIC_RELAXED);
-			__atomic_fetch_add(&kcov_shm->reexec_flat.reexec_new_cmps_total,
-					   inner_new_cmp, __ATOMIC_RELAXED);
-			/* Per-arm CMP-novelty lift for the plateau_burst A/B
-			 * measure: sibling of reexec_new_edges_by_arm above so
-			 * a run can compare arm ratios on either the edge-lift
-			 * (primary) or the CMP-novelty (secondary) axis. */
-			__atomic_fetch_add(&kcov_shm->reexec_arms.reexec_new_cmps_by_arm[arm],
-					   inner_new_cmp, __ATOMIC_RELAXED);
-			/* per-slot success counter.  Pair
-			 * with reexec_attribution_slot_hist (the per-slot
-			 * attempt-attribution histogram) to read per-slot
-			 * success rate -- a slot that attracts the bulk of
-			 * attributions but produces no novelty wins is
-			 * wasted re-exec budget.  p->slot is 1-based and
-			 * was bounds-checked at the consumer-side
-			 * (p->slot <= entry->num_args) gate above. */
-			if (p->slot >= 1 &&
-			    p->slot <= CMP_REDQUEEN_SLOT_HIST_NR)
-				__atomic_fetch_add(
-					&kcov_shm->reexec_pending_hist.reexec_success_by_slot[p->slot - 1],
-					1UL, __ATOMIC_RELAXED);
-			/* Per-pending-buffer-index success counter, the
-			 * A/B signal for --redqueen-pending-pick.  The
-			 * caller's pick site clamps pending_idx to
-			 * [0, child->reexec_pending_count) and the
-			 * reexec_pending_count==0 short-circuit one level
-			 * above guarantees count > 0 there, so a sane
-			 * caller always lands in range -- the explicit
-			 * REEXEC_PENDING_PICK_HIST_NR clamp here is
-			 * defence in depth against a future caller
-			 * passing an out-of-range index (or a corrupted
-			 * reexec_pending_count value reaching
-			 * rnd_modulo_u32 and rolling past the bound). */
-			if (pending_idx < REEXEC_PENDING_PICK_HIST_NR)
-				__atomic_fetch_add(
-					&kcov_shm->reexec_pending_hist.reexec_pending_pick_success[pending_idx],
-					1UL, __ATOMIC_RELAXED);
-		}
+		redqueen_reexec_account(child, p, pending_idx, inner_new_cmp,
+					inner_new_edges);
 	}
 
 	/* Restore the dispatched-call state so downstream readers (the
