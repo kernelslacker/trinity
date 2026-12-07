@@ -455,6 +455,41 @@ static int probe_lowest_free_fd_timed(bool *at_ceiling)
 }
 
 /*
+ * Charge @op with a rise in the lowest free fd across its dispatch,
+ * which the fd-delta instrumentation reads as an fd it leaked.
+ */
+static void childop_note_fd_rise(enum child_op_type op, int fd_probe_before,
+				 int fd_probe_after, bool fd_probe_at_ceiling)
+{
+	if (fd_probe_after > fd_probe_before) {
+		/* At the RLIMIT_NOFILE ceiling the ceiling
+		 * value is a sentinel, not a real fd number:
+		 * treating (ceiling - before) as the delta
+		 * inflates fd_delta_positive_sum by ~rlim_cur
+		 * per hit and mis-attributes a single leaked
+		 * fd as a giant single-op leak.  Cap the
+		 * reported delta to 1 and record the ceiling
+		 * hit in a separate counter so operators can
+		 * distinguish "op leaked N fds this call" from
+		 * "fd table was already saturated". */
+		unsigned int delta = fd_probe_at_ceiling ?
+			1U :
+			(unsigned int)(fd_probe_after - fd_probe_before);
+
+		__atomic_add_fetch(
+			&shm->stats.childop.fd_delta_positive_sum[op],
+			delta, __ATOMIC_RELAXED);
+		__atomic_add_fetch(
+			&shm->stats.childop.fd_delta_positive_ops[op],
+			1UL, __ATOMIC_RELAXED);
+		if (fd_probe_at_ceiling)
+			__atomic_add_fetch(
+				&shm->stats.childop.fd_leak_at_ceiling[op],
+				1UL, __ATOMIC_RELAXED);
+	}
+}
+
+/*
  * This is the child main loop, entered after init_child has completed
  * from the fork_children() loop.
  */
@@ -824,32 +859,8 @@ void child_process(struct childdata *child, int childno)
 			int fd_probe_after =
 				probe_lowest_free_fd_timed(&fd_probe_at_ceiling);
 
-			if (fd_probe_after > fd_probe_before) {
-				/* At the RLIMIT_NOFILE ceiling the ceiling
-				 * value is a sentinel, not a real fd number:
-				 * treating (ceiling - before) as the delta
-				 * inflates fd_delta_positive_sum by ~rlim_cur
-				 * per hit and mis-attributes a single leaked
-				 * fd as a giant single-op leak.  Cap the
-				 * reported delta to 1 and record the ceiling
-				 * hit in a separate counter so operators can
-				 * distinguish "op leaked N fds this call" from
-				 * "fd table was already saturated". */
-				unsigned int delta = fd_probe_at_ceiling ?
-					1U :
-					(unsigned int)(fd_probe_after - fd_probe_before);
-
-				__atomic_add_fetch(
-					&shm->stats.childop.fd_delta_positive_sum[op],
-					delta, __ATOMIC_RELAXED);
-				__atomic_add_fetch(
-					&shm->stats.childop.fd_delta_positive_ops[op],
-					1UL, __ATOMIC_RELAXED);
-				if (fd_probe_at_ceiling)
-					__atomic_add_fetch(
-						&shm->stats.childop.fd_leak_at_ceiling[op],
-						1UL, __ATOMIC_RELAXED);
-			}
+			childop_note_fd_rise(op, fd_probe_before, fd_probe_after,
+					     fd_probe_at_ceiling);
 		}
 
 		if (bracketed) {
