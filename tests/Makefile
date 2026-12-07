@@ -1651,6 +1651,14 @@ PARENT_SRCS	+= $(filter-out $(TOP)/main/params/state.c,$(wildcard $(TOP)/main/pa
 FAKE_SRCS	+= params_test.c
 LDFLAGS		+= -Wl,--wrap=exit
 
+# child/child-canary-state.c brings close_window_and_decide() and the
+# exits it takes, and child/child-canary-stats.c the per-op counters
+# they read; canary_window_test.c closes windows on them, faking the
+# alt-op table's bracket answer and the slot-child kill.
+PARENT_SRCS	+= $(TOP)/child/child-canary-state.c \
+		   $(TOP)/child/child-canary-stats.c
+FAKE_SRCS	+= canary_window_test.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.
