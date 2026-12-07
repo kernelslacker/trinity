@@ -350,61 +350,13 @@ static void munge_process(void)
 }
 
 /*
- * Sandbox / namespace bring-up.  Runs after the parent has
- * rendezvoused with us and the per-child object pools are up; runs
- * before any fuzz-driven runtime config (kcov, syscall picker,
- * etc.) so munge_process() can freely tighten rlimits without
- * tripping setup-time allocations.
- *
- * Phase shape:
- *   - block on shm->ready so every child enters the post-init
- *     world at roughly the same moment,
- *   - turn on the make-it-fail / fail-nth / tainted-fd fault
- *     injectors and move the inherited rotation sink out of the low
- *     fd range,
- *   - optionally dirty FPU state and always mask child signals,
- *   - randomly unshare into a private mount/ipc/io/net ns (with
- *     the MS_PRIVATE remount + no_private_ns latch dance) and a
- *     PID ns (with the no_pidns latch),
- *   - if we started as root, drop_privs() lowers the child to
- *     nobody so subsequent fuzz syscalls run unprivileged,
- *   - after the capset() drop, fork the idle init of a new PID ns,
- *   - stamp the cap-drop oracle's namespace anchors, then enter the
- *     userns-admin lane if an active syscall asks for it,
- *   - munge_process() applies the random rlimit / umask sweep.
+ * The coin flips that put a child in namespaces of its own: mount, IPC,
+ * IO and network, then a pid namespace for its next fork.  Returns
+ * whether it unshared the pid namespace.
  */
-void init_child_setup_sandbox(struct childdata *child, int childno)
+static bool unshare_random_namespaces(int childno)
 {
 	bool new_pidns = false;
-
-	/* Wait for all the children to start up.  Mirror the parent-death
-	 * guard from the pids[childno] rendezvous loop above: if the parent
-	 * dies before publishing shm->ready we would otherwise sleep here
-	 * indefinitely, and the mainpid slot risks pid reuse. */
-	while (!__atomic_load_n(&shm->ready, __ATOMIC_ACQUIRE)) {
-		if (pid_alive(mainpid) == false) {
-			__atomic_add_fetch(&shm->stats.diag.child_dead_parent_observed,
-					   1, __ATOMIC_RELAXED);
-			panic(EXIT_SHM_CORRUPTION);
-			_exit(EXIT_SHM_CORRUPTION);
-		}
-		sleep(1);
-	}
-
-	set_make_it_fail();
-
-	open_fail_nth(child);
-
-	open_tainted_fd(child);
-
-	/* The parent's rotation sink is inherited on purpose; move our copy
-	 * up with the fds above, out of the range the pickers draw from. */
-	stats_rotation_event_relocate_in_child();
-
-	if (RAND_BOOL())
-		use_fpu();
-
-	mask_signals_child();
 
 	if (RAND_BOOL()) {
 		/*
@@ -469,6 +421,67 @@ void init_child_setup_sandbox(struct childdata *child, int childno)
 		}
 	}
 #endif
+	return new_pidns;
+}
+
+/*
+ * Sandbox / namespace bring-up.  Runs after the parent has
+ * rendezvoused with us and the per-child object pools are up; runs
+ * before any fuzz-driven runtime config (kcov, syscall picker,
+ * etc.) so munge_process() can freely tighten rlimits without
+ * tripping setup-time allocations.
+ *
+ * Phase shape:
+ *   - block on shm->ready so every child enters the post-init
+ *     world at roughly the same moment,
+ *   - turn on the make-it-fail / fail-nth / tainted-fd fault
+ *     injectors and move the inherited rotation sink out of the low
+ *     fd range,
+ *   - optionally dirty FPU state and always mask child signals,
+ *   - randomly unshare into a private mount/ipc/io/net ns (with
+ *     the MS_PRIVATE remount + no_private_ns latch dance) and a
+ *     PID ns (with the no_pidns latch),
+ *   - if we started as root, drop_privs() lowers the child to
+ *     nobody so subsequent fuzz syscalls run unprivileged,
+ *   - after the capset() drop, fork the idle init of a new PID ns,
+ *   - stamp the cap-drop oracle's namespace anchors, then enter the
+ *     userns-admin lane if an active syscall asks for it,
+ *   - munge_process() applies the random rlimit / umask sweep.
+ */
+void init_child_setup_sandbox(struct childdata *child, int childno)
+{
+	bool new_pidns;
+
+	/* Wait for all the children to start up.  Mirror the parent-death
+	 * guard from the pids[childno] rendezvous loop above: if the parent
+	 * dies before publishing shm->ready we would otherwise sleep here
+	 * indefinitely, and the mainpid slot risks pid reuse. */
+	while (!__atomic_load_n(&shm->ready, __ATOMIC_ACQUIRE)) {
+		if (pid_alive(mainpid) == false) {
+			__atomic_add_fetch(&shm->stats.diag.child_dead_parent_observed,
+					   1, __ATOMIC_RELAXED);
+			panic(EXIT_SHM_CORRUPTION);
+			_exit(EXIT_SHM_CORRUPTION);
+		}
+		sleep(1);
+	}
+
+	set_make_it_fail();
+
+	open_fail_nth(child);
+
+	open_tainted_fd(child);
+
+	/* The parent's rotation sink is inherited on purpose; move our copy
+	 * up with the fds above, out of the range the pickers draw from. */
+	stats_rotation_event_relocate_in_child();
+
+	if (RAND_BOOL())
+		use_fpu();
+
+	mask_signals_child();
+
+	new_pidns = unshare_random_namespaces(childno);
 
 	if (orig_uid == 0) {
 		drop_privs();
