@@ -498,11 +498,27 @@ static void ring_evict_oldest_safe(void)
 }
 
 /*
+ * What deferred_free_enqueue_internal() does with a pointer the ring
+ * cannot take: free it now through the ownership gate, or leave it
+ * allocated and tracked when the caller asked to leak on pressure.
+ */
+static void deferred_free_pressure_fallback(void *ptr, bool leak_on_pressure)
+{
+	if (leak_on_pressure) {
+		__atomic_add_fetch(&shm->stats.deferred_free.pre_dispatch_leaked,
+				   1, __ATOMIC_RELAXED);
+	} else {
+		df_tracked_free_checked(ptr, TRACKED_FREE_SITE_IMMEDIATE);
+	}
+}
+
+/*
  * Shared implementation for deferred_free_enqueue() and
  * deferred_free_enqueue_or_leak().  The full reject / admit pipeline
  * is identical for the two entry points; only the five
- * under-pressure fallback paths branch on @leak_on_pressure.  On a
- * leak path the caller's contract is "the buffer survives until
+ * under-pressure fallback paths, through
+ * deferred_free_pressure_fallback(), branch on @leak_on_pressure.  On
+ * a leak path the caller's contract is "the buffer survives until
  * child exit"; the heap chunk is not free()d, the alloc-track slot
  * is intentionally left populated so a later tracked_free_now /
  * deferred_free_enqueue on the same ptr still recognises it as
@@ -582,13 +598,7 @@ static void deferred_free_enqueue_internal(void *ptr, void *caller_pc,
 	    g_max_vmas / 2) {
 		__atomic_add_fetch(&shm->stats.deferred_free.vma_fallback_immediate,
 				   1, __ATOMIC_RELAXED);
-		if (leak_on_pressure) {
-			__atomic_add_fetch(&shm->stats.deferred_free.pre_dispatch_leaked,
-					   1, __ATOMIC_RELAXED);
-		} else {
-			df_tracked_free_checked(ptr,
-						TRACKED_FREE_SITE_IMMEDIATE);
-		}
+		deferred_free_pressure_fallback(ptr, leak_on_pressure);
 		return;
 	}
 
@@ -601,13 +611,7 @@ static void deferred_free_enqueue_internal(void *ptr, void *caller_pc,
 	 * ring teardowns; per-enqueue noise after teardown adds nothing.
 	 */
 	if (df_rc->ring == NULL) {
-		if (leak_on_pressure) {
-			__atomic_add_fetch(&shm->stats.deferred_free.pre_dispatch_leaked,
-					   1, __ATOMIC_RELAXED);
-		} else {
-			df_tracked_free_checked(ptr,
-						TRACKED_FREE_SITE_IMMEDIATE);
-		}
+		deferred_free_pressure_fallback(ptr, leak_on_pressure);
 		return;
 	}
 
@@ -643,23 +647,11 @@ static void deferred_free_enqueue_internal(void *ptr, void *caller_pc,
 			__atomic_add_fetch(&shm->stats.deferred_free.enomem_drain,
 					   1, __ATOMIC_RELAXED);
 			df_ring_dispose_after_enomem();
-			if (leak_on_pressure) {
-				__atomic_add_fetch(&shm->stats.deferred_free.pre_dispatch_leaked,
-						   1, __ATOMIC_RELAXED);
-			} else {
-				df_tracked_free_checked(ptr,
-							TRACKED_FREE_SITE_IMMEDIATE);
-			}
+			deferred_free_pressure_fallback(ptr, leak_on_pressure);
 			return;
 		}
 		if (r != RING_UNLOCK_OK) {
-			if (leak_on_pressure) {
-				__atomic_add_fetch(&shm->stats.deferred_free.pre_dispatch_leaked,
-						   1, __ATOMIC_RELAXED);
-			} else {
-				df_tracked_free_checked(ptr,
-							TRACKED_FREE_SITE_IMMEDIATE);
-			}
+			deferred_free_pressure_fallback(ptr, leak_on_pressure);
 			return;
 		}
 	}
@@ -699,13 +691,7 @@ static void deferred_free_enqueue_internal(void *ptr, void *caller_pc,
 	 */
 	if (df_rc->occupied_mask == ~0ULL) {
 		df_ring_lock();
-		if (leak_on_pressure) {
-			__atomic_add_fetch(&shm->stats.deferred_free.pre_dispatch_leaked,
-					   1, __ATOMIC_RELAXED);
-		} else {
-			df_tracked_free_checked(ptr,
-						TRACKED_FREE_SITE_IMMEDIATE);
-		}
+		deferred_free_pressure_fallback(ptr, leak_on_pressure);
 		return;
 	}
 
