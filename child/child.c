@@ -513,6 +513,75 @@ static void childop_note_taint(struct childdata *child,
 }
 
 /*
+ * An alt-op returned: disarm its alarm, crediting a timeout it beat,
+ * and count the op.
+ */
+static void childop_disarm_and_count(struct childdata *child,
+				     enum child_op_type op)
+{
+	/* Per-op timeout_missed bump: the op returned before the
+	 * alarm armed ahead of its dispatch could fire.
+	 * sigalrm_pending is cleared by handle_watchdog_signals() at
+	 * the top of the iteration and only re-set by the handler,
+	 * so == 0 here means no fire inside this iter's arm/disarm
+	 * window; the fired case credits timeout_observed at the
+	 * next iter's top instead. */
+	if (sigalrm_pending == 0)
+		__atomic_add_fetch(
+			&shm->stats.childop.timeout_missed[op],
+			1, __ATOMIC_RELAXED);
+	alarm(0);
+	/* Lossless op-count: sole writer (this child), so
+	 * RELAXED is sufficient — nothing orders against this
+	 * counter; the consumer loads RELAXED. */
+	if (child->stats_ring != NULL)
+		__atomic_fetch_add(&child->stats_ring->lossless_op_count,
+				   1, __ATOMIC_RELAXED);
+	stats_ring_enqueue(child->stats_ring,
+			   STATS_FIELD_OP_COUNT, 0, 1);
+}
+
+/*
+ * Per-op invocation tally for the canary queue's window
+ * measurement.  Bumped per alt-op iteration regardless of
+ * KCOV availability (the canary queue's window-size logic
+ * must work even on builds without kcov), at the same
+ * post-call point so a crash mid-call is not counted.
+ * Skip CHILD_OP_SYSCALL -- parent_stats.op_count already
+ * aggregates that path.
+ */
+static void childop_note_invocation(enum child_op_type op, int ret)
+{
+	__atomic_fetch_add(
+		&shm->stats.childop.invocations[op],
+		1UL, __ATOMIC_RELAXED);
+
+	/* Per-op "last successful dispatch" timestamp, sampled
+	 * from the fleet clock the parent publishes for the
+	 * strategy rotation.  Only stamped when the
+	 * op returned SUCCESS -- a FAIL return covers throttled
+	 * / setup-failed / skipped paths and must not refresh
+	 * the timestamp, otherwise the dormancy signal collapses
+	 * to "this op was attempted recently" (which the
+	 * invocation counter above already encodes) instead of
+	 * "this op did useful work recently".  RELAXED store: a
+	 * single dispatch is a single writer to its op's slot;
+	 * cross-op sibling races are tolerated -- last writer
+	 * wins, which is the "most recent observed success"
+	 * semantics dump_stats consumes for dormancy detection.
+	 * 0 stays "never succeeded" because we only store here
+	 * (the create_shm() memset already zeroed the array). */
+	if (ret != FAIL && shm_published != NULL) {
+		__atomic_store_n(
+			&shm->stats.childop.last_success_ts[op],
+			__atomic_load_n(
+				&shm_published->fleet_op_count,
+				__ATOMIC_RELAXED),
+			__ATOMIC_RELAXED);
+	}
+}
+
+/*
  * This is the child main loop, entered after init_child has completed
  * from the fork_children() loop.
  */
@@ -949,28 +1018,8 @@ void child_process(struct childdata *child, int childno)
 		if (watch_taint)
 			childop_note_taint(child, op, tainted_before);
 
-		if (is_alt_op) {
-			/* Per-op timeout_missed bump: the op returned before
-			 * the alarm armed above could fire.  sigalrm_pending
-			 * is cleared by the iter-top SIGALRM block and only
-			 * re-set by the handler, so == 0 here means no fire
-			 * inside this iter's arm/disarm window; the fired
-			 * case credits timeout_observed at the next iter's
-			 * top instead. */
-			if (sigalrm_pending == 0)
-				__atomic_add_fetch(
-					&shm->stats.childop.timeout_missed[op],
-					1, __ATOMIC_RELAXED);
-			alarm(0);
-			/* Lossless op-count: sole writer (this child), so
-			 * RELAXED is sufficient — nothing orders against this
-			 * counter; the consumer loads RELAXED. */
-			if (child->stats_ring != NULL)
-				__atomic_fetch_add(&child->stats_ring->lossless_op_count,
-						   1, __ATOMIC_RELAXED);
-			stats_ring_enqueue(child->stats_ring,
-					   STATS_FIELD_OP_COUNT, 0, 1);
-		}
+		if (is_alt_op)
+			childop_disarm_and_count(child, op);
 
 		/* Feed the per-call clean edge delta into the per-op budget
 		 * multiplier and the canary-queue input counter
@@ -1026,42 +1075,8 @@ void child_process(struct childdata *child, int childno)
 			}
 		}
 
-		/* Per-op invocation tally for the canary queue's window
-		 * measurement.  Bumped per alt-op iteration regardless of
-		 * KCOV availability (the canary queue's window-size logic
-		 * must work even on builds without kcov), at the same
-		 * post-call point so a crash mid-call is not counted.
-		 * Skip CHILD_OP_SYSCALL -- parent_stats.op_count already
-		 * aggregates that path. */
-		if (is_alt_op) {
-			__atomic_fetch_add(
-				&shm->stats.childop.invocations[op],
-				1UL, __ATOMIC_RELAXED);
-
-			/* Per-op "last successful dispatch" timestamp, sampled
-			 * from the fleet clock the parent publishes for the
-			 * strategy rotation.  Only stamped when the
-			 * op returned SUCCESS -- a FAIL return covers throttled
-			 * / setup-failed / skipped paths and must not refresh
-			 * the timestamp, otherwise the dormancy signal collapses
-			 * to "this op was attempted recently" (which the
-			 * invocation counter above already encodes) instead of
-			 * "this op did useful work recently".  RELAXED store: a
-			 * single dispatch is a single writer to its op's slot;
-			 * cross-op sibling races are tolerated -- last writer
-			 * wins, which is the "most recent observed success"
-			 * semantics dump_stats consumes for dormancy detection.
-			 * 0 stays "never succeeded" because we only store here
-			 * (the create_shm() memset already zeroed the array). */
-			if (ret != FAIL && shm_published != NULL) {
-				__atomic_store_n(
-					&shm->stats.childop.last_success_ts[op],
-					__atomic_load_n(
-						&shm_published->fleet_op_count,
-						__ATOMIC_RELAXED),
-					__ATOMIC_RELAXED);
-			}
-		}
+		if (is_alt_op)
+			childop_note_invocation(op, ret);
 
 		__atomic_add_fetch(&child->op_nr, 1, __ATOMIC_RELAXED);
 
