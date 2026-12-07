@@ -255,6 +255,86 @@ static void select_chain_source(struct chain_run_state *s)
 	}
 }
 
+/*
+ * Snapshot the dispatched call into the chain buffer.  Done
+ * after dispatch returns so the args reflect any Phase 1
+ * retval substitution and the retval is the kernel's actual
+ * return.  cmp-mode steps have step_found_new == false
+ * (kcov_collect was skipped) — they still get recorded in
+ * the chain so saves preserve chain shape, but they don't
+ * by themselves trigger a chain save.
+ */
+static void chain_record_step(struct chain_run_state *s,
+			      const struct syscallrecord *rec)
+{
+	if (s->steps_recorded < MAX_SEQ_LEN) {
+		struct chain_step *cs = &s->steps[s->steps_recorded++];
+
+		cs->nr = rec->nr;
+		cs->do32bit = rec->do32bit;
+		cs->args[0] = rec->a1;
+		cs->args[1] = rec->a2;
+		cs->args[2] = rec->a3;
+		cs->args[3] = rec->a4;
+		cs->args[4] = rec->a5;
+		cs->args[5] = rec->a6;
+		cs->retval = rec->retval;
+	}
+}
+
+/*
+ * Chain-restype classifier.  Runs unconditionally after
+ * every dispatched step -- classify itself is cheap (a
+ * handful of NR compares) and the OFF gate lives inside
+ * chain_restype_apply_bias, not here, so
+ * chain_restype_produced remains an always-on
+ * observability counter.  Producer classify runs on the
+ * step's ACTUAL dispatched args + retval so socket-tcp's
+ * (family, type) check and bpf-map-fd's cmd check see
+ * what the kernel actually got.  Non-OFF only: OFF must
+ * stay byte-identical to today, including the counter
+ * writes -- an OFF run must not perturb shm->stats fields
+ * that a follow-up A/B differences against a pre-row
+ * baseline.
+ */
+static void chain_restype_observe_step(struct chain_run_state *s,
+				       const struct syscallrecord *rec)
+{
+	if (chain_resource_typing_mode != CHAIN_RESTYPE_MODE_OFF) {
+		unsigned long step_args[6] = {
+			rec->a1, rec->a2, rec->a3,
+			rec->a4, rec->a5, rec->a6,
+		};
+		int pkind = chain_restype_classify_producer(
+				rec->nr, rec->do32bit,
+				step_args, rec->retval);
+		unsigned int k;
+
+		if (pkind >= 0) {
+			__atomic_fetch_add(
+				&shm->stats.chain_restype.produced[pkind],
+				1UL, __ATOMIC_RELAXED);
+			s->producer_kinds_seen |= (1u << pkind);
+		}
+
+		/* Pair detection.  For every producer kind already
+		 * seen in this chain, check whether THIS step is a
+		 * consumer of that kind.  Bit set means the chain
+		 * carried a producer->consumer pair, which is the
+		 * chain_restype_save[k] / chain_restype_replay_win[k]
+		 * gate at record_chain_outcome time. */
+		for (k = 0; k < CHAIN_RESTYPE_NR; k++) {
+			if ((s->producer_kinds_seen & (1u << k)) == 0)
+				continue;
+			if (chain_restype_classify_consumer(
+				    (enum chain_resource_kind)k,
+				    rec->nr, rec->do32bit,
+				    step_args) >= 0)
+				s->pair_kinds_seen |= (1u << k);
+		}
+	}
+}
+
 static bool execute_chain_steps(struct childdata *child,
 				struct chain_run_state *s)
 {
@@ -365,73 +445,8 @@ static bool execute_chain_steps(struct childdata *child,
 		if (step_ret == FAIL)
 			return FAIL;
 
-		/* Snapshot the dispatched call into the chain buffer.  Done
-		 * after dispatch returns so the args reflect any Phase 1
-		 * retval substitution and the retval is the kernel's actual
-		 * return.  cmp-mode steps have step_found_new == false
-		 * (kcov_collect was skipped) — they still get recorded in
-		 * the chain so saves preserve chain shape, but they don't
-		 * by themselves trigger a chain save. */
-		if (s->steps_recorded < MAX_SEQ_LEN) {
-			struct chain_step *cs = &s->steps[s->steps_recorded++];
-
-			cs->nr = rec->nr;
-			cs->do32bit = rec->do32bit;
-			cs->args[0] = rec->a1;
-			cs->args[1] = rec->a2;
-			cs->args[2] = rec->a3;
-			cs->args[3] = rec->a4;
-			cs->args[4] = rec->a5;
-			cs->args[5] = rec->a6;
-			cs->retval = rec->retval;
-		}
-
-		/* Chain-restype classifier.  Runs unconditionally after
-		 * every dispatched step -- classify itself is cheap (a
-		 * handful of NR compares) and the OFF gate lives inside
-		 * chain_restype_apply_bias, not here, so
-		 * chain_restype_produced remains an always-on
-		 * observability counter.  Producer classify runs on the
-		 * step's ACTUAL dispatched args + retval so socket-tcp's
-		 * (family, type) check and bpf-map-fd's cmd check see
-		 * what the kernel actually got.  Non-OFF only: OFF must
-		 * stay byte-identical to today, including the counter
-		 * writes -- an OFF run must not perturb shm->stats fields
-		 * that a follow-up A/B differences against a pre-row
-		 * baseline. */
-		if (chain_resource_typing_mode != CHAIN_RESTYPE_MODE_OFF) {
-			unsigned long step_args[6] = {
-				rec->a1, rec->a2, rec->a3,
-				rec->a4, rec->a5, rec->a6,
-			};
-			int pkind = chain_restype_classify_producer(
-					rec->nr, rec->do32bit,
-					step_args, rec->retval);
-			unsigned int k;
-
-			if (pkind >= 0) {
-				__atomic_fetch_add(
-					&shm->stats.chain_restype.produced[pkind],
-					1UL, __ATOMIC_RELAXED);
-				s->producer_kinds_seen |= (1u << pkind);
-			}
-
-			/* Pair detection.  For every producer kind already
-			 * seen in this chain, check whether THIS step is a
-			 * consumer of that kind.  Bit set means the chain
-			 * carried a producer->consumer pair, which is the
-			 * chain_restype_save[k] / chain_restype_replay_win[k]
-			 * gate at record_chain_outcome time. */
-			for (k = 0; k < CHAIN_RESTYPE_NR; k++) {
-				if ((s->producer_kinds_seen & (1u << k)) == 0)
-					continue;
-				if (chain_restype_classify_consumer(
-					    (enum chain_resource_kind)k,
-					    rec->nr, rec->do32bit,
-					    step_args) >= 0)
-					s->pair_kinds_seen |= (1u << k);
-			}
-		}
+		chain_record_step(s, rec);
+		chain_restype_observe_step(s, rec);
 
 		/*
 		 * Commit the pending type-graph handoff, if apply_chain_
