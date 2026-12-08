@@ -8,15 +8,19 @@
 #include "random.h"
 #include "rnd.h"
 
-/* ISO socket address — added in kernel 5.10; not yet in all libbluetooth versions */
 #ifndef BTPROTO_ISO
 #define BTPROTO_ISO     8
+#endif
+
+/*
+ * The kernel's ISO socket address (include/net/bluetooth/iso.h) less its
+ * broadcast tail.  bluez's bluetooth.h defines BTPROTO_ISO without it.
+ */
 struct sockaddr_iso {
 	sa_family_t	iso_family;
 	bdaddr_t	iso_bdaddr;
-	__u8		iso_bdaddr_type;
+	uint8_t		iso_bdaddr_type;
 };
-#endif
 
 static void bluetooth_gen_sockaddr(__unused__ struct socket_triplet *triplet, struct sockaddr **addr, socklen_t *addrlen)
 {
