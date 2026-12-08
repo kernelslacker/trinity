@@ -190,6 +190,7 @@ void rxrpc_sockopt_self_check(void);
 void nfc_sockopt_self_check(void);
 void phonet_sockopt_self_check(void);
 void atm_sockopt_self_check(void);
+void bluetooth_sockopt_self_check(void);
 void setsockopt_self_check(void);
 void params_self_check(void);
 void canary_window_self_check(void);
@@ -1100,6 +1101,11 @@ int main(int argc, char **argv)
 	printf("  atm_sockopt_self_check ... ");
 	fflush(stdout);
 	atm_sockopt_self_check();
+	printf("OK\n");
+
+	printf("  bluetooth_sockopt_self_check ... ");
+	fflush(stdout);
+	bluetooth_sockopt_self_check();
 	printf("OK\n");
 
 	printf("  setsockopt_self_check ... ");

@@ -832,6 +832,12 @@ FAKE_SRCS	+= phonet_sockopt_test.c
 PARENT_SRCS	+= $(TOP)/net/proto/atm.c
 FAKE_SRCS	+= atm_sockopt_test.c
 
+# net/proto/bluetooth.c brings the Bluetooth option builder, whose
+# options and values bluetooth_sockopt_test.c holds to what the handlers
+# in net/bluetooth/ take.  Both compile to nothing without USE_BLUETOOTH.
+PARENT_SRCS	+= $(TOP)/net/proto/bluetooth.c
+FAKE_SRCS	+= bluetooth_sockopt_test.c
+
 # fds/signalfd.c brings the signalfd pool's provider, which registers itself
 # at load time.  signalfd_pool_test.c runs its init hook against the
 # object-pool hooks in fake_objects.c.
