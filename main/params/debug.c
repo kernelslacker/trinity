@@ -55,17 +55,25 @@ bool parse_writer_pin_options(int opt, const char *name, char *arg)
 
 	if (strcmp("writer-watch", name) == 0) {
 		const char *p = arg;
-		const char *sign_check = arg;
+		const char *sign_check;
 		char *end = NULL;
 		unsigned long val;
+
+		/* Accept either bare hex or 0x-prefixed; strtoul
+		 * with base 16 handles a leading 0x but errno=0
+		 * + end==start is our only error signal. */
+		if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
+			p += 2;
 
 		/*
 		 * strtoul() silently accepts a leading '-'/'+' even in
 		 * base 16, wrapping a negative value into a huge address.
 		 * Reject a sign up front (after any leading whitespace)
 		 * so "-1", "+0x10" etc. are diagnosed rather than turned
-		 * into a wild watch address.
+		 * into a wild watch address.  Look past the 0x prefix
+		 * stripped above, which exposes the sign of "0x-10".
 		 */
+		sign_check = p;
 		while (isspace((unsigned char)*sign_check))
 			sign_check++;
 		if (*sign_check == '-' || *sign_check == '+') {
@@ -74,11 +82,6 @@ bool parse_writer_pin_options(int opt, const char *name, char *arg)
 			exit(EXIT_FAILURE);
 		}
 
-		/* Accept either bare hex or 0x-prefixed; strtoul
-		 * with base 16 handles a leading 0x but errno=0
-		 * + end==start is our only error signal. */
-		if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
-			p += 2;
 		errno = 0;
 		val = strtoul(p, &end, 16);
 		if (errno != 0 || end == p ||

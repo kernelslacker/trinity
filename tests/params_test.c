@@ -462,6 +462,9 @@ static void check_numbers(void)
 		     out->writer_watch_addr == 0x7f001000UL);
 	PARAMS_CHECK(refuses(ARGS("--writer-watch=-1"), "as hex address"));
 	PARAMS_CHECK(refuses(ARGS("--writer-watch= +10"), "as hex address"));
+	PARAMS_CHECK(refuses(ARGS("--writer-watch=0x-10"), "as hex address"));
+	PARAMS_CHECK(refuses(ARGS("--writer-watch=0X+10"), "as hex address"));
+	PARAMS_CHECK(refuses(ARGS("--writer-watch=0x -10"), "as hex address"));
 	PARAMS_CHECK(refuses(ARGS("--writer-watch=0x"), "as hex address"));
 	PARAMS_CHECK(refuses(ARGS("--writer-watch=10g"), "as hex address"));
 	PARAMS_CHECK(refuses(ARGS("--writer-watch=0"), "disables the watch"));
