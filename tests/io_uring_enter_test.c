@@ -14,6 +14,7 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include "child.h"		/* struct childdata */
 #include "debug.h"		/* BUG */
 #include "fake_objects.h"	/* fake_get_objhead, fake_{alloc,add}_object */
 #include "fd.h"			/* PROTECTED_FD_HIGH_BASE */
@@ -27,6 +28,7 @@
 extern bool (*fake_syscall)(long number, const unsigned long a[6],
 			    long *ret);	/* landlock_test.c */
 extern int fake_random_fd;		/* fake_stubs.c */
+extern struct childdata *fake_this_child;	/* fake_shm.c */
 
 /* Where the model puts the ring fields, about where struct io_rings has
  * them; the SQ index array follows the CQEs, as in the kernel. */
@@ -237,13 +239,62 @@ static void build_sqes(int drawn, int fd)
 		BUG("io_uring_enter: no SQE carries a garbage op");
 }
 
+/*
+ * A child holding a protected fd below the base, where an fd another
+ * child put in an SQE can name it, submits nothing and builds nothing;
+ * one that parked its fds there submits.
+ */
+static void check_unparked_child(void)
+{
+	struct io_uringobj *ring = get_io_uring_ring();
+	unsigned int *tail = (unsigned int *)
+			     ((char *) ring->sq_ring + ring->off_tail);
+	struct io_uring_sqe *sqes = ring->sqes;
+	static struct childdata child;
+	struct syscallrecord rec;
+
+	memset(&child, 0, sizeof(child));
+	child.kcov.fd = POOL_FD;
+	child.kcov.cmp_fd = -1;
+	child.tainted_fd = -1;
+	child.fail_nth_fd = -1;
+	fake_this_child = &child;
+	fake_random_fd = POOL_FD;
+
+	*tail = 0;
+	memset(sqes, 0, sizeof(*sqes));
+	memset(&rec, 0, sizeof(rec));
+	rec.a2 = 1;
+	syscall_io_uring_enter.sanitise(&rec);
+	if (rec.a2 != 0)
+		BUG("io_uring_enter: a child with a protected fd below the base submits");
+	if (*tail != 0 || sqes[0].user_data != 0 || sqes[0].opcode != 0)
+		BUG("io_uring_enter: a child with a protected fd below the base builds SQEs");
+
+	child.kcov.fd = PROTECTED_FD_HIGH_BASE + 2;
+	memset(&rec, 0, sizeof(rec));
+	syscall_io_uring_enter.sanitise(&rec);
+	if (rec.a2 == 0)
+		BUG("io_uring_enter: a child that parked its protected fds submits nothing");
+
+	fake_random_fd = -1;
+	fake_this_child = NULL;
+}
+
 void io_uring_enter_self_check(void);
 void io_uring_enter_self_check(void)
 {
+	/* The canary pool's directory stays open once its suite has run,
+	 * below the base under a soft RLIMIT_NOFILE that is not above it. */
+	if (lowest_protected_fd_in_range(STDERR_FILENO + 1,
+					 PROTECTED_FD_HIGH_BASE - 1) >= 0)
+		BUG("io_uring_enter: an earlier suite left a protected fd below the base");
+
 	make_rings();
 	build_sqes(POOL_FD, POOL_FD);
 	/* Protected here, and another child's: where children park theirs. */
 	build_sqes(STDERR_FILENO, -1);
 	build_sqes(PROTECTED_FD_HIGH_BASE + 1, -1);
+	check_unparked_child();
 	destroy_rings();
 }

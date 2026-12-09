@@ -2,6 +2,7 @@
  *   SYSCALL_DEFINE6(io_uring_enter, unsigned int, fd, u32, to_submit, u32, min_complete, u32, flags, const sigset_t __user *, sig, size_t, sigsz)
  */
 #include <string.h>
+#include <unistd.h>
 
 #include "arch.h"
 #include "fd.h"
@@ -176,6 +177,20 @@ static void sanitise_io_uring_enter(struct syscallrecord *rec)
 	unsigned int mask, head, tail, idx, to_submit;
 	struct trinity_io_uring_sqe *sqes;
 	unsigned int *sq_array;
+
+	/*
+	 * A child that could not park a protected fd at or above
+	 * PROTECTED_FD_HIGH_BASE (its soft RLIMIT_NOFILE not above it) holds
+	 * it where an fd another child put in an SQE can name it.  It submits
+	 * nothing, and builds no SQEs: in a run where no child could park its
+	 * fds the ring then holds none, should a rewrite after this sanitiser
+	 * make the count nonzero again.
+	 */
+	if (lowest_protected_fd_in_range(STDERR_FILENO + 1,
+					 PROTECTED_FD_HIGH_BASE - 1) >= 0) {
+		rec->a2 = 0;
+		return;
+	}
 
 	ring = get_io_uring_ring();
 	/*
