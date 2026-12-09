@@ -6,7 +6,9 @@
  */
 
 #include <stdbool.h>
+#include <stdio.h>
 #include <time.h>
+#include <unistd.h>		/* usleep, which the fake clock runs */
 
 #include "debug.h"		/* BUG */
 #include "exit.h"
@@ -210,6 +212,63 @@ static void max_runtime_spans_epochs(void)
 		BUG("run limits: --max-runtime counted from the epoch, not the run");
 }
 
+/*
+ * A time limit counts whole seconds from its start, not ticks of the
+ * seconds field: from a start at x.9 s the field has ticked by x+1.1 s,
+ * with 0.2 s gone of a limit of one second.  The limit falls due at
+ * x+1.9 s, to the nanosecond.
+ */
+static void time_limits_wait_for_the_deadline(void)
+{
+	static const struct {
+		const char *what;
+		unsigned int timeout;
+		unsigned int runtime;
+		enum exit_reasons reason;
+	} limits[] = {
+		{ "--epoch-timeout", 1, 0, EXIT_EPOCH_DONE },
+		{ "--max-runtime", 0, 1, EXIT_MAX_RUNTIME },
+	};
+	struct timespec start;
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(limits); i++) {
+		fake_parent_reset();
+		fake_clock_start();
+		syscalls_todo = 0;
+		epoch_iterations = 0;
+		epoch_timeout = limits[i].timeout;
+		max_runtime = limits[i].runtime;
+
+		usleep(900000);
+		clock_gettime(CLOCK_MONOTONIC, &start);
+
+		usleep(200000);
+		check_run_limits(&start, &start);
+		if (__atomic_load_n(&shm->exit_reason, __ATOMIC_RELAXED) !=
+		    STILL_RUNNING) {
+			fprintf(stderr, "limit: %s\n", limits[i].what);
+			BUG("run limits: a limit of 1 s fired 0.2 s after its start");
+		}
+
+		usleep(799999);
+		check_run_limits(&start, &start);
+		if (__atomic_load_n(&shm->exit_reason, __ATOMIC_RELAXED) !=
+		    STILL_RUNNING) {
+			fprintf(stderr, "limit: %s\n", limits[i].what);
+			BUG("run limits: a limit fired 1 us before its deadline");
+		}
+
+		usleep(1);
+		check_run_limits(&start, &start);
+		if (__atomic_load_n(&shm->exit_reason, __ATOMIC_RELAXED) !=
+		    limits[i].reason) {
+			fprintf(stderr, "limit: %s\n", limits[i].what);
+			BUG("run limits: a limit did not fire at its deadline");
+		}
+	}
+}
+
 void run_limits_self_check(void);
 void run_limits_self_check(void)
 {
@@ -226,6 +285,7 @@ void run_limits_self_check(void)
 	taint_tick_keeps_its_reason();
 	count_spans_epochs();
 	max_runtime_spans_epochs();
+	time_limits_wait_for_the_deadline();
 
 	syscalls_todo = 0;
 	epoch_iterations = 0;

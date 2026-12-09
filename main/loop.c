@@ -200,6 +200,7 @@ void check_run_limits(const struct timespec *run_start,
 		      const struct timespec *epoch_start)
 {
 	struct timespec now;
+	long long run_ns, epoch_ns;
 
 	/*
 	 * -N budgets the whole run, so it counts total_op_count, which no
@@ -222,8 +223,12 @@ void check_run_limits(const struct timespec *run_start,
 
 	clock_gettime(CLOCK_MONOTONIC, &now);
 
-	if (max_runtime &&
-	    (unsigned int)(now.tv_sec - run_start->tv_sec) >= max_runtime) {
+	/* From whole timestamps: the seconds fields alone would call a start
+	 * at 500.9 s a second old at 501.1 s, firing a limit up to a second
+	 * early. */
+	run_ns = (now.tv_sec - run_start->tv_sec) * 1000000000LL +
+		 (now.tv_nsec - run_start->tv_nsec);
+	if (max_runtime && run_ns >= max_runtime * 1000000000LL) {
 		output(0, "Max runtime %u seconds reached.\n", max_runtime);
 		panic(EXIT_MAX_RUNTIME);
 	}
@@ -234,7 +239,9 @@ void check_run_limits(const struct timespec *run_start,
 	}
 
 	if (epoch_timeout) {
-		if ((unsigned int)(now.tv_sec - epoch_start->tv_sec) >= epoch_timeout) {
+		epoch_ns = (now.tv_sec - epoch_start->tv_sec) * 1000000000LL +
+			   (now.tv_nsec - epoch_start->tv_nsec);
+		if (epoch_ns >= epoch_timeout * 1000000000LL) {
 			output(0, "Epoch timeout %u seconds reached.\n", epoch_timeout);
 			if (panic(EXIT_EPOCH_DONE))
 				final_state_save();
