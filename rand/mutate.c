@@ -131,7 +131,7 @@ unsigned long mutate_value(unsigned long val)
 		return __builtin_bswap64(val);
 	case 5:
 		/* Single-bit flip -- toggles one flag/permission bit */
-		return val ^ (1UL << rnd_modulo_u32(WORD_BIT));
+		return val ^ (1UL << rnd_modulo_u32(sizeof(val) * CHAR_BIT));
 	case 6: {
 		/* Arithmetic delta +/- 1..128 */
 		unsigned long delta = rnd_modulo_u32(128) + 1;

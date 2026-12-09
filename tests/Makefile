@@ -1725,6 +1725,10 @@ FAKE_SRCS	+= devices_test.c
 # rand/mutate.c is linked above for arg_list_test.c.
 FAKE_SRCS	+= mutate_test.c
 
+# interesting_numbers_test.c holds rand/interesting-numbers.c, linked above
+# for epoll_volatility_test.c, to the 64-bit values of a 64-bit long.
+FAKE_SRCS	+= interesting_numbers_test.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

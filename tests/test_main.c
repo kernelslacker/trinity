@@ -203,6 +203,7 @@ void rotation_event_self_check(void);
 void post_mortem_self_check(void);
 void devices_self_check(void);
 void mutate_self_check(void);
+void interesting_numbers_self_check(void);
 
 #define DEFAULT_TEST_SEED	0xa17e57ULL
 
@@ -1175,6 +1176,11 @@ int main(int argc, char **argv)
 	printf("  mutate_self_check ... ");
 	fflush(stdout);
 	mutate_self_check();
+	printf("OK\n");
+
+	printf("  interesting_numbers_self_check ... ");
+	fflush(stdout);
+	interesting_numbers_self_check();
 	printf("OK\n");
 
 	return 0;

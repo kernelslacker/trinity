@@ -39,7 +39,7 @@ static const unsigned long boundary_values[] = {
 	0x200000,			/* 2MB hugepage size */
 	0x40000000,			/* 1GB hugepage size */
 	0xffffffff,			/* UINT_MAX */
-#if WORD_BIT == 64
+#if __SIZEOF_LONG__ == 8
 	0x100000000UL,			/* UINT_MAX + 1 */
 	0x7ffffffffffffffeUL,		/* LONG_MAX - 1 */
 	0x7fffffffffffffffUL,		/* LONG_MAX */
@@ -100,7 +100,7 @@ unsigned long get_sizeof_boundary_value(void)
 		0x7fffffff,				/* INT_MAX */
 		0x80000000,				/* INT_MIN (unsigned) */
 		0xffffffff,				/* UINT_MAX */
-#if WORD_BIT == 64
+#if __SIZEOF_LONG__ == 8
 		0x7fffffffffffffffUL,			/* LONG_MAX */
 		0x8000000000000000UL,			/* LONG_MIN (unsigned) */
 		0xffffffffffffffffUL,			/* ULONG_MAX */
@@ -176,7 +176,7 @@ unsigned int get_interesting_32bit_value(void)
 	}
 }
 
-#if WORD_BIT != 32
+#if __SIZEOF_LONG__ == 8
 static unsigned long per_arch_interesting_addr(unsigned long low)
 {
 	int i = 0;
@@ -206,6 +206,7 @@ static unsigned long per_arch_interesting_addr(unsigned long low)
 	case 0: return MODULE_ADDR | (low & 0x03ffffff);		// module region
 	case 1: return KERNEL_ADDR | (low & 0x0fffff);			// kernel text
 	case 2: return TASK_SIZE - 1;					// last user VA
+	}
 #elif defined(__loongarch64)
 	i = rnd_modulo_u32(4);
 
@@ -219,7 +220,7 @@ static unsigned long per_arch_interesting_addr(unsigned long low)
 
 	return i | low;
 }
-#endif	/* WORD_BIT */
+#endif	/* __SIZEOF_LONG__ */
 
 unsigned long get_interesting_value(void)
 {
@@ -235,7 +236,7 @@ unsigned long get_interesting_value(void)
 	}
 
 	low = (rnd_u32() & 0xf) ? low : plus_minus_arith(low);	// 1 in 16 call plus_minus_arith
-#if WORD_BIT != 32
+#if __SIZEOF_LONG__ == 8
 
 	if (ONE_IN(4)) {
 		switch (rnd_modulo_u32(14)) {
@@ -256,6 +257,6 @@ unsigned long get_interesting_value(void)
 		}
 	}
 
-#endif	/* WORD_BIT */
+#endif	/* __SIZEOF_LONG__ */
 	return low;
 }

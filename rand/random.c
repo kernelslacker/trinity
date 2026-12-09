@@ -35,12 +35,13 @@ unsigned long set_rand_bitmask(unsigned int num, const unsigned long *values)
 }
 
 /*
- * Pick a random power of two between 2^0 and 2^(WORD_BIT-1)
+ * Pick a random power of two between 2^0 and 2^(size-1), size held to the
+ * bits of an unsigned long
  */
 unsigned long rand_single_bit(unsigned char size)
 {
-	if (size > WORD_BIT)
-		size = WORD_BIT;
+	if (size > sizeof(unsigned long) * CHAR_BIT)
+		size = sizeof(unsigned long) * CHAR_BIT;
 
 	return (1UL << rnd_modulo_u32(size));
 }
@@ -63,8 +64,8 @@ static unsigned long randbits(int limit)
 /*
  * u64-strict sibling of rand_single_bit().  Shifts a 1ULL so the
  * result distributes across all 64 bits regardless of host word
- * size; rand_single_bit() clamps to WORD_BIT and on a 32-bit host
- * can never set a bit above position 31.
+ * size; rand_single_bit() clamps to the bits of an unsigned long and
+ * on a 32-bit host can never set a bit above position 31.
  */
 static u64 rand_single_bit64(unsigned char size)
 {
@@ -101,7 +102,7 @@ static unsigned long rept_byte(void)
 
 	r = (r << 8) | r;
 	r = (r << 16) | r;
-#if WORD_BIT == 64
+#if __SIZEOF_LONG__ == 8
 	r = (r << 32) | r;
 #endif
 	return r;
