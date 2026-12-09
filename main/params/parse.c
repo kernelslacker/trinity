@@ -7,6 +7,7 @@
  * they live here so the family files don't need to redeclare them.
  */
 
+#include <ctype.h>
 #include <errno.h>
 #include <getopt.h>
 #include <limits.h>
@@ -32,6 +33,7 @@
  */
 bool parse_duration(const char *s, unsigned int *out)
 {
+	const char *sign = s;
 	char *end;
 	unsigned long val;
 	unsigned long mult = 1;
@@ -39,7 +41,10 @@ bool parse_duration(const char *s, unsigned int *out)
 	if (s == NULL || *s == '\0')
 		return false;
 
-	if (s[0] == '-' || s[0] == '+')
+	/* strtoul() skips whitespace before the sign it accepts. */
+	while (isspace((unsigned char)*sign))
+		sign++;
+	if (*sign == '-' || *sign == '+')
 		return false;
 
 	errno = 0;
@@ -82,6 +87,7 @@ bool parse_duration(const char *s, unsigned int *out)
 bool parse_unsigned(const char *s, const char *name,
 			   bool allow_zero, unsigned long *out)
 {
+	const char *sign = s;
 	char *end;
 	unsigned long val;
 
@@ -94,8 +100,11 @@ bool parse_unsigned(const char *s, const char *name,
 	 * strtoul() silently accepts a leading '-' and returns the negation
 	 * modulo ULONG_MAX+1, turning "-1" into a huge "unsigned" limit.
 	 * Reject it up front so the parser matches its documented contract.
+	 * It skips whitespace before the sign, so look past that too.
 	 */
-	if (s[0] == '-' || s[0] == '+') {
+	while (isspace((unsigned char)*sign))
+		sign++;
+	if (*sign == '-' || *sign == '+') {
 		outputerr("--%s: negative value '%s' not allowed\n", name, s);
 		return false;
 	}

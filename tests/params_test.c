@@ -423,6 +423,13 @@ static void check_numbers(void)
 			     "negative value '-1' not allowed"));
 	PARAMS_CHECK(refuses(ARGS("--epoch-iterations=+1"),
 			     "negative value '+1' not allowed"));
+	/* strtoul() skips whitespace before the sign it accepts. */
+	PARAMS_CHECK(refuses(ARGS("--epoch-iterations= -1"),
+			     "negative value ' -1' not allowed"));
+	PARAMS_CHECK(refuses(ARGS("-N", "\t-1"),
+			     "negative value '\t-1' not allowed"));
+	PARAMS_CHECK(refuses(ARGS("-N", " \n+1"),
+			     "negative value ' \n+1' not allowed"));
 	PARAMS_CHECK(refuses(ARGS("--epoch-iterations=12x"),
 			     "can't parse '12x' as a number"));
 	PARAMS_CHECK(refuses(ARGS("--epoch-iterations="), "missing value"));
@@ -463,7 +470,7 @@ static void check_numbers(void)
 static void check_durations(void)
 {
 	static const char *const bad[] = {
-		"0", "", "-5", "+5", "5x", "5ms", "m",
+		"0", "", "-5", "+5", " -5", "\t+5", "5x", "5ms", "m",
 		"99999999999999999999999",
 	};
 	char opt[64];
