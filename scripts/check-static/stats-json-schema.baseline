@@ -419,18 +419,28 @@ kcov	object?
   kcov.transition_distinct_edges	u64
   kcov.top_syscalls	array
     kcov.top_syscalls.name	str
+    kcov.top_syscalls.nr	u32
+    kcov.top_syscalls.arch	str
     kcov.top_syscalls.edges	u64
   kcov.top_recent_growth	array
     kcov.top_recent_growth.name	str
+    kcov.top_recent_growth.nr	u32
+    kcov.top_recent_growth.arch	str
     kcov.top_recent_growth.delta	u64
   kcov.top_transition_syscalls	array
     kcov.top_transition_syscalls.name	str
+    kcov.top_transition_syscalls.nr	u32
+    kcov.top_transition_syscalls.arch	str
     kcov.top_transition_syscalls.transitions	u64
   kcov.top_transition_recent_growth	array
     kcov.top_transition_recent_growth.name	str
+    kcov.top_transition_recent_growth.nr	u32
+    kcov.top_transition_recent_growth.arch	str
     kcov.top_transition_recent_growth.delta	u64
   kcov.cold_syscalls	array
     kcov.cold_syscalls.name	str
+    kcov.cold_syscalls.nr	u32
+    kcov.cold_syscalls.arch	str
     kcov.cold_syscalls.edges	u64
     kcov.cold_syscalls.last_edge_at	u64
 minicorpus	object?

@@ -1590,6 +1590,12 @@ FAKE_SRCS	+= kcov_topn_test.c
 PARENT_SRCS	+= $(TOP)/stats/json/syscalls.c
 FAKE_SRCS	+= json_syscalls_test.c
 
+# stats/json/kcov.c brings the --stats-json KCOV section, whose top-Ns and
+# cold list json_kcov_test.c holds to the table and ABI of the syscall
+# they name.
+PARENT_SRCS	+= $(TOP)/stats/json/kcov.c
+FAKE_SRCS	+= json_kcov_test.c
+
 # stats/dump/strategy.c and stats/periodic/strategy-topn.c bring the
 # end-of-run strategy summary, whose per-syscall rows
 # strategy_dump_test.c holds to the ABI of the syscall they name.

@@ -142,55 +142,74 @@ static void json_emit_kcov_transition_globals(void)
 		kc_tedges, kc_tdistinct);
 }
 
-static void json_emit_kcov_topn(const struct syscalltable *table,
-				unsigned int nr_syscalls_to_scan)
+/* The head of a row naming one table's syscall: its name, number and
+ * ABI.  A biarch build's two tables give one name to a syscall's 32- and
+ * 64-bit twins and one number to different syscalls, so a row says which
+ * it is, as the syscalls array's rows do.  @id is the (number, ABI) pair
+ * the top-Ns rank, arch * MAX_NR_SYSCALL + nr. */
+static void json_emit_kcov_syscall_head(unsigned int id)
 {
-	unsigned int i, j;
-	unsigned int top_nr[10];
+	bool do32 = id >= MAX_NR_SYSCALL;
+	unsigned int nr = id % MAX_NR_SYSCALL;
+	const struct syscalltable *table;
+	struct syscallentry *entry;
+
+	if (!biarch)
+		table = syscalls;
+	else
+		table = do32 ? syscalls_32bit : syscalls_64bit;
+	entry = table[nr].entry;
+	fputs("{\"name\":", stdout);
+	json_emit_string(entry ? entry->name : "???");
+	printf(",\"nr\":%u,\"arch\":\"%s\"", nr, do32 ? "32" : "64");
+}
+
+static void json_emit_kcov_topn(const unsigned int nr_per_arch[2])
+{
+	unsigned int arch, i, j;
+	unsigned int top_id[10];
 	unsigned long top_edges[10];
 	unsigned int top_count = 0;
-	unsigned int delta_nr[10];
+	unsigned int delta_id[10];
 	unsigned long delta_edges[10];
 	unsigned int delta_count = 0;
 
 	memset(top_edges, 0, sizeof(top_edges));
 	memset(delta_edges, 0, sizeof(delta_edges));
 
-	/* The rows name native syscalls, so they count the native slots:
-	 * the compat table gives the same numbers to other syscalls. */
-	for (i = 0; i < nr_syscalls_to_scan; i++) {
-		unsigned long edges = per_syscall_edges_abi(i, false);
-		unsigned long prev  =
-			kcov_shm->per_syscall.per_syscall_edges_previous[i][0];
-		unsigned long delta = sat_sub_ul(edges, prev);
+	/* Rows are (number, ABI) pairs: the compat table gives the same
+	 * numbers to other syscalls, so each counts its own ABI's slot. */
+	for (arch = 0; arch < 2; arch++) {
+		for (i = 0; i < nr_per_arch[arch]; i++) {
+			unsigned long edges = per_syscall_edges_abi(i, arch);
+			unsigned long prev  =
+				kcov_shm->per_syscall.per_syscall_edges_previous[i][arch];
+			unsigned long delta = sat_sub_ul(edges, prev);
 
-		if (edges > 0)
-			topn_push(top_edges, top_nr, &top_count, 10, edges, i);
+			if (edges > 0)
+				topn_push(top_edges, top_id, &top_count, 10,
+					  edges, arch * MAX_NR_SYSCALL + i);
 
-		if (delta > 0)
-			topn_push(delta_edges, delta_nr, &delta_count, 10, delta, i);
+			if (delta > 0)
+				topn_push(delta_edges, delta_id, &delta_count,
+					  10, delta, arch * MAX_NR_SYSCALL + i);
+		}
 	}
 
 	fputs(",\"top_syscalls\":[", stdout);
 	for (j = 0; j < top_count; j++) {
-		struct syscallentry *entry = table[top_nr[j]].entry;
-
 		if (j > 0)
 			putchar(',');
-		fputs("{\"name\":", stdout);
-		json_emit_string(entry ? entry->name : "???");
+		json_emit_kcov_syscall_head(top_id[j]);
 		printf(",\"edges\":%lu}", top_edges[j]);
 	}
 	putchar(']');
 
 	fputs(",\"top_recent_growth\":[", stdout);
 	for (j = 0; j < delta_count; j++) {
-		struct syscallentry *entry = table[delta_nr[j]].entry;
-
 		if (j > 0)
 			putchar(',');
-		fputs("{\"name\":", stdout);
-		json_emit_string(entry ? entry->name : "???");
+		json_emit_kcov_syscall_head(delta_id[j]);
 		printf(",\"delta\":%lu}", delta_edges[j]);
 	}
 	putchar(']');
@@ -202,147 +221,130 @@ static void json_emit_kcov_topn(const struct syscalltable *table,
  * directly above so the two signals share the JSON shape.  Both
  * arrays come out empty when the mode is OFF since the per-
  * syscall counters never get bumped. */
-static void json_emit_kcov_transition_topn(const struct syscalltable *table,
-					   unsigned int nr_syscalls_to_scan)
+static void json_emit_kcov_transition_topn(const unsigned int nr_per_arch[2])
 {
-	unsigned int i, j;
-	unsigned int tr_top_nr[10];
+	unsigned int arch, i, j;
+	unsigned int tr_top_id[10];
 	unsigned long tr_top_edges[10];
 	unsigned int tr_top_count = 0;
-	unsigned int tr_delta_nr[10];
+	unsigned int tr_delta_id[10];
 	unsigned long tr_delta_edges[10];
 	unsigned int tr_delta_count = 0;
 
 	memset(tr_top_edges, 0, sizeof(tr_top_edges));
 	memset(tr_delta_edges, 0, sizeof(tr_delta_edges));
-	/* The rows name native syscalls, so they count the native slots,
-	 * as top_syscalls does. */
-	for (i = 0; i < nr_syscalls_to_scan; i++) {
-		unsigned long real = __atomic_load_n(
-			&kcov_shm->transitions.per_syscall_transition_edges_real[i][0],
-			__ATOMIC_RELAXED);
-		unsigned long curr = __atomic_load_n(
-			&kcov_shm->transitions.per_syscall_transition_edges[i][0],
-			__ATOMIC_RELAXED);
-		unsigned long prev = kcov_shm->transitions.per_syscall_transition_edges_previous[i][0];
-		unsigned long delta = sat_sub_ul(curr, prev);
+	/* Rows are (number, ABI) pairs, as top_syscalls has them. */
+	for (arch = 0; arch < 2; arch++) {
+		for (i = 0; i < nr_per_arch[arch]; i++) {
+			unsigned long real = __atomic_load_n(
+				&kcov_shm->transitions.per_syscall_transition_edges_real[i][arch],
+				__ATOMIC_RELAXED);
+			unsigned long curr = __atomic_load_n(
+				&kcov_shm->transitions.per_syscall_transition_edges[i][arch],
+				__ATOMIC_RELAXED);
+			unsigned long prev = kcov_shm->transitions.per_syscall_transition_edges_previous[i][arch];
+			unsigned long delta = sat_sub_ul(curr, prev);
 
-		if (real > 0)
-			topn_push(tr_top_edges, tr_top_nr,
-				  &tr_top_count, 10, real, i);
-		if (delta > 0)
-			topn_push(tr_delta_edges, tr_delta_nr,
-				  &tr_delta_count, 10, delta, i);
+			if (real > 0)
+				topn_push(tr_top_edges, tr_top_id,
+					  &tr_top_count, 10, real,
+					  arch * MAX_NR_SYSCALL + i);
+			if (delta > 0)
+				topn_push(tr_delta_edges, tr_delta_id,
+					  &tr_delta_count, 10, delta,
+					  arch * MAX_NR_SYSCALL + i);
+		}
 	}
 
 	fputs(",\"top_transition_syscalls\":[", stdout);
 	for (j = 0; j < tr_top_count; j++) {
-		struct syscallentry *entry = table[tr_top_nr[j]].entry;
-
 		if (j > 0)
 			putchar(',');
-		fputs("{\"name\":", stdout);
-		json_emit_string(entry ? entry->name : "???");
-		printf(",\"transitions\":%lu}",
-		       tr_top_edges[j]);
+		json_emit_kcov_syscall_head(tr_top_id[j]);
+		printf(",\"transitions\":%lu}", tr_top_edges[j]);
 	}
 	putchar(']');
 
 	fputs(",\"top_transition_recent_growth\":[", stdout);
 	for (j = 0; j < tr_delta_count; j++) {
-		struct syscallentry *entry = table[tr_delta_nr[j]].entry;
-
 		if (j > 0)
 			putchar(',');
-		fputs("{\"name\":", stdout);
-		json_emit_string(entry ? entry->name : "???");
+		json_emit_kcov_syscall_head(tr_delta_id[j]);
 		printf(",\"delta\":%lu}", tr_delta_edges[j]);
 	}
 	putchar(']');
 
-	for (i = 0; i < nr_syscalls_to_scan; i++)
-		kcov_shm->transitions.per_syscall_transition_edges_previous[i][0] =
-			__atomic_load_n(
-				&kcov_shm->transitions.per_syscall_transition_edges[i][0],
-				__ATOMIC_RELAXED);
+	for (arch = 0; arch < 2; arch++)
+		for (i = 0; i < nr_per_arch[arch]; i++)
+			kcov_shm->transitions.per_syscall_transition_edges_previous[i][arch] =
+				__atomic_load_n(
+					&kcov_shm->transitions.per_syscall_transition_edges[i][arch],
+					__ATOMIC_RELAXED);
 }
 
-static void json_emit_kcov_cold_syscalls(const struct syscalltable *table,
-					 unsigned int nr_syscalls_to_scan)
+static void json_emit_kcov_cold_syscalls(const unsigned int nr_per_arch[2])
 {
-	unsigned int i;
+	unsigned int arch, i;
 	bool first_cold = true;
 
-	/* The rows name native syscalls, so they are judged by the native
-	 * ABI's counters: the compat table gives the same numbers to other
+	/* Rows are (number, ABI) pairs, each judged by its own ABI's
+	 * counters: the compat table gives the same numbers to other
 	 * syscalls. */
 	fputs(",\"cold_syscalls\":[", stdout);
-	for (i = 0; i < nr_syscalls_to_scan; i++) {
-		unsigned long slot_edges = per_syscall_edges_abi(i, false);
-		struct syscallentry *entry;
+	for (arch = 0; arch < 2; arch++) {
+		for (i = 0; i < nr_per_arch[arch]; i++) {
+			unsigned long slot_edges = per_syscall_edges_abi(i, arch);
 
-		if (slot_edges == 0)
-			continue;
-		if (!kcov_syscall_is_cold(i, false))
-			continue;
+			if (slot_edges == 0)
+				continue;
+			if (!kcov_syscall_is_cold(i, arch))
+				continue;
 
-		entry = table[i].entry;
-		if (!first_cold)
-			putchar(',');
-		fputs("{\"name\":", stdout);
-		json_emit_string(entry ? entry->name : "???");
-		printf(",\"edges\":%lu,\"last_edge_at\":%lu}",
-			slot_edges, kcov_shm->per_syscall.last_edge_at[i][0]);
-		first_cold = false;
+			if (!first_cold)
+				putchar(',');
+			json_emit_kcov_syscall_head(arch * MAX_NR_SYSCALL + i);
+			printf(",\"edges\":%lu,\"last_edge_at\":%lu}",
+				slot_edges,
+				kcov_shm->per_syscall.last_edge_at[i][arch]);
+			first_cold = false;
+		}
 	}
 	putchar(']');
 }
 
-/* Snapshot current counts for the next interval, matching text path. */
-static void json_emit_kcov_snapshot_previous(unsigned int nr_syscalls_to_scan)
+/* Snapshot current counts for the next interval, matching text path.
+ * Each ABI's slots go to its own table's length: a compat syscall
+ * numbered past the native table's end would otherwise keep a zero
+ * snapshot, and its whole count would read as growth at every dump.
+ * per_syscall_edges_abi() folds every picker-context slice into the
+ * per-arch snapshot -- previous is a per-nr per-arch total. */
+static void json_emit_kcov_snapshot_previous(const unsigned int nr_per_arch[2])
 {
-	unsigned int i;
+	unsigned int arch, i;
 
-	for (i = 0; i < nr_syscalls_to_scan; i++) {
-		unsigned int ctx;
-		unsigned long e0 = 0, e1 = 0;
-
-		/* Fold every picker-context slice into the per-arch
-		 * snapshot -- previous is a per-nr per-arch total. */
-		for (ctx = 0; ctx < PICKER_NCTX; ctx++) {
-			e0 += __atomic_load_n(
-				&kcov_shm->per_syscall.per_syscall_edges[i][ctx][0],
-				__ATOMIC_RELAXED);
-			e1 += __atomic_load_n(
-				&kcov_shm->per_syscall.per_syscall_edges[i][ctx][1],
-				__ATOMIC_RELAXED);
-		}
-		kcov_shm->per_syscall.per_syscall_edges_previous[i][0] = e0;
-		kcov_shm->per_syscall.per_syscall_edges_previous[i][1] = e1;
-	}
+	for (arch = 0; arch < 2; arch++)
+		for (i = 0; i < nr_per_arch[arch]; i++)
+			kcov_shm->per_syscall.per_syscall_edges_previous[i][arch] =
+				per_syscall_edges_abi(i, arch);
 }
 
 void json_emit_kcov_section(void)
 {
-	const struct syscalltable *table;
-	unsigned int nr_syscalls_to_scan;
+	unsigned int nr_per_arch[2];
 
 	if (kcov_shm == NULL) {
 		fputs(",\"kcov\":null", stdout);
 		return;
 	}
 
-	nr_syscalls_to_scan = biarch ? max_nr_64bit_syscalls : max_nr_syscalls;
-	if (nr_syscalls_to_scan > MAX_NR_SYSCALL)
-		nr_syscalls_to_scan = MAX_NR_SYSCALL;
-	table = biarch ? syscalls_64bit : syscalls;
+	syscall_scan_bounds(nr_per_arch);
 
 	json_emit_kcov_counters();
 	json_emit_kcov_transition_globals();
-	json_emit_kcov_topn(table, nr_syscalls_to_scan);
-	json_emit_kcov_transition_topn(table, nr_syscalls_to_scan);
-	json_emit_kcov_cold_syscalls(table, nr_syscalls_to_scan);
-	json_emit_kcov_snapshot_previous(nr_syscalls_to_scan);
+	json_emit_kcov_topn(nr_per_arch);
+	json_emit_kcov_transition_topn(nr_per_arch);
+	json_emit_kcov_cold_syscalls(nr_per_arch);
+	json_emit_kcov_snapshot_previous(nr_per_arch);
 
 	putchar('}');
 }
