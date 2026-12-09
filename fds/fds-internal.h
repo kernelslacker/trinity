@@ -38,7 +38,8 @@ extern unsigned int num_fd_providers;
 /*
  * Enable/disable accounting driven by the --enable-fds / --disable-fds
  * CLI parser and finalised by open_fds().  num_fd_providers_to_enable
- * counts request coming in from the parser; num_fd_providers_enabled and
+ * counts the providers --enable-fds names, or, when it names none,
+ * open_fds() counts every enabled one there; num_fd_providers_enabled and
  * num_fd_providers_initialized are written by the init dispatch and
  * consulted from the startup log line.
  */

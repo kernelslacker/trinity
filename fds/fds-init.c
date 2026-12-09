@@ -11,7 +11,7 @@
 #include "trinity.h"
 #include "utils.h"
 
-unsigned int num_fd_providers_to_enable = 0;	// num of --fd-enable= params
+unsigned int num_fd_providers_to_enable = 0;	// the --enable-fds names, else every enabled provider
 unsigned int num_fd_providers_enabled = 0;	// final num we enabled.
 unsigned int num_fd_providers_initialized = 0;	// num we called ->init on
 
@@ -84,6 +84,16 @@ static unsigned int __open_fds(bool do_rand)
 bool open_fds(void)
 {
 	struct list_head *node;
+
+	/* A run that names no provider, a default or --disable-fds one, brings
+	 * up every enabled provider: count them, so that the random half below
+	 * mixes their order up too. */
+	if (num_fd_providers_to_enable == 0) {
+		list_for_each(node, &fd_providers->list) {
+			if (((struct fd_provider *) node)->enabled)
+				num_fd_providers_to_enable++;
+		}
+	}
 
 	/* Open half the providers randomly, or all there are to open */
 	while (num_fd_providers_initialized < (num_fd_providers_to_enable / 2)) {
