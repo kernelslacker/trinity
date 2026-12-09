@@ -890,7 +890,8 @@ struct ioring_register_payload ioring_reg_clone_buffers_payload(struct io_uringo
 
 /*
  * IORING_REGISTER_SYNC_CANCEL: arg = struct io_uring_sync_cancel_reg,
- * nr_args = 1.  All-zero is a legal payload (matches "cancel any") and
+ * nr_args = 1.  All-zero is a legal payload: with no flag the kernel
+ * matches a request by user_data, here 0 (io_cancel_req_match()), and it
  * reaches io_sync_cancel's request-search loop, the bug-rich part.
  * Occasionally seed a non-zero opcode/flags to walk the validator.
  */

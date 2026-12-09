@@ -530,16 +530,22 @@ static void post_io_uring_register(struct syscallrecord *rec)
 	 *     the new id.  0 or any value > USHRT_MAX would be a structural
 	 *     regression.
 	 *
+	 *   IORING_REGISTER_SYNC_CANCEL: io_sync_cancel() hands back its
+	 *     first __io_sync_cancel() result unless that is -EALREADY: the
+	 *     requests cancelled under IORING_ASYNC_CANCEL_ALL or ANY, and
+	 *     1 for a lone futex or waitid request (io_cancel_remove()).
+	 *     The count is an int, so only a value past INT_MAX is a
+	 *     regression.
+	 *
 	 *   All other emitted opcodes (BUFFERS / FILES / EVENTFD /
 	 *     EVENTFD_ASYNC / IOWQ_AFF / IOWQ_MAX_WORKERS /
-	 *     FILE_ALLOC_RANGE / SYNC_CANCEL / NAPI / PROBE / RESTRICTIONS /
-	 *     ENABLE_RINGS / etc.): kernel returns 0 on success --
-	 *     io_sync_cancel() folds the count of cancelled requests into
-	 *     0.  Any non-zero, non-(-1UL) value
-	 *     is a sign-extension tear at the syscall ABI boundary or
-	 *     -errno leaking through the success slot.  This default is
-	 *     fail-soft for any future opcode the kernel adds: legitimate
-	 *     0/-1UL still passes; only a spurious mid-range retval trips.
+	 *     FILE_ALLOC_RANGE / NAPI / PROBE / RESTRICTIONS /
+	 *     ENABLE_RINGS / etc.): kernel returns 0 on success.  Any
+	 *     non-zero, non-(-1UL) value is a sign-extension tear at the
+	 *     syscall ABI boundary or -errno leaking through the success
+	 *     slot.  This default is fail-soft for any future opcode the
+	 *     kernel adds: legitimate 0/-1UL still passes; only a spurious
+	 *     mid-range retval trips.
 	 *
 	 * Validate by the opcode the kernel was handed: chain
 	 * substitution or a RedQueen pin can rewrite it after the
@@ -571,6 +577,13 @@ static void post_io_uring_register(struct syscallrecord *rec)
 		case IORING_REGISTER_PERSONALITY:
 			if (ret < 1 || ret > USHRT_MAX) {
 				outputerr("post_io_uring_register: opcode=PERSONALITY rejected id retval=0x%lx outside [1, USHRT_MAX]\n",
+					  ret);
+				post_handler_corrupt_ptr_bump(rec, NULL);
+			}
+			break;
+		case IORING_REGISTER_SYNC_CANCEL:
+			if (ret > INT_MAX) {
+				outputerr("post_io_uring_register: opcode=SYNC_CANCEL rejected count retval=0x%lx > INT_MAX\n",
 					  ret);
 				post_handler_corrupt_ptr_bump(rec, NULL);
 			}

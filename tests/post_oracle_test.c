@@ -1381,9 +1381,10 @@ static struct syscallrecord *io_uring_register_rec(unsigned int opcode)
 /* io_uring_register() answers by the opcode the kernel ran: PERSONALITY
  * with a new id, which io_register_personality() allocates in [1,
  * USHRT_MAX], an update with the entries it updated, out of the nr its
- * struct names, and ENABLE_RINGS with 0.  Chain substitution can
- * rewrite the opcode, an ARG_OP slot, after the sanitiser built the
- * payload for its own, which names no nr for an update to be held to. */
+ * struct names, SYNC_CANCEL with the requests it cancelled, an int, and
+ * ENABLE_RINGS with 0.  Chain substitution can rewrite the opcode, an
+ * ARG_OP slot, after the sanitiser built the payload for its own, which
+ * names no nr for an update to be held to. */
 static void io_uring_register_answers(void)
 {
 	static const struct {
@@ -1408,6 +1409,11 @@ static void io_uring_register_answers(void)
 		{ "io_uring_register, a count past UINT_MAX from a call rewritten onto FILES_UPDATE2",
 		  IORING_REGISTER_ENABLE_RINGS, IORING_REGISTER_FILES_UPDATE2,
 		  1UL << 32, 1 },
+		{ "io_uring_register, the requests a SYNC_CANCEL cancelled",
+		  IORING_REGISTER_SYNC_CANCEL, IORING_REGISTER_SYNC_CANCEL, 3, 0 },
+		{ "io_uring_register, a SYNC_CANCEL count past INT_MAX",
+		  IORING_REGISTER_SYNC_CANCEL, IORING_REGISTER_SYNC_CANCEL,
+		  INT_MAX + 1UL, 1 },
 	};
 	unsigned int i, k;
 
