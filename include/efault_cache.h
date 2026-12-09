@@ -44,10 +44,22 @@ enum ioctl_arg_class {
 };
 
 /*
+ * Whether the group now sanitising a call claimed the call's fd.
+ * sanitise_ioctl() clears it for the groups it draws without regard to
+ * the fd (the random draw, and the one after find_ioctl_group() found
+ * none): their requests reach whatever driver owns the fd, whose answer
+ * says nothing about them and would be cached for every child.
+ * ioctl_efault_classify() only looks the cache up while it is clear.
+ * True outside a group's sanitiser.
+ */
+extern bool ioctl_fd_claimed;
+
+/*
  * Look up the cached classification for (grp, request); on miss, run
  * the EFAULT probe (with side effects), memoise the result, and return
  * it.  Returns IOCTL_ARG_UNKNOWN when the group is on the side-effect
- * opt-out list, when no stable group identity is available, or when
+ * opt-out list, when no stable group identity is available, when
+ * ioctl_fd_claimed is false and the cache holds no verdict, or when
  * the probe itself failed in a way we don't want to cache (e.g. EBADF
  * on a mismatched fd).  The caller treats UNKNOWN and INCONCLUSIVE the
  * same way — fall through to the legacy generator.

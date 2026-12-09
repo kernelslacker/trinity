@@ -50,6 +50,8 @@
 # define EFAULT_PROBE_BOGUS_2	0xdeadbeefUL
 #endif
 
+bool ioctl_fd_claimed = true;
+
 static unsigned int efault_hash(unsigned int group_idx, unsigned int request)
 {
 	/*
@@ -253,8 +255,10 @@ enum ioctl_arg_class ioctl_efault_classify(const struct ioctl_group *grp,
 		return state;
 
 	/* A child's own seccomp filter may answer the probe for the driver,
-	 * and its verdict would stand for every child. */
-	if (!efault_probe_allowed_by_group[idx] || seccomp_own_filter)
+	 * and its verdict would stand for every child; so would the answer
+	 * of the other driver an unclaimed fd belongs to. */
+	if (!efault_probe_allowed_by_group[idx] || seccomp_own_filter ||
+	    !ioctl_fd_claimed)
 		return IOCTL_ARG_UNKNOWN;
 
 	state = run_probe(fd, request);

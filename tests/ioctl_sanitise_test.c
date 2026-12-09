@@ -16,6 +16,7 @@
 
 #include "arg_coupling.h"	/* validate_arg_coupling */
 #include "debug.h"		/* BUG */
+#include "efault_cache.h"	/* ioctl_fd_claimed */
 #include "fake_ioctls.h"
 #include "fake_objects.h"	/* fake_get_objhead */
 #include "fd.h"			/* get_typed_fd */
@@ -141,10 +142,12 @@ static void groups_publish_only_fd_cmds(void)
 /*
  * The group lookup sanitise_ioctl() reaches.  The group find_ioctl_group()
  * claims for the fd and the one a random draw hands back both publish
- * RET_FD, and count the calls that ran them.
+ * RET_FD, count the calls that ran them, and note what ioctl_fd_claimed
+ * told them.
  */
 static unsigned int claimed_runs;
 static unsigned int random_runs;
+static bool claim_told;
 static bool fd_claimed;
 
 static void claimed_sanitise(const struct ioctl_group *grp,
@@ -152,6 +155,7 @@ static void claimed_sanitise(const struct ioctl_group *grp,
 {
 	(void)grp;
 	claimed_runs++;
+	claim_told = ioctl_fd_claimed;
 	rec->rettype = RET_FD;
 }
 
@@ -160,6 +164,7 @@ static void random_sanitise(const struct ioctl_group *grp,
 {
 	(void)grp;
 	random_runs++;
+	claim_told = ioctl_fd_claimed;
 	rec->rettype = RET_FD;
 }
 
@@ -240,15 +245,21 @@ static void withdrawn_off_the_fd(void)
 
 			memset(&rec, 0, sizeof(rec));
 			syscall_ioctl.sanitise(&rec);
+			if (!ioctl_fd_claimed)
+				BUG("ioctl: the claim flag outlived the call");
 
 			if (claimed_runs != c) {
 				claimed++;
 				if (rec.rettype != RET_FD)
 					BUG("ioctl rettype: the group that claimed the fd lost its RET_FD");
+				if (!claim_told)
+					BUG("ioctl: the group that claimed the fd was told it had not");
 			} else if (random_runs != r) {
 				foreign++;
 				if (rec.rettype != RET_NONE)
 					BUG("ioctl rettype: a group drawn without the fd kept its RET_FD");
+				if (claim_told)
+					BUG("ioctl: a group drawn without the fd was told it had claimed it");
 			} else {
 				none++;
 				if (rec.rettype != RET_NONE)
@@ -359,6 +370,7 @@ static int class_claims = -1;
 static enum argtype class_asked;
 static unsigned int class_runs;
 static unsigned long class_a1;
+static bool class_told;
 
 static int class_fd_test(int fd, const struct stat *st)
 {
@@ -372,6 +384,7 @@ static void class_sanitise(const struct ioctl_group *grp,
 	(void)grp;
 	class_runs++;
 	class_a1 = rec->a1;
+	class_told = ioctl_fd_claimed;
 	rec->rettype = RET_FD;
 }
 
@@ -436,6 +449,8 @@ static unsigned long run_first_picks(unsigned long *random)
 			BUG("ioctl group first: the class fd did not reach a1 before the group ran");
 		if (rec.rettype != RET_FD)
 			BUG("ioctl group first: a group drawn with its fd lost its RET_FD");
+		if (!class_told)
+			BUG("ioctl group first: a group drawn with its fd was told it had not claimed it");
 	}
 	return first;
 }

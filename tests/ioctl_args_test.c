@@ -530,6 +530,59 @@ static void filtered_children_send_no_probe(void)
 	memset(shm->ioctl_efault_cache, 0, sizeof(shm->ioctl_efault_cache));
 }
 
+/* The driver of an fd the group does not claim, which knows no such request. */
+static int probe_answers_enotty(int fd, unsigned long request, void *arg)
+{
+	(void) fd;
+	(void) request;
+	(void) arg;
+	probes_sent++;
+	errno = ENOTTY;
+	return -1;
+}
+
+/*
+ * A group drawn at random, or after find_ioctl_group() found none, is
+ * paired with the fd of some other driver.  It answers a request it does
+ * not know with ENOTTY, which the probe reads as a scalar, and that
+ * verdict would stand for every child and for the group's own fds.  Such a
+ * call looks the cache up and sends nothing, so a verdict a call that
+ * claimed the fd stored is still served, and one that did not leaves the
+ * next claimed call to probe its own driver.
+ */
+static void unclaimed_fds_send_no_probe(void)
+{
+	const struct ioctl_group *grp = group_listing(SIOCGIFMTU);
+
+	if (grp == NULL)
+		BUG("ioctl args: the socket group is not linked");
+	memset(shm->ioctl_efault_cache, 0, sizeof(shm->ioctl_efault_cache));
+	probes_sent = 0;
+
+	ioctl_fd_claimed = false;
+	fake_ioctl_hook = probe_answers_enotty;
+	if (ioctl_efault_classify(grp, 0, SIOCGIFMTU) != IOCTL_ARG_UNKNOWN ||
+	    probes_sent != 0)
+		BUG("ioctl args: an fd the group does not claim was probed");
+
+	ioctl_fd_claimed = true;
+	fake_ioctl_hook = probe_answers_efault;
+	if (ioctl_efault_classify(grp, 0, SIOCGIFMTU) != IOCTL_ARG_POINTER ||
+	    probes_sent != 2)
+		BUG("ioctl args: an unclaimed call's probe left a verdict, or the claimed call sent none");
+
+	ioctl_fd_claimed = false;
+	fake_ioctl_hook = probe_answers_enotty;
+	probes_sent = 0;
+	if (ioctl_efault_classify(grp, 0, SIOCGIFMTU) != IOCTL_ARG_POINTER ||
+	    probes_sent != 0)
+		BUG("ioctl args: an unclaimed call did not read the cached verdict");
+
+	ioctl_fd_claimed = true;
+	fake_ioctl_hook = NULL;
+	memset(shm->ioctl_efault_cache, 0, sizeof(shm->ioctl_efault_cache));
+}
+
 /*
  * The kernel arms a uffd once, with the first UFFDIO_API that succeeds,
  * and nothing reads these fds: one armed without UFFD_FEATURE_SIGBUS
@@ -962,6 +1015,7 @@ void ioctl_args_self_check(void)
 	size_rewrites_rebuild_the_arg();
 	size0_pointer_requests_get_a_buffer();
 	filtered_children_send_no_probe();
+	unclaimed_fds_send_no_probe();
 	userfaultfd_api_always_asks_sigbus();
 	socket_bridge_requests_name_one_bridge();
 	socket_tunnel_requests_name_their_device();

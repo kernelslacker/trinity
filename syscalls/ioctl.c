@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "arch.h"
+#include "efault_cache.h"
 #include "fd.h"
 #include "ioctls.h"
 #include "maps.h"
@@ -125,6 +126,8 @@ static void sanitise_ioctl(struct syscallrecord *rec)
 					   __ATOMIC_RELAXED);
 	}
 
+	/* The EFAULT probe reads this while the group's sanitiser runs. */
+	ioctl_fd_claimed = fd_claimed;
 	if (grp)
 		grp->sanitise(grp, rec);
 	else {
@@ -142,6 +145,7 @@ static void sanitise_ioctl(struct syscallrecord *rec)
 			break;
 		}
 	}
+	ioctl_fd_claimed = true;
 
 	/*
 	 * pick_random_ioctl() scrubs rec->a3 against shared_regions[], but
