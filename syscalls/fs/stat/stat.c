@@ -100,15 +100,14 @@ static void sanitise_stat(struct syscallrecord *rec)
 }
 
 /*
- * Oracle: stat(filename, statbuf) is the i386 compat entry point that
- * writes struct stat to userspace on success.  The x86-64 path lives in
- * syscall_newstat and is already poison-checked; this handler catches
- * the same "returned success but wrote zero bytes" bug shape on the
- * 32-bit ABI where cp_stat64() / __do_compat_stat() land instead.
- * check_output_struct() reports a match iff every byte of the returned
- * struct still equals the poison we stamped -- i.e. copy_to_user() was
- * skipped entirely.  See fstat64.c for the full rationale; the shape is
- * identical.
+ * Oracle: stat(filename, statbuf) is i386's oldstat, sys_stat(), which
+ * writes a struct __old_kernel_stat through cp_old_stat() on success.
+ * The x86-64 path lives in syscall_newstat and is already poison-checked;
+ * this handler catches the same "returned success but wrote zero bytes"
+ * bug shape on the old ABI.  check_output_struct() reports a match iff
+ * every byte of the poisoned struct still equals the poison we stamped
+ * -- i.e. copy_to_user() was skipped entirely.  See fstat64.c for the
+ * full rationale; the shape is identical.
  */
 static void post_stat(struct syscallrecord *rec)
 {
