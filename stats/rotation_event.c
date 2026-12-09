@@ -44,6 +44,7 @@ static int rotation_event_fd = -1;
  * early, by enum rotation_event_stop. */
 static const char *const rotation_event_stop_reason[NR_ROTATION_EVENT_STOPS] = {
 	[ROTATION_EVENT_STOP_SIZE_CAP] = "size_cap",
+	[ROTATION_EVENT_STOP_WRITE_ERROR] = "write_error",
 };
 
 void stats_rotation_event_open(void)
@@ -137,6 +138,11 @@ void stats_rotation_event_emit(const struct rotation_event *ev)
 	if (rotation_event_fd < 0 || ev == NULL)
 		return;
 
+	/* Another task stopped the sink; this one's descriptor cannot say. */
+	if (__atomic_load_n(&shm->rotation_event_stop, __ATOMIC_RELAXED) !=
+	    ROTATION_EVENT_RUNNING)
+		return;
+
 	/* Size backstop, as the timeseries sink has: every writer finds the
 	 * file at the cap, and the first says so.  fstat() failing leaves
 	 * the cap unenforced rather than killing the sink. */
@@ -200,10 +206,15 @@ void stats_rotation_event_emit(const struct rotation_event *ev)
 
 	/* Mirror the timeseries error-transaction: check the return,
 	 * latch the sink closed on failure so future calls are no-ops
-	 * (the fd<0 guard at the top of every entry point). */
+	 * (the fd<0 guard at the top of every entry point), and latch it
+	 * for every other task too: their descriptors still work. */
 	if (jsonl_write(rotation_event_fd, buf) < 0) {
 		int saved_errno = errno;
 
+		__atomic_compare_exchange_n(&shm->rotation_event_stop, &none,
+					    ROTATION_EVENT_STOP_WRITE_ERROR,
+					    false, __ATOMIC_RELAXED,
+					    __ATOMIC_RELAXED);
 		close(rotation_event_fd);
 		rotation_event_fd = -1;
 		outputerr("rotation event write failed, disabling sink: %s\n",

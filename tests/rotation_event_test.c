@@ -11,11 +11,13 @@
 #include <fcntl.h>
 #include <glob.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -93,8 +95,10 @@ static off_t sink_size(void)
 }
 
 /* Emit one event from a forked task, as the child that wins a rotation
- * does, and wait for it. */
-static void emit_in_child(void)
+ * does, and wait for it.  With @fsize_limit set the task may not grow a
+ * file past it, so a write that would is cut short or refused with EFBIG,
+ * the marker a failed write leaves behind with it. */
+static void emit_in_child(off_t fsize_limit)
 {
 	pid_t pid = fork();
 	int status;
@@ -102,9 +106,19 @@ static void emit_in_child(void)
 	if (pid < 0)
 		BUG("rotation event: fork failed");
 	if (pid == 0) {
+		struct rlimit lim;
+
 		/* The complaint of a writer that stops is not the test's. */
 		if (freopen("/dev/null", "w", stderr) == NULL)
 			_exit(1);
+		if (fsize_limit > 0) {
+			signal(SIGXFSZ, SIG_IGN);
+			if (getrlimit(RLIMIT_FSIZE, &lim) != 0)
+				_exit(1);
+			lim.rlim_cur = (rlim_t)fsize_limit;
+			if (setrlimit(RLIMIT_FSIZE, &lim) != 0)
+				_exit(1);
+		}
 		stats_rotation_event_emit(&ev);
 		_exit(0);
 	}
@@ -120,7 +134,7 @@ static void check_clean_end(void)
 	char *nl;
 
 	open_sink();
-	emit_in_child();
+	emit_in_child(0);
 	stats_rotation_event_close();
 
 	read_sink(0, all, sizeof(all));
@@ -145,7 +159,7 @@ static void check_size_cap(void)
 	int sink;
 
 	sink = open_sink();
-	emit_in_child();
+	emit_in_child(0);
 	/* A hole stands in for the records that filled the file. */
 	if (ftruncate(sink, ROTATION_EVENT_MAX_BYTES) != 0) {
 		fprintf(stderr, "rotation event: cannot make a file of the "
@@ -157,10 +171,10 @@ static void check_size_cap(void)
 
 	/* Two writers find the cap one after the other: neither adds a
 	 * byte, and the second does not find the file any bigger. */
-	emit_in_child();
+	emit_in_child(0);
 	if (sink_size() != (off_t)ROTATION_EVENT_MAX_BYTES)
 		BUG("rotation event: a record went into a sink at its cap");
-	emit_in_child();
+	emit_in_child(0);
 	if (sink_size() != (off_t)ROTATION_EVENT_MAX_BYTES)
 		BUG("rotation event: a second writer wrote into a sink at its cap");
 
@@ -171,6 +185,45 @@ static void check_size_cap(void)
 	if (strcmp(tail, marker) != 0) {
 		fprintf(stderr, "\n    the stream ends:\n%s\n", tail);
 		BUG("rotation event: the capped stream does not end on the size_cap marker");
+	}
+	if (unlink(sink_path) != 0)
+		BUG("rotation event: cannot remove the sink file");
+}
+
+/* A write that fails stops the sink for the writers after it, and the
+ * shutdown says the stream is cut short although the marker the failed
+ * writer tried to leave could not be written either. */
+static void check_write_error(void)
+{
+	static const char marker[] =
+		"{\"truncated\":true,\"reason\":\"write_error\"}\n";
+	char all[1024];
+	off_t whole;
+	char *cut;
+
+	open_sink();
+	emit_in_child(0);
+	whole = sink_size();
+
+	/* A writer that may add ten bytes: the record goes in cut short,
+	 * and the marker after it is refused. */
+	emit_in_child(whole + 10);
+	if (sink_size() != whole + 10)
+		BUG("rotation event: the failing writer did not leave a cut record");
+
+	/* A sibling with no such limit has nothing to stop it but the sink. */
+	emit_in_child(0);
+	if (sink_size() != whole + 10)
+		BUG("rotation event: a writer went on after another's write failed");
+
+	stats_rotation_event_close();
+	read_sink(0, all, sizeof(all));
+	cut = strchr(all, '\n');
+	/* The cut record, then the marker on a line of its own. */
+	if (cut == NULL || strncmp(cut + 1, "{\"t_close_", 10) != 0 ||
+	    cut[11] != '\n' || strcmp(cut + 12, marker) != 0) {
+		fprintf(stderr, "\n    the stream reads:\n%s\n", all);
+		BUG("rotation event: a stream cut short does not end on the write_error marker");
 	}
 	if (unlink(sink_path) != 0)
 		BUG("rotation event: cannot remove the sink file");
@@ -201,6 +254,7 @@ void rotation_event_self_check(void)
 
 	check_clean_end();
 	check_size_cap();
+	check_write_error();
 
 	munmap(shm, sizeof(*shm));
 	shm = private_shm;

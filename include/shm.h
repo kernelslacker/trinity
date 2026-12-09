@@ -652,9 +652,11 @@ struct shm_s {
 
 	/* Why the rotation-events sink stopped taking records, as an enum
 	 * rotation_event_stop; ROTATION_EVENT_RUNNING (0) while it takes
-	 * them.  A child that finds the sink full stores it, and the
-	 * parent's shutdown reads it to choose the record that ends the
-	 * stream.  The first reason to be stored stays. */
+	 * them.  Every child holds a copy of the sink's descriptor, so one
+	 * whose write fails cannot stop the others by closing its own: each
+	 * reads this before it writes, and the parent's shutdown reads it
+	 * to choose the record that ends the stream.  The first reason to
+	 * be stored stays. */
 	int rotation_event_stop;
 };
 extern struct shm_s *shm;

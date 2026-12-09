@@ -79,14 +79,18 @@ struct rotation_event {
 
 /*
  * Why the sink stopped taking records, kept in shm->rotation_event_stop.
- * The writer that finds the cap is a child, and the parent's shutdown,
- * which ends the stream, holds a copy of its descriptor and no memory of
- * what the child saw: it reads this to end on a truncation marker rather
- * than the terminal record of a clean run.  The first reason stored stays.
+ * Every child holds a copy of the descriptor, so a writer whose write
+ * fails cannot stop its siblings by closing its own: each checks this
+ * before it writes.  The parent's shutdown, which ends the stream, holds
+ * a copy too and no memory of what a child saw: it reads this to end on a
+ * truncation marker rather than the terminal record of a clean run, even
+ * when the marker the failed writer tried to leave could not be written.
+ * The first reason stored stays.
  */
 enum rotation_event_stop {
 	ROTATION_EVENT_RUNNING = 0,
 	ROTATION_EVENT_STOP_SIZE_CAP,
+	ROTATION_EVENT_STOP_WRITE_ERROR,
 	NR_ROTATION_EVENT_STOPS,
 };
 
@@ -135,7 +139,7 @@ void stats_rotation_event_close(void);
  * Append one rotation event.  Formats the struct as a single-line JSON
  * object and hands it to jsonl_write() (O_APPEND writev() gives us the
  * concurrent-child atomic-record contract without a lock).  No-op when
- * the sink was never opened, and once the file is at
- * ROTATION_EVENT_MAX_BYTES.
+ * the sink was never opened or has stopped: the file is at
+ * ROTATION_EVENT_MAX_BYTES, or a write failed.
  */
 void stats_rotation_event_emit(const struct rotation_event *ev);
