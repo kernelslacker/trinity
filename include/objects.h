@@ -222,6 +222,8 @@ struct io_uringobj {
 	unsigned int off_tail;
 	unsigned int off_mask;
 	unsigned int off_array;
+	unsigned int off_cq_head;
+	unsigned int off_cq_tail;
 	/* What the SQEs built for this ring point at: see fds/io_uring.c. */
 	void *sqe_mem;
 	size_t sqe_mem_sz;

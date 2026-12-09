@@ -30,6 +30,20 @@ struct trinity_sqring_offsets {
 	unsigned long long user_addr;
 };
 
+/* Offsets within the mmap'd CQ ring, which IORING_FEAT_SINGLE_MMAP puts in
+ * the SQ ring's mapping. */
+struct trinity_cqring_offsets {
+	unsigned int head;
+	unsigned int tail;
+	unsigned int ring_mask;
+	unsigned int ring_entries;
+	unsigned int overflow;
+	unsigned int cqes;
+	unsigned int flags;
+	unsigned int resv1;
+	unsigned long long user_addr;
+};
+
 /* Full io_uring_params including the output fields we need. */
 struct trinity_io_uring_params {
 	unsigned int sq_entries;
@@ -41,8 +55,7 @@ struct trinity_io_uring_params {
 	unsigned int wq_fd;
 	unsigned int resv[3];
 	struct trinity_sqring_offsets sq_off;
-	/* cq_off follows but we don't need it */
-	unsigned char cq_off[40];
+	struct trinity_cqring_offsets cq_off;
 };
 
 /* Ring topologies to create at startup.  Varied flags exercise different
@@ -138,6 +151,13 @@ static int open_io_uring_fd_config(unsigned int entries, unsigned int flags,
 	if (fd < 0)
 		return false;
 
+	/* io_uring_enter reaps the CQ through its head in the SQ ring's
+	 * mapping, where IORING_FEAT_SINGLE_MMAP (5.4) puts it. */
+	if (!(params.features & IORING_FEAT_SINGLE_MMAP)) {
+		close(fd);
+		return false;
+	}
+
 	/* mmap the SQ ring. Size is sq_off.array + sq_entries * sizeof(u32).
 	 * Guard against integer overflow from kernel-controlled values.
 	 */
@@ -192,6 +212,8 @@ static int open_io_uring_fd_config(unsigned int entries, unsigned int flags,
 	ring->off_tail = params.sq_off.tail;
 	ring->off_mask = params.sq_off.ring_mask;
 	ring->off_array = params.sq_off.array;
+	ring->off_cq_head = params.cq_off.head;
+	ring->off_cq_tail = params.cq_off.tail;
 	ring->sqe_mem = sqe_mem;
 	ring->sqe_mem_sz = SQE_MEM_BYTES;
 

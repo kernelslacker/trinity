@@ -450,6 +450,9 @@ _Static_assert(sizeof(struct trinity_io_uring_zcrx_ctrl) == 72,
 #ifndef IORING_OFF_SQES
 #define IORING_OFF_SQES		0x10000000ULL
 #endif
+#ifndef IORING_FEAT_SINGLE_MMAP
+#define IORING_FEAT_SINGLE_MMAP	(1U << 0)
+#endif
 
 #ifndef IORING_OP_READ_MULTISHOT
 #define IORING_OP_READ_MULTISHOT	49

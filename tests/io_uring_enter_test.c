@@ -28,6 +28,7 @@
 extern bool (*fake_syscall)(long number, const unsigned long a[6],
 			    long *ret);	/* landlock_test.c */
 extern int fake_random_fd;		/* fake_stubs.c */
+extern bool fake_random_fd_empty;	/* fake_stubs.c */
 extern struct childdata *fake_this_child;	/* fake_shm.c */
 
 /* Where the model puts the ring fields, about where struct io_rings has
@@ -71,6 +72,7 @@ static const unsigned char unsafe_ops[] = {
 static struct objhead head;
 static struct object objs[8];
 static unsigned int nr_objs;
+static unsigned int model_features = IORING_FEAT_SINGLE_MMAP;
 
 /* io_uring_setup() as far as the provider looks: the counts and offsets it
  * writes back, and a memfd it maps at IORING_OFF_SQ_RING and
@@ -88,7 +90,7 @@ static bool model_io_uring_setup(long number, const unsigned long a[6],
 	if (!(p->flags & IORING_SETUP_CQSIZE))
 		p->cq_entries = 2 * entries;
 	p->sq_entries = entries;
-	p->features = IORING_FEAT_SINGLE_MMAP;
+	p->features = model_features;
 	p->sq_off.head = MODEL_SQ_HEAD;
 	p->sq_off.tail = MODEL_SQ_TAIL;
 	p->sq_off.ring_mask = MODEL_SQ_MASK;
@@ -131,11 +133,13 @@ static void add_hook(struct object *obj, enum obj_scope scope,
 		BUG("io_uring_enter: the provider pooled into another pool");
 }
 
-/* Run the provider's init as open_fds() does, against the model. */
-static void make_rings(void)
+/* Run the provider's init as open_fds() does, against the model; its
+ * answer is the count of rings it made. */
+static int run_init(void)
 {
 	int (*init)(void) = NULL;
 	struct list_head *node;
+	int ret;
 
 	list_for_each(node, &fd_providers->list) {
 		struct fd_provider *prov = (struct fd_provider *) node;
@@ -150,12 +154,28 @@ static void make_rings(void)
 	fake_get_objhead = head_hook;
 	fake_alloc_object = alloc_hook;
 	fake_add_object = add_hook;
-	if (!init())
-		BUG("io_uring_enter: the provider's init made no ring");
+	ret = init();
 	fake_syscall = NULL;
 	fake_get_objhead = NULL;
 	fake_alloc_object = NULL;
 	fake_add_object = NULL;
+	return ret;
+}
+
+/* The CQ head io_uring_enter reaps lies in the SQ ring's mapping only with
+ * IORING_FEAT_SINGLE_MMAP: a kernel without it gets no ring. */
+static void check_split_cq(void)
+{
+	model_features = 0;
+	if (run_init() != 0 || nr_objs != 0 || get_io_uring_ring() != NULL)
+		BUG("io_uring_enter: a ring whose CQ is mapped apart was made");
+	model_features = IORING_FEAT_SINGLE_MMAP;
+}
+
+static void make_rings(void)
+{
+	if (run_init() == 0)
+		BUG("io_uring_enter: the provider's init made no ring");
 }
 
 /* Tear the rings down through the destructor init installed, which also
@@ -281,6 +301,37 @@ static void check_unparked_child(void)
 	fake_this_child = NULL;
 }
 
+/* The sanitiser moves the CQ head up to the tail, across the wrap, and
+ * never back past a reap a sibling made since its read. */
+static void check_reap(void)
+{
+	struct io_uringobj *ring = get_io_uring_ring();
+	unsigned int *cq_head = (unsigned int *)
+				((char *) ring->sq_ring + ring->off_cq_head);
+	unsigned int *cq_tail = (unsigned int *)
+				((char *) ring->sq_ring + ring->off_cq_tail);
+	struct syscallrecord rec;
+
+	if (ring->off_cq_head != MODEL_CQ_HEAD ||
+	    ring->off_cq_tail != MODEL_CQ_TAIL)
+		BUG("io_uring_enter: the ring does not know where its CQ head and tail are");
+
+	*cq_head = 0xfffffffeU;
+	*cq_tail = 3;
+	memset(&rec, 0, sizeof(rec));
+	syscall_io_uring_enter.sanitise(&rec);
+	if (*cq_head != 3)
+		BUG("io_uring_enter: the CQ was not reaped");
+
+	*cq_head = 7;
+	*cq_tail = 5;
+	memset(&rec, 0, sizeof(rec));
+	syscall_io_uring_enter.sanitise(&rec);
+	if (*cq_head != 7)
+		BUG("io_uring_enter: a reap moved the CQ head back");
+	*cq_head = *cq_tail = 0;
+}
+
 void io_uring_enter_self_check(void);
 void io_uring_enter_self_check(void)
 {
@@ -290,11 +341,15 @@ void io_uring_enter_self_check(void)
 					 PROTECTED_FD_HIGH_BASE - 1) >= 0)
 		BUG("io_uring_enter: an earlier suite left a protected fd below the base");
 
+	check_split_cq();
 	make_rings();
 	build_sqes(POOL_FD, POOL_FD);
 	/* Protected here, and another child's: where children park theirs. */
 	build_sqes(STDERR_FILENO, -1);
 	build_sqes(PROTECTED_FD_HIGH_BASE + 1, -1);
 	check_unparked_child();
+	fake_random_fd_empty = true;
+	check_reap();
+	fake_random_fd_empty = false;
 	destroy_rings();
 }

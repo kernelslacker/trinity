@@ -175,6 +175,7 @@ static void sanitise_io_uring_enter(struct syscallrecord *rec)
 {
 	struct io_uringobj *ring;
 	unsigned int mask, head, tail, idx, to_submit;
+	unsigned int *cq_head, cq_seen, cq_tail;
 	struct trinity_io_uring_sqe *sqes;
 	unsigned int *sq_array;
 
@@ -225,6 +226,20 @@ static void sanitise_io_uring_enter(struct syscallrecord *rec)
 	if (ring == NULL || ring->sq_ring == NULL || ring->sqes == NULL ||
 	    ring->sq_entries == 0 || ring->sqe_mem == NULL)
 		return;
+
+	/*
+	 * Nothing else reads the CQ: move its head up to the tail, so that
+	 * completions do not back up onto the kernel's overflow list.  The
+	 * indices run free, hence the signed difference, and a compare-and-
+	 * swap keeps a child whose read predates a sibling's reap from
+	 * moving the head back.
+	 */
+	cq_head = (unsigned int *)((char *)ring->sq_ring + ring->off_cq_head);
+	cq_seen = __atomic_load_n(cq_head, __ATOMIC_RELAXED);
+	cq_tail = read_ring_u32(ring->sq_ring, ring->off_cq_tail);
+	if ((int) (cq_tail - cq_seen) > 0)
+		__atomic_compare_exchange_n(cq_head, &cq_seen, cq_tail, false,
+					    __ATOMIC_RELEASE, __ATOMIC_RELAXED);
 
 	/* Use the mapped ring's fd so the SQEs actually matter. */
 	rec->a1 = ring->fd;
