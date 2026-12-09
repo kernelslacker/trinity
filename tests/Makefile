@@ -1721,6 +1721,10 @@ LDFLAGS		+= -Wl,--wrap=tainted_postmortem
 PARENT_SRCS	+= $(TOP)/args/pools/devices.c
 FAKE_SRCS	+= devices_test.c
 
+# mutate_test.c holds mutate_value() to the whole word it is given;
+# rand/mutate.c is linked above for arg_list_test.c.
+FAKE_SRCS	+= mutate_test.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

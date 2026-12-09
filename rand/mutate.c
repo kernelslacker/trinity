@@ -54,7 +54,7 @@ static unsigned long mutate_alignment(unsigned long val)
 	switch (rnd_modulo_u32(4)) {
 	case 0:
 		/* Align down to page boundary */
-		return val & ~(page_size - 1);
+		return val & PAGE_MASK;
 	case 1:
 		/* One byte past a page boundary (first byte of next page).
 		 * If val already sits in the last page of the address space
