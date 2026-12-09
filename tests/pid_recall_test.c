@@ -262,10 +262,12 @@ static void sched_param_cases(void)
 }
 
 #ifdef SYS_sched_rr_get_interval
-/* sched_rr_get_interval calls on this task, under compat number @nr or
- * natively for 0, each answering the @len bytes at @answer; the
- * anomalies the re-call reports. */
-static unsigned long rr_interval_anomalies(unsigned int nr,
+/* sched_rr_get_interval calls the sanitiser built on pid @built, which
+ * the kernel ran on pid @ran, under compat number @nr or natively for 0,
+ * a sibling then writing @live into a1, each answering the @len bytes at
+ * @answer; the anomalies the re-call reports. */
+static unsigned long rr_interval_anomalies(pid_t built, pid_t ran, pid_t live,
+					   unsigned int nr,
 					   const void *answer, size_t len)
 {
 	unsigned long before =
@@ -273,8 +275,10 @@ static unsigned long rr_interval_anomalies(unsigned int nr,
 	static struct syscallrecord rec;
 	unsigned int i;
 
+	stomps_expected = live != ran;
 	for (i = 0; i < RECALL_CALLS; i++) {
 		memset(&rec, 0, sizeof(rec));
+		rec.a1 = (unsigned long) built;
 		rec.a2 = (unsigned long) get_writable_address(sizeof(struct timespec));
 		syscall_sched_rr_get_interval.sanitise(&rec);
 
@@ -283,29 +287,41 @@ static unsigned long rr_interval_anomalies(unsigned int nr,
 			rec.do32bit = true;
 			rec.nr = nr;
 		}
-		ran_on(&rec, &syscall_sched_rr_get_interval, 0);
+		ran_on(&rec, &syscall_sched_rr_get_interval, ran);
+		rec.a1 = (unsigned long) live;
 		rec.retval = 0;
 		syscall_sched_rr_get_interval.post(&rec);
 	}
+	stomps_expected = false;
 	return shm->stats.oracle.sched_rr_get_interval_oracle_anomalies - before;
 }
 
 static void rr_interval_cases(void)
 {
-	struct timespec own;
+	pid_t other = gettid() + 1;
+	struct timespec own, others;
 	struct old_timespec32 own32;
 
 	if (syscall(SYS_sched_rr_get_interval, 0, &own) != 0)
 		BUG("pid recall: cannot read this task's round-robin interval");
 	own32.tv_sec = (int32_t) own.tv_sec;
 	own32.tv_nsec = (int32_t) own.tv_nsec;
+	/* Another task's: a SCHED_RR kthread's quantum. */
+	others = own;
+	others.tv_sec++;
 
 	check("sched_rr_get_interval: a call answering this task's interval was reported",
-	      rr_interval_anomalies(0, &own, sizeof(own)) == 0);
+	      rr_interval_anomalies(0, 0, 0, 0, &own, sizeof(own)) == 0);
 	/* 161 on i386, which writes an old_timespec32 and leaves the
 	 * poison past it. */
 	check("sched_rr_get_interval: a time32 call's interval was read at native offsets",
-	      rr_interval_anomalies(161, &own32, sizeof(own32)) == 0);
+	      rr_interval_anomalies(0, 0, 0, 161, &own32, sizeof(own32)) == 0);
+	check("sched_rr_get_interval: a call run on another task was compared with this one",
+	      rr_interval_anomalies(0, other, other, 0, &others, sizeof(others)) == 0);
+	check("sched_rr_get_interval: a call run on this task answering another's interval was not reported",
+	      rr_interval_anomalies(other, 0, 0, 0, &others, sizeof(others)) > 0);
+	check("sched_rr_get_interval: a write to a1 after the call was taken for the task it ran on",
+	      rr_interval_anomalies(other, other, 0, 0, &others, sizeof(others)) == 0);
 }
 #endif
 

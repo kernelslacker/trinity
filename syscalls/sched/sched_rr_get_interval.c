@@ -15,20 +15,18 @@
 
 #include "kernel/sched.h"
 /*
- * Snapshot of the two sched_rr_get_interval input args read by the post
+ * Snapshot of the sched_rr_get_interval interval pointer read by the post
  * oracle, captured at sanitise time and consumed by the post handler.
  * Lives in rec->post_state, a slot the syscall ABI does not expose, so a
  * sibling syscall scribbling rec->aN between the syscall returning and
- * the post handler running cannot retarget the pid self-filter or
- * redirect the source memcpy at a foreign user buffer.  The poison seed
- * travels with the pointer so a stomp cannot smear the seed against a
- * heap page that happens to still carry a residual pattern from an
- * earlier call.
+ * the post handler running cannot redirect the source memcpy at a
+ * foreign user buffer.  The poison seed travels with the pointer so a
+ * stomp cannot smear the seed against a heap page that happens to still
+ * carry a residual pattern from an earlier call.
  */
 #define SCHED_RR_GET_INTERVAL_POST_STATE_MAGIC	0x53525249UL	/* "SRRI" */
 struct sched_rr_get_interval_post_state {
 	unsigned long magic;
-	unsigned long pid;
 	unsigned long tp;
 	uint64_t poison_seed;
 };
@@ -64,13 +62,12 @@ static void sanitise_sched_rr_get_interval(struct syscallrecord *rec)
 		return;
 
 	/*
-	 * Snapshot both input args plus the output-buffer poison seed for
-	 * the post oracle.  Without the pid/tp snap the post handler reads
-	 * rec->aN at post-time, when a sibling syscall may have scribbled
-	 * the slots: looks_like_corrupted_ptr() cannot tell a real-but-
+	 * Snapshot the interval pointer plus the output-buffer poison seed
+	 * for the post oracle.  Without the tp snap the post handler reads
+	 * rec->a2 at post-time, when a sibling syscall may have scribbled
+	 * the slot: looks_like_corrupted_ptr() cannot tell a real-but-
 	 * wrong heap address from the original interval pointer, so the
-	 * source memcpy would touch a foreign allocation, and the pid
-	 * self-filter would resolve against a scribbled value.  The poison
+	 * source memcpy would touch a foreign allocation.  The poison
 	 * seed travels with the pointer so a stomp cannot smear the seed
 	 * against a heap page that happens to still carry a residual
 	 * pattern from an earlier call.  Stamp the poison after
@@ -81,7 +78,6 @@ static void sanitise_sched_rr_get_interval(struct syscallrecord *rec)
 	 */
 	snap = zmalloc_tracked(sizeof(*snap));
 	snap->magic       = SCHED_RR_GET_INTERVAL_POST_STATE_MAGIC;
-	snap->pid         = rec->a1;
 	snap->tp          = rec->a2;
 	snap->poison_seed = poison_output_struct(buf, sizeof(struct timespec), 0);
 	post_state_install(rec, snap);
@@ -102,17 +98,19 @@ static void sanitise_sched_rr_get_interval(struct syscallrecord *rec)
  *
  * Restrict to self (pid == 0 or pid == gettid()): the kernel returns the RR
  * quantum that depends on the target task's policy/cgroup, so cross-target
- * sampling races migration / policy changes and tells us nothing.
+ * sampling races migration / policy changes and tells us nothing.  The pid
+ * is the one the kernel was handed, which chain substitution can rewrite
+ * after the sanitiser.
  *
- * TOCTOU defeat: the two input args (pid, tp) are snapshotted at sanitise
- * time into a heap struct in rec->post_state, so a sibling that scribbles
- * rec->aN between syscall return and post entry cannot retarget the pid
- * self-filter or redirect the source memcpy at a foreign user buffer.  The
- * user buffer payload is then snapshotted into a stack-local copy before
- * re-issuing — once it's on our stack a sibling thread cannot scribble it
- * underneath the comparison.  The re-call uses a fresh private stack buffer
- * (do NOT pass snap->tp -- a sibling could mutate the user buffer itself
- * mid-syscall and forge a clean compare).
+ * TOCTOU defeat: the interval pointer is snapshotted at sanitise time into
+ * a heap struct in rec->post_state, so a sibling that scribbles rec->a2
+ * between syscall return and post entry cannot redirect the source memcpy
+ * at a foreign user buffer.  The user buffer payload is then snapshotted
+ * into a stack-local copy before re-issuing — once it's on our stack a
+ * sibling thread cannot scribble it underneath the comparison.  The
+ * re-call uses a fresh private stack buffer (do NOT pass snap->tp -- a
+ * sibling could mutate the user buffer itself mid-syscall and forge a
+ * clean compare).
  *
  * If the re-call returns -1 (the original syscall succeeded but the re-call
  * hit a transient failure), give up rather than report a false divergence.
@@ -131,6 +129,7 @@ static void post_sched_rr_get_interval(struct syscallrecord *rec)
 {
 	struct sched_rr_get_interval_post_state *snap;
 	struct timespec user_ts, kernel_ts;
+	pid_t pid;
 	int rc;
 
 	/*
@@ -182,7 +181,8 @@ static void post_sched_rr_get_interval(struct syscallrecord *rec)
 	if (snap->tp == 0)
 		goto out_free;
 
-	if ((pid_t) snap->pid != 0 && (pid_t) snap->pid != gettid())
+	pid = (pid_t) get_arg_snapshot(rec, 1);
+	if (pid != 0 && pid != gettid())
 		goto out_free;
 
 	if (!post_snapshot_or_skip(&user_ts,
@@ -217,6 +217,10 @@ struct syscallentry syscall_sched_rr_get_interval = {
 	.argname = { [0] = "pid", [1] = "interval" },
 	.sanitise = sanitise_sched_rr_get_interval,
 	.post = post_sched_rr_get_interval,
+	/* pid (a1): the re-call compares only a call on this task, and the
+	 * task is the one the kernel read, which chain substitution may have
+	 * rewritten after the sanitiser drew its own. */
+	.arg_snapshot_mask = (1u << 0),
 	.rettype = RET_ZERO_SUCCESS,
 	.flags = REEXEC_SANITISE_OK,
 };
