@@ -60,6 +60,18 @@ static const struct {
 	{ 8,  IORING_SETUP_SINGLE_ISSUER | IORING_SETUP_DEFER_TASKRUN },
 };
 
+/*
+ * What the SQEs io_uring_enter builds point at.  An op the kernel parks, a
+ * READ of an empty pipe or a RECV, writes its buffer when it completes,
+ * after the syscall returned; the writable pool may by then hold a later
+ * syscall's output, which its post handler reads back and acts on (pipe's
+ * fd pair is pooled, then closed as it leaves the pool).  Nothing reads
+ * this memory.  Made before fork, it lies at the same address in every
+ * child, so an SQE one child built is as harmless run in another.
+ */
+#define SQE_MEM_BYTES	(64 * 1024)
+static void *sqe_mem;
+
 /* Child-side read of mapped_ring: ACQUIRE pairs with the parent-side RELEASE
  * store in open_io_uring_fd_config().  No lock needed — mapped_ring is a
  * single pointer published once at init and not freed while rings are live. */
@@ -180,6 +192,8 @@ static int open_io_uring_fd_config(unsigned int entries, unsigned int flags,
 	ring->off_tail = params.sq_off.tail;
 	ring->off_mask = params.sq_off.ring_mask;
 	ring->off_array = params.sq_off.array;
+	ring->sqe_mem = sqe_mem;
+	ring->sqe_mem_sz = SQE_MEM_BYTES;
 
 	add_object(obj, OBJ_GLOBAL, OBJ_FD_IO_URING);
 
@@ -237,6 +251,7 @@ static int init_io_uring_fds(void)
 	 * pre-fork and not regenerated post-fork; if a ring's fd is
 	 * destroyed, the pool shrinks until the session ends.
 	 */
+	sqe_mem = map_guarded_pool(SQE_MEM_BYTES, 0, __func__);
 
 	for (i = 0; i < ARRAY_SIZE(ring_configs); i++)
 		count += open_io_uring_fd_config(ring_configs[i].entries,

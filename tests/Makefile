@@ -1372,6 +1372,16 @@ FAKE_SRCS	+= io_uring_register_test.c
 PARENT_SRCS	+= $(TOP)/syscalls/io_uring/io_uring_setup.c
 FAKE_SRCS	+= io_uring_setup_test.c
 
+# fds/io_uring.c brings the io_uring provider, which registers itself at
+# load time and publishes the ring the children submit to, and
+# syscalls/io_uring/io_uring_enter.c the sanitiser that builds SQEs on it.
+# io_uring_enter_test.c runs the provider's init hook against a model of
+# io_uring_setup() and the object-pool hooks in fake_objects.c, then the
+# sanitiser.
+PARENT_SRCS	+= $(TOP)/fds/io_uring.c \
+		   $(TOP)/syscalls/io_uring/io_uring_enter.c
+FAKE_SRCS	+= io_uring_enter_test.c
+
 # args/gen_arg_time.c brings the time generators, in place of
 # fake_arg_gens.c's stand-ins, which gen_arg_time_test.c holds to the
 # layout each call's ABI reads, syscalls/timer/timer_settime.c the

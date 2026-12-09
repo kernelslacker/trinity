@@ -89,10 +89,9 @@ static void write_ring_u32(void *ring, unsigned int offset, unsigned int val)
 	*(volatile unsigned int *)((char *)ring + offset) = val;
 }
 
-static void fill_sqe(struct trinity_io_uring_sqe *sqe)
+static void fill_sqe(const struct io_uringobj *ring,
+		     struct trinity_io_uring_sqe *sqe)
 {
-	unsigned long addr;
-
 	memset(sqe, 0, sizeof(*sqe));
 
 	/* Pick an opcode: mostly valid, occasionally garbage. */
@@ -110,34 +109,18 @@ static void fill_sqe(struct trinity_io_uring_sqe *sqe)
 	sqe->ioprio = RAND_BOOL() ? 0 : rnd_u32() & 0xffff;
 	sqe->fd = get_random_fd();
 	sqe->off = RAND_BOOL() ? 0 : rand32();
-	sqe->addr = RAND_BOOL() ? 0 : (unsigned long long)(unsigned long)get_address();
-	sqe->len = RAND_BOOL() ? (unsigned int)(rnd_modulo_u32(4096)) : rand32();
-	sqe->user_data = rand32();
 
 	/*
-	 * sqe->addr is the per-op buffer pointer.  For read-direction
-	 * opcodes (READ/READV/READ_FIXED/RECV/RECVMSG/RECV_ZC/READV_FIXED)
-	 * the kernel writes into it; for write-direction opcodes it only
-	 * reads.  Maintaining an opcode-to-direction table here would rot
-	 * the moment a new opcode lands upstream, so just scrub
-	 * unconditionally.  For write-direction ops the redirect would
-	 * lose the sanitiser-prepared payload if a same-sized replacement
-	 * were allocated without copying, so use the inout variant which
-	 * memcpys the original bytes into the replacement before rewriting
-	 * the pointer; for read-direction ops it closes the same
-	 * shm-overlap window the read/recv/getdents sanitisers already close.
-	 *
-	 * Pass the full sqe->len so the entire buffer range is checked
-	 * against shared regions and a same-sized replacement is chosen.
-	 * Capping at page_size left ops like IORING_OP_MADVISE,
-	 * READ_FIXED/WRITE_FIXED, and SEND/RECV free to walk past the
-	 * first page into shared bookkeeping (incl. the kcov mmap).
-	 * page_size is still the floor when the fuzzer rolled len == 0,
-	 * since some opcodes don't consult sqe->len at all.
+	 * sqe->addr is the op's buffer, which an op the kernel parks writes
+	 * when it completes, after this call returned, and maybe in another
+	 * child: keep it in the ring's SQE memory (see fds/io_uring.c), whose
+	 * guard page stops a write run off its end.
 	 */
-	addr = (unsigned long) sqe->addr;
-	avoid_shared_buffer_inout(&addr, sqe->len > 0 ? sqe->len : page_size);
-	sqe->addr = addr;
+	if (RAND_BOOL())
+		sqe->addr = (unsigned long) ring->sqe_mem +
+			    rnd_modulo_u32((unsigned int) ring->sqe_mem_sz);
+	sqe->len = RAND_BOOL() ? (unsigned int)(rnd_modulo_u32(4096)) : rand32();
+	sqe->user_data = rand32();
 
 	/* op_flags: varies by opcode but we just fuzz it. */
 	if (ONE_IN(4))
@@ -188,7 +171,7 @@ static void sanitise_io_uring_enter(struct syscallrecord *rec)
 	 * so post-fork regen rings never reach this load.
 	 */
 	if (ring == NULL || ring->sq_ring == NULL || ring->sqes == NULL ||
-	    ring->sq_entries == 0)
+	    ring->sq_entries == 0 || ring->sqe_mem == NULL)
 		return;
 
 	/* Use the mapped ring's fd so the SQEs actually matter. */
@@ -232,7 +215,7 @@ static void sanitise_io_uring_enter(struct syscallrecord *rec)
 			return;
 		}
 
-		fill_sqe(&sqes[sqe_idx]);
+		fill_sqe(ring, &sqes[sqe_idx]);
 		sq_array[sqe_idx] = sqe_idx;
 	}
 

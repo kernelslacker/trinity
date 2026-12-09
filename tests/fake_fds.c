@@ -5,8 +5,7 @@
  * aborts unless a test has installed a pool, so a test that wanders into
  * that walk fails loudly instead of quietly seeing an untracked fd.  Also
  * the pickers of fds/bpf.c, which the bpf sanitisers draw from, the socket
- * picker of fds/sockets-pick.c, the ring picker of fds/io_uring.c, which
- * io_uring_register's draws from, and an unlink() that can plant a symlink
+ * picker of fds/sockets-pick.c, and an unlink() that can plant a symlink
  * under the name it removes.
  */
 
@@ -220,8 +219,3 @@ int get_rand_dmabuf_fd(void)
 	return fake_dmabuf_fd;
 }
 
-/* No ring is set up here, so the pool is empty. */
-struct io_uringobj *get_io_uring_ring(void)
-{
-	return NULL;
-}

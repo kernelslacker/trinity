@@ -991,16 +991,7 @@ static unsigned int iovec_pool_cursor;
 static struct compat_iovec *compat_iovec_pool;
 static unsigned int compat_iovec_pool_cursor;
 
-/*
- * A private, zeroed pool of @bytes with a PROT_NONE page behind it.  A
- * count that only one slot names can't be held inside a buffer at the
- * pool's end (getdents, msgrcv's mtype header, poll, select), so the page
- * turns a write the kernel runs off that end into EFAULT instead of a
- * write into whatever mapping lies next.  The pool is tracked; the page
- * is not, as nothing builds a range there.  @flags join the mmap flags.
- * NULL on failure.
- */
-static void *map_guarded_pool(size_t bytes, int flags, const char *who)
+void *map_guarded_pool(size_t bytes, int flags, const char *who)
 {
 	size_t guard = (bytes + page_size - 1) & PAGE_MASK;
 	void *p;

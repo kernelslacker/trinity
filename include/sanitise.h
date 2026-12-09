@@ -186,6 +186,16 @@ void alloc_iovec_init(void);
  */
 bool range_in_iovec_pool(unsigned long addr, unsigned long len);
 /*
+ * A private, zeroed pool of @bytes with a PROT_NONE page behind it.  A
+ * count that only one slot names can't be held inside a buffer at the
+ * pool's end (getdents, msgrcv's mtype header, poll, select), so the page
+ * turns a write the kernel runs off that end into EFAULT instead of a
+ * write into whatever mapping lies next.  The pool is tracked; the page
+ * is not, as nothing builds a range there.  @flags join the mmap flags.
+ * NULL on failure.
+ */
+void *map_guarded_pool(size_t bytes, int flags, const char *who);
+/*
  * One-shot parent-side allocator for get_writable_address()'s backing
  * pool.  Allocates a dedicated MAP_PRIVATE|MAP_ANON region, with a
  * PROT_NONE guard page behind it, and registers the region with the
