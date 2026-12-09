@@ -52,8 +52,14 @@ static void cleanup_deferred_free(struct syscallrecord *rec, unsigned int argnum
 	 */
 	rec->gen_orig[argnum - 1] = 0;
 
-	/* Always free the post-sanitise pointer (what the kernel saw). */
-	deferred_free_enqueue((void *) current);
+	/*
+	 * Free the post-sanitise pointer (what the kernel saw), unless a
+	 * sanitiser filled the slot from a call pool: pool memory is never
+	 * freed, and the queue would turn it away and count a rejection on
+	 * every such call.
+	 */
+	if (!starts_in_call_pools(current))
+		deferred_free_enqueue((void *) current);
 
 	/*
 	 * Free the generator's original allocation if and only if the
