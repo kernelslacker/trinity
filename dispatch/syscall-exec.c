@@ -99,7 +99,10 @@ static long syscall32(unsigned int call,
 
 	DO_32_SYSCALL
 
-	if ((unsigned long)(__res) >= (unsigned long)(-133)) {
+	/* The errno range glibc's syscall() takes on the native path:
+	 * kernel-internal errnos past the uapi's 133, such as bpf's
+	 * -ENOTSUPP, reach user space too. */
+	if ((unsigned long)(__res) >= (unsigned long)(-MAX_ERRNO)) {
 		errno = -(__res);
 		__res = -1;
 	}

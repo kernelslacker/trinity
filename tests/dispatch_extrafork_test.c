@@ -5,9 +5,10 @@
  * fd they opened, the coupling validator keeps F_SETSIG to signals the parent
  * ignores, the kernel is handed the slots the validator vetted, a fork
  * failing in a dead pid namespace recycles the child, a compat call
- * reaches the kernel with all six arguments, a compat EXTRA_FORK call is
- * counted under its own ABI, and a call whose kernel-entry seal fails
- * reports no answer.
+ * reaches the kernel with all six arguments, a compat call failing with
+ * an errno past the uapi's is recorded as a failure, a compat EXTRA_FORK
+ * call is counted under its own ABI, and a call whose kernel-entry seal
+ * fails reports no answer.
  */
 
 #include <errno.h>
@@ -16,6 +17,7 @@
 #include <sched.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
@@ -39,6 +41,12 @@
 #include "syscalls/syscalls.h"	/* syscall_fchdir, syscall_fchroot */
 #include "tmpdir.h"		/* change_tmp_dir */
 #include "utils.h"		/* get_num_fds */
+
+#if defined(DO_32_SYSCALL) && defined(USE_SECCOMP)
+#include <linux/filter.h>
+#include "kernel/audit.h"
+#include "kernel/seccomp.h"
+#endif
 
 /* How many dispatches went through do_extrafork(), and the ABI the last
  * was noted under. */
@@ -504,6 +512,65 @@ static void selftest_compat_sixth_arg(void)
 	munmap(word, page_size);
 }
 
+#ifdef USE_SECCOMP
+/* Kernel-internal (include/linux/errno.h), so no uapi header has it. */
+#define ENOTSUPP	524
+
+/*
+ * Errnos past the uapi's 133 reach user space: kernel/bpf alone returns
+ * -ENOTSUPP from dozens of sites.  A seccomp filter fails the compat
+ * getpid with it, in a fork, as a filter outlives the call.
+ */
+static void selftest_compat_internal_errno(void)
+{
+	struct sock_filter insns[] = {
+		BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_I386, 0, 3),
+		BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, NR_GETPID_I386, 0, 1),
+		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOTSUPP),
+		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+	};
+	struct sock_fprog prog = { .len = ARRAY_SIZE(insns), .filter = insns };
+	struct syscallentry entry = { .name = "probe" };
+	struct childdata *child;
+	struct syscallrecord *rec;
+	int status;
+	pid_t pid;
+
+	if (!have_compat_calls()) {
+		printf("(no IA32 emulation, skipping the compat errno call) ");
+		return;
+	}
+	child = map_child();
+	rec = &child->syscall;
+	pid = fork();
+	if (pid < 0)
+		BUG("dispatch_extrafork: fork failed");
+	if (pid == 0) {
+		if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 ||
+		    prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog) != 0)
+			_exit(1);
+		rec->do32bit = true;
+		rec->nr = NR_GETPID_I386;
+		do_syscall(rec, &entry, &child->kcov, child);
+		_exit(0);
+	}
+	if (waitpid_eintr(pid, &status, 0) != pid)
+		BUG("dispatch_extrafork: cannot reap the compat errno call");
+	if (!WIFEXITED(status))
+		BUG("dispatch_extrafork: the compat errno call died");
+	if (WEXITSTATUS(status) != 0) {
+		printf("(no seccomp filter, skipping the compat errno call) ");
+	} else if (rec->retval != (unsigned long)-1L || rec->errno_post != ENOTSUPP) {
+		fprintf(stderr, "compat getpid failed with ENOTSUPP: retval %#lx errno %d\n",
+			rec->retval, rec->errno_post);
+		BUG("dispatch_extrafork: a compat call failing past errno 133 was recorded as a success");
+	}
+	munmap(child, sizeof(*child));
+}
+#endif
+
 /* A compat EXTRA_FORK call is counted under the compat syscall it ran,
  * not under its native twin, which has the same number. */
 static void selftest_compat_extrafork(void)
@@ -572,6 +639,9 @@ void dispatch_extrafork_self_check(void)
 	selftest_vetted_slots_dispatched();
 #ifdef DO_32_SYSCALL
 	selftest_compat_sixth_arg();
+#ifdef USE_SECCOMP
+	selftest_compat_internal_errno();
+#endif
 	selftest_compat_extrafork();
 #endif
 	selftest_seal_failure();
