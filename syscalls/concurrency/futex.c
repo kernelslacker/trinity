@@ -22,6 +22,14 @@
 #define FUTEX_LOCKED (!FUTEX_UNLOCKED)
 #define NFUTEXES (5 * num_online_cpus)
 
+/*
+ * The kernel's FUTEX_CMD_MASK.  A uapi header that predates the robust
+ * unlock modifiers defines it without their bits, which then stay in the
+ * command a *_LIST* composite masks to.
+ */
+#define FUTEX_OP_CMD_MASK	~(FUTEX_PRIVATE_FLAG | FUTEX_CLOCK_REALTIME | \
+				  FUTEX_ROBUST_UNLOCK | FUTEX_ROBUST_LIST32)
+
 static unsigned long futex_ops[] = {
 	FUTEX_WAIT, FUTEX_WAKE, FUTEX_FD, FUTEX_REQUEUE,
 	FUTEX_CMP_REQUEUE, FUTEX_WAKE_OP, FUTEX_LOCK_PI,
@@ -41,21 +49,17 @@ static unsigned long futex_ops[] = {
 	FUTEX_UNLOCK_BITSET_LIST32, FUTEX_UNLOCK_BITSET_LIST32_PRIVATE,
 };
 
-static inline bool futex_pi_cmd(int cmd)
+/* By the command, as the kernel decodes the op, so that a *_PRIVATE,
+ * FUTEX_CLOCK_REALTIME or *_LIST* variant counts as its base op. */
+static inline bool futex_pi_cmd(int op)
 {
-	switch (cmd) {
+	switch (op & FUTEX_OP_CMD_MASK) {
 	case FUTEX_LOCK_PI:
-	case FUTEX_LOCK_PI_PRIVATE:
 	case FUTEX_LOCK_PI2:
-	case FUTEX_LOCK_PI2_PRIVATE:
 	case FUTEX_TRYLOCK_PI:
-	case FUTEX_TRYLOCK_PI_PRIVATE:
 	case FUTEX_UNLOCK_PI:
-	case FUTEX_UNLOCK_PI_PRIVATE:
 	case FUTEX_CMP_REQUEUE_PI:
-	case FUTEX_CMP_REQUEUE_PI_PRIVATE:
 	case FUTEX_WAIT_REQUEUE_PI:
-	case FUTEX_WAIT_REQUEUE_PI_PRIVATE:
 		return true;
 	default:
 		return false;
@@ -459,7 +463,7 @@ out_setclock:
 	 * the caller-supplied nr/nr_wake/nr_requeue, which is too far
 	 * from this site to cheaply enforce here.
 	 */
-	switch (rec->a2 & FUTEX_CMD_MASK) {
+	switch (rec->a2 & FUTEX_OP_CMD_MASK) {
 	case FUTEX_FD:
 		rec->rettype = RET_FD;
 		break;

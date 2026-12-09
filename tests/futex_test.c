@@ -5,25 +5,30 @@
  * take as a wait of any length.  A compat call reads the slot as its low
  * 32 bits, and a time32 one the timeout as an old_timespec32, so the
  * clamp must sit below 4 GiB in that layout for one, and so must the
- * futex words, where a mapping there can hold them.
+ * futex words, where a mapping there can hold them.  A PI op is told by
+ * its command, as the kernel decodes the op.
  */
 
 #include <limits.h>
-#include <linux/futex.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "child.h"		/* struct childdata */
 #include "debug.h"		/* BUG */
 #include "arch.h"		/* page_size */
 #include "fake_objects.h"	/* fake_get_objhead, fake_no_objhead */
 #include "kernel/compat.h"	/* struct old_timespec32 */
+#include "kernel/futex.h"	/* FUTEX_UNLOCK_PI_LIST64 */
 #include "maps.h"		/* struct map */
 #include "objects.h"		/* struct objhead */
 #include "syscall.h"		/* struct syscallrecord */
 #include "syscalls/syscalls.h"	/* syscall_futex */
+#include "utils.h"		/* waitpid_eintr */
 
 extern struct childdata *fake_this_child;	/* fake_shm.c */
 extern unsigned long fake_heap_start, fake_heap_size;	/* fake_shm.c */
@@ -77,6 +82,75 @@ static void fill_anon_pool(void)
 /* Runs, which take the rarest branch, one in four, all but one time in
  * about 10^8. */
 #define RUNS	64
+
+/* A futex lock pool of two words, both held, so the sanitiser's trylock
+ * finds them contended. */
+static struct objhead lock_pool;
+static struct object *lock_array[2];
+static struct object lock_objs[2];
+
+static struct objhead *held_locks(enum obj_scope scope, enum objecttype type)
+{
+	(void) scope;
+	return type == OBJ_FUTEX ? &lock_pool : NULL;
+}
+
+/* Runs that reach the contended trylock, one in eight, a hundred times
+ * or more. */
+#define PI_RUNS	1024
+
+/*
+ * FUTEX_UNLOCK_PI_LIST64 is a PI op: a contended trylock turns it into
+ * FUTEX_LOCK_PI, never the FUTEX_WAIT a non-PI op may become, and one the
+ * sanitiser leaves as it is is held to the 0 futex_unlock_pi() returns.
+ * Run in a child: the sanitiser renices the task it runs in for a PI op,
+ * which an unprivileged one cannot take back.
+ */
+static void pi_composite_judged_by_command(void)
+{
+	unsigned int i;
+	int status;
+	pid_t pid;
+
+	pid = fork();
+	if (pid < 0)
+		BUG("futex: fork failed");
+	if (pid > 0) {
+		if (waitpid_eintr(pid, &status, 0) != pid)
+			BUG("futex: cannot reap the PI op child");
+		if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+			BUG("futex: a PI op was judged by its raw op");
+		return;
+	}
+
+	for (i = 0; i < 2; i++) {
+		lock_objs[i].obj_type = OBJ_FUTEX;
+		lock_objs[i].lock.futex = 1;	/* held */
+		lock_array[i] = &lock_objs[i];
+	}
+	lock_pool.array = lock_array;
+	lock_pool.num_entries = 2;
+	lock_pool.array_capacity = 2;
+	fake_get_objhead = held_locks;
+	for (i = 0; i < PI_RUNS; i++) {
+		struct syscallrecord rec;
+
+		memset(&rec, 0, sizeof(rec));
+		rec.a2 = FUTEX_UNLOCK_PI_LIST64;
+		syscall_futex.sanitise(&rec);
+		if ((rec.a2 & ~(FUTEX_PRIVATE_FLAG | FUTEX_CLOCK_REALTIME)) ==
+		    FUTEX_WAIT) {
+			fprintf(stderr, "futex: a contended FUTEX_UNLOCK_PI_LIST64 became a FUTEX_WAIT\n");
+			_exit(1);
+		}
+		if (rec.a2 == FUTEX_UNLOCK_PI_LIST64 &&
+		    rec.rettype != RET_ZERO_SUCCESS) {
+			fprintf(stderr, "futex: a FUTEX_UNLOCK_PI_LIST64 was not held to a zero return\n");
+			_exit(1);
+		}
+	}
+	_exit(0);
+}
 
 void futex_self_check(void);
 void futex_self_check(void)
@@ -162,4 +236,6 @@ void futex_self_check(void)
 	fake_this_child = NULL;
 	fake_heap_size = 0;
 	fake_get_objhead = NULL;
+
+	pi_composite_judged_by_command();
 }
