@@ -27,16 +27,16 @@ static void toggle_fds_param(char *str, bool enable)
 				if (provider->enabled == false)
 					num_fd_providers_to_enable++;
 				provider->enabled = true;
-				outputstd("Enabled fd provider %s\n", str);
+				outputerr("Enabled fd provider %s\n", str);
 			} else {
 				provider->enabled = false;
-				outputstd("Disabled fd provider %s\n", str);
+				outputerr("Disabled fd provider %s\n", str);
 			}
 			return;
 		}
 	}
 
-	outputstd("Unknown parameter \"%s\"\n", str);
+	outputerr("Unknown parameter \"%s\"\n", str);
 	enable_disable_fd_usage();
 	exit(EXIT_FAILURE);
 }

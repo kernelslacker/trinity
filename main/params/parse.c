@@ -182,7 +182,7 @@ void parse_args(int argc, char *argv[])
 			if (opt == '?')
 				exit(EXIT_FAILURE);
 			else
-				outputstd("opt:%c\n", opt);
+				outputerr("opt:%c\n", opt);
 			return;
 
 		/* Long-only opt claimed by no parser helper -- table/parser drift.

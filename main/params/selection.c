@@ -109,7 +109,7 @@ bool parse_selection_options(int opt, const char *name, char *arg)
 			do_32_arch = true;
 			do_64_arch = false;
 		} else {
-			outputstd("can't parse %s\n", arg);
+			outputerr("can't parse %s\n", arg);
 			exit(EXIT_FAILURE);
 		}
 		return true;

@@ -91,12 +91,17 @@ void outputerr(const char *fmt, ...)
 	va_end(args);
 }
 
+/*
+ * Off stdout under --stats-json, as output() is.  The option parsers run
+ * before that option may have been seen, so what they print goes through
+ * outputerr() instead.
+ */
 void outputstd(const char *fmt, ...)
 {
 	va_list args;
 
 	va_start(args, fmt);
-	vfprintf(stdout, fmt, args);
+	vfprintf(should_route_to_stdout() ? stdout : stderr, fmt, args);
 	va_end(args);
 }
 
