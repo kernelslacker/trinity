@@ -46,14 +46,13 @@
 
 #include "fake_parent.h"
 
-/* Owned by trinity-warmstart.c, dispatch/pids.c, utils/shm.c and
- * stats/stats-ring.c in production. */
+/* Owned by trinity-warmstart.c, dispatch/pids.c and utils/shm.c in
+ * production. */
 unsigned int max_children;
 pid_t *pids;
 struct childdata **children;
 struct fd_event_ring **expected_fd_event_rings;
 struct stats_ring **expected_stats_rings;
-struct stats_published *shm_published;
 
 /* Owned by main/trinity-warmstart.c and utils/self_cgroup_events.c in
  * production. */
@@ -205,7 +204,8 @@ void fd_event_ring_init(struct fd_event_ring *ring)
 	fake_slot_log[ring - rings].ring_reset++;
 }
 
-void stats_ring_init(struct stats_ring *ring)
+void __wrap_stats_ring_init(struct stats_ring *ring);
+void __wrap_stats_ring_init(struct stats_ring *ring)
 {
 	if ((uintptr_t)ring < (uintptr_t)stats_rings ||
 	    (uintptr_t)ring >= (uintptr_t)&stats_rings[FAKE_NR_CHILDREN]) {

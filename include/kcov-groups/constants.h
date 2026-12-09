@@ -43,6 +43,19 @@
 #define KCOV_TRACE_SIZE_MAX (4UL << 20)
 
 /*
+ * Fallback flush cadence: bump local_syscalls_since_flush every
+ * kcov_collect() call and force a flush once this many syscalls have
+ * elapsed without one.  Picked so the parent's per-iteration drain
+ * still sees a non-stale total_calls under a workload that goes long
+ * stretches without finding a new edge; the found-new piggyback
+ * keeps the common-case latency near zero.  Shared between the
+ * hot-path bump in kcov_collect, the drain guard in
+ * kcov_child_flush_stats and the ceiling the parent's ring drain puts
+ * on a slot that carries the PCs of a whole window.
+ */
+#define KCOV_LOCAL_STATS_FLUSH_SYSCALLS 4096u
+
+/*
  * A KCOV_TRACE_CMP record, after the count word at the head of the
  * buffer, is KCOV_CMP_WORDS u64s: type, arg1, arg2 and the comparison's
  * ip.  The type word holds KCOV_CMP_CONST when one operand was a

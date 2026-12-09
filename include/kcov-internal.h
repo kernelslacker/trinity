@@ -40,18 +40,6 @@ struct kcov_remote_arg {
 };
 
 /*
- * Fallback flush cadence: bump local_syscalls_since_flush every
- * kcov_collect() call and force a flush once this many syscalls have
- * elapsed without one.  Picked so the parent's per-iteration drain
- * still sees a non-stale total_calls under a workload that goes long
- * stretches without finding a new edge; the found-new piggyback
- * keeps the common-case latency near zero.  Shared between the
- * hot-path bump in kcov_collect and the drain guard in
- * kcov_child_flush_stats.
- */
-#define KCOV_LOCAL_STATS_FLUSH_SYSCALLS 4096u
-
-/*
  * Record a KCOV PC or remote enable/disable failure into the parent-
  * visible pc_diag / cmp_diag slots.  Lives in kcov/diag.c alongside
  * the other diag helpers; the enable / lifecycle clusters call it

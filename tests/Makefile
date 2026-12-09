@@ -1691,6 +1691,17 @@ PARENT_SRCS	+= $(TOP)/fds/fds-param.c \
 		   $(TOP)/fds/fds-init.c
 FAKE_SRCS	+= fd_enable_test.c
 
+# stats/stats-ring.c brings stats_ring_drain_all() and the per-slot delta
+# ceilings it applies, and lib/spsc-ring.c the ring under it;
+# stats_ring_test.c drains real slots through them.  Every other caller of
+# stats_ring_init() and stats_ring_enqueue() keeps the stand-ins in
+# fake_parent.c and fake_shm.c, which are wrapped; the test puts its slots
+# in through __real_stats_ring_enqueue().
+PARENT_SRCS	+= $(TOP)/stats/stats-ring.c \
+		   $(TOP)/lib/spsc-ring.c
+FAKE_SRCS	+= stats_ring_test.c
+LDFLAGS		+= -Wl,--wrap=stats_ring_init -Wl,--wrap=stats_ring_enqueue
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

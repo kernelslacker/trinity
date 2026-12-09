@@ -17,7 +17,8 @@
 
 #include "arch.h"		/* page_size, PAGE_MASK */
 #include "child.h"
-#include "kcov.h"		/* KCOV_TRACE_SIZE */
+#include "kcov.h"		/* KCOV_LOCAL_STATS_FLUSH_SYSCALLS */
+#include "params.h"		/* kcov_trace_size */
 #include "picker-context.h"	/* PICKER_NCTX */
 #include "pids.h"
 #include "shm.h"
@@ -86,8 +87,10 @@ bool stats_ring_enqueue_call_complete(struct stats_ring *ring,
  * (category histogram, success/failure) so a stomped slot distorts at
  * most one class by its normal per-drain ceiling.  Producers currently
  * emit +1 on every path except
- * TOTAL_PCS, which emits the per-drain kcov trace length; keep that
- * one at KCOV_TRACE_SIZE and hold everything else to ~1M, enough
+ * TOTAL_PCS, which emits the PCs a child staged since its last flush:
+ * up to KCOV_LOCAL_STATS_FLUSH_SYSCALLS calls of at most
+ * kcov_trace_size - 1 each.  Hold that one to that window, saturating
+ * at what the 32-bit delta holds, and everything else to ~1M, enough
  * headroom for any batched producer that might land later.
  */
 static uint32_t delta_cap_for(enum stats_field field)
@@ -96,7 +99,9 @@ static uint32_t delta_cap_for(enum stats_field field)
 	case STATS_FIELD_CALL_COMPLETE:
 		return 1;
 	case STATS_FIELD_TOTAL_PCS:
-		return KCOV_TRACE_SIZE;
+		return (uint32_t)min((uint64_t)UINT32_MAX,
+				     (uint64_t)KCOV_LOCAL_STATS_FLUSH_SYSCALLS *
+				     (kcov_trace_size - 1));
 	default:
 		return 1u << 20;
 	}

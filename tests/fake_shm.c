@@ -12,7 +12,7 @@
 
 #include "shm.h"		/* struct shm_s, extern shm */
 #include "params.h"		/* bool deferred_free_batch */
-#include "stats_ring.h"		/* struct stats_aggregate, stats_ring_enqueue */
+#include "stats_ring.h"		/* struct stats_ring, enum stats_field */
 #include "utils-mem.h"		/* track/untrack_shared_region, range_overlaps_shared,
 				   range_overlaps_libc_heap, is_in_glibc_heap,
 				   heap_bounds_init */
@@ -37,12 +37,6 @@ struct shm_s *shm = &fake_shm_storage;
  * anger; it must be non-zero so PAGE_MASK arithmetic does not
  * compute a nonsense mask. */
 unsigned int page_size = 4096;
-
-/* Parent-context statistics aggregate.  deferred-free writes into
- * parent_stats.* when this_child() returns NULL (i.e. outside a test
- * that installs fake_this_child).  The write target must be a valid,
- * writable symbol. */
-struct stats_aggregate parent_stats;
 
 /* this_child()'s answer: NULL (parent context) unless a test installs
  * a child for the duration of the call it drives. */
@@ -168,8 +162,10 @@ struct childdata *this_child(void)
 	return fake_this_child;
 }
 
-bool stats_ring_enqueue(struct stats_ring *ring, enum stats_field field,
-			uint16_t aux, uint32_t delta)
+bool __wrap_stats_ring_enqueue(struct stats_ring *ring, enum stats_field field,
+			       uint16_t aux, uint32_t delta);
+bool __wrap_stats_ring_enqueue(struct stats_ring *ring, enum stats_field field,
+			       uint16_t aux, uint32_t delta)
 {
 	(void)ring; (void)field; (void)aux; (void)delta;
 	return true;
