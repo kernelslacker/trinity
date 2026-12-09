@@ -27,15 +27,17 @@ static unsigned int nr_huge_shifts;
 static bool huge_shifts_probed;
 
 /*
- * Total hugetlbfs pool over every huge page size, overcommit budgets
- * included.  Zero means MAP_HUGETLB is guaranteed to fail with -ENOMEM
+ * Whether any huge page size has a hugetlbfs pool or an overcommit
+ * budget.  Without one, MAP_HUGETLB is guaranteed to fail with -ENOMEM
  * whatever size it asks for, so there is no point burning fuzz cycles
  * on picking a specific size encoding.  /proc/sys/vm's counts cover
  * the default size alone, so a host that provisions only another size
  * (1 GB pages, say) would read as having none; they stand in only where
- * /sys/kernel/mm/hugepages/ lists no size.
+ * /sys/kernel/mm/hugepages/ lists no size.  Each count is tested on its
+ * own: an overcommit budget takes any unsigned long, so a sum can wrap
+ * to 0.
  */
-static unsigned long hugetlb_pool_total;
+static bool hugetlb_pool_any;
 
 /*
  * Architecture-agnostic fallback set, used when /sys/kernel/mm/hugepages/
@@ -101,18 +103,19 @@ static void probe_thp_pmd_size(void)
 	add_huge_shift(shift);
 }
 
-/* The pages and overcommit budget of the size whose sysfs dir is @name. */
-static unsigned long size_pool(const char *name)
+/* Whether the size whose sysfs dir is @name has pages or an overcommit
+ * budget. */
+static bool size_has_pool(const char *name)
 {
 	char path[320];
-	unsigned long pages;
 
 	snprintf(path, sizeof(path), "/sys/kernel/mm/hugepages/%s/nr_hugepages",
 		 name);
-	pages = read_ulong_file(path);
+	if (read_ulong_file(path) != 0)
+		return true;
 	snprintf(path, sizeof(path),
 		 "/sys/kernel/mm/hugepages/%s/nr_overcommit_hugepages", name);
-	return pages + read_ulong_file(path);
+	return read_ulong_file(path) != 0;
 }
 
 static void probe_huge_shifts(void)
@@ -141,7 +144,7 @@ static void probe_huge_shifts(void)
 				shift++;
 
 			add_huge_shift(shift);
-			hugetlb_pool_total += size_pool(de->d_name);
+			hugetlb_pool_any |= size_has_pool(de->d_name);
 		}
 		closedir(d);
 	}
@@ -149,9 +152,9 @@ static void probe_huge_shifts(void)
 	if (nr_huge_shifts == 0) {
 		for (i = 0; i < ARRAY_SIZE(default_huge_shifts); i++)
 			add_huge_shift(default_huge_shifts[i]);
-		hugetlb_pool_total =
-			read_ulong_file("/proc/sys/vm/nr_hugepages") +
-			read_ulong_file("/proc/sys/vm/nr_overcommit_hugepages");
+		hugetlb_pool_any =
+			read_ulong_file("/proc/sys/vm/nr_hugepages") != 0 ||
+			read_ulong_file("/proc/sys/vm/nr_overcommit_hugepages") != 0;
 	}
 
 	probe_thp_pmd_size();
@@ -172,7 +175,7 @@ unsigned long pick_random_huge_size_encoding(void)
 	 * its default huge page size instead of us cycling through
 	 * shifts that we already know will all fail identically.
 	 */
-	if (hugetlb_pool_total == 0)
+	if (!hugetlb_pool_any)
 		return 0;
 
 	return ((unsigned long) huge_shifts[rnd_modulo_u32(nr_huge_shifts)])
