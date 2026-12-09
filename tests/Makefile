@@ -1683,6 +1683,14 @@ FAKE_SRCS	+= canary_window_test.c
 PARENT_SRCS	+= $(TOP)/child/child-init-freeze.c
 FAKE_SRCS	+= bind_cpu_test.c
 
+# fds/fds-param.c and fds-init.c bring the --enable-fds parser and the init
+# sweep it sizes, whose open_fds() fd_enable_test.c runs over fake providers
+# in children of its own.  params_test.c now runs the real parser too.  Same
+# section-per-function treatment as the parent TUs above.
+PARENT_SRCS	+= $(TOP)/fds/fds-param.c \
+		   $(TOP)/fds/fds-init.c
+FAKE_SRCS	+= fd_enable_test.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

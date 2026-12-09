@@ -25,7 +25,6 @@
 #include "debug.h"		/* BUG */
 #include "domains.h"		/* parse_exclude_domains */
 #include "fake_parent.h"	/* fake_output_log */
-#include "fd.h"			/* process_fds_param */
 #include "kcov-api.h"		/* the childop kcov and cmp modes */
 #include "kcov-groups/modes.h"	/* kcov_transition_coverage_mode */
 #include "main/params/internal.h"	/* longopts, paramstr */
@@ -72,12 +71,6 @@ enum child_op_type alt_op_lookup_by_name(const char *name)
 void parse_exclude_domains(const char *arg)
 {
 	(void)arg;
-}
-
-void process_fds_param(char *list, bool enable)
-{
-	(void)list;
-	(void)enable;
 }
 
 void process_taint_arg(char *taintarg)

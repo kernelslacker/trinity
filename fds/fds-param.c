@@ -22,9 +22,12 @@ static void toggle_fds_param(char *str, bool enable)
 		provider = (struct fd_provider *) node;
 		if (strcmp(provider->name, str) == 0) {
 			if (enable == true) {
+				/* A name given twice counts once: open_fds()
+				 * sizes its random pass from the count. */
+				if (provider->enabled == false)
+					num_fd_providers_to_enable++;
 				provider->enabled = true;
 				outputstd("Enabled fd provider %s\n", str);
-				num_fd_providers_to_enable++;
 			} else {
 				provider->enabled = false;
 				outputstd("Disabled fd provider %s\n", str);

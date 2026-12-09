@@ -195,6 +195,7 @@ void bluetooth_sockopt_self_check(void);
 void setsockopt_self_check(void);
 void params_self_check(void);
 void canary_window_self_check(void);
+void fd_enable_self_check(void);
 void bind_cpu_self_check(void);
 
 #define DEFAULT_TEST_SEED	0xa17e57ULL
@@ -1128,6 +1129,11 @@ int main(int argc, char **argv)
 	printf("  canary_window_self_check ... ");
 	fflush(stdout);
 	canary_window_self_check();
+	printf("OK\n");
+
+	printf("  fd_enable_self_check ... ");
+	fflush(stdout);
+	fd_enable_self_check();
 	printf("OK\n");
 
 	printf("  bind_cpu_self_check ... ");
