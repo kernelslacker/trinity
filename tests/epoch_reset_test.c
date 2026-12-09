@@ -134,6 +134,58 @@ static void zombie_pending_survives_reset(void)
 	check_deferred_reap(3, pid);
 }
 
+/* process_zombie_pending() walks zombie_pids[] on every call.  The
+ * slots_pending gauge in shm is for display, and a stray child write that
+ * zeroes it must not hide a parked slot from the walk, which recounts
+ * the gauge. */
+static void zeroed_gauge_does_not_hide_a_parked_slot(void)
+{
+	siginfo_t si;
+	pid_t pid;
+
+	fake_parent_reset();
+	pid = park_slot(3);
+
+	shm->stats.zombie_reaper.slots_pending = 0;
+	process_zombie_pending();
+
+	if (zombie_pids[3] != pid)
+		BUG("zombie reaper: retired a slot whose task is still held");
+	if (shm->stats.zombie_reaper.slots_pending != 1)
+		BUG("zombie reaper: the walk left the gauge off the parked slots");
+
+	/* Exit without being reaped: process_zombie_pending() reaps it. */
+	shm->stats.zombie_reaper.slots_pending = 0;
+	if (kill(pid, SIGKILL) != 0 ||
+	    waitid(P_PID, pid, &si, WEXITED | WNOWAIT) != 0)
+		BUG("zombie reaper: cannot release the held task");
+	process_zombie_pending();
+
+	check_deferred_reap(3, pid);
+}
+
+/* The timeout is checked in the same walk, so a zeroed gauge must not
+ * keep a task the kernel never releases from being quarantined. */
+static void zeroed_gauge_does_not_hide_an_expired_slot(void)
+{
+	pid_t pid;
+
+	fake_parent_reset();
+	pid = park_slot(5);
+
+	shm->stats.zombie_reaper.slots_pending = 0;
+	zombie_since[5] -= 86400;
+	process_zombie_pending();
+
+	if (!zombie_quarantined[5])
+		BUG("zombie reaper: a zeroed gauge kept an expired slot from quarantine");
+	if (shm->stats.zombie_reaper.slots_pending != 0)
+		BUG("zombie reaper: the gauge counts a quarantined slot");
+
+	kill(pid, SIGKILL);
+	(void)waitpid_eintr(pid, NULL, 0);
+}
+
 /* The usual case next epoch: the waitpid(-1) drain in handle_children()
  * reaps the exited task as an untracked pid first, and
  * process_zombie_pending() must still retire the slot on ECHILD. */
@@ -307,6 +359,8 @@ void epoch_reset_self_check(void)
 {
 	stop_at_boundary_survives();
 	zombie_pending_survives_reset();
+	zeroed_gauge_does_not_hide_a_parked_slot();
+	zeroed_gauge_does_not_hide_an_expired_slot();
 	carried_slot_reaped_by_drain();
 	quarantined_slot_survives_reset();
 	quarantine_threshold_spans_epochs();

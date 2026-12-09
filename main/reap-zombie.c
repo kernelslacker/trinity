@@ -180,17 +180,18 @@ void register_zombie_slot(int childno, pid_t pid, const char *reason)
  * childdata.  Once zombie_quarantine_threshold() slots have been
  * quarantined over the run, or no live slot is left, it stops with
  * EXIT_KERNEL_STUCK.
+ *
+ * Every call walks zombie_pids[], which is parent memory.  The
+ * slots_pending gauge in shm is for display and a child can scribble it,
+ * so it must not decide whether the walk runs; the walk recounts it.
  */
 void process_zombie_pending(void)
 {
 	struct timespec now;
+	unsigned long pending = 0;
 	unsigned int i;
 
 	if (zombie_pids == NULL)
-		return;
-
-	if (__atomic_load_n(&shm->stats.zombie_reaper.slots_pending,
-			    __ATOMIC_RELAXED) == 0)
 		return;
 
 	clock_gettime(CLOCK_MONOTONIC, &now);
@@ -217,8 +218,10 @@ void process_zombie_pending(void)
 			timed_out = true;
 		}
 
-		if (!retire)
+		if (!retire) {
+			pending++;
 			continue;
+		}
 
 		if (timed_out) {
 			struct childdata *child =
@@ -249,9 +252,6 @@ void process_zombie_pending(void)
 			/* Clear slot bookkeeping before quarantine. */
 			zombie_pids[i] = EMPTY_PIDSLOT;
 			zombie_since[i] = 0;
-			__atomic_sub_fetch(
-				&shm->stats.zombie_reaper.slots_pending,
-				1, __ATOMIC_RELAXED);
 
 			/*
 			 * Quarantine: do NOT recycle the slot.  The kernel
@@ -339,8 +339,6 @@ void process_zombie_pending(void)
 
 		zombie_pids[i] = EMPTY_PIDSLOT;
 		zombie_since[i] = 0;
-		__atomic_sub_fetch(&shm->stats.zombie_reaper.slots_pending, 1,
-				   __ATOMIC_RELAXED);
 
 		classify_child_buglog(children[i], pid);
 		reap_child_sysv_shm(children[i]);
@@ -349,6 +347,9 @@ void process_zombie_pending(void)
 
 		replace_child(i);
 	}
+
+	__atomic_store_n(&shm->stats.zombie_reaper.slots_pending, pending,
+			 __ATOMIC_RELAXED);
 }
 
 /*

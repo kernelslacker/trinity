@@ -847,9 +847,8 @@ bool reset_epoch_state(void)
 	}
 
 	/* Recount the gauge from zombie_pids[], the state it summarises,
-	 * rather than trust its shm copy: process_zombie_pending() skips
-	 * its walk while the gauge reads 0, so a stray child write could
-	 * otherwise strand the slots carried over above. */
+	 * rather than trust its shm copy, which a stray child write can
+	 * move and the stats report. */
 	__atomic_store_n(&shm->stats.zombie_reaper.slots_pending, pending,
 			 __ATOMIC_RELAXED);
 
