@@ -7,7 +7,6 @@
  * them.  The object pool is a fake.
  */
 
-#include <linux/io_uring.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -19,6 +18,7 @@
 #include "fake_objects.h"	/* fake_get_objhead, fake_{alloc,add}_object */
 #include "fd.h"			/* PROTECTED_FD_HIGH_BASE */
 #include "fds/fds-internal.h"	/* fd_providers */
+#include "kernel/io_uring.h"	/* IORING_OP_*, the ops newer headers name */
 #include "objects.h"		/* struct io_uringobj, get_io_uring_ring */
 #include "syscall.h"		/* struct syscallrecord */
 #include "syscalls/syscalls.h"	/* syscall_io_uring_enter */
@@ -42,6 +42,29 @@ extern int fake_random_fd;		/* fake_stubs.c */
 
 /* A pool fd nothing protects. */
 #define POOL_FD		9
+
+/* Ops no SQE on the shared ring may carry: each acts on a name, an fd
+ * number or memory that one SQE's fields cannot be trusted to agree on
+ * (the list in io_uring_enter.c says why). */
+static const unsigned char unsafe_ops[] = {
+	IORING_OP_READV, IORING_OP_READ_FIXED, IORING_OP_SENDMSG,
+	IORING_OP_RECVMSG, IORING_OP_ACCEPT, IORING_OP_CONNECT,
+	IORING_OP_FALLOCATE, IORING_OP_OPENAT, IORING_OP_CLOSE,
+	IORING_OP_FILES_UPDATE, IORING_OP_STATX, IORING_OP_MADVISE,
+	IORING_OP_OPENAT2, IORING_OP_EPOLL_CTL, IORING_OP_SPLICE,
+	IORING_OP_PROVIDE_BUFFERS, IORING_OP_TEE, IORING_OP_RENAMEAT,
+	IORING_OP_UNLINKAT, IORING_OP_MKDIRAT, IORING_OP_SYMLINKAT,
+	IORING_OP_LINKAT, IORING_OP_MSG_RING, IORING_OP_FSETXATTR,
+	IORING_OP_SETXATTR, IORING_OP_FGETXATTR, IORING_OP_GETXATTR,
+	IORING_OP_SOCKET, IORING_OP_URING_CMD, IORING_OP_SENDMSG_ZC,
+	IORING_OP_WAITID, IORING_OP_FIXED_FD_INSTALL, IORING_OP_FTRUNCATE,
+	IORING_OP_BIND, IORING_OP_READV_FIXED, IORING_OP_PIPE,
+};
+
+/* Flags that put off a request's issue past the call, or name a buffer by
+ * the address another child provided. */
+#define DEFERRING_FLAGS	(IOSQE_IO_DRAIN | IOSQE_IO_LINK | \
+			 IOSQE_IO_HARDLINK | IOSQE_BUFFER_SELECT)
 
 static struct objhead head;
 static struct object objs[8];
@@ -146,17 +169,32 @@ static void destroy_rings(void)
 		BUG("io_uring_enter: a destroyed ring stayed published");
 }
 
-/* What one SQE must hold, whichever child built it: @fd, the only one it
- * may name, and a buffer in the ring's SQE memory, which nothing reads, or
- * none. */
+/* What one SQE must hold, whichever child built it: an op safe beside
+ * any field another SQE could lend it, none newer than IORING_OP_PIPE,
+ * the last there was when the list was drawn up, or garbage no kernel
+ * takes for an op; @fd, the only fd it may name; and a buffer in the
+ * ring's SQE memory, which nothing reads, or none.  @garbage counts the
+ * garbage ops. */
 static void check_sqe(const struct io_uringobj *ring,
 		      const struct io_uring_sqe *sqe, int fd,
-		      unsigned int *in_mem)
+		      unsigned int *garbage, unsigned int *in_mem)
 {
 	unsigned long base = (unsigned long) ring->sqe_mem;
+	unsigned int i;
 
-	if (sqe->fd != fd ||
-	    (sqe->splice_fd_in != 0 && sqe->splice_fd_in != fd))
+	for (i = 0; i < ARRAY_SIZE(unsafe_ops); i++) {
+		if (sqe->opcode == unsafe_ops[i])
+			BUG("io_uring_enter: an SQE carries an op unsafe on a shared ring");
+	}
+	if (sqe->opcode >= 0x80)
+		(*garbage)++;
+	else if (sqe->opcode > IORING_OP_PIPE)
+		BUG("io_uring_enter: an SQE carries an op newer than the list");
+	if (sqe->flags & DEFERRING_FLAGS)
+		BUG("io_uring_enter: an SQE defers its issue or selects a provided buffer");
+	if (sqe->ioprio & IORING_RECVSEND_FIXED_BUF)
+		BUG("io_uring_enter: an SQE may land a RECV in a registered buffer");
+	if (sqe->fd != fd || sqe->splice_fd_in != 0)
 		BUG("io_uring_enter: an SQE names an fd it must not");
 	if (sqe->addr == 0)
 		return;
@@ -171,7 +209,7 @@ static void build_sqes(int drawn, int fd)
 {
 	const struct io_uringobj *ring = get_io_uring_ring();
 	const struct io_uring_sqe *sqes;
-	unsigned int i, j, in_mem = 0;
+	unsigned int i, j, garbage = 0, in_mem = 0;
 
 	if (ring == NULL)
 		BUG("io_uring_enter: the provider published no ring");
@@ -190,11 +228,13 @@ static void build_sqes(int drawn, int fd)
 		    rec.a2 > ring->sq_entries)
 			BUG("io_uring_enter: the call does not submit to the published ring");
 		for (j = 0; j < rec.a2; j++)
-			check_sqe(ring, &sqes[j], fd, &in_mem);
+			check_sqe(ring, &sqes[j], fd, &garbage, &in_mem);
 	}
 	fake_random_fd = -1;
 	if (in_mem == 0)
 		BUG("io_uring_enter: no SQE points at the ring's SQE memory");
+	if (garbage == 0)
+		BUG("io_uring_enter: no SQE carries a garbage op");
 }
 
 void io_uring_enter_self_check(void);

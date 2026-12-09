@@ -87,6 +87,29 @@
 #define IORING_SETUP_SQ_REWIND		(1U << 20)
 #endif
 
+/* SQE flags, one guard each for the same reason. */
+#ifndef IOSQE_FIXED_FILE
+#define IOSQE_FIXED_FILE		(1U << 0)
+#endif
+#ifndef IOSQE_IO_DRAIN
+#define IOSQE_IO_DRAIN			(1U << 1)
+#endif
+#ifndef IOSQE_IO_LINK
+#define IOSQE_IO_LINK			(1U << 2)
+#endif
+#ifndef IOSQE_IO_HARDLINK
+#define IOSQE_IO_HARDLINK		(1U << 3)
+#endif
+#ifndef IOSQE_ASYNC
+#define IOSQE_ASYNC			(1U << 4)
+#endif
+#ifndef IOSQE_BUFFER_SELECT
+#define IOSQE_BUFFER_SELECT		(1U << 5)
+#endif
+#ifndef IOSQE_CQE_SKIP_SUCCESS
+#define IOSQE_CQE_SKIP_SUCCESS		(1U << 6)
+#endif
+
 /* Opcodes added after our system headers — guard with #ifndef. */
 #ifndef IORING_REGISTER_PBUF_STATUS
 #define IORING_REGISTER_PBUF_STATUS	26
@@ -129,6 +152,18 @@
 #endif
 #ifndef IORING_OP_MSG_RING
 #define IORING_OP_MSG_RING			40
+#endif
+#ifndef IORING_OP_FSETXATTR
+#define IORING_OP_FSETXATTR			41
+#define IORING_OP_SETXATTR			42
+#define IORING_OP_FGETXATTR			43
+#define IORING_OP_GETXATTR			44
+#define IORING_OP_SOCKET			45
+#define IORING_OP_URING_CMD			46
+#endif
+#ifndef IORING_OP_SEND_ZC
+#define IORING_OP_SEND_ZC			47
+#define IORING_OP_SENDMSG_ZC			48
 #endif
 #ifndef IORING_RSRC_REGISTER_SPARSE
 #define IORING_RSRC_REGISTER_SPARSE		(1U << 0)
@@ -448,6 +483,16 @@ _Static_assert(sizeof(struct trinity_io_uring_zcrx_ctrl) == 72,
 #endif
 #ifndef IORING_OP_EPOLL_WAIT
 #define IORING_OP_EPOLL_WAIT		59
+#endif
+#ifndef IORING_OP_READV_FIXED
+#define IORING_OP_READV_FIXED		60
+#define IORING_OP_WRITEV_FIXED		61
+#endif
+#ifndef IORING_OP_PIPE
+#define IORING_OP_PIPE			62
+#endif
+#ifndef IORING_RECVSEND_FIXED_BUF
+#define IORING_RECVSEND_FIXED_BUF	(1U << 2)
 #endif
 
 #ifndef IORING_URING_CMD_MULTISHOT

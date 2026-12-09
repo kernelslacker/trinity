@@ -1,7 +1,6 @@
 /*
  *   SYSCALL_DEFINE6(io_uring_enter, unsigned int, fd, u32, to_submit, u32, min_complete, u32, flags, const sigset_t __user *, sig, size_t, sigsz)
  */
-#include <linux/io_uring.h>
 #include <string.h>
 
 #include "arch.h"
@@ -11,26 +10,9 @@
 #include "rnd.h"
 #include "sanitise.h"
 #include "shm.h"
+#include "utils-macros.h"
 
-/* io_uring opcodes added in Linux v6.15 — not in older kernel headers. */
-#ifndef IORING_OP_READV_FIXED
-#define IORING_OP_READV_FIXED	60
-#endif
-#ifndef IORING_OP_WRITEV_FIXED
-#define IORING_OP_WRITEV_FIXED	61
-#endif
-/* io_uring opcodes added in Linux v6.16 — not in older kernel headers. */
-#ifndef IORING_OP_PIPE
-#define IORING_OP_PIPE		62
-#endif
-/* io_uring opcodes added in Linux v7.0 — not in older kernel headers. */
-#ifndef IORING_OP_NOP128
-#define IORING_OP_NOP128	63
-#define IORING_OP_URING_CMD128	64
-#define TRINITY_IORING_OP_LAST	65
-#else
-#define TRINITY_IORING_OP_LAST	IORING_OP_LAST
-#endif
+#include "kernel/io_uring.h"
 
 #ifndef IORING_ENTER_EXT_ARG_REG
 #define IORING_ENTER_EXT_ARG_REG	(1U << 6)
@@ -64,20 +46,41 @@ struct trinity_io_uring_sqe {
 	unsigned long long __pad2;
 };
 
-/* SQE flags */
-#ifndef IOSQE_FIXED_FILE
-#define IOSQE_FIXED_FILE	(1U << 0)
-#define IOSQE_IO_DRAIN		(1U << 1)
-#define IOSQE_IO_LINK		(1U << 2)
-#define IOSQE_IO_HARDLINK	(1U << 3)
-#define IOSQE_ASYNC		(1U << 4)
-#define IOSQE_BUFFER_SELECT	(1U << 5)
-#define IOSQE_CQE_SKIP_SUCCESS	(1U << 6)
-#endif
 /* IORING_OP_TIMEOUT op_flags bit added in Linux v7.1 merge window. */
 #ifndef IORING_TIMEOUT_IMMEDIATE_ARG
 #define IORING_TIMEOUT_IMMEDIATE_ARG	(1U << 7)
 #endif
+
+/*
+ * The ops fill_sqe() builds.  Every child writes SQEs into the one SQ ring
+ * they share, from the same head, and io_uring_enter() submits all that
+ * lies between head and tail: the kernel runs SQEs another child built, in
+ * the submitter's fd table and address space, and SQEs two children wrote
+ * over each other, each field from either.  So each field must be harmless
+ * beside any value any child writes to the others.  Left out: the path and
+ * address ops (OPENAT*, STATX, the *AT and xattr ones, CONNECT, BIND), whose
+ * name is whatever lies at sqe->addr; the ops that make, install or close
+ * fds, CLOSE looking its number up when it runs, in io-wq for a file with
+ * ->flush, as SPLICE and TEE look up their input fd; FTRUNCATE and
+ * FALLOCATE, whose syscalls retire the cut file's mappings; the ops that
+ * write through an address read from memory, a registered or provided
+ * buffer, or sqe->off, a 32-bit number that lands in this non-PIE image's
+ * data and heap (READV, RECVMSG, READ_FIXED, READV_FIXED, PROVIDE_BUFFERS,
+ * ACCEPT, WAITID, GETXATTR); MADVISE, whose range runs on past sqe->addr's
+ * memory; SENDMSG*, whose control data can pass any fd; EPOLL_CTL, whose
+ * target fd is sqe->off; MSG_RING, which reaches the other rings, the
+ * SQPOLL one among them; and URING_CMD, which is the driver's to define.
+ */
+static const unsigned char shared_ring_ops[] = {
+	IORING_OP_NOP, IORING_OP_READ, IORING_OP_WRITE, IORING_OP_WRITEV,
+	IORING_OP_WRITE_FIXED, IORING_OP_WRITEV_FIXED, IORING_OP_FSYNC,
+	IORING_OP_SYNC_FILE_RANGE, IORING_OP_FADVISE, IORING_OP_POLL_ADD,
+	IORING_OP_POLL_REMOVE, IORING_OP_TIMEOUT, IORING_OP_TIMEOUT_REMOVE,
+	IORING_OP_ASYNC_CANCEL, IORING_OP_SEND, IORING_OP_SEND_ZC,
+	IORING_OP_RECV, IORING_OP_SHUTDOWN, IORING_OP_LISTEN,
+	IORING_OP_EPOLL_WAIT, IORING_OP_FUTEX_WAIT, IORING_OP_FUTEX_WAKE,
+	IORING_OP_FUTEX_WAITV,
+};
 
 static unsigned int read_ring_u32(void *ring, unsigned int offset)
 {
@@ -114,19 +117,33 @@ static void fill_sqe(const struct io_uringobj *ring,
 {
 	memset(sqe, 0, sizeof(*sqe));
 
-	/* Pick an opcode: mostly valid, occasionally garbage. */
+	/* Mostly a listed op.  Garbage comes from the top half, which no op
+	 * has reached: a low value is, or will be, an op nobody vetted. */
 	if (ONE_IN(8))
-		sqe->opcode = rnd_u32() & 0xff;
+		sqe->opcode = 0x80 | (rnd_u32() & 0x7f);
 	else
-		sqe->opcode = rnd_modulo_u32(TRINITY_IORING_OP_LAST);
+		sqe->opcode = shared_ring_ops[rnd_modulo_u32(ARRAY_SIZE(shared_ring_ops))];
 
 	/* SQE flags: random combination of valid bits, rarely garbage. */
 	if (ONE_IN(10))
 		sqe->flags = rnd_u32() & 0xff;
 	else
 		sqe->flags = rnd_u32() & 0x7f;	/* bits 0-6 are defined */
+	/*
+	 * Never DRAIN, LINK or HARDLINK: a request they hold back is issued
+	 * from task work once the call has returned, and looks its fd number
+	 * up then, among the files the child's own code has opened since, as
+	 * get_taint() opens /proc/sys/kernel/tainted.  Never BUFFER_SELECT: a
+	 * provided buffer is an address the child that provided it chose.
+	 */
+	sqe->flags &= ~(IOSQE_IO_DRAIN | IOSQE_IO_LINK | IOSQE_IO_HARDLINK |
+			IOSQE_BUFFER_SELECT);
 
-	sqe->ioprio = RAND_BOOL() ? 0 : rnd_u32() & 0xffff;
+	/* IORING_RECVSEND_FIXED_BUF lands a RECV in a registered buffer: pages
+	 * of the child that registered it, whose writable pool may have handed
+	 * them to a later syscall's output by then. */
+	sqe->ioprio = RAND_BOOL() ? 0 :
+		      rnd_u32() & 0xffff & ~IORING_RECVSEND_FIXED_BUF;
 	sqe->fd = sqe_fd();
 	sqe->off = RAND_BOOL() ? 0 : rand32();
 
@@ -149,8 +166,8 @@ static void fill_sqe(const struct io_uringobj *ring,
 	sqe->buf_index = rnd_u32() & 0xffff;
 	sqe->personality = RAND_BOOL() ? 0 : rnd_u32() & 0xffff;
 
-	if (ONE_IN(4))
-		sqe->splice_fd_in = sqe_fd();
+	/* sqe->splice_fd_in stays 0: no listed op takes an fd there, and as
+	 * SEND's address length it would let sqe->off name the peer. */
 }
 
 static void sanitise_io_uring_enter(struct syscallrecord *rec)
