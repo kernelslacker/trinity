@@ -76,6 +76,7 @@ void parse_exclude_domains(const char *arg)
 void process_taint_arg(char *taintarg)
 {
 	(void)taintarg;
+	kernel_taint_mask = 1;
 }
 
 void toggle_syscall_biarch(const char *arg, bool state)
@@ -521,6 +522,21 @@ static void check_runtime_interlock(void)
 							: "out of range"));
 }
 
+/* -T notes its mask as it is parsed, before the line has said whether
+ * --stats-json reserves stdout for the JSON document, so the note goes to
+ * stderr, whichever way round the two options come. */
+static void check_taint_notice(void)
+{
+	static const char *const notice = "Custom kernel taint mask";
+
+	PARAMS_CHECK(parses(ARGS("-T", "WARN")) &&
+		     strstr(err, notice) != NULL);
+	PARAMS_CHECK(parses(ARGS("-T", "WARN", "--stats-json")) &&
+		     strstr(err, notice) != NULL);
+	PARAMS_CHECK(parses(ARGS("--stats-json", "-T", "WARN")) &&
+		     strstr(err, notice) != NULL);
+}
+
 /* -C against the smallest of the budgets derive_max_children_cap()
  * weighs; 64 fds and 32 tasks are held back for the parent and host. */
 static void check_children_cap(void)
@@ -665,6 +681,7 @@ void params_self_check(void)
 	check_durations();
 	check_memory_sizes();
 	check_runtime_interlock();
+	check_taint_notice();
 	check_children_cap();
 	check_line_shape();
 	check_clamped_defaults();

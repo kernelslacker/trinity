@@ -213,8 +213,10 @@ void parse_args(int argc, char *argv[])
 		case 'T':
 			//Load mask for kernel taint flags.
 			process_taint_arg(optarg);
+			/* stderr: this runs before the line has said whether
+			 * --stats-json reserves stdout for its document. */
 			if (kernel_taint_mask != 0xFFFFFFFF)
-				outputstd("Custom kernel taint mask has been specified: 0x%08x (%d).\n",
+				outputerr("Custom kernel taint mask has been specified: 0x%08x (%d).\n",
 					kernel_taint_mask, kernel_taint_mask);
 			break;
 
