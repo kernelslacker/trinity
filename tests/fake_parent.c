@@ -15,7 +15,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -478,6 +480,33 @@ void output(int level, const char *fmt, ...)
 	vsnprintf(fake_output_log + used, sizeof(fake_output_log) - used,
 		  fmt, args);
 	va_end(args);
+}
+
+void fake_stdout_capture(void (*emit)(void), char *buf, size_t size)
+{
+	struct stat st;
+	ssize_t n;
+	int saved, fd;
+
+	fd = memfd_create("fake-stdout", 0);
+	if (fd < 0)
+		BUG("stdout capture: memfd_create failed");
+	fflush(stdout);
+	saved = dup(STDOUT_FILENO);
+	if (saved < 0 || dup2(fd, STDOUT_FILENO) < 0)
+		BUG("stdout capture: cannot redirect stdout");
+	emit();
+	fflush(stdout);
+	dup2(saved, STDOUT_FILENO);
+	close(saved);
+
+	if (fstat(fd, &st) != 0 || (size_t)st.st_size >= size)
+		BUG("stdout capture: the capture does not fit");
+	n = pread(fd, buf, (size_t)st.st_size, 0);
+	if (n != st.st_size)
+		BUG("stdout capture: cannot read back the capture");
+	buf[n] = '\0';
+	close(fd);
 }
 
 int __real_clock_gettime(clockid_t clk, struct timespec *ts);

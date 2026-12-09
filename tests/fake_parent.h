@@ -7,6 +7,7 @@
 #pragma once
 
 #include <limits.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
 
@@ -69,6 +70,10 @@ extern unsigned int fake_group_kills;
 
 /* Everything output() was asked to print since the last reset. */
 extern char fake_output_log[];
+
+/* Run @emit with stdout redirected, and leave what it printed in @buf,
+ * NUL-terminated.  Aborts if it does not fit in @size. */
+void fake_stdout_capture(void (*emit)(void), char *buf, size_t size);
 
 /* Start a run: every slot empty and in service, the startup barrier
  * shut, the zombie reaper's and the spawn path's state and counters

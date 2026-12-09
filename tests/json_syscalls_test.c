@@ -9,9 +9,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "arch.h"		/* biarch, ARCH_IS_BIARCH */
 #include "debug.h"		/* BUG */
@@ -20,6 +17,8 @@
 #include "tables.h"
 
 #include "stats/json/internal.h"
+
+#include "fake_parent.h"	/* fake_stdout_capture */
 
 #define NR	3
 
@@ -47,34 +46,6 @@ static const char want[] =
 	"\"kcov_calls\":0,\"successes\":0,\"failures\":0,"
 	"\"extrafork_calls\":5,\"errnos\":{}}]";
 
-/* The array as json_emit_syscalls_array() writes it to stdout. */
-static void emit(char *json, size_t size)
-{
-	struct stat st;
-	ssize_t n;
-	int saved, fd;
-
-	fd = memfd_create("json-syscalls", 0);
-	if (fd < 0)
-		BUG("json syscalls: memfd_create failed");
-	fflush(stdout);
-	saved = dup(STDOUT_FILENO);
-	if (saved < 0 || dup2(fd, STDOUT_FILENO) < 0)
-		BUG("json syscalls: cannot redirect stdout");
-	json_emit_syscalls_array();
-	fflush(stdout);
-	dup2(saved, STDOUT_FILENO);
-	close(saved);
-
-	if (fstat(fd, &st) != 0 || (size_t)st.st_size >= size)
-		BUG("json syscalls: the capture does not fit");
-	n = pread(fd, json, (size_t)st.st_size, 0);
-	if (n != st.st_size)
-		BUG("json syscalls: cannot read back the capture");
-	json[n] = '\0';
-	close(fd);
-}
-
 void json_syscalls_self_check(void);
 void json_syscalls_self_check(void)
 {
@@ -97,7 +68,7 @@ void json_syscalls_self_check(void)
 	 * its twin in the compat table seven. */
 	kcov_shm->per_syscall.per_syscall_extrafork_calls[NR][0] = 5;
 	kcov_shm->per_syscall.per_syscall_extrafork_calls[NR][1] = 7;
-	emit(json, sizeof(json));
+	fake_stdout_capture(json_emit_syscalls_array, json, sizeof(json));
 	if (strcmp(json, want) != 0) {
 		fprintf(stderr, "\n    json syscalls printed:\n%s\n", json);
 		BUG("json syscalls: a row took its twin's EXTRA_FORK count or does not name its ABI");
