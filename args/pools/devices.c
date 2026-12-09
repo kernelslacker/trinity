@@ -3,10 +3,10 @@
  */
 #include <stdbool.h>
 #include <sys/stat.h>
-#include <linux/kdev_t.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/sysmacros.h>
 #include <sys/types.h>
 #include "files.h"
 #include "trinity.h"
@@ -146,8 +146,8 @@ const char *map_dev(dev_t st_rdev, mode_t st_mode)
 	int major, minor;
 	size_t i;
 
-	major = MAJOR(st_rdev);
-	minor = MINOR(st_rdev);
+	major = major(st_rdev);
+	minor = minor(st_rdev);
 
 	if (S_ISCHR(st_mode)) {
 		for (i = 0; i < chrdevs; ++i) {

@@ -1715,6 +1715,12 @@ PARENT_SRCS	+= $(TOP)/health/post-mortem.c
 FAKE_SRCS	+= post_mortem_test.c
 LDFLAGS		+= -Wl,--wrap=tainted_postmortem
 
+# args/pools/devices.c brings parse_devices() and map_dev(), whose
+# decoding of st_rdev devices_test.c holds to the one stat() encodes, over
+# the host's /proc/devices and /proc/misc.
+PARENT_SRCS	+= $(TOP)/args/pools/devices.c
+FAKE_SRCS	+= devices_test.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

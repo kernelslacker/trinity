@@ -201,6 +201,7 @@ void bind_cpu_self_check(void);
 void stats_ring_self_check(void);
 void rotation_event_self_check(void);
 void post_mortem_self_check(void);
+void devices_self_check(void);
 
 #define DEFAULT_TEST_SEED	0xa17e57ULL
 
@@ -1163,6 +1164,11 @@ int main(int argc, char **argv)
 	printf("  post_mortem_self_check ... ");
 	fflush(stdout);
 	post_mortem_self_check();
+	printf("OK\n");
+
+	printf("  devices_self_check ... ");
+	fflush(stdout);
+	devices_self_check();
 	printf("OK\n");
 
 	return 0;
