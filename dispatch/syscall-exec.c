@@ -22,9 +22,9 @@
 #include "arg_coupling.h"
 #include "argtype-ops.h"
 #include "child.h"
-#include "fd-event.h"
 #include "fd.h"
 #include "kcov.h"
+#include "objects.h"
 #include "params.h"
 #include "pids.h"
 #include "random.h"
@@ -159,12 +159,19 @@ static bool maybe_inject_fault(struct childdata *child, enum syscallstate state)
 	return true;
 }
 
-static void child_watchdog_evict_fd(int fd, void *ctx)
+/*
+ * Our alarm caught the call blocked on @fd: stop handing it out in this
+ * child, as a close would, without closing it or telling the parent.  The
+ * fd_hash snapshot is what get_random_fd() and get_typed_fd() check a
+ * pooled fd against.  An fd that blocks is usually only busy, so the
+ * parent's object and every other child's copy stay.
+ */
+static void child_watchdog_drop_fd(int fd, void *ctx)
 {
 	struct childdata *child = ctx;
 
-	if (child->fd_event_ring != NULL)
-		fd_event_enqueue(child->fd_event_ring, FD_EVENT_EVICT, fd);
+	fd_hash_remove_local(fd);
+	child_fd_ring_remove(&child->live_fds, fd);
 }
 
 /*
@@ -352,7 +359,7 @@ static void watchdog_evict_fd_args(struct syscallentry *entry,
 				   0, 1);
 
 		for_each_fd_arg(entry, args,
-				child_watchdog_evict_fd, child);
+				child_watchdog_drop_fd, child);
 	}
 
 	/* Eviction handled here; clear the pending flag so the child
@@ -602,14 +609,14 @@ void __do_syscall(struct syscallrecord *rec, struct syscallentry *entry,
 	/* In-child watchdog eviction window.  The 1s alarm above bounds
 	 * how long the kernel can hold us inside a single syscall; on
 	 * fire it interrupts the syscall with EINTR and the handler in
-	 * health/signals-policy.c sets sigalrm_pending.  We do the
-	 * fd-eviction work HERE -- after the syscall has returned and
-	 * alarm(0) has disarmed, but BEFORE the lock region below
-	 * publishes state = AFTER -- rather than from the signal handler
-	 * (async-signal-unsafe to walk fd_event_ring there) or from the
-	 * child main loop's sigalrm_pending branch (which the BEFORE ->
-	 * AFTER transition would otherwise race past, leaving the
-	 * eviction unreachable).  The conjunction below is the
+	 * health/signals-policy.c sets sigalrm_pending.  We drop the
+	 * call's fds from this child's view HERE -- after the syscall has
+	 * returned and alarm(0) has disarmed, but BEFORE the lock region
+	 * below publishes state = AFTER -- rather than from the signal
+	 * handler (async-signal-unsafe to edit the fd_hash snapshot there)
+	 * or from the child main loop's sigalrm_pending branch (which the
+	 * BEFORE -> AFTER transition would otherwise race past, leaving
+	 * the eviction unreachable).  The conjunction below is the
 	 * conservative "our watchdog actually fired on a blocking
 	 * syscall" predicate: sigalrm_pending alone can be set by any
 	 * fuzzed SIGALRM source, but the combination of our own alarm

@@ -13,17 +13,14 @@ struct childdata;
  * producer (writes head); the parent is the sole consumer (writes tail).
  * No locks required — just atomic load/store with acquire/release.
  *
- * Overflow policy: drop the event silently.  Stale fd detection via
- * the generation counter remains as a backstop, so dropped events
- * just mean slightly delayed pool updates.
+ * Overflow policy: drop the event silently.  The drain only counts
+ * events, so a dropped one costs a count, never a pool update.
  */
 
 #define FD_EVENT_RING_SIZE 1024	/* must be power of 2 */
 
 enum fd_event_type {
 	FD_EVENT_CLOSE,		/* child closed this fd */
-	FD_EVENT_EVICT,		/* parent is evicting a stale slot whose fd
-				 * may still be valid in a sibling child */
 	FD_EVENT_CLOSE_RANGE,	/* child closed a contiguous fd range
 				 * [fd1, fd2]; one event per bulk close
 				 * to keep close_range() from overflowing
@@ -31,12 +28,10 @@ enum fd_event_type {
 };
 
 /*
- * CLOSE and EVICT carry a single fd in fd1 (fd2 unused).  CLOSE means a
- * child closed the fd; the child has its own fd table, so the parent's
- * copy stays the inheritance source for later children and the drain
- * only counts the event.  EVICT means the parent watchdog is expiring a
- * stale pool slot whose fd may still be live in a sibling, and is the
- * only event that retires the pooled object (remove_object_by_fd()).
+ * CLOSE carries a single fd in fd1 (fd2 unused): a child closed the fd.
+ * The child has its own fd table, so the parent's copy stays the
+ * inheritance source for later children and the drain only counts the
+ * event.
  *
  * CLOSE_RANGE carries a contiguous closed range in [fd1, fd2] so a
  * single close_range() bulk close enqueues one event instead of N --
@@ -45,7 +40,7 @@ enum fd_event_type {
  */
 struct fd_event {
 	enum fd_event_type type;
-	int fd1;		/* CLOSE/EVICT: the fd; CLOSE_RANGE: lo */
+	int fd1;		/* CLOSE: the fd; CLOSE_RANGE: lo */
 	int fd2;		/* CLOSE_RANGE: hi; unused otherwise */
 };
 

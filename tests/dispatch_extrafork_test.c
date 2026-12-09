@@ -34,7 +34,6 @@
 #include "child.h"
 #include "child-internal.h"	/* pidns_note_fork_target, pidns_init_lost */
 #include "debug.h"		/* BUG */
-#include "fd-event.h"		/* fd_event_enqueue */
 #include "kcov.h"
 #include "params.h"		/* dry_run, frontier_noise_sample */
 #include "signals.h"		/* parent_ignores_sigio_as */
@@ -80,12 +79,6 @@ void validator_rejected_bump(void) { }
 void nested_address_scrub(struct syscallentry *entry, struct syscallrecord *rec)
 {
 	(void)entry; (void)rec;
-}
-
-bool fd_event_enqueue(struct fd_event_ring *ring, enum fd_event_type type, int fd1)
-{
-	(void)ring; (void)type; (void)fd1;
-	return false;
 }
 
 /* Fails do_syscall()'s kernel-entry seal while set. */

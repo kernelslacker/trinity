@@ -232,11 +232,11 @@ static void stuck_collect_fd(int fd, void *ctx)
 
 /*
  * Retire the fds the stuck syscall holds so the pool does not hand them
- * to the next child.  The in-child eviction in __do_syscall() only runs
- * once the call has returned EINTR to the 1-second alarm, and a wedge
- * that got this far never did: the call has no alarm, or the alarm
- * could not interrupt it.  This decides which fds the fleet keeps
- * fuzzing, so it does not depend on -D.
+ * to the next child.  A call the 1-second alarm interrupts only drops
+ * its fds from that child's own view (__do_syscall()), as blocking is
+ * what many pooled fds do; a wedge that got this far had no alarm, or
+ * one that could not interrupt it.  This decides which fds the fleet
+ * keeps fuzzing, so it does not depend on -D.
  *
  * Run it after the SIGKILL: removing the object closes the parent's
  * copy, and close() calls the file's ->flush on every close, which

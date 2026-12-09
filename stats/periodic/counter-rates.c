@@ -266,8 +266,6 @@ static const struct {
 	 * path. */
 	{ "fd_event_full_close",
 	  offsetof(struct stats_s, fd.event_full_close) },
-	{ "fd_event_full_evict",
-	  offsetof(struct stats_s, fd.event_full_evict) },
 	{ "fd_event_full_close_range",
 	  offsetof(struct stats_s, fd.event_full_close_range) },
 	{ "fd_event_close_range_enqueued",

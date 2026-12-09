@@ -3,7 +3,7 @@
  * fd state change reporting.
  *
  * Each child produces close events into its own ring.  The parent drains
- * them: closes are only counted, and EVICT alone retires a pooled object.
+ * them and only counts them: no event retires a pooled object.
  */
 
 #include <inttypes.h>
@@ -61,10 +61,6 @@ bool fd_event_enqueue(struct fd_event_ring *ring,
 		switch (type) {
 		case FD_EVENT_CLOSE:
 			__atomic_add_fetch(&shm->stats.fd.event_full_close,
-					   1, __ATOMIC_RELAXED);
-			break;
-		case FD_EVENT_EVICT:
-			__atomic_add_fetch(&shm->stats.fd.event_full_evict,
 					   1, __ATOMIC_RELAXED);
 			break;
 		default:
@@ -161,10 +157,9 @@ void notify_child_fd_closed_range(struct childdata *child, int lo, int hi)
  * Validate a child-supplied event before acting on it.  Children run
  * hostile fuzzed workloads and have unfettered write access to their
  * own ring, so any field -- including the type tag -- can be arbitrary
- * garbage.  CLOSE (child closed the fd) and EVICT (parent watchdog
- * expiring a stale pool slot) are the only valid types today; any
- * other value is either an out-of-range enum or a TOCTOU flip and is
- * dropped.
+ * garbage.  CLOSE and CLOSE_RANGE (the child closed fds) are the only
+ * valid types; any other value is either an out-of-range enum or a
+ * TOCTOU flip and is dropped.
  *
  * The caller passes a parent-local copy of the slot, not the shared
  * ring slot itself: see apply_slot() below for the TOCTOU rationale.
@@ -173,7 +168,6 @@ static bool fd_event_payload_valid(const struct fd_event *ev)
 {
 	switch (ev->type) {
 	case FD_EVENT_CLOSE:
-	case FD_EVENT_EVICT:
 		return ev->fd1 >= 0;
 	case FD_EVENT_CLOSE_RANGE:
 		/* Bounds and ordering.  The drain clamps the upper end of
@@ -219,26 +213,6 @@ static void apply_slot(const void *p, void *ctx __unused__)
 			 * privilege the children no longer have.
 			 */
 			__atomic_add_fetch(&shm->stats.fd.event_close_count,
-					   1, __ATOMIC_RELAXED);
-			break;
-		case FD_EVENT_EVICT:
-			/*
-			 * Destructive, unlike CLOSE above: this is the parent
-			 * watchdog deliberately retiring an fd that wedged a
-			 * child, so the slot has to go even though siblings
-			 * may still hold it.
-			 *
-			 * Per-provider outstanding-fd gauge decrement lives
-			 * in __destroy_object() (objects/registry.c) so it covers
-			 * every fd-provider destruction path -- parent-side
-			 * stuck-fd eviction and perf peer pre-closes all
-			 * flow through that common point.
-			 * remove_object_by_fd() ultimately calls
-			 * __destroy_object(), so each drain still pays the
-			 * decrement exactly once.
-			 */
-			remove_object_by_fd(ev.fd1);
-			__atomic_add_fetch(&shm->stats.fd.event_evict_count,
 					   1, __ATOMIC_RELAXED);
 			break;
 		case FD_EVENT_CLOSE_RANGE: {

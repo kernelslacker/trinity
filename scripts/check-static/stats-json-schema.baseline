@@ -40,7 +40,6 @@ stats	object
     stats.fd_lifecycle.events_processed	u64
     stats.fd_lifecycle.events_dropped	u64
     stats.fd_lifecycle.event_close_count	u64
-    stats.fd_lifecycle.event_evict_count	u64
     stats.fd_lifecycle.watchdog_evict_count	u64
     stats.fd_lifecycle.hash_reinsert_dropped	u64
     stats.fd_lifecycle.local_hash_insert_dropped	u64
@@ -50,7 +49,6 @@ stats	object
     stats.fd_lifecycle.random_exhausted	u64
     stats.fd_lifecycle.provider_invalid	u64
     stats.fd_lifecycle.event_full_close	u64
-    stats.fd_lifecycle.event_full_evict	u64
     stats.fd_lifecycle.event_full_close_range	u64
     stats.fd_lifecycle.event_close_range_enqueued	u64
     stats.fd_lifecycle.event_close_range_length_sum	u64

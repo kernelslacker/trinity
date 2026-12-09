@@ -1781,6 +1781,11 @@ FAKE_SRCS	+= valresult_test.c
 PARENT_SRCS	+= $(TOP)/random_syscall/per-syscall-edges.c
 FAKE_SRCS	+= abi_byte_test.c
 
+# syscall_alarm_test.c runs a call through do_syscall() until its 1 s alarm
+# interrupts it, with the fd_hash snapshot, the live-fd ring and the fd
+# event ring the alarm path reaches faked.
+FAKE_SRCS	+= syscall_alarm_test.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

@@ -51,12 +51,11 @@ struct fd_stats {
 	 * in fd-event.c, indexed by the producer-supplied
 	 * fd_event_type.  Without the split the existing
 	 * fd_events_dropped aggregates everything the drain
-	 * observes as overflow — these three say which producer
+	 * observes as overflow — these two say which producer
 	 * path is the source.  CLOSE_RANGE has its own counter
 	 * because its producer is a different function
 	 * (fd_event_enqueue_range, single fd_event_type). */
 	unsigned long event_full_close;
-	unsigned long event_full_evict;
 	unsigned long event_full_close_range;
 
 	/* Producer-side close-range observability:
@@ -77,15 +76,11 @@ struct fd_stats {
 	unsigned long duped;
 	unsigned long events_processed;
 	unsigned long events_dropped;
-	/* Per-event-type counters bumped from apply_slot().  CLOSE means a
-	 * child genuinely closed the fd; EVICT means the parent watchdog
-	 * is expiring a stale pool slot whose fd may still be valid in a
-	 * sibling.  Split so the two paths stay observable. */
+	/* CLOSE and CLOSE_RANGE events apply_slot() drained: a child
+	 * closed fds of its own table. */
 	unsigned long event_close_count;
-	unsigned long event_evict_count;
 	/* fds the parent watchdog evicted directly from a stuck syscall's
-	 * arguments (main/reap-watchdog.c), one per fd; event_evict_count
-	 * counts the in-child watchdog's requests instead. */
+	 * arguments (main/reap-watchdog.c), one per fd. */
 	unsigned long watchdog_evict_count;
 
 	/* get_random_fd() hit GET_RANDOM_FD_BUDGET outer iterations and
