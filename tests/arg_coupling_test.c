@@ -3513,6 +3513,40 @@ static void mremap_fixed_target_checked_rounded(void)
 	fake_this_child = NULL;
 }
 
+/* A fixed target is a byte shifted to the middle of the word the call
+ * carries, less a bit, so a native call's targets reach well past the 4 GiB
+ * its alignments alone give, and a compat call's, whose slot holds 32 bits,
+ * stay where it can carry them: a shift that carried them past 4 GiB would
+ * have the sanitiser drop MREMAP_FIXED from almost every compat call. */
+static void mremap_fixed_target_spread(void)
+{
+	struct syscallentry mremap_entry = syscall_mremap;
+	unsigned int compat = 0, i;
+	unsigned long highest = 0;
+
+	fake_get_objhead = fake_no_objhead;
+	for (i = 0; i < 2 * MM_DRAWS; i++) {
+		struct syscallrecord *mrec = mm_call(&mremap_entry);
+
+		mrec->do32bit = i & 1;
+		mremap_entry.sanitise(mrec);
+		if (mrec->a4 & MREMAP_FIXED) {
+			if (mrec->do32bit)
+				compat++;
+			else if (mrec->a5 > highest)
+				highest = mrec->a5;
+		}
+		mrec->retval = (unsigned long) -1L;
+		mremap_entry.post(mrec);
+	}
+	fake_get_objhead = NULL;
+	fake_this_child = NULL;
+	if (highest <= (1UL << 32))
+		BUG("mremap: no native fixed target reached past what the alignments give");
+	if (compat < MM_DRAWS / 20)
+		BUG("mremap: compat calls lost their fixed targets");
+}
+
 /* What an mremap() call is redrawn for: a new_len below the mapping's size
  * or above it, a fixed target, MAYMOVE alone or with DONTUNMAP, or no move
  * at all. */
@@ -6267,6 +6301,7 @@ void arg_coupling_self_check(void)
 	image_table_covers_the_image();
 	mremap_fixed_target_off_image();
 	mremap_fixed_target_checked_rounded();
+	mremap_fixed_target_spread();
 	mremap_retires_what_it_took();
 	mremap_held_to_vetted_call();
 	mincore_held_to_vec();

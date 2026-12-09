@@ -185,7 +185,12 @@ static void sanitise_mremap(struct syscallrecord *rec)
 
 	if (rec->a4 & MREMAP_FIXED) {
 		unsigned long align = RAND_ARRAY(alignments);
-		unsigned int shift = (WORD_BIT / 2) - 1;
+		/* Half the width of the call's word, less one: a native
+		 * target spreads to 512 GiB, a compat one stays under what
+		 * its 32-bit slot carries, past which the call loses
+		 * MREMAP_FIXED. */
+		unsigned int shift =
+			((rec->do32bit ? sizeof(int) : sizeof(long)) * 4) - 1;
 		unsigned long huge, unmapped;
 
 		newaddr = RAND_BYTE();
