@@ -660,8 +660,9 @@ retry:
 	case 1:	/* protocol-specific setsockopt for this socket's family. */
 		if (triplet == NULL)
 			break;
-		if (triplet->family < TRINITY_PF_MAX) {
-			proto = net_protocols[triplet->family].proto;
+		i = triplet->family;	/* read once, as call_sso_ptr() does */
+		if (i < TRINITY_PF_MAX) {
+			proto = net_protocols[i].proto;
 			if (proto != NULL && proto->setsockopt != NULL)
 				proto->setsockopt(so, triplet);
 		}
@@ -680,9 +681,14 @@ retry:
 
 static void call_sso_ptr(struct sockopt *so, struct socket_triplet *triplet)
 {
-	const struct netproto *proto;
+	const struct netproto *proto = NULL;
+	unsigned int family = triplet->family;
 
-	proto = net_protocols[triplet->family].proto;
+	/* Bounded on the one read: the parent can destroy a pooled socket
+	 * under a lockless reader, zeroing or recycling its triplet after
+	 * get_rand_socketinfo() checked the family. */
+	if (family < TRINITY_PF_MAX)
+		proto = net_protocols[family].proto;
 
 	if (proto != NULL) {
 		if (proto->setsockopt != NULL) {

@@ -3,8 +3,9 @@
  * fails a NULL one with -EFAULT in copy_from_sockptr(), before its handler
  * runs, so the call gets the buffer the builders filled all but now and
  * then; a level the socket does not answer is -ENOPROTOOPT, so a unix
- * socket's curated draws keep to SOL_SOCKET all but now and then; and a
- * filter's instructions are freed on every path.
+ * socket's curated draws keep to SOL_SOCKET all but now and then; a
+ * family past net_protocols[] indexes nothing; and a filter's
+ * instructions are freed on every path.
  */
 
 #include <stdbool.h>
@@ -132,6 +133,11 @@ void setsockopt_self_check(void)
 	struct socket_triplet unix_stream = {
 		.family = PF_UNIX, .type = SOCK_STREAM | SOCK_CLOEXEC,
 	};
+	/* What a pooled socket the parent destroyed and recycled under the
+	 * reader can show: a family far past net_protocols[]. */
+	struct socket_triplet recycled = {
+		.family = 0x7fff0000, .type = SOCK_STREAM,
+	};
 	unsigned int unfilled, not_socket_level;
 
 	draw_options(&tcp, &unfilled, &not_socket_level);
@@ -141,6 +147,9 @@ void setsockopt_self_check(void)
 	draw_options(&unix_stream, &unfilled, &not_socket_level);
 	if (not_socket_level > SETSOCKOPT_ROUNDS * 2 / 5)
 		BUG("setsockopt: a unix socket is mostly drawn levels it does not answer");
+
+	/* Survives only if nothing indexes the table by that family. */
+	draw_options(&recycled, &unfilled, &not_socket_level);
 
 	filters_freed_whole(NULL);
 	filters_freed_whole(&tcp);
