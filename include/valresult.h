@@ -18,8 +18,9 @@
  * distribution is applied at every value-result call site as
  * consumers are migrated over.  Consumers ask for a "natural"
  * initial capacity; the helper picks the actual capacity according
- * to the shape and allocates a tracked buffer + a tracked size_t
- * slot wired to it.
+ * to the shape and hands it back in cap and in a tracked size_t slot.
+ * It allocates no buffer: a consumer gives the kernel one from the
+ * call's pools, and only the length it advertises follows the shape.
  *
  * len_io is allocated as a full size_t even when the kernel-side
  * counter is narrower (int / socklen_t).  On little-endian hosts the
@@ -36,26 +37,24 @@ enum valresult_shape {
 };
 
 struct valresult_buf {
-	void *buf;		/* output buffer; NULL iff cap == 0 */
-	size_t cap;		/* buf capacity in bytes; *len_io == cap initially */
+	size_t cap;		/* shaped capacity in bytes; *len_io == cap initially */
 	size_t *len_io;		/* heap slot holding the in/out length */
 };
 
 /*
- * Construct a value-result buffer for the requested shape.  buf and
- * len_io are zmalloc_tracked() so consumers can hand them to
- * deferred_free_enqueue() via valresult_free() once the kernel has
- * finished with them.
+ * Construct a value-result length for the requested shape.  len_io is
+ * zmalloc_tracked() so consumers can hand it to deferred_free_enqueue()
+ * via valresult_free() once the kernel has finished with it.
  */
 struct valresult_buf valresult_alloc(size_t initial_cap,
 				     enum valresult_shape shape);
 
 /*
- * Release a buffer previously returned by valresult_alloc().  Safe to
- * call with vrb == NULL or with a vrb whose fields are already NULL.
- * Both slots route through deferred_free_enqueue() so callers that
- * snapshot the originals before avoid_shared_buffer_*() relocation
- * still free the right (tracked) allocations.
+ * Release a length previously returned by valresult_alloc().  Safe to
+ * call with vrb == NULL or with a vrb whose len_io is already NULL.
+ * The slot routes through deferred_free_enqueue() so callers that
+ * snapshot the original before avoid_shared_buffer_*() relocation
+ * still free the right (tracked) allocation.
  */
 void valresult_free(struct valresult_buf *vrb);
 

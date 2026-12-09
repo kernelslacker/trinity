@@ -182,10 +182,9 @@ static void post_recv(struct syscallrecord *rec)
  * before writing back the actual count.
  *
  * The lenp slot is an a6 value-result slot holding the length
- * valresult_alloc() shaped.  Neither of valresult_alloc()'s buffers goes
- * to the kernel (a5 and a6 have pool backing of their own); both are
- * released by valresult_free() in cleanup_recv(), via the snapshot-owned
- * vrb.
+ * valresult_alloc() shaped.  Its heap slot does not go to the kernel (a5
+ * and a6 have pool backing of their own); it is released by
+ * valresult_free() in cleanup_recv(), via the snapshot-owned vrb.
  *
  * Mirrors getsockopt.c.
  */
@@ -215,7 +214,7 @@ static void sanitise_recvfrom(struct syscallrecord *rec)
 	 * the picked shape (EXACT / UNDER / +1 / HUGE / ZERO).  The kernel
 	 * reads and writes an int through addr_len, so the shaped length is
 	 * copied into the pool slot handed it; the snapshot owns vrb, whose
-	 * buffers cleanup_recv() gives back.  Wired into the post_state
+	 * length slot cleanup_recv() gives back.  Wired into the post_state
 	 * ownership table via post_state_install() so cleanup_recv() can
 	 * prove the snap belongs to this attempt before any field deref; a
 	 * sibling stomp that redirects rec->post_state at a foreign heap

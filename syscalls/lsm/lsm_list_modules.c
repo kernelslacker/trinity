@@ -100,10 +100,9 @@ static void sanitise_lsm_list_modules(struct syscallrecord *rec)
 		avoid_shared_buffer_inout(&rec->a2, sizeof(u32));
 	} else {
 		/*
-		 * AXIS B.  vrb itself never reaches the kernel: HUGE's
-		 * 4 MiB is a heap buffer no pool can stand in for, which a
-		 * compat call's slot cannot name once malloc() maps it past
-		 * 4 GiB.  The snapshot keeps vrb for the free.
+		 * AXIS B.  vrb itself never reaches the kernel, which gets
+		 * pool copies of its length.  The snapshot keeps vrb for the
+		 * free.
 		 */
 		u32 *size;
 
@@ -132,10 +131,10 @@ static void sanitise_lsm_list_modules(struct syscallrecord *rec)
 	 * free would leak.
 	 *
 	 * snap->vrb is by-value: the AXIS A paths leave it zero-initialised
-	 * (NULL buf, NULL len_io) and valresult_free() is NULL-safe.  The
-	 * AXIS B path stores the helper-returned vrb so post can release
-	 * both slots via deferred_free_enqueue() -- closes the prior leak
-	 * from the hand-rolled zmalloc(sizeof(*size)) path.
+	 * (NULL len_io) and valresult_free() is NULL-safe.  The AXIS B path
+	 * stores the helper-returned vrb so post can release its length slot
+	 * via deferred_free_enqueue() -- closes the prior leak from the
+	 * hand-rolled zmalloc(sizeof(*size)) path.
 	 */
 	snap = zmalloc_tracked(sizeof(*snap));
 	snap->magic = LSM_LIST_MODULES_POST_STATE_MAGIC;

@@ -239,10 +239,10 @@ LDFLAGS		+= -Wl,--wrap=unlink
 LDFLAGS		+= -Wl,--wrap=get_map -Wl,--wrap=get_map_with_prot
 
 # valresult_alloc() tracking: args/valresult.c is linked for recvfrom's
-# sanitiser, whose value-result buffers valresult_free() hands to deferred
+# sanitiser, whose value-result length valresult_free() hands to deferred
 # free, and that takes only a chunk the alloc-track holds, which this binary's
 # zmalloc_tracked() never registers.  arg_coupling_test.c wraps
-# valresult_alloc() to register both buffers, as production's does.
+# valresult_alloc() to register the length, as production's does.
 LDFLAGS		+= -Wl,--wrap=valresult_alloc
 
 # syscall() stand-in: landlock_test.c wraps it so that, while it has a model
@@ -1732,6 +1732,11 @@ FAKE_SRCS	+= interesting_numbers_test.c
 # arg_cleanup_test.c runs generic_free_arg() on ARG_SOCKADDR and ARG_PATHNAME
 # slots a sanitiser has replaced, against args/argtype_table.c linked above.
 FAKE_SRCS	+= arg_cleanup_test.c
+
+# valresult_test.c holds valresult_alloc(), linked above for recvfrom's
+# sanitiser, to the capacities its shapes name and to allocating nothing but
+# the length slot.
+FAKE_SRCS	+= valresult_test.c
 
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout

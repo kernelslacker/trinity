@@ -6,10 +6,10 @@
 #include "valresult.h"
 
 /*
- * Capacity bump for VALRESULT_HUGE.  Picked large enough to exceed
+ * Capacity VALRESULT_HUGE advertises.  Picked large enough to exceed
  * the optname / iovec / buffer sizes for any value-result consumer
- * we currently fuzz, but small enough that allocating one per child
- * per call does not OOM a typical fuzz host.
+ * we currently fuzz.  Nothing is allocated at this size: the callers
+ * give the kernel buffers from the call's pools.
  */
 #define VALRESULT_HUGE_BYTES (4UL * 1024 * 1024)
 
@@ -43,7 +43,6 @@ struct valresult_buf valresult_alloc(size_t initial_cap,
 	size_t cap = shape_to_cap(initial_cap, shape);
 
 	vrb.cap = cap;
-	vrb.buf = cap ? zmalloc_tracked(cap) : NULL;
 	vrb.len_io = zmalloc_tracked(sizeof(*vrb.len_io));
 	*vrb.len_io = cap;
 	return vrb;
@@ -54,9 +53,7 @@ void valresult_free(struct valresult_buf *vrb)
 	if (vrb == NULL)
 		return;
 	/* deferred_free_enqueue() is NULL-safe; no extra guard needed. */
-	deferred_free_enqueue(vrb->buf);
 	deferred_free_enqueue(vrb->len_io);
-	vrb->buf = NULL;
 	vrb->len_io = NULL;
 	vrb->cap = 0;
 }

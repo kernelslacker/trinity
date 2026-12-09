@@ -11,13 +11,13 @@
 #include "valresult.h"
 
 /*
- * Snapshot for the post handler: the valresult_buf whose buffers it gives
- * back to deferred_free_enqueue() through valresult_free().  They never
- * reach the kernel, which gets a buffer and a length word from the call's
- * pool instead.  The cookie hardens the post handler against a sibling
- * scribbling rec->post_state with a heap-shaped pointer to a foreign
- * allocation -- the cookie mismatch rejects the forgery before any
- * inner-field deref.
+ * Snapshot for the post handler: the valresult_buf whose length slot it
+ * gives back to deferred_free_enqueue() through valresult_free().  It
+ * never reaches the kernel, which gets a buffer and a length word from
+ * the call's pool instead.  The cookie hardens the post handler against
+ * a sibling scribbling rec->post_state with a heap-shaped pointer to a
+ * foreign allocation -- the cookie mismatch rejects the forgery before
+ * any inner-field deref.
  */
 #define GETSOCKOPT_POST_STATE_MAGIC	0x474554534F50545FUL	/* "GETSOPT_" */
 struct getsockopt_post_state {
@@ -67,11 +67,10 @@ static void sanitise_getsockopt(struct syscallrecord *rec)
 	 * catalogue from page_size, the natural capacity (most options fit
 	 * comfortably): EXACT / UNDER / +1 / HUGE / ZERO.  The kernel gets
 	 * both from the call's pool, the low pool for a compat call, which
-	 * reads each pointer slot as its low 32 bits: HUGE's 4 MiB is a heap
-	 * buffer no pool can stand in for, which malloc() maps past 4 GiB.
-	 * The buffer is a page at most, which nearly every option's value
-	 * fits in, and a longer value runs on into pool scratch, or to the
-	 * pool's guard page; the length word takes the shape's length.
+	 * reads each pointer slot as its low 32 bits.  The buffer is a page
+	 * at most, which nearly every option's value fits in, and a longer
+	 * value runs on into pool scratch, or to the pool's guard page; the
+	 * length word takes the shape's length.
 	 *
 	 * The snap doubles as a sibling-scribble shield: a foreign
 	 * heap-shaped pointer parked in rec->post_state must fail the

@@ -216,10 +216,17 @@ unsigned int num_online_cpus;
  * registered as utils/zmalloc.c registers them.  setsockopt_test.c. */
 bool fake_zmalloc_tracks;
 
+/* The largest request since a test last cleared it: valresult_test.c
+ * holds what a helper allocates to its size. */
+size_t fake_zmalloc_tracked_max;
+
 void * __zmalloc_tracked(size_t size, const char *func)
 {
 	(void) func;
 	void *p = calloc(1, size);
+
+	if (size > fake_zmalloc_tracked_max)
+		fake_zmalloc_tracked_max = size;
 
 	if (!p) {
 		fprintf(stderr, "fake __zmalloc_tracked: calloc(%zu) failed\n", size);

@@ -205,6 +205,7 @@ void devices_self_check(void);
 void mutate_self_check(void);
 void interesting_numbers_self_check(void);
 void arg_cleanup_self_check(void);
+void valresult_self_check(void);
 
 #define DEFAULT_TEST_SEED	0xa17e57ULL
 
@@ -1187,6 +1188,11 @@ int main(int argc, char **argv)
 	printf("  arg_cleanup_self_check ... ");
 	fflush(stdout);
 	arg_cleanup_self_check();
+	printf("OK\n");
+
+	printf("  valresult_self_check ... ");
+	fflush(stdout);
+	valresult_self_check();
 	printf("OK\n");
 
 	return 0;
