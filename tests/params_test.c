@@ -31,7 +31,6 @@
 #include "main/params/internal.h"	/* longopts, paramstr */
 #include "params.h"
 #include "random.h"		/* seed */
-#include "self_cgroup.h"	/* validate_cgroup_size_arg */
 #include "strategy.h"		/* picker_mode_arg, parse_picker_mode */
 #include "tables.h"		/* syscalls, toggle_syscall_* */
 #include "taint.h"		/* process_taint_arg */
@@ -56,7 +55,7 @@ char *progname;
 unsigned int seed;
 
 /* The lookups and loaders some options hand their value to: no name is
- * known, every cgroup size passes, and the rest keep nothing. */
+ * known, and the rest keep nothing. */
 bool parse_picker_mode(const char *name, enum picker_mode_t *out)
 {
 	(void)name;
@@ -68,13 +67,6 @@ enum child_op_type alt_op_lookup_by_name(const char *name)
 {
 	(void)name;
 	return NR_CHILD_OP_TYPES;
-}
-
-bool validate_cgroup_size_arg(const char *flag_name, const char *arg)
-{
-	(void)flag_name;
-	(void)arg;
-	return true;
 }
 
 void parse_exclude_domains(const char *arg)
@@ -501,6 +493,25 @@ static void check_durations(void)
 	}
 }
 
+/* The size the --memory-* options take: max, N%, or N[KMG]. */
+static void check_memory_sizes(void)
+{
+	PARAMS_CHECK(parses(ARGS("--memory-max=max")));
+	PARAMS_CHECK(parses(ARGS("--memory-high=50%")));
+	PARAMS_CHECK(parses(ARGS("--memory-swap-max=2G")));
+	PARAMS_CHECK(refuses(ARGS("--memory-max=0%"), "invalid memory-size"));
+	PARAMS_CHECK(refuses(ARGS("--memory-max=-1"), "invalid memory-size"));
+	PARAMS_CHECK(refuses(ARGS("--memory-high=+1G"), "invalid memory-size"));
+
+	/* strtoull() skips whitespace before the sign it accepts. */
+	PARAMS_CHECK(refuses(ARGS("--memory-max= -1"),
+			     "invalid memory-size ' -1'"));
+	PARAMS_CHECK(refuses(ARGS("--memory-high=\t-1G"),
+			     "invalid memory-size '\t-1G'"));
+	PARAMS_CHECK(refuses(ARGS("--memory-swap-max= +1"),
+			     "invalid memory-size ' +1'"));
+}
+
 /* --max-runtime wins over --epoch-timeout, in either order. */
 static void check_runtime_interlock(void)
 {
@@ -659,6 +670,7 @@ void params_self_check(void)
 	check_every_option_claimed();
 	check_numbers();
 	check_durations();
+	check_memory_sizes();
 	check_runtime_interlock();
 	check_children_cap();
 	check_line_shape();

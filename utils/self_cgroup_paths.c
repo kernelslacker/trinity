@@ -1,3 +1,4 @@
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
@@ -52,6 +53,7 @@ bool parse_size_arg(const char *arg, uint64_t mem_total,
 		    char **out_str, uint64_t *out_bytes,
 		    bool *out_is_max)
 {
+	const char *sign = arg;
 	char *end;
 	uint64_t val;
 	uint64_t mult = 1;
@@ -74,9 +76,12 @@ bool parse_size_arg(const char *arg, uint64_t mem_total,
 	 * into ULLONG_MAX-adjacent values that look like enormous byte
 	 * counts; '+' is equally surprising in a size context.  Reject
 	 * both signs up front, matching parse_unsigned()'s contract in
-	 * params.c.
+	 * params.c.  strtoull() skips whitespace before the sign, so look
+	 * past that too.
 	 */
-	if (*arg == '-' || *arg == '+')
+	while (isspace((unsigned char)*sign))
+		sign++;
+	if (*sign == '-' || *sign == '+')
 		return false;
 
 	errno = 0;

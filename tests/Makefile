@@ -1657,6 +1657,11 @@ PARENT_SRCS	+= $(filter-out $(TOP)/main/params/state.c,$(wildcard $(TOP)/main/pa
 FAKE_SRCS	+= params_test.c
 LDFLAGS		+= -Wl,--wrap=exit
 
+# utils/self_cgroup_paths.c brings validate_cgroup_size_arg(), which the
+# --memory-* options hand their value to, so params_test.c holds the size
+# grammar to what the parsers refuse.
+PARENT_SRCS	+= $(TOP)/utils/self_cgroup_paths.c
+
 # child/child-canary-state.c brings close_window_and_decide() and the
 # exits it takes, and child/child-canary-stats.c the per-op counters
 # they read; canary_window_test.c closes windows on them, faking the
