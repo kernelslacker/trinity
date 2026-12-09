@@ -85,10 +85,11 @@ esac
 # ---------------------------------------------------------------------------
 # Helper: spawn the binary under the sanctioned capped form.
 #
-# --stats-json writes the JSON document to stdout; wrapper script messages
-# (core_pattern echo, outputstd() calls during init) precede it on the same
-# stream.  We capture stdout to a file and use Python's JSONDecoder.raw_decode
-# to find the JSON object start -- it tolerates arbitrary leading text.
+# --stats-json reserves stdout for the one JSON document.  The only lines
+# that precede it are the wrapper script's own (the core_pattern echo and
+# its scope and fault-injector notes), which WRAPPER_STDOUT_RE names; they
+# are dropped, and what is left of stdout has to be exactly the document,
+# so a notice trinity prints while it parses its arguments fails the run.
 #
 # The JSONL files are auto-named by trinity in the CWD; we run from $WORK so
 # they land there and are cleaned up automatically.
@@ -98,6 +99,24 @@ esac
 ln -sf "$ROOT/trinity" "$WORK/trinity"
 # The invocations below run from $WORK, so run-trinity.sh itself is named by
 # absolute path.
+
+# The lines run-trinity.sh writes to stdout ahead of the binary's output.
+WRAPPER_STDOUT_RE='^(core_pattern: |trinity: (fault injectors armed|wrapping in systemd scope))'
+
+# Print why the stdout in file $1 is not exactly one JSON document, or
+# nothing when it is.
+_stdout_document_error() {
+	grep -v -E "$WRAPPER_STDOUT_RE" "$1" | python3 -c '
+import json
+import sys
+
+text = sys.stdin.read()
+try:
+    json.loads(text)
+except ValueError as e:
+    print("%s; stdout starts: %r" % (e, text[:200]))
+'
+}
 
 _run_trinity() {
 	local extra_args="$*"
@@ -139,8 +158,9 @@ else
 	pass
 fi
 
-# Save the stats-JSON stdout before the window-record spawn wipes it.
-cp "$WORK/trinity.stdout" "$WORK/trinity.stdout.json"
+# Save the stats-JSON stdout, less the wrapper's own lines, before the
+# window-record spawn wipes it.
+grep -v -E "$WRAPPER_STDOUT_RE" "$WORK/trinity.stdout" >"$WORK/trinity.stdout.json"
 
 # ---------------------------------------------------------------------------
 # 2. Validate final stats JSON against the static baseline.
@@ -258,45 +278,40 @@ def walk_json(obj, path=""):
             yield from walk_json(elem, path)
 
 def extract_runtime_schema(stdout_path):
-    """Parse the live binary stdout, find the JSON object, walk it.
+    """Parse the live binary stdout as one JSON document, walk it.
 
-    trinity emits all human-readable output via output()/outputstd() before
-    the JSON document; the JSON lands as the very last non-empty line of
-    stdout.  Search lines from the end for one that parses as a JSON object
-    containing 'stats' or 'syscalls'.
+    --stats-json reserves stdout for the single document dump_stats_json()
+    writes, so any other text on it is a failure of its own: stdout, less
+    the lines the shell already dropped as the wrapper's, must be exactly
+    the document.  It must hold 'stats' or 'syscalls'.
 
     Returns (schema, values, error) where schema maps path->norm_type and
     values maps path->raw_value for leaf nodes (used for enum-pin checks).
     """
     with open(stdout_path, "rb") as f:
         raw = f.read().decode("utf-8", errors="replace")
-    lines = raw.splitlines()
-    decoder = json.JSONDecoder()
-    for line in reversed(lines):
-        line = line.strip()
-        if not line or line[0] not in ('{', '['):
-            continue
-        try:
-            obj, _end = decoder.raw_decode(line)
-            if isinstance(obj, dict) and ("stats" in obj or "syscalls" in obj):
-                schema = {}
-                values = {}
-                for path, t, raw_val in walk_json(obj):
-                    if path not in schema:
-                        schema[path] = t
-                    if raw_val is not None:
-                        # Accumulate the full set of values seen at this
-                        # path across all array elements.  Enum-pin
-                        # enforcement checks every collected value, so
-                        # unsupported/ran_no_effect (afxdp-only rows) are
-                        # caught even though igmp always emits first.
-                        if path not in values:
-                            values[path] = set()
-                        values[path].add(raw_val)
-                return schema, values, None
-        except json.JSONDecodeError:
-            continue
-    return None, {}, "no valid JSON object found in stdout (last line must be the JSON document)"
+    try:
+        obj = json.loads(raw)
+    except json.JSONDecodeError as e:
+        return None, {}, ("stdout is not exactly one JSON document: %s; "
+                          "it starts: %r" % (e, raw[:200]))
+    if not (isinstance(obj, dict) and ("stats" in obj or "syscalls" in obj)):
+        return None, {}, "the JSON document on stdout has neither 'stats' nor 'syscalls'"
+    schema = {}
+    values = {}
+    for path, t, raw_val in walk_json(obj):
+        if path not in schema:
+            schema[path] = t
+        if raw_val is not None:
+            # Accumulate the full set of values seen at this
+            # path across all array elements.  Enum-pin
+            # enforcement checks every collected value, so
+            # unsupported/ran_no_effect (afxdp-only rows) are
+            # caught even though igmp always emits first.
+            if path not in values:
+                values[path] = set()
+            values[path].add(raw_val)
+    return schema, values, None
 
 def extract_baseline_schema(baseline_path):
     """Read the static baseline, return {path: norm_type}."""
@@ -439,6 +454,35 @@ else
 	echo "PASS: $NAME: stats-JSON cross-check: $NPATH paths verified"
 	pass
 fi
+
+# ---------------------------------------------------------------------------
+# 2b. -T prints a notice while the arguments are parsed, which can be before
+# --stats-json has been seen: the notice must stay off stdout, whichever
+# order the two options come in.  Each run's stdout must be exactly the
+# document, and the notice must still reach stderr.
+# ---------------------------------------------------------------------------
+
+for _taint_opts in "-T WARN --stats-json" "--stats-json -T WARN"; do
+	echo "--- $NAME: spawning trinity (--dry-run, options: $_taint_opts) ---"
+	_run_trinity "-N 100 --max-runtime=2 $_taint_opts"
+	TRINITY_RC_TAINT=$?
+	if [ "$TRINITY_RC_TAINT" -ne 0 ]; then
+		fail "trinity ($_taint_opts) exited $TRINITY_RC_TAINT"
+		tail -5 "$WORK/trinity.stderr" >&2
+		continue
+	fi
+
+	TAINT_STDOUT_ERR="$(_stdout_document_error "$WORK/trinity.stdout")"
+	if [ -n "$TAINT_STDOUT_ERR" ]; then
+		fail "stdout is not one JSON document with: $_taint_opts: $TAINT_STDOUT_ERR"
+	elif ! grep -q "Custom kernel taint mask has been specified" \
+	       "$WORK/trinity.stderr"; then
+		fail "the -T notice never reached stderr with: $_taint_opts"
+	else
+		echo "PASS: $NAME: -T notice off stdout ($_taint_opts)"
+		pass
+	fi
+done
 
 # ---------------------------------------------------------------------------
 # 1b. Second spawn: higher -N to reach the window-emit threshold.
