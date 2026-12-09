@@ -1,10 +1,10 @@
 /*
  * Self-check for --enable-fds (fds/fds-param.c) and the init sweep it
  * sizes (open_fds() in fds/fds-init.c): a provider named more than once
- * counts once, so the sweep waits for the providers there are.  Each case
- * runs in a child of its own, since the parser and the sweep keep their
- * state in globals, and an alarm turns a sweep that does not end into a
- * failure and not a hang.
+ * counts once, and a sweep with no enabled provider left to initialise
+ * ends instead of looping.  Each case runs in a child of its own, since
+ * the parser and the sweep keep their state in globals, and an alarm
+ * turns a sweep that does not end into a failure and not a hang.
  */
 
 #include <signal.h>
@@ -83,6 +83,18 @@ static int failing_name_repeated(void)
 	return open_fds() ? BAD_RESULT : 0;
 }
 
+/* A count of providers to enable that outruns the ones there are, which
+ * the parser no longer produces, must not keep the sweep waiting for
+ * providers that will never come. */
+static int count_past_the_providers(void)
+{
+	char list[] = "fakeok";
+
+	process_fds_param(list, true);
+	num_fd_providers_to_enable = 8;
+	return open_fds() ? 0 : BAD_RESULT;
+}
+
 static void run_case(const char *what, int (*body)(void))
 {
 	struct fd_provider prov = { .objtype = OBJ_FD_PIPE, .enabled = true };
@@ -123,4 +135,5 @@ void fd_enable_self_check(void)
 	run_case("a name repeated in a list", name_repeated_in_a_list);
 	run_case("a name repeated in two options", name_repeated_in_two_options);
 	run_case("a failing name repeated", failing_name_repeated);
+	run_case("a count past the providers", count_past_the_providers);
 }

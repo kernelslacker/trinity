@@ -19,9 +19,16 @@ unsigned int num_fd_providers_initialized = 0;	// num we called ->init on
 struct fd_provider **active_providers = NULL;
 unsigned int num_active_providers = 0;
 
-static void __open_fds(bool do_rand)
+/*
+ * One lap over the providers, each skipped with even odds when @do_rand,
+ * to mix up the init order.  Returns how many enabled providers it found
+ * still waiting to be initialized, the skipped ones among them: none
+ * means there is nothing left to initialize.
+ */
+static unsigned int __open_fds(bool do_rand)
 {
 	struct list_head *node;
+	unsigned int waiting = 0;
 
 	list_for_each(node, &fd_providers->list) {
 		struct fd_provider *provider;
@@ -35,6 +42,8 @@ static void __open_fds(bool do_rand)
 		/* already done */
 		if (provider->initialized == true)
 			continue;
+
+		waiting++;
 
 		if (do_rand == true) {
 			/* to mix up init order */
@@ -69,15 +78,18 @@ static void __open_fds(bool do_rand)
 				num_fd_providers_to_enable--;
 		}
 	}
+	return waiting;
 }
 
 bool open_fds(void)
 {
 	struct list_head *node;
 
-	/* Open half the providers randomly */
-	while (num_fd_providers_initialized < (num_fd_providers_to_enable / 2))
-		__open_fds(true);
+	/* Open half the providers randomly, or all there are to open */
+	while (num_fd_providers_initialized < (num_fd_providers_to_enable / 2)) {
+		if (__open_fds(true) == 0)
+			break;
+	}
 
 	/* Now open any leftovers */
 	__open_fds(false);
