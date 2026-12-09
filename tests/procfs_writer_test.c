@@ -8,13 +8,19 @@
  * its end, and records the paths it is asked about.  The walks read the
  * host's /proc and /sys, where debugfs may be out of the test user's reach,
  * and nothing is written.  Each case runs in a child, as the table is built
- * once per process.
+ * once per process.  /sys/class holds a link to each device's directory, and
+ * the walk goes into those links and no others.
  */
 
+#include <dirent.h>
 #include <errno.h>
+#include <glob.h>
+#include <limits.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -25,6 +31,7 @@
 
 #define DEBUGFS		"/sys/kernel/debug/"
 #define PER_TASK	"/proc/self/"
+#define SYSCLASS	"/sys/class/"
 
 /* How the access() stand-in answers while it records: yes to every path,
  * as a root run's access(W_OK) does for a regular file, or only to the
@@ -133,6 +140,120 @@ static void debugfs_is_walked_once_and_last(void)
 			BUG("procfs_writer: a path was walked twice");
 }
 
+/* The real path of the uevent file of each class device of the host: of
+ * each link in a class's directory to a directory the test user can read
+ * that has one, as every device directory does.  The file names its device
+ * however many links reach it. */
+static unsigned int host_class_devices(char ***devices)
+{
+	unsigned int i, nr = 0;
+	struct stat st;
+	glob_t found;
+
+	*devices = NULL;
+	if (glob(SYSCLASS "*/*", GLOB_NOSORT, NULL, &found) != 0)
+		return 0;
+	*devices = calloc(found.gl_pathc, sizeof(**devices));
+	if (*devices == NULL)
+		BUG("procfs_writer: out of memory");
+
+	for (i = 0; i < found.gl_pathc; i++) {
+		char path[PATH_MAX];
+		DIR *dir;
+
+		if (lstat(found.gl_pathv[i], &st) != 0 || !S_ISLNK(st.st_mode))
+			continue;
+		dir = opendir(found.gl_pathv[i]);
+		if (dir == NULL)
+			continue;
+		closedir(dir);
+		snprintf(path, sizeof(path), "%s/uevent", found.gl_pathv[i]);
+		(*devices)[nr] = realpath(path, NULL);
+		if ((*devices)[nr] != NULL)
+			nr++;
+	}
+	globfree(&found);
+	return nr;
+}
+
+/* Where a path the walk probed is out of bounds, or NULL.  No root has more
+ * than three components, so below them a link is one the walk followed, and
+ * the only one it may have is a class device's, the fourth component of a
+ * path under /sys/class.  A path there is no deeper than the cap lets it
+ * be: /sys/class/<class>/<device>/<dir>/<file>. */
+static const char *out_of_bounds(const char *path)
+{
+	unsigned int depth = 0;
+	char prefix[PATH_MAX];
+	const char *slash;
+	struct stat st;
+
+	for (slash = strchr(path + 1, '/'); slash != NULL;
+	     slash = strchr(slash + 1, '/')) {
+		depth++;
+		if (depth < 4 || (depth == 4 && under(path, SYSCLASS)))
+			continue;
+		memcpy(prefix, path, slash - path);
+		prefix[slash - path] = '\0';
+		if (lstat(prefix, &st) == 0 && S_ISLNK(st.st_mode))
+			return "goes through a link below a device or a root";
+	}
+	if (under(path, SYSCLASS) && depth > 5)
+		return "is past the depth cap";
+	return NULL;
+}
+
+/* /sys/class holds a link to each device's directory and nothing a walk that
+ * refuses links can reach.  With every walk run to its end, each of the
+ * host's class devices is walked, once however many links reach it and
+ * though a partition's directory lies inside its disk's, no deeper than the
+ * cap, and no link is followed but the devices': those inside a device
+ * (subsystem, device, driver) lead out of /sys/class and back into it, and
+ * the other roots hold links of their own.  A device's uevent file tells it
+ * from another. */
+static void class_devices_are_walked_once(void)
+{
+	unsigned int nr_devices, nr_uevents = 0, i;
+	char **devices, **uevents;
+
+	nr_devices = host_class_devices(&devices);
+	if (nr_devices == 0) {
+		fprintf(stderr, "(no class devices, skipping) ");
+		return;
+	}
+
+	policy = ACCESS_PER_TASK_ONLY;
+	procfs_writer_init();
+
+	uevents = calloc(nr_probed + 1, sizeof(*uevents));
+	if (uevents == NULL)
+		BUG("procfs_writer: out of memory");
+	for (i = 0; i < nr_probed; i++) {
+		size_t len = strlen(probed[i]);
+		const char *why = out_of_bounds(probed[i]);
+
+		if (why != NULL) {
+			fprintf(stderr, "procfs_writer: %s %s\n", probed[i], why);
+			BUG("procfs_writer: a walk left its bounds");
+		}
+		if (under(probed[i], SYSCLASS) && len >= 7 &&
+		    strcmp(probed[i] + len - 7, "/uevent") == 0) {
+			uevents[nr_uevents] = realpath(probed[i], NULL);
+			if (uevents[nr_uevents] != NULL)
+				nr_uevents++;
+		}
+	}
+
+	qsort(uevents, nr_uevents, sizeof(*uevents), compare_paths);
+	for (i = 1; i < nr_uevents; i++)
+		if (strcmp(uevents[i - 1], uevents[i]) == 0)
+			BUG("procfs_writer: a class device was walked twice");
+	for (i = 0; i < nr_devices; i++)
+		if (bsearch(&devices[i], uevents, nr_uevents, sizeof(*uevents),
+			    compare_paths) == NULL)
+			BUG("procfs_writer: a class device was not walked");
+}
+
 /* The check runs in a child of its own: the table is built once per
  * process. */
 static void in_a_child(void (*check)(void), const char *failure)
@@ -160,4 +281,6 @@ void procfs_writer_self_check(void)
 		   "procfs_writer: a root run's debugfs crowded the sysctls out of the table");
 	in_a_child(debugfs_is_walked_once_and_last,
 		   "procfs_writer: debugfs was not walked once, after the other roots");
+	in_a_child(class_devices_are_walked_once,
+		   "procfs_writer: the /sys/class devices were not each walked once, by their links alone");
 }

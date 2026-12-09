@@ -32,6 +32,8 @@
 #define MAX_DISCOVERY_DEPTH	3
 #define PROCFS_MAX_PATH		256
 #define DEBUGFS_ROOT		"/sys/kernel/debug"
+#define SYSCLASS_ROOT		"/sys/class"
+#define MAX_CLASS_DIRS		8192
 
 enum tree_kind {
 	TREE_PROC = 0,
@@ -567,14 +569,51 @@ static void add_entry(const char *path)
 }
 
 /*
+ * The directories the walk has entered under /sys/class, by inode.  A
+ * device's directory is named by its link and can also lie inside another
+ * device's, a partition's inside its disk's, so it would be walked twice.
+ */
+static struct {
+	dev_t dev;
+	ino_t ino;
+} class_dirs[MAX_CLASS_DIRS];
+static unsigned int nr_class_dirs;
+
+/* True the first time it is asked about a directory, which it records;
+ * false after that, and for every directory once the table is full. */
+static bool class_dir_new(const struct stat *st)
+{
+	unsigned int i;
+
+	for (i = 0; i < nr_class_dirs; i++)
+		if (class_dirs[i].ino == st->st_ino &&
+		    class_dirs[i].dev == st->st_dev)
+			return false;
+	if (nr_class_dirs == MAX_CLASS_DIRS)
+		return false;
+	class_dirs[nr_class_dirs].dev = st->st_dev;
+	class_dirs[nr_class_dirs++].ino = st->st_ino;
+	return true;
+}
+
+/*
  * Recursive descent with bounded depth.  We use lstat() so we can refuse
  * to follow symlinks — /sys is full of them and they readily form loops
  * or escape into uninteresting territory.
+ *
+ * Except in a class's own directory under /sys/class, where every device is
+ * a link to its directory under /sys/devices, so refusing links finds next
+ * to nothing.  Those links are followed, and no others: a device's own
+ * links (subsystem, device, driver) lead back into /sys/class and up
+ * through its parents, where a followed one would loop, or walk a bus's
+ * whole tree for each of its devices.  The depth cap holds across a
+ * followed link, and a directory entered under /sys/class is entered once.
  */
 static void walk_dir(const char *root, unsigned int depth_left)
 {
 	DIR *dir;
 	struct dirent *de;
+	bool in_class, class_dir;
 
 	if (nr_entries >= MAX_DISCOVERY_ENTRIES)
 		return;
@@ -582,6 +621,10 @@ static void walk_dir(const char *root, unsigned int depth_left)
 	dir = opendir(root);
 	if (dir == NULL)
 		return;
+
+	in_class = strncmp(root, SYSCLASS_ROOT "/", sizeof(SYSCLASS_ROOT)) == 0;
+	class_dir = in_class &&
+		    strchr(root + sizeof(SYSCLASS_ROOT), '/') == NULL;
 
 	while ((de = readdir(dir)) != NULL) {
 		char child[PROCFS_MAX_PATH];
@@ -596,14 +639,15 @@ static void walk_dir(const char *root, unsigned int depth_left)
 
 		if (lstat(child, &st) != 0)
 			continue;
-		if (S_ISLNK(st.st_mode))
+		if (S_ISLNK(st.st_mode) &&
+		    (!class_dir || stat(child, &st) != 0))
 			continue;
 
 		if (S_ISDIR(st.st_mode)) {
 			/* Left to discover_targets(), which walks it last. */
 			if (strcmp(child, DEBUGFS_ROOT) == 0)
 				continue;
-			if (depth_left > 0)
+			if (depth_left > 0 && (!in_class || class_dir_new(&st)))
 				walk_dir(child, depth_left - 1);
 		} else if (S_ISREG(st.st_mode)) {
 			add_entry(child);
@@ -660,7 +704,7 @@ static void discover_targets(void)
 
 	walk_dir("/proc/sys", MAX_DISCOVERY_DEPTH);
 	walk_dir("/sys/module", MAX_DISCOVERY_DEPTH);
-	walk_dir("/sys/class", MAX_DISCOVERY_DEPTH);
+	walk_dir(SYSCLASS_ROOT, MAX_DISCOVERY_DEPTH);
 	walk_dir("/sys/fs/cgroup", MAX_DISCOVERY_DEPTH);
 	walk_dir("/sys/kernel", MAX_DISCOVERY_DEPTH);
 	walk_dir(DEBUGFS_ROOT, MAX_DISCOVERY_DEPTH);
