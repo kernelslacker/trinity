@@ -294,7 +294,8 @@ bool is_tainted(void)
 	return false;
 }
 
-void tainted_postmortem(void)
+void __wrap_tainted_postmortem(void);
+void __wrap_tainted_postmortem(void)
 {
 }
 

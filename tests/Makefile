@@ -1706,6 +1706,14 @@ LDFLAGS		+= -Wl,--wrap=stats_ring_init -Wl,--wrap=stats_ring_enqueue
 # stats/rotation_event.c, linked above, writes, from forked writers.
 FAKE_SRCS	+= rotation_event_test.c
 
+# health/post-mortem.c brings post_mortem_create_dir(), whose name
+# collisions post_mortem_test.c makes.  Its tainted_postmortem() is wrapped:
+# the real one reads the kernel log and writes the host's syslog, and the
+# loop under test calls fake_parent.c's stand-in.
+PARENT_SRCS	+= $(TOP)/health/post-mortem.c
+FAKE_SRCS	+= post_mortem_test.c
+LDFLAGS		+= -Wl,--wrap=tainted_postmortem
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

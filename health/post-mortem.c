@@ -472,6 +472,30 @@ static FILE *open_artifact(int dirfd, const char *name)
 	return fp;
 }
 
+/* Names tried before giving up on a directory for the dump: the plain one
+ * and the suffixed ones after it. */
+#define ARTIFACT_DIR_TRIES	100
+
+int post_mortem_create_dir(char *dirname, size_t len, unsigned int seed)
+{
+	size_t base;
+	unsigned int attempt;
+
+	if (format_artifact_dirname(dirname, len, seed) < 0)
+		return -1;
+	base = strlen(dirname);
+
+	for (attempt = 1; mkdir(dirname, 0755) != 0; attempt++) {
+		if (errno != EEXIST || attempt == ARTIFACT_DIR_TRIES)
+			return -1;
+		snprintf(dirname + base, len - base, ".%u", attempt);
+	}
+
+	/* Held by fd from its mkdir() on: a rename and a symlink in its
+	 * place (see open_artifact()) cannot redirect the files. */
+	return open(dirname, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+}
+
 static void __cold write_artifact_buf(int dirfd, const char *name,
 				      const char *buf, size_t len)
 {
@@ -589,12 +613,8 @@ void __cold tainted_postmortem(void)
 	syslog(LOG_CRIT, "Detected kernel tainting. Last seed was %u\n", seed);
 	closelog();
 
-	/* Held by fd from its mkdir() on: a rename and a symlink in its
-	 * place (see open_artifact()) cannot redirect the files. */
-	if (format_artifact_dirname(dirname, sizeof(dirname), seed) < 0 ||
-	    mkdir(dirname, 0755) != 0 ||
-	    (dirfd = open(dirname, O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
-			  O_CLOEXEC)) < 0) {
+	dirfd = post_mortem_create_dir(dirname, sizeof(dirname), seed);
+	if (dirfd < 0) {
 		outputerr("Failed to create post-mortem dir (%s)\n",
 			  strerror(errno));
 		goto out;
