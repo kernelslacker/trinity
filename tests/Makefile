@@ -215,8 +215,9 @@ LDFLAGS		+= -Wl,--wrap=generate_rand_bytes -Wl,--wrap=generate_random_page
 
 # munmap() refusal injection: arg_coupling_test.c wraps munmap so a test
 # can have it refuse a range with EPERM, unmapping nothing, as the kernel
-# refuses one that holds a sealed VMA.  The wrapper forwards to the real
-# munmap() unless armed.
+# refuses one that holds a sealed VMA, or keep the ranges it is asked for
+# and unmap nothing.  The wrapper forwards to the real munmap() unless
+# armed.
 LDFLAGS		+= -Wl,--wrap=munmap
 
 # getuid() and getgid() stand-ins: arg_coupling_test.c wraps both so a

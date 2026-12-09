@@ -5,7 +5,8 @@
  *
  * The old range stays inside the pool mapping the sanitiser picked, and a
  * fixed move goes where it vetted, final slots included (vet_final_mremap()).
- * A call that worked retires the mapping's entry, as a munmap does.
+ * A call that worked retires the mapping's entry, as a munmap does, and an
+ * entry that owns its VMA has what the call returned unmapped.
  */
 
 #include <sys/mman.h>
@@ -65,6 +66,9 @@ static const unsigned long mremap_invalid_combos[] = {
 struct mremap_post_state {
 	unsigned long magic;
 	struct map_range range;
+	/* The sanitiser's, which vet_final_mremap() holds a fixed move to,
+	 * then the final slot as the kernel reads it: the length of the
+	 * mapping a call that worked returned. */
 	unsigned long new_len;
 	unsigned long flags;
 	unsigned long new_addr;
@@ -95,7 +99,8 @@ struct mremap_post_state {
  * read once, as the kernel reads it: the low 32 bits for a compat call.
  * Shape, then ownership, then magic, as post_state_claim_owned() orders
  * them.  A pass records whether the call leaves the old range mapped, for
- * the post handler to unmap what an entry that owns its VMA keeps.
+ * the post handler to unmap what an entry that owns its VMA keeps, and the
+ * new length, which is how long the mapping the call returns is.
  */
 static int vet_final_mremap(struct syscallrecord *rec,
 			    const struct syscallentry *entry __unused__)
@@ -123,10 +128,12 @@ static int vet_final_mremap(struct syscallrecord *rec,
 		outputerr("arg-coupling: mremap rejected: the old range leaves the mapping sanitise picked, or the move is not one it vetted\n");
 		return -1;
 	}
-	if (range != NULL)
+	if (range != NULL) {
 		snap->kept = (flags & MREMAP_DONTUNMAP) ||
 			     !map_range_pages(range->addr, range->len, false,
 					      false, &span);
+		snap->new_len = new_len;
+	}
 	return 0;
 }
 
@@ -290,6 +297,30 @@ static void sanitise_mremap(struct syscallrecord *rec)
 }
 
 /*
+ * Unmap what a call that worked returned: new_len bytes at the address, a
+ * mapping the call made or the old range left where it was.  The address
+ * is read from the record, which a stray write can reach, so a range that
+ * is not page aligned or wraps, or that lies on a tracked region, the heap
+ * or trinity's image, is not one the call made and stays.  So does a
+ * hugetlb mapping whose length the kernel rounded up to its huge page: the
+ * munmap of the page-aligned length is refused for it.
+ */
+static void unmap_returned(unsigned long addr, unsigned long new_len)
+{
+	struct page_span pages;
+	unsigned long len;
+
+	if (!map_range_pages(addr, new_len, false, false, &pages))
+		return;
+	len = pages.end - pages.start;
+	if (RANGE_OVERLAPS_SHARED_AUDITED("mremap-ret", pages.start, len) ||
+	    range_overlaps_libc_heap(pages.start, len) ||
+	    range_overlaps_image(pages.start, len))
+		return;
+	munmap((void *) pages.start, len);
+}
+
+/*
  * A remap that worked took the old range out of the VMA the entry
  * describes, moved or resized, all of it or a prefix, and the entry's
  * single (ptr, size) cannot say what is left, so the entry is retired as
@@ -297,13 +328,18 @@ static void sanitise_mremap(struct syscallrecord *rec)
  * rest of it at once, and a borrowed clone marks its global source, so a
  * refill does not clone that back with its prefix gone.  A call that left
  * the old range mapped, DONTUNMAP or an old_len of 0, has the owner unmap
- * all of it.  The mapping the kernel returned stays out of the pools.
+ * all of it.  The mapping the kernel returned stays out of the pools, and
+ * the owner unmaps that too: retire_holed_map() counts the old range as
+ * what the call took, so a shrink's head, a resize that changed nothing, a
+ * grow's old range and extension, and the piece a move made, would stay
+ * mapped to no entry for the rest of the child's life.
  */
 static void post_mremap(struct syscallrecord *rec)
 {
 	struct mremap_post_state *snap;
 	struct map *map;
 	void *ptr = (void *) rec->retval;
+	bool owned;
 
 	/*
 	 * Canonical SNAPSHOT_OWNED bracket: shape -> ownership -> magic,
@@ -331,8 +367,12 @@ static void post_mremap(struct syscallrecord *rec)
 		goto out_free;
 	}
 
+	/* Read first: the retirement can free the entry. */
+	owned = map->owns_vma;
 	retire_holed_map(map, (enum objecttype) snap->type,
 			 snap->range.addr, snap->range.len, snap->kept);
+	if (owned)
+		unmap_returned((unsigned long) ptr, snap->new_len);
 
 	/*
 	 * Oracle: a successful mremap return must be page-aligned.

@@ -1807,9 +1807,16 @@ static void home_node_range_held_to_mapping(void)
 /* munmap() as the kernel answers it over a sealed mapping (the munmap wrap
  * in tests/Makefile): a range that holds munmap_sealed fails with EPERM
  * and nothing is unmapped, and munmap_refused_len keeps how long it was.
- * Any other range goes to the real call. */
+ * With munmap_swallow set it unmaps nothing and succeeds, keeping the
+ * ranges it was asked for, so that a case over made-up addresses can say
+ * what a handler unmapped.  Any other range goes to the real call. */
 static unsigned long munmap_sealed;
 static unsigned long munmap_refused_len;
+static bool munmap_swallow;
+static struct {
+	unsigned long addr, len;
+} munmap_asked[16];
+static unsigned int nr_munmap_asked;
 
 int __real_munmap(void *addr, size_t len);
 int __wrap_munmap(void *addr, size_t len);
@@ -1817,6 +1824,13 @@ int __wrap_munmap(void *addr, size_t len)
 {
 	unsigned long start = (unsigned long) addr;
 
+	if (munmap_swallow) {
+		if (nr_munmap_asked < ARRAY_SIZE(munmap_asked)) {
+			munmap_asked[nr_munmap_asked].addr = start;
+			munmap_asked[nr_munmap_asked++].len = len;
+		}
+		return 0;
+	}
 	if (munmap_sealed != 0 && munmap_sealed >= start &&
 	    munmap_sealed - start < len) {
 		munmap_refused_len = len;
@@ -3667,7 +3681,8 @@ static void mremap_retires_what_it_took(void)
 	}
 	if (!pool_obj.map.holed || pool_obj.map.prot != 0)
 		BUG("mremap: an entry whose first half moved was left for a pick");
-	munmap(moved, 3 * page_size);
+	if (mincore(moved, page_size, &vec) == 0)
+		BUG("mremap: the mapping the call returned was left mapped");
 	pool_obj.map.owns_vma = false;
 
 	memset(&retire_global, 0, sizeof(retire_global));
@@ -3700,78 +3715,103 @@ static void mremap_retires_what_it_took(void)
 	fake_this_child = NULL;
 }
 
-/* What a retired entry's VMA is left as, after an mremap() that worked on a
- * mapping the entry owns.  The call is made for real on a mapping of the
- * test's own, over its first pages, and a kernel that refuses it leaves
- * nothing to judge.  A DONTUNMAP move leaves its old range mapped, and an
- * old_len of 0 duplicates a shared mapping and moves nothing, so the retire
- * unmaps all of the VMA.  A plain move took its old range, so the retire
- * leaves it alone: whatever was mapped there since, as a libc mapping can
- * be between the call and the post handler, is not the entry's. */
+/* What a retired entry's VMA and the mapping the call returned are left as,
+ * after an mremap() that worked on a mapping the entry owns.  The call is
+ * made for real on a mapping of the test's own, with free pages after it
+ * for a grow in place, and a kernel that refuses it leaves nothing to judge.
+ * A DONTUNMAP move leaves its old range mapped, and an old_len of 0
+ * duplicates a shared mapping and moves nothing, so the retire unmaps all of
+ * the VMA.  A plain move took its old range, so the retire leaves it alone:
+ * whatever was mapped there since, as a libc mapping can be between the call
+ * and the post handler, is not the entry's, and nor is it the call's: only
+ * what the call returned goes, and that belongs to no pool entry, whether it
+ * is a mapping the call made or the old range left in place, a shrink's head
+ * or a grow's old range and its extension, so the handler unmaps that as
+ * well: nothing the call touched stays mapped. */
 struct retire_case {
 	int map_flags;
 	enum mremap_draw draw;
-	unsigned int old_pages, new_pages;
+	/* The old range, in pages from the mapping's start, and the new
+	 * length. */
+	unsigned int first_page, old_pages, new_pages;
 	int flags;
-	/* Map a page where the old range was before the post handler runs. */
-	bool reuse;
+	/* The page, from the mapping's start, to map after the call, in what
+	 * it vacated or freed beside what it returned, or -1: it is neither
+	 * the entry's nor the call's to unmap, so it stays. */
+	int witness;
 	const char *what;
 };
+
+#define RETIRE_MAP_PAGES	4
 
 static void mremap_retire_leaves(const struct retire_case *c)
 {
 	struct syscallentry mremap_entry = syscall_mremap;
-	const unsigned long len = 4 * page_size;
+	const unsigned long len = RETIRE_MAP_PAGES * page_size;
 	const unsigned long old_len = c->old_pages * page_size;
 	const unsigned long new_len = c->new_pages * page_size;
 	struct syscallrecord *mrec;
 	unsigned char vec;
 	unsigned int i;
+	char *old_range;
 	void *moved;
 	char *p;
 
-	p = mmap(NULL, len, PROT_READ | PROT_WRITE,
+	/* The mapping, and as many free pages after it. */
+	p = mmap(NULL, 2 * len, PROT_READ | PROT_WRITE,
 		 c->map_flags | MAP_ANONYMOUS, -1, 0);
 	if (p == MAP_FAILED)
 		BUG("mremap: no mapping to call on");
+	munmap(p + len, len);
+	old_range = p + c->first_page * page_size;
 	fake_get_objhead = fake_no_objhead;
 	mrec = mremap_drawn(&mremap_entry, c->draw);
 	pool_obj.map.ptr = p;
 	pool_obj.map.size = pool_obj.map.tracked_size = len;
 	pool_obj.map.owns_vma = true;
-	mrec->a1 = (unsigned long) p;
+	mrec->a1 = (unsigned long) old_range;
 	mrec->a2 = old_len;
 	mrec->a3 = new_len;
+	mrec->a4 = c->flags;
 	if (validate_arg_coupling(mrec, mrec->entry) != 0)
 		BUG("mremap: a call on the owned mapping was refused");
 	/* The fifth slot is a hint for DONTUNMAP, which the C library's stub
 	 * passes on as it finds it unless it is given one. */
-	moved = mremap(p, old_len, new_len, c->flags, NULL);
+	moved = mremap(old_range, old_len, new_len, c->flags, NULL);
 	if (moved == MAP_FAILED) {
 		printf("(no %s, skipping) ", c->what);
 		mrec->retval = (unsigned long) -1L;
 		mremap_entry.post(mrec);
 		munmap(p, len);
 	} else {
-		if (c->reuse &&
-		    mmap(p, page_size, PROT_READ | PROT_WRITE,
-			 MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != p)
+		if (c->witness >= 0 &&
+		    mmap(p + c->witness * page_size, page_size,
+			 PROT_READ | PROT_WRITE,
+			 MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) !=
+		    (void *) (p + c->witness * page_size))
 			BUG("mremap: no mapping to put where the call left");
 		mrec->retval = (unsigned long) moved;
 		mremap_entry.post(mrec);
-		for (i = 0; i < len / page_size; i++) {
+		for (i = 0; i < 2 * RETIRE_MAP_PAGES; i++) {
 			bool mapped = mincore(p + i * page_size, page_size,
 					      &vec) == 0;
 
-			if (mapped == (c->reuse && i == 0))
+			if (mapped == ((int) i == c->witness))
 				continue;
 			fprintf(stderr, "mremap: page %u of a retired entry's VMA is %s after %s\n",
 				i, mapped ? "mapped" : "gone", c->what);
 			BUG("mremap: a retired entry's VMA was not left as the call left it");
 		}
-		if (c->reuse)
-			munmap(p, page_size);
-		munmap(moved, new_len);
+		for (i = 0; i < c->new_pages; i++) {
+			if (mincore((char *) moved + i * page_size, page_size,
+				    &vec) != 0)
+				continue;
+			fprintf(stderr, "mremap: page %u of what %s returned is still mapped\n",
+				i, c->what);
+			BUG("mremap: what the call returned was left mapped");
+		}
+		if (c->witness >= 0)
+			munmap(p + c->witness * page_size, page_size);
 	}
 	pool_obj.map.owns_vma = false;
 	fake_get_objhead = NULL;
@@ -3781,19 +3821,146 @@ static void mremap_retire_leaves(const struct retire_case *c)
 static void mremap_retire_follows_what_is_left(void)
 {
 	static const struct retire_case cases[] = {
-		{ MAP_PRIVATE, MREMAP_DRAW_DONTUNMAP, 2, 2,
-		  MREMAP_MAYMOVE | MREMAP_DONTUNMAP, false,
+		{ MAP_PRIVATE, MREMAP_DRAW_DONTUNMAP, 0, 2, 2,
+		  MREMAP_MAYMOVE | MREMAP_DONTUNMAP, -1,
 		  "a DONTUNMAP move" },
-		{ MAP_SHARED, MREMAP_DRAW_MAYMOVE, 0, 2, MREMAP_MAYMOVE, false,
+		{ MAP_SHARED, MREMAP_DRAW_MAYMOVE, 0, 0, 2, MREMAP_MAYMOVE, -1,
 		  "an old_len of 0" },
-		/* Grown, which the tail keeps from growing in place. */
-		{ MAP_PRIVATE, MREMAP_DRAW_MAYMOVE, 2, 3, MREMAP_MAYMOVE, true,
+		/* Grown, which the tail keeps from growing in place; the page
+		 * the move vacated is the witness. */
+		{ MAP_PRIVATE, MREMAP_DRAW_MAYMOVE, 0, 2, 3, MREMAP_MAYMOVE, 0,
 		  "a plain move" },
+		/* The head is one page, the second page is the first one the
+		 * call freed. */
+		{ MAP_PRIVATE, MREMAP_DRAW_IN_PLACE, 0, 3, 1, 0, 1,
+		  "a shrink in place" },
+		{ MAP_PRIVATE, MREMAP_DRAW_IN_PLACE, 0, 2, 2, 0, -1,
+		  "a resize to the same length" },
+		/* The last two pages, which the free pages after them take the
+		 * growth of, up to the witness. */
+		{ MAP_PRIVATE, MREMAP_DRAW_IN_PLACE, 2, 2, 3, 0, 5,
+		  "a grow in place" },
 	};
 	unsigned int i;
 
 	for (i = 0; i < ARRAY_SIZE(cases); i++)
 		mremap_retire_leaves(&cases[i]);
+}
+
+/* Whether the munmap wrap was asked to unmap [addr, addr + len). */
+static bool munmap_was_asked(unsigned long addr, unsigned long len)
+{
+	unsigned int i;
+
+	for (i = 0; i < nr_munmap_asked; i++)
+		if (munmap_asked[i].addr == addr && munmap_asked[i].len == len)
+			return true;
+	return false;
+}
+
+/* Where the kernel made the mapping, in the made-up cases below. */
+#define MREMAP_RETURNED	(POOL_MAP + 0x40000000UL)
+
+/* The post handler over a move of the pool mapping's first two pages to
+ * three the kernel made at @ret, the entry owning its VMA or not, and the
+ * heap fake answering for the range the handler asks about, with the
+ * munmap wrap keeping what it is asked for.  True when it unmapped them. */
+static bool post_unmaps_returned(unsigned long ret, bool owned, bool on_heap)
+{
+	struct syscallentry mremap_entry = syscall_mremap;
+	struct syscallrecord *mrec;
+	bool asked;
+
+	fake_get_objhead = fake_no_objhead;
+	mrec = mremap_drawn(&mremap_entry, MREMAP_DRAW_MAYMOVE);
+	pool_obj.map.owns_vma = owned;
+	mrec->a2 = 2 * page_size;
+	mrec->a3 = 3 * page_size;
+	if (validate_arg_coupling(mrec, mrec->entry) != 0)
+		BUG("mremap: a move of the mapping's first pages was refused");
+	mrec->retval = ret;
+	nr_munmap_asked = 0;
+	munmap_swallow = true;
+	fake_overlaps_libc_heap = on_heap;
+	mremap_entry.post(mrec);
+	fake_overlaps_libc_heap = false;
+	munmap_swallow = false;
+	asked = munmap_was_asked(ret, 3 * page_size);
+	pool_obj.map.owns_vma = false;
+	fake_get_objhead = NULL;
+	fake_this_child = NULL;
+	return asked;
+}
+
+/* The address the call returned is read from the record, which a stray write
+ * can reach, so the handler unmaps it only for an entry that owns its VMA,
+ * and only a range the call can have made: not one that is misaligned or
+ * wraps, nor one on a tracked region, the heap or trinity's own image, the
+ * table of which image_table_covers_the_image() has filled.  The case runs
+ * over made-up addresses, and the munmap wrap unmaps nothing. */
+static void mremap_returned_range_guarded(void)
+{
+	if (!post_unmaps_returned(MREMAP_RETURNED, true, false))
+		BUG("mremap: the mapping an owned entry's call returned was left mapped");
+	if (post_unmaps_returned(MREMAP_RETURNED, false, false))
+		BUG("mremap: a borrowed clone's call had its returned range unmapped");
+
+	fake_track_region(MREMAP_RETURNED + page_size, page_size);
+	if (post_unmaps_returned(MREMAP_RETURNED, true, false))
+		BUG("mremap: a returned range reaching a tracked region was unmapped");
+	fake_untrack_regions();
+	if (post_unmaps_returned(MREMAP_RETURNED, true, true))
+		BUG("mremap: a returned range on the heap was unmapped");
+	if (post_unmaps_returned((unsigned long) mremap_returned_range_guarded &
+				 PAGE_MASK, true, false))
+		BUG("mremap: a returned range on trinity's image was unmapped");
+	if (post_unmaps_returned(MREMAP_RETURNED + 1, true, false))
+		BUG("mremap: a return that is not page aligned was unmapped");
+	if (post_unmaps_returned(ULONG_MAX - page_size + 1, true, false))
+		BUG("mremap: a returned range that wraps was unmapped");
+}
+
+/* A compat call hands the kernel the low 32 bits of new_len, so the mapping
+ * it returns is that long, whatever a rewrite put in the upper half. */
+static void mremap_compat_returned_len(void)
+{
+	struct syscallentry mremap_entry = syscall_mremap;
+	const unsigned long moves = MREMAP_FIXED | MREMAP_MAYMOVE |
+				    MREMAP_DONTUNMAP;
+	const unsigned long ret = LOW_POOL_MAP + 0x10000000UL;
+	struct syscallrecord *mrec;
+	unsigned int i;
+
+	fake_get_objhead = fake_no_objhead;
+	for (i = 0; i < 1000; i++) {
+		mrec = mm_call(&mremap_entry);
+		pool_obj.map.ptr = (void *) LOW_POOL_MAP;
+		mrec->do32bit = true;
+		mremap_entry.sanitise(mrec);
+		if ((mrec->a4 & moves) == MREMAP_MAYMOVE)
+			break;
+		mrec->retval = (unsigned long) -1L;
+		mremap_entry.post(mrec);
+	}
+	if (i == 1000)
+		BUG("mremap: the sanitiser never drew a compat move");
+
+	pool_obj.map.owns_vma = true;
+	mrec->a1 = LOW_POOL_MAP;
+	mrec->a2 = 2 * page_size;
+	mrec->a3 = (1UL << 32) | (3 * page_size);
+	if (validate_arg_coupling(mrec, mrec->entry) != 0)
+		BUG("mremap: a compat move with a rewritten upper half was refused");
+	mrec->retval = ret;
+	nr_munmap_asked = 0;
+	munmap_swallow = true;
+	mremap_entry.post(mrec);
+	munmap_swallow = false;
+	if (!munmap_was_asked(ret, 3 * page_size))
+		BUG("mremap: a compat call's returned mapping was not unmapped as the kernel read its length");
+	pool_obj.map.owns_vma = false;
+	fake_get_objhead = NULL;
+	fake_this_child = NULL;
 }
 
 /* Whatever the sanitiser builds passes: over the pool mapping, over one
@@ -6468,6 +6635,8 @@ void arg_coupling_self_check(void)
 	mremap_fixed_target_spread();
 	mremap_retires_what_it_took();
 	mremap_retire_follows_what_is_left();
+	mremap_returned_range_guarded();
+	mremap_compat_returned_len();
 	mremap_held_to_vetted_call();
 	mincore_held_to_vec();
 	move_pages_held_to_arrays();
