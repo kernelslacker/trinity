@@ -315,12 +315,13 @@ Gate for `vsock_transport_churn`
 (`childops/net/vsock-transport-churn.c`).  Set when `socket(AF_VSOCK)`
 rejects with `EAFNOSUPPORT` / `EPERM` / `ENOPROTOOPT` / `ENOENT`, or when
 the `bind()` to `VMADDR_CID_LOCAL` rejects with `EADDRNOTAVAIL`
-(`CONFIG_VSOCKETS_LOOPBACK` absent) / `EAFNOSUPPORT` / `EPERM`.  A
-refused user namespace for the fresh-netns variant
-(`userns_run_in_ns()` returning `-EPERM`) does not set it: a chroot, a
-filter or an LSM can refuse one child alone, so it ends that child's
-variant through a process-local static and the op goes on with the plain
-iteration.
+(`CONFIG_VSOCKETS_LOOPBACK` absent) / `EAFNOSUPPORT` / `EPERM`; never
+by a child with a seccomp filter of its own (`seccomp_own_filter`),
+whose filter may be what rejected.  A refused user namespace for the
+fresh-netns variant (`userns_run_in_ns()` returning `-EPERM`) does not
+set it: a chroot, a filter or an LSM can refuse one child alone, so it
+ends that child's variant through a process-local static and the op goes
+on with the plain iteration.
 
 ## Multi-strategy syscall picker
 

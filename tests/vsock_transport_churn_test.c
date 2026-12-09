@@ -1,7 +1,10 @@
 /*
- * Self-check for vsock_transport_churn's latch on a refused user namespace:
- * it ends the fresh-netns variant for the child that was refused, which runs
- * the plain iteration in its place, and not the op for the fleet.
+ * Self-check for vsock_transport_churn's latches.  A refused user namespace
+ * ends the fresh-netns variant for the child that was refused, which runs
+ * the plain iteration in its place, and not the op for the fleet.  An
+ * AF_VSOCK socket() or bind() the kernel turns away latches the op off for
+ * the fleet, except in a child with a seccomp filter of its own, whose
+ * filter may be what turned it away.
  */
 
 #include <stdio.h>
@@ -10,11 +13,14 @@
 
 #include <errno.h>
 #include <stdbool.h>
+#include <sys/socket.h>
 
 #include "child.h"		/* struct childdata */
 #include "child-api.h"		/* vsock_transport_churn, CHILD_OP_VSOCK_TRANSPORT_CHURN */
 #include "debug.h"		/* BUG */
+#include "net.h"		/* seccomp_own_filter */
 #include "shm.h"
+#include "utils-macros.h"	/* ARRAY_SIZE */
 
 extern int (*fake_vsock_socket)(int type, int protocol);	/* fake_net.c */
 
@@ -22,13 +28,19 @@ extern int (*fake_vsock_socket)(int type, int protocol);	/* fake_net.c */
  * and a run makes at least eight. */
 #define RUNS	64
 
-/* The AF_VSOCK socket() hook fails with a setup failure no latch takes. */
+/* What the AF_VSOCK socket() hook does: fail with this errno, or at 0 hand
+ * out an AF_INET socket, which bind() turns away with EAFNOSUPPORT. */
+static int socket_errno;
+
 static int vsock_socket(int type, int protocol)
 {
 	(void) type;
 	(void) protocol;
-	errno = EMFILE;
-	return -1;
+	if (socket_errno != 0) {
+		errno = socket_errno;
+		return -1;
+	}
+	return socket(AF_INET, SOCK_STREAM, 0);
 }
 
 /* While armed, userns_run_in_ns() answers userns_rc and counts the call,
@@ -61,6 +73,8 @@ static void refused_userns_ends_only_the_variant(void)
 
 	userns_armed = true;
 	userns_rc = -EPERM;
+	/* A failure no latch takes. */
+	socket_errno = EMFILE;
 	for (i = 0; i < RUNS && userns_calls == 0; i++)
 		vsock_transport_churn(&child);
 	if (userns_calls == 0)
@@ -83,6 +97,45 @@ static void refused_userns_ends_only_the_variant(void)
 	userns_armed = false;
 }
 
+/* The op latches off for the fleet on a socket() or a bind() the kernel
+ * refuses, and not when the refusal may be the filter a child fuzzed onto
+ * itself. */
+static void own_filter_latches_nothing(void)
+{
+	static const struct {
+		int socket_errno;
+		const char *own;
+		const char *plain;
+	} refusals[] = {
+		{ EPERM,
+		  "vsock_transport_churn: a refused socket() latched the op for a child with a filter of its own",
+		  "vsock_transport_churn: a refused socket() did not latch the op" },
+		{ 0,
+		  "vsock_transport_churn: a refused bind() latched the op for a child with a filter of its own",
+		  "vsock_transport_churn: a refused bind() did not latch the op" },
+	};
+	unsigned int i, own, run;
+
+	/* A transient failure of the variant, which latches nothing. */
+	userns_armed = true;
+	userns_rc = -EAGAIN;
+	for (i = 0; i < ARRAY_SIZE(refusals); i++) {
+		socket_errno = refusals[i].socket_errno;
+		for (own = 0; own < 2; own++) {
+			shm->vsock_transport_churn_ns_unsupported = false;
+			seccomp_own_filter = own;
+			for (run = 0; run < 8; run++)
+				vsock_transport_churn(&child);
+			if (own && shm->vsock_transport_churn_ns_unsupported)
+				BUG(refusals[i].own);
+			if (!own && !shm->vsock_transport_churn_ns_unsupported)
+				BUG(refusals[i].plain);
+		}
+	}
+	seccomp_own_filter = false;
+	userns_armed = false;
+}
+
 void vsock_transport_churn_self_check(void);
 void vsock_transport_churn_self_check(void)
 {
@@ -90,8 +143,10 @@ void vsock_transport_churn_self_check(void)
 	fake_vsock_socket = vsock_socket;
 
 	refused_userns_ends_only_the_variant();
+	own_filter_latches_nothing();
 
 	fake_vsock_socket = NULL;
+	shm->vsock_transport_churn_ns_unsupported = false;
 }
 
 #else

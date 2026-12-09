@@ -27,6 +27,7 @@
 #include "childop-outcome.h"
 #include "childops-util.h"
 #include "jitter.h"
+#include "net.h"
 #include "random.h"
 #include "rnd.h"
 #include "shm.h"
@@ -118,7 +119,10 @@ static void apply_timeouts(int s, unsigned long *direct_calls)
  * ENOPROTOOPT / ENOENT on socket() and EADDRNOTAVAIL / EAFNOSUPPORT /
  * EPERM on bind() additionally latch
  * ns_unsupported_vsock_transport_churn so subsequent invocations
- * short-circuit to a runs+setup_failed bump.
+ * short-circuit to a runs+setup_failed bump, unless the child has a
+ * seccomp filter of its own, which may have refused the call with any
+ * of them: that is left to a sibling without one, as deactivate_enosys()
+ * leaves an ENOSYS.
  */
 static int vsock_transport_iter_setup(struct childdata *child,
 				      int *listener_out, int *cli_out,
@@ -144,8 +148,9 @@ static int vsock_transport_iter_setup(struct childdata *child,
 	(*direct_calls)++;
 	listener = socket(AF_VSOCK, SOCK_STREAM, 0);
 	if (listener < 0) {
-		if (errno == EAFNOSUPPORT || errno == EPERM ||
-		    errno == ENOPROTOOPT || errno == ENOENT) {
+		if (!seccomp_own_filter &&
+		    (errno == EAFNOSUPPORT || errno == EPERM ||
+		     errno == ENOPROTOOPT || errno == ENOENT)) {
 			mark_ns_unsupported_vsock_transport_churn();
 			if (valid_op)
 				__atomic_store_n(&shm->stats.childop.latch_reason[op],
@@ -167,8 +172,9 @@ static int vsock_transport_iter_setup(struct childdata *child,
 	if (bind(listener, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
 		/* EADDRNOTAVAIL here typically means CONFIG_VSOCKETS_LOOPBACK
 		 * isn't built; latch so we don't keep trying. */
-		if (errno == EADDRNOTAVAIL || errno == EAFNOSUPPORT ||
-		    errno == EPERM) {
+		if (!seccomp_own_filter &&
+		    (errno == EADDRNOTAVAIL || errno == EAFNOSUPPORT ||
+		     errno == EPERM)) {
 			mark_ns_unsupported_vsock_transport_churn();
 			if (valid_op)
 				__atomic_store_n(&shm->stats.childop.latch_reason[op],
