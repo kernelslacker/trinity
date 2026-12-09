@@ -157,6 +157,24 @@ static void post_dup2(struct syscallrecord *rec)
 		return;
 
 	/*
+	 * Oracle: dup2(oldfd, newfd) must produce two fds pointing at the same
+	 * inode.  A dev/ino mismatch means the fd-table was corrupted by the
+	 * kernel -- silent data-corruption, not a crash.  post hooks run in
+	 * child context where init_child has redirected stderr to /dev/null,
+	 * so the previous output() here was lost.  The fd_oracle_anomalies
+	 * counter is the survivor signal.  It runs before pool_dup_result(),
+	 * which closes a copy the capped pool refuses.
+	 */
+	if (fstat((int) a1, &st_old) == 0 &&
+	    fstat((int) retval, &st_new) == 0) {
+		if (st_old.st_dev != st_new.st_dev ||
+		    st_old.st_ino != st_new.st_ino) {
+			__atomic_add_fetch(&shm->stats.oracle.fd_oracle_anomalies, 1,
+					   __ATOMIC_RELAXED);
+		}
+	}
+
+	/*
 	 * dup2(oldfd, oldfd) is a documented kernel no-op success: it
 	 * returns oldfd without closing anything.  sanitise_dup2() picks
 	 * rec->a2 == rec->a1 about 10% of the time to exercise the
@@ -183,23 +201,6 @@ static void post_dup2(struct syscallrecord *rec)
 	}
 
 	__atomic_add_fetch(&shm->stats.fd.duped, 1, __ATOMIC_RELAXED);
-
-	/*
-	 * Oracle: dup2(oldfd, newfd) must produce two fds pointing at the same
-	 * inode.  A dev/ino mismatch means the fd-table was corrupted by the
-	 * kernel -- silent data-corruption, not a crash.  post hooks run in
-	 * child context where init_child has redirected stderr to /dev/null,
-	 * so the previous output() here was lost.  The fd_oracle_anomalies
-	 * counter is the survivor signal.
-	 */
-	if (fstat((int) a1, &st_old) == 0 &&
-	    fstat((int) retval, &st_new) == 0) {
-		if (st_old.st_dev != st_new.st_dev ||
-		    st_old.st_ino != st_new.st_ino) {
-			__atomic_add_fetch(&shm->stats.oracle.fd_oracle_anomalies, 1,
-					   __ATOMIC_RELAXED);
-		}
-	}
 }
 
 /*

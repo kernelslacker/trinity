@@ -743,6 +743,39 @@ static void untracked_copy_is_capped_or_closed(void)
 	}
 }
 
+/* The fstat oracle judges a copy against its source before the copy is
+ * pooled: a copy the pool refuses is closed, and an fstat() of the closed
+ * number would leave the call unjudged.  A copy that names a file other
+ * than its source's stands in for a dup the kernel got wrong. */
+static void oracle_judges_a_copy_the_pool_refuses(void)
+{
+	const struct syscallentry *entries[] = {
+		&syscall_dup, &syscall_dup2, &syscall_dup3,
+	};
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(entries); i++) {
+		const char *name = entries[i]->name;
+		unsigned long before = shm->stats.oracle.fd_oracle_anomalies;
+		int src, copy;
+
+		src = eventfd(0, 0);
+		copy = open("/dev/null", O_RDONLY);
+		if (src < 0 || copy < 0)
+			BUG("fd pool: cannot make two files to compare");
+
+		reset();
+		no_destructor = true;
+		run(entries[i], name, (unsigned long) src,
+		    (unsigned long) copy, (unsigned long) copy);
+		check("a copy the pool refused was left open", name,
+		      fcntl(copy, F_GETFD) == -1);
+		check("a copy of the wrong file went unjudged", name,
+		      shm->stats.oracle.fd_oracle_anomalies == before + 1);
+		close(src);
+	}
+}
+
 /* A type publish_resource() cannot route stays unpooled, and the copy
  * stays open: the handler must not close what it could not pool. */
 static void unrouted_type_stays_open(void)
@@ -4661,6 +4694,7 @@ void dup_pool_self_check(void)
 	stdio_is_not_pooled();
 	protected_fds_are_not_pooled();
 	untracked_copy_is_capped_or_closed();
+	oracle_judges_a_copy_the_pool_refuses();
 	unrouted_type_stays_open();
 	fcntl_dupfd_pools_the_copy();
 	fcntl_other_cmds_pool_nothing();
