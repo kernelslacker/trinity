@@ -649,6 +649,13 @@ struct shm_s {
 	 * 0 until then.  The set is the kernel's, the same for every process,
 	 * and a learner stores it whole, so relaxed accesses serve. */
 	uint64_t pagemap_scan_categories;
+
+	/* Why the rotation-events sink stopped taking records, as an enum
+	 * rotation_event_stop; ROTATION_EVENT_RUNNING (0) while it takes
+	 * them.  A child that finds the sink full stores it, and the
+	 * parent's shutdown reads it to choose the record that ends the
+	 * stream.  The first reason to be stored stays. */
+	int rotation_event_stop;
 };
 extern struct shm_s *shm;
 extern unsigned int shm_size;

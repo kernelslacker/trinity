@@ -69,6 +69,28 @@ struct rotation_event {
 };
 
 /*
+ * Cap on the sink's size, so a run that goes on for weeks cannot fill the
+ * launch directory with windows; the timeseries sink (stats/log.c) stops
+ * at the same size for the same reason.  A writer that finds the file at
+ * the cap drops its record, and the shutdown ends the stream on a
+ * truncation marker in place of the terminal record.
+ */
+#define ROTATION_EVENT_MAX_BYTES	(4ULL * 1024 * 1024 * 1024)
+
+/*
+ * Why the sink stopped taking records, kept in shm->rotation_event_stop.
+ * The writer that finds the cap is a child, and the parent's shutdown,
+ * which ends the stream, holds a copy of its descriptor and no memory of
+ * what the child saw: it reads this to end on a truncation marker rather
+ * than the terminal record of a clean run.  The first reason stored stays.
+ */
+enum rotation_event_stop {
+	ROTATION_EVENT_RUNNING = 0,
+	ROTATION_EVENT_STOP_SIZE_CAP,
+	NR_ROTATION_EVENT_STOPS,
+};
+
+/*
  * Open the append-only per-rotation-block JSONL sink.  Called from the
  * parent BEFORE fork() so every child inherits the same open file
  * description; opening later would leave post-fork children with an
@@ -104,7 +126,8 @@ void stats_rotation_event_relocate_in_child(void);
 
 /*
  * Close the sink from the parent at shutdown.  Safe to call when open
- * was skipped or failed.
+ * was skipped or failed.  Ends the stream with the terminal record, or,
+ * once the sink has stopped, with a truncation marker naming why.
  */
 void stats_rotation_event_close(void);
 
@@ -112,6 +135,7 @@ void stats_rotation_event_close(void);
  * Append one rotation event.  Formats the struct as a single-line JSON
  * object and hands it to jsonl_write() (O_APPEND writev() gives us the
  * concurrent-child atomic-record contract without a lock).  No-op when
- * the sink was never opened.
+ * the sink was never opened, and once the file is at
+ * ROTATION_EVENT_MAX_BYTES.
  */
 void stats_rotation_event_emit(const struct rotation_event *ev);

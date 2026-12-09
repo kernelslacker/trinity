@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -19,6 +20,7 @@
 #include "params.h"
 #include "pids.h"
 #include "rotation_event.h"
+#include "shm.h"
 #include "strategy.h"
 #include "trinity.h"
 #include "utils-proc.h"
@@ -37,6 +39,12 @@
  * each child moves its copy high.
  */
 static int rotation_event_fd = -1;
+
+/* The "reason" of the truncation marker that ends a stream which stopped
+ * early, by enum rotation_event_stop. */
+static const char *const rotation_event_stop_reason[NR_ROTATION_EVENT_STOPS] = {
+	[ROTATION_EVENT_STOP_SIZE_CAP] = "size_cap",
+};
 
 void stats_rotation_event_open(void)
 {
@@ -77,16 +85,32 @@ void stats_rotation_event_relocate_in_child(void)
 
 void stats_rotation_event_close(void)
 {
+	char marker[96];
+	int stop;
+
 	if (rotation_event_fd < 0)
 		return;
 
 	/* Terminal record so a downstream reader can distinguish a clean
-	 * end-of-run from a mid-run sink death.  jsonl_write() emits the
+	 * end-of-run from a mid-run sink death.  A sink that stopped early
+	 * dropped records, so its stream ends on a truncation marker
+	 * instead; the leading newline keeps the marker on a line of its
+	 * own after a record that was cut short.  jsonl_write() emits the
 	 * truncation marker internally on failure; we still close and
 	 * null the fd either way. */
-	if (jsonl_write(rotation_event_fd,
-			"{\"type\":\"terminal\"}") < 0)
-		outputerr("rotation event: terminal record write failed\n");
+	stop = __atomic_load_n(&shm->rotation_event_stop, __ATOMIC_RELAXED);
+	if (stop == ROTATION_EVENT_RUNNING) {
+		if (jsonl_write(rotation_event_fd,
+				"{\"type\":\"terminal\"}") < 0)
+			outputerr("rotation event: terminal record write failed\n");
+	} else {
+		snprintf(marker, sizeof(marker),
+			 "\n{\"truncated\":true,\"reason\":\"%s\"}",
+			 stop > 0 && stop < NR_ROTATION_EVENT_STOPS ?
+			 rotation_event_stop_reason[stop] : "unknown");
+		if (jsonl_write(rotation_event_fd, marker) < 0)
+			outputerr("rotation event: truncation marker write failed\n");
+	}
 
 	close(rotation_event_fd);
 	rotation_event_fd = -1;
@@ -106,10 +130,27 @@ void stats_rotation_event_emit(const struct rotation_event *ev)
 {
 	char buf[ROTATION_EVENT_JSON_BUFSIZE];
 	const char *pim_name = "";
+	struct stat st;
+	int none = ROTATION_EVENT_RUNNING;
 	int n;
 
 	if (rotation_event_fd < 0 || ev == NULL)
 		return;
+
+	/* Size backstop, as the timeseries sink has: every writer finds the
+	 * file at the cap, and the first says so.  fstat() failing leaves
+	 * the cap unenforced rather than killing the sink. */
+	if (fstat(rotation_event_fd, &st) == 0 &&
+	    (unsigned long long)st.st_size >= ROTATION_EVENT_MAX_BYTES) {
+		if (__atomic_compare_exchange_n(&shm->rotation_event_stop,
+						&none,
+						ROTATION_EVENT_STOP_SIZE_CAP,
+						false, __ATOMIC_RELAXED,
+						__ATOMIC_RELAXED))
+			outputerr("rotation event: JSONL hit the %llu byte cap; sink disabled.\n",
+				  ROTATION_EVENT_MAX_BYTES);
+		return;
+	}
 
 	if (ev->pim_mode >= 0 && ev->pim_mode < NR_PIM_MODES)
 		pim_name = plateau_intervention_mode_name(

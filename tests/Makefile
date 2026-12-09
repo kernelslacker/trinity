@@ -1702,6 +1702,10 @@ PARENT_SRCS	+= $(TOP)/stats/stats-ring.c \
 FAKE_SRCS	+= stats_ring_test.c
 LDFLAGS		+= -Wl,--wrap=stats_ring_init -Wl,--wrap=stats_ring_enqueue
 
+# rotation_event_test.c runs the rotation-events sink that
+# stats/rotation_event.c, linked above, writes, from forked writers.
+FAKE_SRCS	+= rotation_event_test.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.
