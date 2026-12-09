@@ -173,11 +173,19 @@ static void sanitise_io_submit(struct syscallrecord *rec)
 			 * already filled rather than queueing one that will
 			 * bounce and drop its successors (same idiom as the
 			 * SCM_RIGHTS reroll in build_scm_rights()).
+			 *
+			 * The pool can also name a protected fd, and a PWRITE or
+			 * PWRITEV iocb on one writes through it: it would tear the
+			 * rotation-events sink every child shares or grow the stderr
+			 * capture memfd.  Reroll those too.
 			 */
 			for (tries = 0; tries < FAILED_FD_REROLL_LIMIT; tries++) {
-				fd = get_random_fd();
-				if (fd >= 0)
+				int cand = get_random_fd();
+
+				if (cand >= 0 && !fd_is_protected(cand)) {
+					fd = cand;
 					break;
+				}
 			}
 			if (fd < 0) {
 				nr = i;
@@ -240,6 +248,8 @@ static void sanitise_io_submit(struct syscallrecord *rec)
 				break;
 			}
 
+			/* aio_resfd is only signalled, and the kernel takes an eventfd
+			 * alone there, which no protected fd is: it needs no reroll. */
 			if (rnd_modulo_u32(100) < 30) {
 				int eventfd_fd = get_typed_fd(ARG_FD_EVENTFD);
 				if (eventfd_fd >= 0) {

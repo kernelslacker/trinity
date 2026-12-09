@@ -37,6 +37,7 @@
 #include "cmsg_build.h"			/* enum cmsg_kind */
 #include "debug.h"			/* BUG */
 #include "deferred-free.h"		/* deferred_alloc_track, deferred_free_flush */
+#include "fd.h"				/* fd_is_protected */
 #include "ipc-common.h"			/* SEMGET_NSEMS_CAP */
 #include "files.h"			/* get_rand_pagecache_fd */
 #include "fake_objects.h"		/* fake_get_objhead, fake_no_objhead,
@@ -6190,8 +6191,10 @@ static void ipc_compat_buffers_reachable(void)
 }
 #endif
 
-/* get_random_fd()'s stand-in hands out this fd when one is set. */
+/* get_random_fd()'s stand-in hands out this fd when one is set, or what
+ * this function draws. */
 extern int fake_random_fd;	/* fake_stubs.c */
+extern int (*fake_random_fd_draw)(void);	/* fake_stubs.c */
 
 /* No aio context is set up here, so io_submit's sanitiser leaves ctx_id
  * alone. */
@@ -6261,6 +6264,69 @@ static void io_submit_iocbpp_follows_abi(bool compat)
 	fake_add_object = NULL;
 	if (iocbs_pooled != r->a2)
 		BUG("io_submit: the post handler did not pool every iocb the kernel took");
+	close(fd);
+	fake_this_child = NULL;
+}
+
+static int unprotected_pool_fd;
+static unsigned int pool_draws;
+
+/* A pool that hands out a protected fd twice and -1 once for each fd it
+ * lets by. */
+static int mostly_protected_pool(void)
+{
+	switch (pool_draws++ % 4) {
+	case 1:
+		return -1;
+	case 3:
+		return unprotected_pool_fd;
+	default:
+		return STDERR_FILENO;
+	}
+}
+
+/* An iocb's aio_fildes is the file a PWRITE or PWRITEV writes through, so
+ * it must never be an fd the registry protects, as the rotation-events
+ * sink every child shares and the stderr capture memfd are: the sanitiser
+ * draws again past one, as it does past -1, and queues no iocb when all
+ * the pool has is protected fds. */
+static void io_submit_iocbs_skip_protected_fds(bool compat)
+{
+	struct syscallrecord *r;
+	unsigned int i, tries;
+	int fd = open("/dev/null", O_RDWR);
+
+	if (fd < 0)
+		BUG("io_submit: no fd to build iocbs on");
+	if (!fd_is_protected(STDERR_FILENO) || fd_is_protected(fd))
+		BUG("io_submit: the fds the test draws are not as it assumes");
+
+	fake_random_fd = STDERR_FILENO;
+	for (tries = 0; tries < 100; tries++) {
+		r = child_call(&syscall_io_submit, compat);
+		syscall_io_submit.sanitise(r);
+		if (r->a2 != 0)
+			BUG("io_submit: an iocb was queued with only protected fds to draw");
+	}
+	fake_random_fd = -1;
+
+	/* Every slot has an fd within a few draws, so none may be left out. */
+	unprotected_pool_fd = fd;
+	fake_random_fd_draw = mostly_protected_pool;
+	for (tries = 0; tries < 100; tries++) {
+		r = child_call(&syscall_io_submit, compat);
+		syscall_io_submit.sanitise(r);
+		if (r->a2 == 0)
+			BUG("io_submit: a protected or empty draw ended the batch");
+		for (i = 0; i < r->a2; i++) {
+			unsigned long p = compat ? ((uint32_t *) r->a3)[i] :
+						   ((unsigned long *) r->a3)[i];
+
+			if (p == 0 || ((struct iocb *) p)->aio_fildes != (__u32) fd)
+				BUG("io_submit: an iocb names a protected fd");
+		}
+	}
+	fake_random_fd_draw = NULL;
 	close(fd);
 	fake_this_child = NULL;
 }
@@ -6363,8 +6429,10 @@ void arg_coupling_self_check(void)
 	process_madvise_guard_install_held();
 	process_madvise_advises_no_pool_page();
 	io_submit_iocbpp_follows_abi(false);
+	io_submit_iocbs_skip_protected_fds(false);
 #ifdef ARCH_IS_BIARCH
 	io_submit_iocbpp_follows_abi(true);
+	io_submit_iocbs_skip_protected_fds(true);
 	compat_iovec_pool_held_low();
 	compat_msghdr_scrub_walks_compat_entries();
 	compat_msghdr_fill_places_low_buffers();
