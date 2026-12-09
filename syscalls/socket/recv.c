@@ -331,6 +331,9 @@ struct syscallentry syscall_recvfrom = {
 	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
 	.group = GROUP_NET,
 	.sanitise = sanitise_recvfrom,
+	/* addr (a5) and addr_len (a6): the sanitiser replaces both on every
+	 * path. */
+	.sanitiser_owned_mask = (1u << 4) | (1u << 5),
 	.vet_final = vet_final_recv,
 	.post = post_recvfrom,
 	.cleanup = cleanup_recv,

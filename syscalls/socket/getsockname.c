@@ -44,6 +44,9 @@ struct syscallentry syscall_getsockname = {
 	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
 	.group = GROUP_NET,
 	.sanitise = sockname_recall_sanitise,
+	/* usockaddr and usockaddr_len (a2, a3): the sanitiser replaces both
+	 * on every path. */
+	.sanitiser_owned_mask = (1u << 1) | (1u << 2),
 	.post = post_getsockname,
 	/* fd (a1): the re-call asks the socket the kernel did, which a
 	 * RedQueen pin may have rewritten after the sanitiser drew its

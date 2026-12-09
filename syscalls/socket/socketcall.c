@@ -287,6 +287,8 @@ struct syscallentry syscall_socketcall = {
 	.group = GROUP_NET,
 	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
 	.sanitise = sanitise_socketcall,
+	/* call and args (a1, a2): the sanitiser sets both on every path. */
+	.sanitiser_owned_mask = (1u << 0) | (1u << 1),
 	.post = post_socketcall,
 	/* a1 (call) drives post_socketcall's multiplexer switch: it selects
 	 * the SYS_SOCKET / ACCEPT / ACCEPT4 / SOCKETPAIR arm that registers

@@ -20,6 +20,7 @@
 #include "arch.h"		/* biarch */
 #include "cmp_hints.h"		/* cmp_hints_feedback_reset_stash */
 #include "debug.h"		/* BUG */
+#include "deferred-free.h"	/* deferred_free_flush */
 #include "fake_objects.h"	/* fake_get_objhead, fake_no_objhead */
 #include "objects.h"		/* enum obj_scope, struct objhead */
 #include "prctl_seccomp.h"	/* free_prctl_seccomp_program */
@@ -32,6 +33,7 @@
 
 extern bool fake_socket_fd_none;	/* post_oracle_test.c */
 extern bool fake_pid_draws;	/* dup_pool_test.c */
+extern bool fake_no_random_socket;	/* dup_pool_test.c */
 
 /* Bit (argnum - 1) is set for each slot generic_sanitise() generated. */
 static unsigned int filled;
@@ -217,14 +219,15 @@ static struct syscallentry *const owner_entry[] = {
 	&syscall_prctl, &syscall_keyctl, &syscall_socket, &syscall_socketpair,
 	&syscall_futex_wake, &syscall_quotactl, &syscall_nice,
 	&syscall_personality, &syscall_mseal, &syscall_sched_getaffinity,
-	&syscall_sysfs, &syscall_sendto,
+	&syscall_sysfs, &syscall_sendto, &syscall_getsockname,
+	&syscall_getpeername, &syscall_recvfrom, &syscall_socketcall,
 #ifdef X86
 	&syscall_modify_ldt,
 #endif
 };
 static const uint8_t owner_slots[] = {
 	1u << 0, 1u << 0, 0x07, 0x0f, 0x0a, 1u << 0, 1u << 0, 1u << 0, 0x07,
-	1u << 2, 1u << 2, 0x30,
+	1u << 2, 1u << 2, 0x30, 0x06, 0x06, 0x30, 0x03,
 #ifdef X86
 	1u << 1,
 #endif
@@ -242,11 +245,13 @@ static void real_entries_own_what_they_write(void)
 	unsigned int e, i, k;
 
 	/* No pools, so a sanitiser that draws from one takes its empty-pool
-	 * arm, no socket, so one that asks for a socket's fd gets -1, and a
-	 * pid one draws (prctl's PR_SET_PTRACER) is the test's own. */
+	 * arm, no socket, so one that asks for a socket's fd gets -1 and
+	 * socketcall's draw of a random socket comes up empty, and a pid one
+	 * draws (prctl's PR_SET_PTRACER) is the test's own. */
 	fake_get_objhead = fake_no_objhead;
 	fake_socket_fd_none = true;
 	fake_pid_draws = true;
+	fake_no_random_socket = true;
 
 	for (e = 0; e < ARRAY_SIZE(owner_entry); e++) {
 		struct syscallentry *entry = owner_entry[e];
@@ -275,9 +280,19 @@ static void real_entries_own_what_they_write(void)
 			}
 			if (entry->cleanup != NULL)
 				entry->cleanup(&rec);
+			/* Their snapshot holds a value-result length that
+			 * only the post handler hands back. */
+			if (entry == &syscall_getsockname ||
+			    entry == &syscall_getpeername) {
+				rec.retval = (unsigned long) -1L;
+				entry->post(&rec);
+			}
 			if (entry == &syscall_prctl)
 				free_prctl_seccomp_program(&rec);
 			free((void *) rec.post_state);
+			/* What a call handed to deferred free: its ring is
+			 * short, and what it cannot hold leaks. */
+			deferred_free_flush();
 			/* This binary's alloc-track holds nothing, so the
 			 * drain would leave what a sanitiser handed it. */
 			while (rec.owned_count > 0)
@@ -285,6 +300,7 @@ static void real_entries_own_what_they_write(void)
 		}
 	}
 
+	fake_no_random_socket = false;
 	fake_pid_draws = false;
 	fake_socket_fd_none = false;
 	fake_get_objhead = NULL;
