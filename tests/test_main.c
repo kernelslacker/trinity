@@ -86,6 +86,7 @@ void frontier_spare_self_check(void);
 void kcov_topn_self_check(void);
 void json_syscalls_self_check(void);
 void json_kcov_self_check(void);
+void json_type_graph_self_check(void);
 void strategy_dump_self_check(void);
 void wedge_topn_self_check(void);
 void errno_gradient_self_check(void);
@@ -601,6 +602,11 @@ int main(int argc, char **argv)
 	printf("  json_kcov_self_check ... ");
 	fflush(stdout);
 	json_kcov_self_check();
+	printf("OK\n");
+
+	printf("  json_type_graph_self_check ... ");
+	fflush(stdout);
+	json_type_graph_self_check();
 	printf("OK\n");
 
 	printf("  strategy_dump_self_check ... ");

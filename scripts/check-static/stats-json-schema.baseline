@@ -488,6 +488,10 @@ type_graph	object?
   type_graph.top_handoffs	array
     type_graph.top_handoffs.producer	str
     type_graph.top_handoffs.consumer	str
+    type_graph.top_handoffs.producer_nr	u32
+    type_graph.top_handoffs.producer_arch	str
+    type_graph.top_handoffs.consumer_nr	u32
+    type_graph.top_handoffs.consumer_arch	str
     type_graph.top_handoffs.arg	u32
     type_graph.top_handoffs.type	str
     type_graph.top_handoffs.observations	u64

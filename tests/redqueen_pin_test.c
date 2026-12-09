@@ -23,7 +23,6 @@
 #include "sanitise.h"			/* writable pool */
 #include "syscall.h"			/* struct syscallrecord */
 #include "syscalls/syscalls.h"		/* syscall_sched_getaffinity, syscall_sysfs */
-#include "type-graph.h"			/* type_graph_observe_consume */
 #include "utils.h"			/* ARRAY_SIZE, is_corrupt_ptr_shape */
 
 #define PIN_VALUE	0x0123456789abcdefUL
@@ -197,18 +196,6 @@ static void bad_pointer_not_written(unsigned long pool_end)
 		}
 	}
 	free(heap_ts);
-}
-
-/* Stands in for the type-graph consume observer apply_chain_substitution()
- * feeds; nothing here reads it. */
-void type_graph_observe_consume(unsigned int consumer_nr, bool do32bit,
-				unsigned int consumer_arg,
-				unsigned long substitute_retval)
-{
-	(void) consumer_nr;
-	(void) do32bit;
-	(void) consumer_arg;
-	(void) substitute_retval;
 }
 
 /* Not stderr, and none of the other protected fds is open in this binary. */

@@ -404,8 +404,9 @@ REAL_SRCS	:= \
 # rand/random-address.c and random_syscall/dispatch-step.c bring the
 # writable pool, avoid_shared_buffer_out() and redqueen_pin_field().
 # random_syscall/chain-subst.c brings apply_chain_substitution() and the
-# value mask the RedQueen pin shares with it; redqueen_pin_test.c fakes the
-# type-graph observer the substitution feeds.
+# value mask the RedQueen pin shares with it; the type-graph observer the
+# substitution feeds is the real one, which records nothing while no graph
+# is allocated.
 # random_syscall/fd-group.c brings account_fd_and_group(), which
 # owned_fd_ring_test.c runs over the real owned-fd rings; the live-fd
 # ring push and the antilock knob it reads are faked there.
@@ -1628,6 +1629,14 @@ FAKE_SRCS	+= json_syscalls_test.c
 # they name.
 PARENT_SRCS	+= $(TOP)/stats/json/kcov.c
 FAKE_SRCS	+= json_kcov_test.c
+
+# objects/type-graph.c brings the type-graph observer and its text dump,
+# and stats/json/type_graph.c the --stats-json section, whose handoffs
+# json_type_graph_test.c holds to the ABI and number of the syscalls they
+# name.
+PARENT_SRCS	+= $(TOP)/objects/type-graph.c
+PARENT_SRCS	+= $(TOP)/stats/json/type_graph.c
+FAKE_SRCS	+= json_type_graph_test.c
 
 # stats/dump/strategy.c and stats/periodic/strategy-topn.c bring the
 # end-of-run strategy summary, whose per-syscall rows

@@ -555,9 +555,10 @@ void type_graph_dump_top_handoffs(void)
 		unsigned int nov_ppk = total ? (unsigned int)(((uint64_t)novel * 1000u) / total) : 0u;
 
 		output(0,
-		       "type_graph_top[%u]: %s -> %s arg=%u type=%s obs=%lu total_ema=%u win_permille=%u novel_permille=%u\n",
-		       i, pname ? pname : "?",
-		       cname ? cname : "?", consumer_arg,
+		       "type_graph_top[%u]: %s [arch=%s] -> %s [arch=%s] arg=%u type=%s obs=%lu total_ema=%u win_permille=%u novel_permille=%u\n",
+		       i, pname ? pname : "?", e->producer_do32 ? "32" : "64",
+		       cname ? cname : "?", e->consumer_do32 ? "32" : "64",
+		       consumer_arg,
 		       tname ? tname : "OBJ_?",
 		       obs, total, win_ppk, nov_ppk);
 	}

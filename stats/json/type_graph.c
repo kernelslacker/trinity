@@ -64,12 +64,22 @@ void type_graph_json_emit_top_handoffs(void)
 		const char *cname = type_graph_syscall_name(top[i].consumer_nr,
 							    top[i].consumer_do32);
 
+		/* producer_nr / producer_arch and the consumer's say which
+		 * syscall each name is: a biarch build's two tables give one
+		 * name to a syscall's 32- and 64-bit twins and one number to
+		 * two different syscalls, so a consumer that groups rows by
+		 * either alone merges ABIs.  The syscalls array's rows are
+		 * labelled the same way. */
 		printf("%s{\"producer\":\"%s\",\"consumer\":\"%s\","
+		       "\"producer_nr\":%u,\"producer_arch\":\"%s\","
+		       "\"consumer_nr\":%u,\"consumer_arch\":\"%s\","
 		       "\"arg\":%u,\"type\":\"%s\","
 		       "\"observations\":%lu,\"total_ema\":%u,"
 		       "\"success_ema\":%u,\"novel_ema\":%u}",
 		       i ? "," : "",
 		       pname ? pname : "?", cname ? cname : "?",
+		       top[i].producer_nr, top[i].producer_do32 ? "32" : "64",
+		       top[i].consumer_nr, top[i].consumer_do32 ? "32" : "64",
 		       top[i].consumer_arg, tname ? tname : "OBJ_?",
 		       top[i].observations, top[i].total_ema,
 		       top[i].success_ema, top[i].novel_ema);
