@@ -155,6 +155,7 @@ void cmsg_build_self_check(void);
 void rxrpc_key_install_self_check(void);
 void sockmap_fin_self_check(void);
 void vsock_transport_churn_self_check(void);
+void procfs_writer_self_check(void);
 void futex_wait_self_check(void);
 void lsm_list_modules_self_check(void);
 void getsockopt_self_check(void);
@@ -940,6 +941,11 @@ int main(int argc, char **argv)
 	printf("  vsock_transport_churn_self_check ... ");
 	fflush(stdout);
 	vsock_transport_churn_self_check();
+	printf("OK\n");
+
+	printf("  procfs_writer_self_check ... ");
+	fflush(stdout);
+	procfs_writer_self_check();
 	printf("OK\n");
 
 	printf("  futex_wait_self_check ... ");

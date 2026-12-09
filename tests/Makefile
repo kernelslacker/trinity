@@ -81,6 +81,11 @@ LDFLAGS		+= -Wl,--wrap=close
 # one too unless vsock_transport_churn_test.c has set its hook.
 LDFLAGS		+= -Wl,--wrap=socket
 
+# access() stand-in: procfs_writer_test.c wraps it to answer the discovery
+# walk's writability probe as a root run's would, or for the per-task files
+# alone, and to record each path it is asked about; unarmed, the real call.
+LDFLAGS		+= -Wl,--wrap=access
+
 # userns_run_in_ns() stand-in: vsock_transport_churn_test.c wraps it so a
 # test can answer the call as a refused user namespace does, with no
 # grandchild; unarmed, userns_bootstrap_test.c and every other caller get
@@ -1474,6 +1479,11 @@ FAKE_SRCS	+= rxrpc_key_install_test.c
 # fake_fds.c's hooks.
 PARENT_SRCS	+= $(TOP)/childops/net/sockmap-fin.c
 FAKE_SRCS	+= sockmap_fin_test.c
+
+# childops/fs/procfs-writer.c brings the procfs_writer childop, whose
+# discovery walk procfs_writer_test.c runs through an access() stand-in.
+PARENT_SRCS	+= $(TOP)/childops/fs/procfs-writer.c
+FAKE_SRCS	+= procfs_writer_test.c
 
 # childops/net/vsock-transport-churn.c brings the vsock_transport_churn
 # childop, whose latches vsock_transport_churn_test.c drives through the

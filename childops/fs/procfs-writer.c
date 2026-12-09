@@ -31,6 +31,7 @@
 #define MAX_DISCOVERY_ENTRIES	1024
 #define MAX_DISCOVERY_DEPTH	3
 #define PROCFS_MAX_PATH		256
+#define DEBUGFS_ROOT		"/sys/kernel/debug"
 
 enum tree_kind {
 	TREE_PROC = 0,
@@ -599,6 +600,9 @@ static void walk_dir(const char *root, unsigned int depth_left)
 			continue;
 
 		if (S_ISDIR(st.st_mode)) {
+			/* Left to discover_targets(), which walks it last. */
+			if (strcmp(child, DEBUGFS_ROOT) == 0)
+				continue;
 			if (depth_left > 0)
 				walk_dir(child, depth_left - 1);
 		} else if (S_ISREG(st.st_mode)) {
@@ -642,18 +646,24 @@ static void add_per_task_files(const char *base)
 	}
 }
 
+/*
+ * The roots claim the table's slots in the order they are walked.  A root
+ * run admits every debugfs node, thousands of them, and the children that
+ * drop privileges can open none, so debugfs goes last, after the per-task
+ * files and the allow-listed families the op exists for.
+ */
 static void discover_targets(void)
 {
 	entries = zmalloc(MAX_DISCOVERY_ENTRIES * sizeof(*entries));
 
-	walk_dir("/sys/kernel/debug", MAX_DISCOVERY_DEPTH);
-	walk_dir("/sys/kernel", MAX_DISCOVERY_DEPTH);
+	add_per_task_files("/proc/self");
+
+	walk_dir("/proc/sys", MAX_DISCOVERY_DEPTH);
 	walk_dir("/sys/module", MAX_DISCOVERY_DEPTH);
 	walk_dir("/sys/class", MAX_DISCOVERY_DEPTH);
 	walk_dir("/sys/fs/cgroup", MAX_DISCOVERY_DEPTH);
-	walk_dir("/proc/sys", MAX_DISCOVERY_DEPTH);
-
-	add_per_task_files("/proc/self");
+	walk_dir("/sys/kernel", MAX_DISCOVERY_DEPTH);
+	walk_dir(DEBUGFS_ROOT, MAX_DISCOVERY_DEPTH);
 }
 
 /*
