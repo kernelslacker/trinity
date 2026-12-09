@@ -40,6 +40,7 @@ static void sanitise_mq_notify(struct syscallrecord *rec)
 		sev->sigev_signo = 1 + (rnd_modulo_u32(31));
 		break;
 	}
+	sigevent_for_abi(rec, sev);
 
 	rec->a2 = (unsigned long) sev;
 

@@ -212,6 +212,7 @@ static void timer_create_sanitise(struct syscallrecord *rec)
 			sigev->sigev_notify = SIGEV_THREAD_ID;
 			sigev->_sigev_un._tid = (pid_t) syscall(SYS_gettid);
 		}
+		sigevent_for_abi(rec, sigev);
 	}
 
 	rec->a2 = (unsigned long)sigev;

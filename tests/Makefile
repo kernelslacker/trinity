@@ -1052,8 +1052,11 @@ PARENT_SRCS	+= $(TOP)/syscalls/fsnotify/fanotify_init.c \
 # syscalls/timer/timer_create.c brings timer_create, whose timers' signal
 # timer_create_test.c holds to the set health/signals-safelist.c defines,
 # and whose post handlers post_oracle_test.c hands the timer id the kernel
-# writes.
+# writes.  syscalls/mq/mq_notify.c brings mq_notify, whose sigevent the
+# same test reads, as it does timer_create's, as a compat call's kernel
+# reads it.
 PARENT_SRCS	+= $(TOP)/syscalls/timer/timer_create.c \
+		   $(TOP)/syscalls/mq/mq_notify.c \
 		   $(TOP)/health/signals-safelist.c
 FAKE_SRCS	+= timer_create_test.c
 

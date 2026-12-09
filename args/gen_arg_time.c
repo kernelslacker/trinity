@@ -1,4 +1,5 @@
 #include <limits.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -99,6 +100,29 @@ void timex_for_abi(const struct syscallrecord *rec, struct timex *tx)
 	tx32.stbcnt = tx->stbcnt;
 	tx32.tai = tx->tai;
 	memcpy(tx, &tx32, sizeof(tx32));
+}
+
+_Static_assert(sizeof(struct compat_sigevent) <= sizeof(struct sigevent),
+	       "the compat sigevent is built over the native one");
+
+/*
+ * struct sigevent for a compat call: struct compat_sigevent's 32-bit
+ * sigev_value moves sigev_signo, sigev_notify and the thread id 4 bytes
+ * down, so it is copied field by field into the start of the native one.
+ */
+void sigevent_for_abi(const struct syscallrecord *rec, struct sigevent *sev)
+{
+	struct compat_sigevent sev32;
+
+	if (!rec->do32bit)
+		return;
+
+	memset(&sev32, 0, sizeof(sev32));
+	sev32.sigev_value = (__u32) sev->sigev_value.sival_int;
+	sev32.sigev_signo = sev->sigev_signo;
+	sev32.sigev_notify = sev->sigev_notify;
+	sev32._sigev_un._tid = sev->_sigev_un._tid;
+	memcpy(sev, &sev32, sizeof(sev32));
 }
 
 /*

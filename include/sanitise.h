@@ -116,6 +116,10 @@ void time_struct_from_abi(const struct syscallrecord *rec, void *buf,
  * old_timex32. */
 struct timex;
 void timex_for_abi(const struct syscallrecord *rec, struct timex *tx);
+/* And for struct sigevent, which a compat timer_create or mq_notify reads
+ * as struct compat_sigevent, whatever its number. */
+struct sigevent;
+void sigevent_for_abi(const struct syscallrecord *rec, struct sigevent *sev);
 unsigned long find_previous_arg_address(struct syscallentry *entry, struct syscallrecord *rec, unsigned int argnum);
 
 /*

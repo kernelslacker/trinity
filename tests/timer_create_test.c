@@ -3,26 +3,131 @@
  * armed, the timer signals the child that made it, maybe over and over, so
  * the signal is one of the set a child takes without dying
  * (signals-safelist.c), but for the two its watchdogs count, or a realtime
- * one, which the child ignores.
+ * one, which the child ignores.  A compat call reads its sigevent, as
+ * compat mq_notify does, as a struct compat_sigevent, so that is what
+ * either sanitiser builds for one.
  */
 
 #include <signal.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "debug.h"		/* BUG */
+#include "kernel/compat.h"	/* struct compat_sigevent */
 #include "signals-safelist.h"
 #include "syscall.h"		/* struct syscallrecord */
-#include "syscalls/syscalls.h"	/* syscall_timer_create */
+#include "syscalls/syscalls.h"	/* syscall_timer_create, syscall_mq_notify */
 
 #define TIMER_CREATE_ROUNDS	4000
+
+/* timer_create and mq_notify on i386. */
+#define NR_TIMER_CREATE_I386	259
+#define NR_MQ_NOTIFY_I386	281
+
+/* A timer's signal: a realtime one, or one the child survives but for
+ * the two its watchdogs count; *safe or *realtime records which. */
+static void timer_signal(int signo, bool *safe, bool *realtime)
+{
+	unsigned int k;
+
+	if (signo >= SIGRTMIN && signo <= SIGRTMAX) {
+		*realtime = true;
+		return;
+	}
+	if (signo == SIGALRM || signo == SIGXCPU)
+		BUG("timer_create: a timer's signal sets off the child's watchdogs");
+	for (k = 0; k < child_safe_signals_count; k++) {
+		if ((unsigned long) signo == child_safe_signals[k])
+			break;
+	}
+	if (k == child_safe_signals_count)
+		BUG("timer_create: a timer's signal ends the child it signals");
+	*safe = true;
+}
+
+/* A compat timer's sigevent as get_compat_sigevent() reads it: the
+ * signal, a disposition the sanitiser draws, and the calling thread for
+ * one that names a thread (SIGEV_SIGNAL is 0, so SIGEV_THREAD_ID is
+ * SIGEV_SIGNAL | SIGEV_THREAD_ID). */
+static void compat_timer_cases(void)
+{
+	bool safe = false, realtime = false;
+	unsigned int i;
+
+	for (i = 0; i < TIMER_CREATE_ROUNDS; i++) {
+		struct syscallrecord rec;
+		const struct compat_sigevent *sev;
+
+		memset(&rec, 0, sizeof(rec));
+		rec.do32bit = true;
+		rec.nr = NR_TIMER_CREATE_I386;
+		syscall_timer_create.sanitise(&rec);
+		free((void *) rec.post_state);
+		sev = (const struct compat_sigevent *) rec.a2;
+		if (sev == NULL)
+			continue;
+
+		timer_signal(sev->sigev_signo, &safe, &realtime);
+		switch (sev->sigev_notify) {
+		case SIGEV_NONE:
+		case SIGEV_SIGNAL:
+		case SIGEV_THREAD:
+			break;
+		case SIGEV_THREAD_ID:
+			if (sev->_sigev_un._tid != gettid())
+				BUG("timer_create: a compat timer names another thread than its caller");
+			break;
+		default:
+			BUG("timer_create: a compat call's kernel reads a disposition the sanitiser never drew");
+		}
+	}
+	if (!safe || !realtime)
+		BUG("timer_create: a compat timer's signal is never a safe one, or never realtime");
+}
+
+/* A compat mq_notify's sigevent as its kernel reads it: a notification
+ * do_mq_notify() takes, with the signal below 32 the sanitiser draws for
+ * one that carries a signal. */
+static void compat_mq_notify_cases(void)
+{
+	unsigned int i, built = 0;
+
+	for (i = 0; i < TIMER_CREATE_ROUNDS; i++) {
+		struct syscallrecord rec;
+		const struct compat_sigevent *sev;
+
+		memset(&rec, 0, sizeof(rec));
+		rec.do32bit = true;
+		rec.nr = NR_MQ_NOTIFY_I386;
+		syscall_mq_notify.sanitise(&rec);
+		sev = (const struct compat_sigevent *) rec.a2;
+		if (sev == NULL)
+			continue;
+
+		built++;
+		switch (sev->sigev_notify) {
+		case SIGEV_NONE:
+			break;
+		case SIGEV_SIGNAL:
+		case SIGEV_THREAD:
+			if (sev->sigev_signo < 1 || sev->sigev_signo > 31)
+				BUG("mq_notify: a compat call's kernel reads a signal the sanitiser never drew");
+			break;
+		default:
+			BUG("mq_notify: a compat call's kernel reads a disposition the sanitiser never drew");
+		}
+	}
+	if (built == 0)
+		BUG("mq_notify: the sanitiser never built a sigevent");
+}
 
 void timer_create_self_check(void);
 void timer_create_self_check(void)
 {
 	bool safe = false, realtime = false;
-	unsigned int i, k;
+	unsigned int i;
 
 	for (i = 0; i < TIMER_CREATE_ROUNDS; i++) {
 		struct syscallrecord rec;
@@ -32,23 +137,12 @@ void timer_create_self_check(void)
 		syscall_timer_create.sanitise(&rec);
 		free((void *) rec.post_state);
 		sev = (const struct sigevent *) rec.a2;
-		if (sev == NULL)
-			continue;
-
-		if (sev->sigev_signo >= SIGRTMIN && sev->sigev_signo <= SIGRTMAX) {
-			realtime = true;
-			continue;
-		}
-		if (sev->sigev_signo == SIGALRM || sev->sigev_signo == SIGXCPU)
-			BUG("timer_create: a timer's signal sets off the child's watchdogs");
-		for (k = 0; k < child_safe_signals_count; k++) {
-			if ((unsigned long) sev->sigev_signo == child_safe_signals[k])
-				break;
-		}
-		if (k == child_safe_signals_count)
-			BUG("timer_create: a timer's signal ends the child it signals");
-		safe = true;
+		if (sev != NULL)
+			timer_signal(sev->sigev_signo, &safe, &realtime);
 	}
 	if (!safe || !realtime)
 		BUG("timer_create: a timer's signal is never a safe one, or never realtime");
+
+	compat_timer_cases();
+	compat_mq_notify_cases();
 }

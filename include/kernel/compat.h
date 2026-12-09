@@ -2,12 +2,13 @@
 
 /*
  * 32-bit compat layouts the kernel reads for compat readv/writev, compat
- * recvmsg/sendmsg/recvmmsg/sendmmsg, compat pselect6 and the time32
- * calls, from include/net/compat.h, include/linux/compat.h, fs/select.c,
- * include/vdso/time32.h and include/linux/time32.h, which no uapi header
- * ships.  All fields are 32-bit: a compat call reads the array header and
- * every entry at 32-bit width, so handing it the native 64-bit layouts
- * misreads every second field.
+ * recvmsg/sendmsg/recvmmsg/sendmmsg, compat pselect6, compat timer_create
+ * and mq_notify, and the time32 calls, from include/net/compat.h,
+ * include/linux/compat.h, fs/select.c, include/vdso/time32.h and
+ * include/linux/time32.h, which no uapi header ships.  All fields are
+ * 32-bit: a compat call reads the array header and every entry at 32-bit
+ * width, so handing it the native 64-bit layouts misreads every second
+ * field.
  */
 #include <linux/types.h>
 
@@ -48,6 +49,19 @@ struct compat_sel_arg_struct {
 	__u32 outp;
 	__u32 exp;
 	__u32 tvp;
+};
+
+/* From include/linux/compat.h: the sigevent compat timer_create and
+ * mq_notify read (get_compat_sigevent()).  Its 32-bit sigev_value puts
+ * every later field 4 bytes below where the native layout has it. */
+struct compat_sigevent {
+	__u32 sigev_value;
+	__s32 sigev_signo;
+	__s32 sigev_notify;
+	union {
+		__s32 _pad[13];
+		__s32 _tid;
+	} _sigev_un;
 };
 
 /*
@@ -114,6 +128,8 @@ _Static_assert(sizeof(struct compat_sigset_argpack) == 8,
 	       "compat_sigset_argpack must be two 32-bit words");
 _Static_assert(sizeof(struct compat_sel_arg_struct) == 20,
 	       "compat_sel_arg_struct must be five 32-bit words");
+_Static_assert(sizeof(struct compat_sigevent) == 64,
+	       "compat_sigevent must be SIGEV_MAX_SIZE, 64 bytes");
 _Static_assert(sizeof(struct old_timespec32) == 8,
 	       "old_timespec32 must be two 32-bit words");
 _Static_assert(sizeof(struct old_itimerspec32) == 16,
