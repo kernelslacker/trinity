@@ -21,6 +21,7 @@
 #include "pids.h"
 #include "rotation_event.h"
 #include "shm.h"
+#include "stats.h"
 #include "strategy.h"
 #include "trinity.h"
 #include "utils-proc.h"
@@ -147,14 +148,14 @@ void stats_rotation_event_emit(const struct rotation_event *ev)
 	 * file at the cap, and the first says so.  fstat() failing leaves
 	 * the cap unenforced rather than killing the sink. */
 	if (fstat(rotation_event_fd, &st) == 0 &&
-	    (unsigned long long)st.st_size >= ROTATION_EVENT_MAX_BYTES) {
+	    (unsigned long long)st.st_size >= STATS_JSONL_MAX_BYTES) {
 		if (__atomic_compare_exchange_n(&shm->rotation_event_stop,
 						&none,
 						ROTATION_EVENT_STOP_SIZE_CAP,
 						false, __ATOMIC_RELAXED,
 						__ATOMIC_RELAXED))
 			outputerr("rotation event: JSONL hit the %llu byte cap; sink disabled.\n",
-				  ROTATION_EVENT_MAX_BYTES);
+				  STATS_JSONL_MAX_BYTES);
 		return;
 	}
 

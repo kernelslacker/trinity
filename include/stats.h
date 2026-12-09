@@ -719,3 +719,10 @@ void stats_timeseries_open(void);
 void stats_timeseries_close(void);
 void stats_timeseries_emit_window(unsigned long op_count);
 void stats_timeseries_drop_in_child(void);
+
+/* Byte cap on each JSONL sink a run writes into its launch directory, the
+ * timeseries above (stats/log.c) and the rotation events
+ * (stats/rotation_event.c), so a run that goes on for weeks cannot fill the
+ * filesystem with windows.  A writer that finds the file at the cap drops
+ * its record, and the stream ends on a truncation marker. */
+#define STATS_JSONL_MAX_BYTES	(4ULL * 1024 * 1024 * 1024)

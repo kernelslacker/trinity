@@ -27,6 +27,7 @@
 #include "pids.h"		/* cached_pid */
 #include "rotation_event.h"
 #include "shm.h"
+#include "stats.h"		/* STATS_JSONL_MAX_BYTES */
 #include "strategy.h"		/* enum strategy_selection_reason */
 #include "utils.h"		/* waitpid_eintr */
 
@@ -161,7 +162,7 @@ static void check_size_cap(void)
 	sink = open_sink();
 	emit_in_child(0);
 	/* A hole stands in for the records that filled the file. */
-	if (ftruncate(sink, ROTATION_EVENT_MAX_BYTES) != 0) {
+	if (ftruncate(sink, STATS_JSONL_MAX_BYTES) != 0) {
 		fprintf(stderr, "rotation event: cannot make a file of the "
 			"cap's size, the cap is not checked\n");
 		stats_rotation_event_close();
@@ -172,16 +173,16 @@ static void check_size_cap(void)
 	/* Two writers find the cap one after the other: neither adds a
 	 * byte, and the second does not find the file any bigger. */
 	emit_in_child(0);
-	if (sink_size() != (off_t)ROTATION_EVENT_MAX_BYTES)
+	if (sink_size() != (off_t)STATS_JSONL_MAX_BYTES)
 		BUG("rotation event: a record went into a sink at its cap");
 	emit_in_child(0);
-	if (sink_size() != (off_t)ROTATION_EVENT_MAX_BYTES)
+	if (sink_size() != (off_t)STATS_JSONL_MAX_BYTES)
 		BUG("rotation event: a second writer wrote into a sink at its cap");
 
 	stats_rotation_event_close();
-	if (sink_size() != (off_t)(ROTATION_EVENT_MAX_BYTES + strlen(marker)))
+	if (sink_size() != (off_t)(STATS_JSONL_MAX_BYTES + strlen(marker)))
 		BUG("rotation event: the capped stream did not end on one marker");
-	read_sink((off_t)ROTATION_EVENT_MAX_BYTES, tail, sizeof(tail));
+	read_sink((off_t)STATS_JSONL_MAX_BYTES, tail, sizeof(tail));
 	if (strcmp(tail, marker) != 0) {
 		fprintf(stderr, "\n    the stream ends:\n%s\n", tail);
 		BUG("rotation event: the capped stream does not end on the size_cap marker");

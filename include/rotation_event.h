@@ -69,15 +69,6 @@ struct rotation_event {
 };
 
 /*
- * Cap on the sink's size, so a run that goes on for weeks cannot fill the
- * launch directory with windows; the timeseries sink (stats/log.c) stops
- * at the same size for the same reason.  A writer that finds the file at
- * the cap drops its record, and the shutdown ends the stream on a
- * truncation marker in place of the terminal record.
- */
-#define ROTATION_EVENT_MAX_BYTES	(4ULL * 1024 * 1024 * 1024)
-
-/*
  * Why the sink stopped taking records, kept in shm->rotation_event_stop.
  * Every child holds a copy of the descriptor, so a writer whose write
  * fails cannot stop its siblings by closing its own: each checks this
@@ -140,6 +131,6 @@ void stats_rotation_event_close(void);
  * object and hands it to jsonl_write() (O_APPEND writev() gives us the
  * concurrent-child atomic-record contract without a lock).  No-op when
  * the sink was never opened or has stopped: the file is at
- * ROTATION_EVENT_MAX_BYTES, or a write failed.
+ * STATS_JSONL_MAX_BYTES, or a write failed.
  */
 void stats_rotation_event_emit(const struct rotation_event *ev);
