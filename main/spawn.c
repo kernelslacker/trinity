@@ -665,7 +665,7 @@ void fork_children(void)
 	 * given up on has to be masked or the next pick hands it
 	 * straight back.  A skipped slot does not hold the startup
 	 * barrier, so one that never forks cannot keep the rest of the
-	 * fleet waiting at it.  It stays free, which keeps running_childs
+	 * fleet waiting at it.  It stays free, which keeps the running count
 	 * below live_child_slots, so main_loop()'s top-up calls back next
 	 * tick and retries it with a clear mask.  The 2 s budget fits
 	 * eleven skips, so with twelve or more failing slots every call
@@ -678,7 +678,7 @@ void fork_children(void)
 		skipped = zmalloc(max_children * sizeof(*skipped));
 	memset(skipped, 0, max_children * sizeof(*skipped));
 
-	while (__atomic_load_n(&shm->running_childs, __ATOMIC_RELAXED) < live_child_slots) {
+	while (count_running_children() < live_child_slots) {
 		int childno;
 
 		if (__atomic_load_n(&shm->spawn_no_more, __ATOMIC_ACQUIRE))
@@ -823,7 +823,7 @@ void fork_children(void)
 		 * main loop for N seconds, blocking reap of children that
 		 * are dying in the same pressure window.  No-op in the
 		 * common no-pressure path -- the loop just spins back to
-		 * the running_childs < live_child_slots check and exits
+		 * the running count < live_child_slots check and exits
 		 * when the pool is full.  main_loop's existing
 		 * under-target branch will re-enter fork_children on the
 		 * next tick.  Yield only while a fillable slot this call

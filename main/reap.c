@@ -342,6 +342,26 @@ void reap_dead_kids(void)
 		output(1, "Reaped %d dead children\n", reaped);
 }
 
+/*
+ * Slots that hold a pid, counted from pids[], which the children cannot
+ * write.  The parent decides from this and not from shm->running_childs,
+ * which they can: a stray write that lowers it hides live children from
+ * the reaper and sends the refill looking for a slot that is not there,
+ * and one that raises it stops the refill.  That field stays as the
+ * mirror syscalls/process/fork.c reads.
+ */
+unsigned int count_running_children(void)
+{
+	unsigned int i;
+	unsigned int running = 0;
+
+	for_each_child(i) {
+		if (__atomic_load_n(&pids[i], __ATOMIC_RELAXED) != EMPTY_PIDSLOT)
+			running++;
+	}
+	return running;
+}
+
 void kill_all_kids(void)
 {
 	unsigned int i;
@@ -351,7 +371,7 @@ void kill_all_kids(void)
 
 	reap_dead_kids();
 
-	if (__atomic_load_n(&shm->running_childs, __ATOMIC_RELAXED) == 0)
+	if (pidmap_empty())
 		return;
 
 	/* Ok, some kids are still alive. 'help' them along with a SIGKILL */
@@ -596,7 +616,7 @@ static void handle_child(int childno, pid_t childpid, int childstatus)
 
 unsigned int handle_children(void)
 {
-	if (__atomic_load_n(&shm->running_childs, __ATOMIC_RELAXED) == 0)
+	if (pidmap_empty())
 		return 0;
 
 	if (children == NULL)

@@ -100,7 +100,9 @@ struct shm_s {
 	unsigned int sibling_freeze_gen;
 
 	/* Written by main process — own cache line to avoid
-	 * false sharing with child-written stats above. */
+	 * false sharing with child-written stats above.  A mirror of the
+	 * pids[] population for syscalls/process/fork.c: children can
+	 * write it, so the parent decides from count_running_children(). */
 	unsigned int running_childs __attribute__((aligned(64)));
 
 	/* rng related state */

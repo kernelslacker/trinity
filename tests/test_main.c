@@ -101,6 +101,7 @@ void reap_fault_beacon_self_check(void);
 void reap_dstate_self_check(void);
 void get_num_fds_self_check(void);
 void spawn_self_check(void);
+void running_count_self_check(void);
 void post_oracle_self_check(void);
 void prctl_self_check(void);
 void scrub_inputs_self_check(void);
@@ -652,6 +653,11 @@ int main(int argc, char **argv)
 	printf("  spawn_self_check ... ");
 	fflush(stdout);
 	spawn_self_check();
+	printf("OK\n");
+
+	printf("  running_count_self_check ... ");
+	fflush(stdout);
+	running_count_self_check();
 	printf("OK\n");
 
 	printf("  post_oracle_self_check ... ");

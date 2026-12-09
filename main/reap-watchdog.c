@@ -798,7 +798,7 @@ void check_children_progressing(void)
 			hiscore = op_nr;
 	}
 
-	running = __atomic_load_n(&shm->running_childs, __ATOMIC_RELAXED);
+	running = count_running_children();
 
 	/* Opt-in diagnostic.  Runs BEFORE stall_genocide so the kernel
 	 * dump captures the wedge state before we start killing tasks;

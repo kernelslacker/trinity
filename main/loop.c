@@ -472,8 +472,8 @@ static void log_main_loop_exit(void)
 /*
  * Hand every still-running slot to the zombie reaper.  Called when the
  * inner wait below has given up on them.  register_zombie_slot() copes
- * with a task the kernel will not release yet, and drops
- * running_childs via reap_child(), which is what lets the caller make
+ * with a task the kernel will not release yet, and empties the
+ * slot via reap_child(), which is what lets the caller make
  * progress.  Slots already parked are skipped: re-registering one
  * trips the BUG_ON in register_zombie_slot().
  */
@@ -528,11 +528,11 @@ void wait_for_children_to_exit(void)
 
 		/*
 		 * Wait for all the children to exit, but not forever.
-		 * running_childs only drops in reap_child(), which needs
-		 * either a waitpid status or a pidstat task that has gone
-		 * away.  A SIGKILLed task still in D-state has neither, and
+		 * A slot only empties in reap_child(), which needs either a
+		 * waitpid status or a pidstat task that has gone away.  A
+		 * SIGKILLed task still in D-state has neither, and
 		 * kill(pid, 0) keeps succeeding for it, so kill_all_kids()
-		 * counts it as seen and never zeroes running_childs either.
+		 * counts it as seen and never empties the slot either.
 		 * Without a deadline this loop spins kill+sleep(1) forever,
 		 * the outer attempt cap above is never re-evaluated, and the
 		 * final drain, stats and exit code never run.
@@ -540,7 +540,7 @@ void wait_for_children_to_exit(void)
 		clock_gettime(CLOCK_MONOTONIC, &deadline);
 		deadline.tv_sec += SHUTDOWN_WAIT_SECS;
 
-		while (__atomic_load_n(&shm->running_childs, __ATOMIC_RELAXED) > 0) {
+		while (pidmap_empty() == false) {
 			struct timespec now;
 
 			taint_check();
@@ -658,7 +658,7 @@ void main_loop(void)
 		 * for them.  Using max_children here would trigger fork_children()
 		 * on every main-loop pass once any slot is quarantined, paying a
 		 * full scan that can never find a free slot. */
-		if (__atomic_load_n(&shm->running_childs, __ATOMIC_RELAXED) < live_child_slots)
+		if (count_running_children() < live_child_slots)
 			fork_children();
 
 		/* When the drain reaped nothing this tick, pace the loop and

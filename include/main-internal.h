@@ -60,6 +60,9 @@ unsigned int handle_children(void);
 void check_children_progressing(void);
 void kill_all_kids(void);
 void reap_dead_kids(void);
+/* The slots that hold a pid, counted from pids[]: what the parent decides
+ * from, rather than shm->running_childs, which a child can write. */
+unsigned int count_running_children(void);
 void process_zombie_pending(void);
 /* main/reap-zombie.c -- park a slot whose task the kernel has not released. */
 void register_zombie_slot(int childno, pid_t pid, const char *reason);

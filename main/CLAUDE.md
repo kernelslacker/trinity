@@ -169,7 +169,10 @@ repeatedly calls `main_loop()`; none of this fuzzes anything itself.
   mirrors `final_state_save()`'s save set on the clean-exit path.
 - `shm.h` / shared childdata (`children[]`, `pids[]`) — the entire slot
   model; `shm->running_childs`, `shm->exit_reason`, `shm->spawn_no_more`,
-  `shm->ready` are the cross-process coordination fields.
+  `shm->ready` are the cross-process coordination fields.  The parent
+  decides how many children it has from `count_running_children()`, a
+  recount of `pids[]`: `running_childs` is a mirror for the children,
+  who can write it.
 - `main/stats.c`, `stats/stats-ring.c`, `stats/periodic/`, `stats/runid.c` — per-tick
   ring drain (`stats_ring_drain_all`), periodic dump helpers called from
   `run_periodic_surfaces()`, run-identity snapshot at loop entry.
