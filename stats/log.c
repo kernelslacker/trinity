@@ -314,6 +314,26 @@ static unsigned long stats_ts_prev_per_syscall_cmp_hint_pc_wins[MAX_NR_SYSCALL][
  * fresh same-arch prev without a deferred commit. */
 static unsigned long stats_ts_prev_per_syscall_cmp_hyp_live_injected[MAX_NR_SYSCALL][2];
 
+/*
+ * How often a row whose only change is its call counts comes back.  Nearly
+ * every syscall is called in every window, so a row kept for each such
+ * change would bring back almost every row the suppression in
+ * stats_timeseries_emit_table() drops; instead a row whose call counts
+ * differ from those it last carried is emitted at its first sample, then
+ * at most once per this many windows, as print_stats() re-prints a line
+ * that has not changed.
+ */
+#define STATS_TS_CALLS_REFRESH_WINDOWS	30
+
+/* Window records emitted, the current one's number during its walk. */
+static unsigned long stats_ts_windows;
+
+/* Per (nr, arch): the call counts the row last carried, and the window
+ * that carried them, 0 for a row never emitted. */
+static unsigned long stats_ts_emitted_kcov_calls[MAX_NR_SYSCALL][2];
+static unsigned int stats_ts_emitted_attempted_calls[MAX_NR_SYSCALL][2];
+static unsigned long stats_ts_emitted_window[MAX_NR_SYSCALL][2];
+
 /* Previous window's per-childop counters for the by_childop attribution
  * block.  Same rewind-guarded delta shape as the per-syscall prev arrays
  * but indexed by enum child_op_type -- lets a coverage-window consumer
@@ -409,6 +429,7 @@ static void stats_timeseries_emit_table(const struct syscalltable *table,
 		unsigned long cmp_injected_gained = 0;
 		unsigned long cmp_hint_pc_wins_gained = 0;
 		unsigned long cmp_hyp_live_injected_gained = 0;
+		bool calls_due = false;
 
 		if (entry == NULL)
 			continue;
@@ -465,6 +486,12 @@ static void stats_timeseries_emit_table(const struct syscalltable *table,
 			cmp_hyp_live_injected_gained = stats_ts_window_delta(
 				cmp_hyp_live_injected,
 				&stats_ts_prev_per_syscall_cmp_hyp_live_injected[nr][arch_ix]);
+			calls_due =
+				(kcov_calls != stats_ts_emitted_kcov_calls[nr][arch_ix] ||
+				 attempted_calls != stats_ts_emitted_attempted_calls[nr][arch_ix]) &&
+				(stats_ts_emitted_window[nr][arch_ix] == 0 ||
+				 stats_ts_windows - stats_ts_emitted_window[nr][arch_ix] >=
+					STATS_TS_CALLS_REFRESH_WINDOWS);
 		}
 
 		/* Suppress rows that gained nothing this window.  The
@@ -472,14 +499,22 @@ static void stats_timeseries_emit_table(const struct syscalltable *table,
 		 * that carried them, so re-emitting ~350 (or ~800 biarch)
 		 * identical rows every ~10k ops is the bulk of the file
 		 * for no information.  A row reappears the moment any of
-		 * its counters moves.  The window deltas are computed
-		 * above regardless, because that is also what advances the
+		 * its coverage counters moves, and when only its call
+		 * counts have moved, as STATS_TS_CALLS_REFRESH_WINDOWS
+		 * allows.  The window deltas are computed above
+		 * regardless, because that is also what advances the
 		 * prev-snapshot arrays. */
 		if (edges_gained == 0 && local_edges_gained == 0 &&
 		    remote_edges_gained == 0 && cmp_injected_gained == 0 &&
 		    cmp_hint_pc_wins_gained == 0 &&
-		    cmp_hyp_live_injected_gained == 0)
+		    cmp_hyp_live_injected_gained == 0 && !calls_due)
 			continue;
+
+		if (nr < MAX_NR_SYSCALL) {
+			stats_ts_emitted_kcov_calls[nr][arch_ix] = kcov_calls;
+			stats_ts_emitted_attempted_calls[nr][arch_ix] = attempted_calls;
+			stats_ts_emitted_window[nr][arch_ix] = stats_ts_windows;
+		}
 
 		fprintf(stats_timeseries_fp,
 			"%s{\"nr\":%u,\"arch\":\"%s\",\"name\":\"%s\""
@@ -1019,6 +1054,7 @@ void stats_timeseries_emit_window(unsigned long op_count)
 
 	fputs(",\"per_syscall\":[", stats_timeseries_fp);
 
+	stats_ts_windows++;
 	if (biarch == true) {
 		stats_timeseries_emit_table(syscalls_64bit,
 					    max_nr_64bit_syscalls,

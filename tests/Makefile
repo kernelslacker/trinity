@@ -1803,6 +1803,13 @@ FAKE_SRCS	+= syscall_alarm_test.c
 PARENT_SRCS	+= $(TOP)/main/reap-watchdog.c
 FAKE_SRCS	+= watchdog_evict_test.c
 
+# stats/log.c brings the --stats timeseries sink, whose window records
+# stats_timeseries_test.c reads back.  Its stats_log_write() is wrapped:
+# stats_render_test.c captures the dump lines through a stand-in of its own.
+PARENT_SRCS	+= $(TOP)/stats/log.c
+FAKE_SRCS	+= stats_timeseries_test.c
+LDFLAGS		+= -Wl,--wrap=stats_log_write
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

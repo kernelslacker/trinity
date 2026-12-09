@@ -213,6 +213,7 @@ void valresult_self_check(void);
 void abi_byte_self_check(void);
 void syscall_alarm_self_check(void);
 void watchdog_evict_self_check(void);
+void stats_timeseries_self_check(void);
 
 #define DEFAULT_TEST_SEED	0xa17e57ULL
 
@@ -1235,6 +1236,11 @@ int main(int argc, char **argv)
 	printf("  watchdog_evict_self_check ... ");
 	fflush(stdout);
 	watchdog_evict_self_check();
+	printf("OK\n");
+
+	printf("  stats_timeseries_self_check ... ");
+	fflush(stdout);
+	stats_timeseries_self_check();
 	printf("OK\n");
 
 	return 0;

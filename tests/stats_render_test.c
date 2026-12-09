@@ -45,11 +45,12 @@
 /* ---------- Fakes ---------------------------------------------------- */
 
 /*
- * What the periodic dump writes lands here.  stats_log_write() does what
- * production's does minus the log file: format a line and hand it to
- * output().  The output() fake keeps a short buffer of its own, so its
- * text is moved into the capture ahead of every line to keep the direct
- * output() calls in order with the logged ones.
+ * What the periodic dump writes lands here.  stats_log_write(), wrapped
+ * because stats/log.c is linked too, does what production's does minus the
+ * log file: format a line and hand it to output().  The output() fake keeps
+ * a short buffer of its own, so its text is moved into the capture ahead of
+ * every line to keep the direct output() calls in order with the logged
+ * ones.
  */
 static char capture[1 << 18];
 static size_t capture_len;
@@ -70,7 +71,8 @@ static void capture_drain_output(void)
 	fake_output_log[0] = '\0';
 }
 
-void stats_log_write(const char *fmt, ...)
+void __wrap_stats_log_write(const char *fmt, ...);
+void __wrap_stats_log_write(const char *fmt, ...)
 {
 	char buf[1024];		/* stats/log.c's line buffer */
 	va_list args;
