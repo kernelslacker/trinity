@@ -227,11 +227,12 @@ void __attribute__((noreturn)) __BUG(const char *bugtxt, const char *filename, c
  */
 void dump_child_bug(struct childdata *child, unsigned int childno)
 {
-	const char *text = child->bug_text;
-	const char *func = child->bug_func;
+	const char *text, *func;
 
 	if (child == NULL)
 		return;
+	text = child->bug_text;
+	func = child->bug_func;
 
 	/* Idempotent once-only: bug_dumped cmpxchg gates the print so the
 	 * per-tick poll and the zombie watchdog (or any future caller)
