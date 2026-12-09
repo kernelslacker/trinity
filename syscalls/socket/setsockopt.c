@@ -490,6 +490,12 @@ static bool apply_sockopt_entry(struct sockopt *so, bool mismatch_len,
 			    pick-- == 0)
 				break;
 		}
+		/* Both passes read the family of a pooled socket, which the
+		 * parent can destroy under this lockless reader, zeroing or
+		 * recycling it (get_rand_socketinfo()): fewer rows may fit
+		 * on the second pass than the first counted. */
+		if (i == ARRAY_SIZE(sockopt_table))
+			return false;
 		e = &sockopt_table[i];
 	}
 
