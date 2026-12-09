@@ -89,6 +89,26 @@ static void write_ring_u32(void *ring, unsigned int offset, unsigned int val)
 	*(volatile unsigned int *)((char *)ring + offset) = val;
 }
 
+/*
+ * An fd for an SQE: one the registry does not protect here, and below
+ * PROTECTED_FD_HIGH_BASE, where every child parks the fds it protects,
+ * since the child that submits the SQE may not be the one that built it.
+ * -1 once the rerolls run out.
+ */
+static int sqe_fd(void)
+{
+	unsigned int tries;
+
+	for (tries = 0; tries < FAILED_FD_REROLL_LIMIT; tries++) {
+		int fd = get_random_fd();
+
+		if (fd >= 0 && (unsigned int) fd < PROTECTED_FD_HIGH_BASE &&
+		    !fd_is_protected(fd))
+			return fd;
+	}
+	return -1;
+}
+
 static void fill_sqe(const struct io_uringobj *ring,
 		     struct trinity_io_uring_sqe *sqe)
 {
@@ -107,7 +127,7 @@ static void fill_sqe(const struct io_uringobj *ring,
 		sqe->flags = rnd_u32() & 0x7f;	/* bits 0-6 are defined */
 
 	sqe->ioprio = RAND_BOOL() ? 0 : rnd_u32() & 0xffff;
-	sqe->fd = get_random_fd();
+	sqe->fd = sqe_fd();
 	sqe->off = RAND_BOOL() ? 0 : rand32();
 
 	/*
@@ -130,7 +150,7 @@ static void fill_sqe(const struct io_uringobj *ring,
 	sqe->personality = RAND_BOOL() ? 0 : rnd_u32() & 0xffff;
 
 	if (ONE_IN(4))
-		sqe->splice_fd_in = get_random_fd();
+		sqe->splice_fd_in = sqe_fd();
 }
 
 static void sanitise_io_uring_enter(struct syscallrecord *rec)

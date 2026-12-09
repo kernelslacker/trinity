@@ -17,6 +17,7 @@
 
 #include "debug.h"		/* BUG */
 #include "fake_objects.h"	/* fake_get_objhead, fake_{alloc,add}_object */
+#include "fd.h"			/* PROTECTED_FD_HIGH_BASE */
 #include "fds/fds-internal.h"	/* fd_providers */
 #include "objects.h"		/* struct io_uringobj, get_io_uring_ring */
 #include "syscall.h"		/* struct syscallrecord */
@@ -25,7 +26,7 @@
 
 extern bool (*fake_syscall)(long number, const unsigned long a[6],
 			    long *ret);	/* landlock_test.c */
-extern bool fake_random_fd_empty;	/* fake_stubs.c */
+extern int fake_random_fd;		/* fake_stubs.c */
 
 /* Where the model puts the ring fields, about where struct io_rings has
  * them; the SQ index array follows the CQEs, as in the kernel. */
@@ -38,6 +39,9 @@ extern bool fake_random_fd_empty;	/* fake_stubs.c */
 
 /* Sanitiser runs per check: every SQE field draw shows up in a few. */
 #define ROUNDS		2048
+
+/* A pool fd nothing protects. */
+#define POOL_FD		9
 
 static struct objhead head;
 static struct object objs[8];
@@ -142,13 +146,18 @@ static void destroy_rings(void)
 		BUG("io_uring_enter: a destroyed ring stayed published");
 }
 
-/* What one SQE must hold, whichever child built it: a buffer in the ring's
- * SQE memory, which nothing reads, or none. */
+/* What one SQE must hold, whichever child built it: @fd, the only one it
+ * may name, and a buffer in the ring's SQE memory, which nothing reads, or
+ * none. */
 static void check_sqe(const struct io_uringobj *ring,
-		      const struct io_uring_sqe *sqe, unsigned int *in_mem)
+		      const struct io_uring_sqe *sqe, int fd,
+		      unsigned int *in_mem)
 {
 	unsigned long base = (unsigned long) ring->sqe_mem;
 
+	if (sqe->fd != fd ||
+	    (sqe->splice_fd_in != 0 && sqe->splice_fd_in != fd))
+		BUG("io_uring_enter: an SQE names an fd it must not");
 	if (sqe->addr == 0)
 		return;
 	if (sqe->addr < base || sqe->addr - base >= ring->sqe_mem_sz)
@@ -156,7 +165,9 @@ static void check_sqe(const struct io_uringobj *ring,
 	(*in_mem)++;
 }
 
-static void build_sqes(void)
+/* Run the sanitiser with the fd pool handing out @drawn, of which an SQE
+ * must carry @fd. */
+static void build_sqes(int drawn, int fd)
 {
 	const struct io_uringobj *ring = get_io_uring_ring();
 	const struct io_uring_sqe *sqes;
@@ -169,7 +180,7 @@ static void build_sqes(void)
 	sqes = ring->sqes;
 
 	/* Nothing consumes the model's SQ, so each call fills from slot 0. */
-	fake_random_fd_empty = true;
+	fake_random_fd = drawn;
 	for (i = 0; i < ROUNDS; i++) {
 		struct syscallrecord rec;
 
@@ -179,9 +190,9 @@ static void build_sqes(void)
 		    rec.a2 > ring->sq_entries)
 			BUG("io_uring_enter: the call does not submit to the published ring");
 		for (j = 0; j < rec.a2; j++)
-			check_sqe(ring, &sqes[j], &in_mem);
+			check_sqe(ring, &sqes[j], fd, &in_mem);
 	}
-	fake_random_fd_empty = false;
+	fake_random_fd = -1;
 	if (in_mem == 0)
 		BUG("io_uring_enter: no SQE points at the ring's SQE memory");
 }
@@ -190,6 +201,9 @@ void io_uring_enter_self_check(void);
 void io_uring_enter_self_check(void)
 {
 	make_rings();
-	build_sqes();
+	build_sqes(POOL_FD, POOL_FD);
+	/* Protected here, and another child's: where children park theirs. */
+	build_sqes(STDERR_FILENO, -1);
+	build_sqes(PROTECTED_FD_HIGH_BASE + 1, -1);
 	destroy_rings();
 }
