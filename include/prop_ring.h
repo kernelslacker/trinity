@@ -60,7 +60,8 @@ struct prop_slot {
 	unsigned long	captured_at;	/* child->op_nr snapshot at capture */
 	unsigned int	src_nr;		/* syscall index that produced value */
 	enum scalar_kind kind;		/* what the value represents */
-	bool		do32bit;	/* table the src_nr indexes */
+	uint8_t		do32bit;	/* table the src_nr indexes (not bool:
+					 * see syscallrecord.do32bit) */
 	bool		valid;		/* false in zero-init slots */
 };
 

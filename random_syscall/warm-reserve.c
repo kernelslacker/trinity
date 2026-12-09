@@ -113,11 +113,15 @@ void account_warm_reserve(struct childdata *child,
 				 bool new_edges, unsigned long new_cmp,
 				 const struct kcov_pc_result *pcres)
 {
+	/* rec is shared memory: the nr that passed the bound check is the
+	 * one that indexes. */
+	unsigned int nr = rec->nr;
+	bool do32 = rec->do32bit;
 	bool deep_pcs = false;
 	bool near_truncation = false;
 
 	if (child->kcov.mode != KCOV_MODE_PC || new_edges || new_cmp != 0 ||
-	    rec->nr >= MAX_NR_SYSCALL || kcov_shm == NULL)
+	    nr >= MAX_NR_SYSCALL || kcov_shm == NULL)
 		return;
 
 	/* Per-call PC count vs the syscall's lifetime running mean.
@@ -133,11 +137,10 @@ void account_warm_reserve(struct childdata *child,
 	 * pcs * DEN >= mean_unrolled (pcs >= mean * MULT) folded into
 	 * an integer cross-product so no division per call. */
 	if (pcres->local_distinct_pcs > 0) {
-		unsigned long calls = per_syscall_calls_abi(rec->nr,
-							     rec->do32bit);
+		unsigned long calls = per_syscall_calls_abi(nr, do32);
 		if (calls >= DEEP_WARM_PCS_MIN_CALLS) {
 			unsigned long distinct_sum =
-				__atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_diag[rec->nr][rec->do32bit].distinct_pcs,
+				__atomic_load_n(&kcov_shm->per_syscall_cmp.per_syscall_diag[nr][do32].distinct_pcs,
 					__ATOMIC_RELAXED);
 			/* pcres.local_distinct_pcs * calls is the
 			 * per-call value scaled by the denominator
@@ -171,7 +174,7 @@ void account_warm_reserve(struct childdata *child,
 	if (deep_pcs || near_truncation) {
 		__atomic_fetch_add(&shm->stats.picker_bandit.warm_reserve_candidates_total,
 				   1UL, __ATOMIC_RELAXED);
-		__atomic_fetch_add(&shm->stats.picker_bandit.warm_reserve_candidates[rec->nr][rec->do32bit],
+		__atomic_fetch_add(&shm->stats.picker_bandit.warm_reserve_candidates[nr][do32],
 				   1UL, __ATOMIC_RELAXED);
 
 		/* SHADOW would-replay-demand intersection: the
@@ -194,7 +197,7 @@ void account_warm_reserve(struct childdata *child,
 		    (int)PLATEAU_HYPOTHESIS_CMP_RISING_PC_FLAT) {
 			__atomic_fetch_add(&shm->stats.picker_bandit.warm_reserve_during_plateau_total,
 					   1UL, __ATOMIC_RELAXED);
-			__atomic_fetch_add(&shm->stats.picker_bandit.warm_reserve_during_plateau[rec->nr][rec->do32bit],
+			__atomic_fetch_add(&shm->stats.picker_bandit.warm_reserve_during_plateau[nr][do32],
 					   1UL, __ATOMIC_RELAXED);
 		}
 	}

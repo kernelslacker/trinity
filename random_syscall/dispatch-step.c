@@ -1305,16 +1305,20 @@ static bool redqueen_reexec_step(struct childdata *child,
 	child->strategy_at_pick = -1;
 
 	if (kcov_shm != NULL) {
+		unsigned int nr = rec->nr;
+
 		__atomic_fetch_add(&kcov_shm->reexec_flat.reexec_attempts, 1UL,
 				   __ATOMIC_RELAXED);
 		/* per-nr partition of the re-exec attempt
 		 * counter.  Reaching this site means the destructive /
 		 * validate_silent / slot-bounds gates above already cleared,
 		 * so the bump is attributed to the same syscall that the
-		 * inner dispatch_step will actually re-run. */
-		if (rec->nr < MAX_NR_SYSCALL)
+		 * inner dispatch_step will actually re-run.  rec is shared
+		 * memory: the nr that passed the bound check is the one
+		 * that indexes. */
+		if (nr < MAX_NR_SYSCALL)
 			__atomic_fetch_add(
-				&kcov_shm->reexec_pending_hist.reexec_attempts_by_syscall[rec->nr][rec->do32bit],
+				&kcov_shm->reexec_pending_hist.reexec_attempts_by_syscall[nr][rec->do32bit != 0],
 				1UL, __ATOMIC_RELAXED);
 	}
 	child->reexec_count_window++;

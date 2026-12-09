@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 struct syscallrecord;
 
@@ -41,7 +42,7 @@ struct corrupt_ptr_breadcrumb {
 	unsigned int	arg_idx;	/* 0..MAX_ARGS-1, NO_ARG when caller
 					 * cannot attribute to a specific slot */
 	char		site_tag[CORRUPT_PTR_BREADCRUMB_SITE_LEN];
-	bool		do32bit;
+	uint8_t		do32bit;	/* not bool: see syscallrecord.do32bit */
 	bool		valid;
 };
 

@@ -153,22 +153,27 @@ void account_per_syscall_new_edges(struct childdata *child,
 					  struct syscallrecord *rec,
 					  unsigned long new_edge_count)
 {
-	if (new_edge_count > 0 && rec->nr < MAX_NR_SYSCALL) {
+	/* rec is shared memory: the nr that passed the bound check is the
+	 * one that indexes. */
+	unsigned int nr = rec->nr;
+	bool do32 = rec->do32bit;
+
+	if (new_edge_count > 0 && nr < MAX_NR_SYSCALL) {
 		unsigned long (*bucket)[2] = child->is_explorer
 			? shm->stats.picker_bandit.edges_per_syscall_explorer
 			: shm->stats.picker_bandit.edges_per_syscall_bandit;
-		__atomic_fetch_add(&bucket[rec->nr][rec->do32bit],
+		__atomic_fetch_add(&bucket[nr][do32],
 				   new_edge_count, __ATOMIC_RELAXED);
 	}
 
 	if (child->frontier_pick_regime != FRONTIER_PICK_NONE &&
-	    rec->nr < MAX_NR_SYSCALL) {
+	    nr < MAX_NR_SYSCALL) {
 		if (new_edge_count > 0) {
 			__atomic_fetch_add(
-				&shm->stats.frontier.per_syscall.productive_wins_per_syscall[rec->nr][rec->do32bit],
+				&shm->stats.frontier.per_syscall.productive_wins_per_syscall[nr][do32],
 				1UL, __ATOMIC_RELAXED);
 			__atomic_store_n(
-				&shm->stats.frontier.per_syscall.last_productive_window_per_syscall[rec->nr][rec->do32bit],
+				&shm->stats.frontier.per_syscall.last_productive_window_per_syscall[nr][do32],
 				__atomic_load_n(&shm->bandit_window_count,
 						__ATOMIC_RELAXED),
 				__ATOMIC_RELAXED);
@@ -179,7 +184,7 @@ void account_per_syscall_new_edges(struct childdata *child,
 			unsigned long streak;
 
 			__atomic_fetch_add(
-				&shm->stats.frontier.per_syscall.live_misses_per_syscall[rec->nr][rec->do32bit],
+				&shm->stats.frontier.per_syscall.live_misses_per_syscall[nr][do32],
 				1UL, __ATOMIC_RELAXED);
 
 			/* Per-syscall LIVE-regime miss-streak
@@ -216,14 +221,14 @@ void account_per_syscall_new_edges(struct childdata *child,
 			 * MAX_NR_SYSCALL bound the surrounding per-syscall
 			 * arrays use. */
 			streak = __atomic_add_fetch(
-				&shm->stats.frontier.per_syscall.live_miss_streak_per_syscall[rec->nr][rec->do32bit],
+				&shm->stats.frontier.per_syscall.live_miss_streak_per_syscall[nr][do32],
 				1UL, __ATOMIC_RELAXED);
 			if (streak >= FRONTIER_LIVE_MISS_COOLDOWN) {
 				__atomic_fetch_add(
 					&shm->stats.frontier.cooldown.live_would_skip,
 					1UL, __ATOMIC_RELAXED);
 				__atomic_fetch_add(
-					&shm->stats.frontier.cooldown.live_would_skip_per_syscall[rec->nr][rec->do32bit],
+					&shm->stats.frontier.cooldown.live_would_skip_per_syscall[nr][do32],
 					1UL, __ATOMIC_RELAXED);
 
 				/* SHADOW-ONLY LIVE-regime cooldown discriminator
@@ -245,7 +250,7 @@ void account_per_syscall_new_edges(struct childdata *child,
 				 * frontier_live_cool_* shadow counter family and no
 				 * live-path code reads them.  Same MAX_NR_SYSCALL
 				 * bound the surrounding per-syscall arrays use. */
-				frontier_live_cool_spare(rec->nr, rec->do32bit);
+				frontier_live_cool_spare(nr, do32);
 			}
 			if (streak == FRONTIER_LIVE_MISS_COOLDOWN)
 				__atomic_fetch_add(

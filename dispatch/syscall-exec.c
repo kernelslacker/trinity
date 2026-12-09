@@ -545,11 +545,13 @@ void __do_syscall(struct syscallrecord *rec, struct syscallentry *entry,
 	 * base nr values.  The sample_begin helper short-circuits at N==0,
 	 * kcov_shm==NULL, or when the child-local counter has not yet
 	 * ticked to N, so the default build issues zero new edges_found
-	 * loads. */
+	 * loads.  The nr checked here is the one the end helper indexes
+	 * with: the syscall can rewrite rec, which is shared memory. */
 	unsigned long noisy_before = 0;
 	bool noisy_sampled = false;
+	unsigned int noisy_nr = rec->nr;
 
-	if (rec->nr < MAX_NR_SYSCALL)
+	if (noisy_nr < MAX_NR_SYSCALL)
 		noisy_sampled = syscall_noisy_sample_begin(&noisy_before);
 
 	/* Mark kernel entry committed.  Both early-return paths above
@@ -587,7 +589,7 @@ void __do_syscall(struct syscallrecord *rec, struct syscallentry *entry,
 	}
 
 	if (noisy_sampled)
-		syscall_noisy_sample_end(rec->nr, rec->do32bit, noisy_before);
+		syscall_noisy_sample_end(noisy_nr, rec->do32bit, noisy_before);
 
 	if (fault_armed)
 		tally_fault_injection(child, ret, saved_errno);

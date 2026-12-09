@@ -99,7 +99,12 @@ struct syscallrecord {
 	int errno_post;	/* what errno was after the syscall. */
 	int rettype;	/* per-call return type (copied from entry, may be overridden by sanitise) */
 
-	bool do32bit;
+	/*
+	 * Not a bool, because the record is shared memory: a stray byte
+	 * past 1 in a bool lvalue indexes a [nr][2] table as it stands,
+	 * where a uint8_t converted to bool, or tested != 0, is 0 or 1.
+	 */
+	uint8_t do32bit;
 	/*
 	 * Set true by do_syscall() when validate_arg_coupling() rejects the
 	 * call before the kernel is entered.  Read by dispatch_step() to skip

@@ -7,8 +7,9 @@
  * failing in a dead pid namespace recycles the child, a compat call
  * reaches the kernel with all six arguments, a compat call failing with
  * an errno past the uapi's is recorded as a failure, a compat EXTRA_FORK
- * call is counted under its own ABI, and a call whose kernel-entry seal
- * fails reports no answer.
+ * call is counted under its own ABI, a call whose kernel-entry seal
+ * fails reports no answer, and a sampled call's noisy edges are counted
+ * under the number checked before the call, whatever it wrote over it.
  */
 
 #include <errno.h>
@@ -628,6 +629,42 @@ static void selftest_seal_failure(void)
 	munmap(child, sizeof(*child));
 }
 
+/* The read() writes a number past every table over rec->nr, which is
+ * shared memory: the sampler must not index with it. */
+static void selftest_noisy_sample_nr(void)
+{
+	struct syscallentry entry = { .name = "probe", .num_args = 3 };
+	struct childdata *child = map_child();
+	struct syscallrecord *rec = &child->syscall;
+	unsigned int stray = MAX_NR_SYSCALL + 4096;
+	int fds[2];
+
+	if (pipe(fds) != 0 ||
+	    write(fds[1], &stray, sizeof(stray)) != (ssize_t) sizeof(stray))
+		BUG("dispatch_extrafork: cannot fill a pipe");
+	kcov_shm = calloc(1, sizeof(*kcov_shm));
+	if (kcov_shm == NULL)
+		BUG("dispatch_extrafork: calloc failed");
+	rec->nr = __NR_read;
+	rec->a1 = (unsigned long) fds[0];
+	rec->a2 = (unsigned long) &rec->nr;
+	rec->a3 = sizeof(rec->nr);
+	frontier_noise_sample = 1;
+	do_syscall(rec, &entry, &child->kcov, child);
+	frontier_noise_sample = 0;
+
+	if (rec->retval != sizeof(rec->nr) || rec->nr != stray)
+		BUG("dispatch_extrafork: the read did not overwrite the record's nr");
+	if (kcov_shm->per_syscall.per_syscall_noisy_samples[__NR_read][0] != 1)
+		BUG("dispatch_extrafork: a noisy sample was not counted under the nr dispatched");
+
+	free(kcov_shm);
+	kcov_shm = NULL;
+	close(fds[0]);
+	close(fds[1]);
+	munmap(child, sizeof(*child));
+}
+
 void dispatch_extrafork_self_check(void);
 void dispatch_extrafork_self_check(void)
 {
@@ -645,4 +682,5 @@ void dispatch_extrafork_self_check(void)
 	selftest_compat_extrafork();
 #endif
 	selftest_seal_failure();
+	selftest_noisy_sample_nr();
 }

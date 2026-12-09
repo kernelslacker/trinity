@@ -143,11 +143,15 @@ void credit_cmp_hint_injection(struct syscallrecord *rec,
 	struct childdata *child;
 
 	if (kcov_shm != NULL) {
+		/* rec is shared memory: the nr that passed the bound check
+		 * is the one that indexes. */
+		unsigned int nr = rec->nr;
+
 		__atomic_fetch_add(&kcov_shm->hints_flat.cmp_hints_injected,
 				   1UL, __ATOMIC_RELAXED);
-		if (rec->nr < MAX_NR_SYSCALL)
+		if (nr < MAX_NR_SYSCALL)
 			__atomic_fetch_add(
-				&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[rec->nr][rec->do32bit],
+				&kcov_shm->cmp_hint_ps.per_syscall_cmp_injected[nr][rec->do32bit != 0],
 				1UL, __ATOMIC_RELAXED);
 		if ((unsigned int)callsite < (unsigned int)CMP_HINT_CALLSITE_NR)
 			__atomic_fetch_add(

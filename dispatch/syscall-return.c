@@ -327,7 +327,7 @@ static void errno_gradient_maybe_save(struct syscallrecord *rec,
 	if (bucket != ERRNO_BUCKET_EFAULT) {
 		unsigned int bit = 1u << bucket;
 		unsigned int prev = __atomic_fetch_or(
-			&kcov_shm->errno_state.errno_bucket_seen[call][rec->do32bit], bit,
+			&kcov_shm->errno_state.errno_bucket_seen[call][rec->do32bit != 0], bit,
 			__ATOMIC_RELAXED);
 
 		if ((prev & bit) == 0) {
@@ -372,16 +372,17 @@ static void errno_gradient_maybe_save(struct syscallrecord *rec,
  */
 static void errno_gradient_observe(struct syscallrecord *rec, unsigned int call)
 {
+	bool do32 = rec->do32bit;
 	unsigned int cls =
 		errno_gradient_class(rec->retval,
 		                     rec->errno_post);
 	unsigned long last = __atomic_load_n(
-		&shm->stats.errno_gradient.last_class[call][rec->do32bit],
+		&shm->stats.errno_gradient.last_class[call][do32],
 		__ATOMIC_RELAXED);
 
 	while ((unsigned long)cls > last) {
 		if (__atomic_compare_exchange_n(
-			&shm->stats.errno_gradient.last_class[call][rec->do32bit],
+			&shm->stats.errno_gradient.last_class[call][do32],
 			&last, (unsigned long)cls,
 			false,
 			__ATOMIC_RELAXED,
@@ -460,7 +461,7 @@ static void syscall_ret_post_phase(struct syscallrecord *rec,
 			 * consumes. */
 			unsigned int ctx = picker_ctx_of(this_child());
 
-			__atomic_add_fetch(&kcov_shm->errno_state.per_syscall_errno[call][ctx][rec->do32bit][bucket],
+			__atomic_add_fetch(&kcov_shm->errno_state.per_syscall_errno[call][ctx][rec->do32bit != 0][bucket],
 					   1, __ATOMIC_RELAXED);
 		}
 

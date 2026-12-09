@@ -447,10 +447,11 @@ static void load_zeroes_stale_slots(const char *path)
 
 /* A save made under a RedQueen re-exec is counted for the syscall of the
  * record's ABI: a biarch build's two tables give one number to different
- * syscalls. */
+ * syscalls.  A stray do32bit byte past 1 is the compat call, not the next
+ * syscall's. */
 static void rq_saves_count_by_abi(void)
 {
-	unsigned long *rq = shm->stats.pc_edge_source.rq_saves[NR_SHARED];
+	unsigned long (*rq)[2] = shm->stats.pc_edge_source.rq_saves;
 	struct childdata *child = calloc(1, sizeof(*child));
 	struct syscallrecord rec;
 
@@ -463,11 +464,15 @@ static void rq_saves_count_by_abi(void)
 	child->in_reexec = true;
 	fake_this_child = child;
 	minicorpus_save_with_reason(&rec, CORPUS_SAVE_REASON_PC);
+	memset(&rec.do32bit, 3, sizeof(rec.do32bit));
+	minicorpus_save_with_reason(&rec, CORPUS_SAVE_REASON_PC);
 	fake_this_child = NULL;
 	free(child);
-	if (rq[1] != 1 || rq[0] != 0)
+	if (rq[NR_SHARED][1] != 2 || rq[NR_SHARED][0] != 0)
 		BUG("minicorpus rq: a compat save was counted for its native twin");
-	rq[1] = 0;
+	if (rq[NR_SHARED + 1][1] != 0)
+		BUG("minicorpus rq: a stray ABI byte counted a save for the next syscall");
+	rq[NR_SHARED][1] = 0;
 }
 
 /* A call with no arguments has nothing to replay: saving one only
@@ -600,9 +605,9 @@ static void probe_skips_calls_the_save_lane_refuses(void)
 			 (int) PLATEAU_HYPOTHESIS_NONE, __ATOMIC_RELAXED);
 }
 
-/* Did one call of NR_SHARED under @do32, walking @pcs first-seen PCs,
- * count as deep but warm? */
-static bool deep_warm(struct childdata *child, bool do32, unsigned long pcs)
+/* Did one call of NR_SHARED whose do32bit holds the byte @abi, walking
+ * @pcs first-seen PCs, count as deep but warm? */
+static bool deep_warm(struct childdata *child, int abi, unsigned long pcs)
 {
 	unsigned long before =
 		shm->stats.picker_bandit.warm_reserve_candidates_total;
@@ -611,7 +616,7 @@ static bool deep_warm(struct childdata *child, bool do32, unsigned long pcs)
 
 	memset(&rec, 0, sizeof(rec));
 	rec.nr = NR_SHARED;
-	rec.do32bit = do32;
+	memset(&rec.do32bit, abi, sizeof(rec.do32bit));
 	account_warm_reserve(child, &rec, false, 0, &pcres);
 	return shm->stats.picker_bandit.warm_reserve_candidates_total != before;
 }
@@ -619,7 +624,9 @@ static bool deep_warm(struct childdata *child, bool do32, unsigned long pcs)
 /* A deep call walks twice its syscall's mean first-seen PCs per call,
  * and the mean is the ABI's own: the native syscall at NR_SHARED walks
  * ten a call, its compat twin one.  A deep call counts for its own
- * ABI's syscall, in the CMP_RISING_PC_FLAT plateau too. */
+ * ABI's syscall, in the CMP_RISING_PC_FLAT plateau too, and so does one
+ * whose do32bit holds a stray byte past 1: judged by the compat mean,
+ * not by the next syscall's, which would refuse it. */
 static void deep_warm_judges_by_abi(void)
 {
 	struct picker_bandit_stats *pb = &shm->stats.picker_bandit;
@@ -649,11 +656,17 @@ static void deep_warm_judges_by_abi(void)
 			 __ATOMIC_RELAXED);
 	if (!deep_warm(child, true, 5))
 		BUG("minicorpus deep warm: five times its mean was not deep in a plateau");
+	kcov_shm->per_syscall_cmp.per_syscall_diag[NR_SHARED + 1][1].distinct_pcs = 100000;
+	if (!deep_warm(child, 3, 5))
+		BUG("minicorpus deep warm: a stray ABI byte was judged by another syscall's mean");
 	__atomic_store_n(&shm->plateau_current_hypothesis, hyp,
 			 __ATOMIC_RELAXED);
-	if (pb->warm_reserve_during_plateau[NR_SHARED][1] != 1 ||
+	if (pb->warm_reserve_during_plateau[NR_SHARED][1] != 2 ||
 	    pb->warm_reserve_during_plateau[NR_SHARED][0] != 0)
 		BUG("minicorpus deep warm: a compat plateau candidate was counted for its native twin");
+	if (pb->warm_reserve_candidates[NR_SHARED + 1][1] != 0 ||
+	    pb->warm_reserve_during_plateau[NR_SHARED + 1][1] != 0)
+		BUG("minicorpus deep warm: a stray ABI byte counted a candidate for the next syscall");
 	memset(pb->warm_reserve_candidates[NR_SHARED], 0,
 	       sizeof(pb->warm_reserve_candidates[NR_SHARED]));
 	memset(pb->warm_reserve_during_plateau[NR_SHARED], 0,

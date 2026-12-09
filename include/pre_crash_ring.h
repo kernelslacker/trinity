@@ -52,7 +52,8 @@ struct pre_crash_entry {
 	long retval;			/* SYSCALL: return value the kernel reported. TAINT: 0. */
 	unsigned int syscall_nr;	/* SYSCALL: index into the syscall table. TAINT: 0. */
 	int errno_post;			/* SYSCALL: errno after return. TAINT: 0. */
-	bool do32bit;			/* SYSCALL: selects which table syscall_nr indexes. TAINT: false. */
+	uint8_t do32bit;		/* SYSCALL: selects which table syscall_nr indexes
+					 * (not bool: see syscallrecord.do32bit). TAINT: 0. */
 	uint8_t kind;			/* enum pre_crash_kind. */
 };
 

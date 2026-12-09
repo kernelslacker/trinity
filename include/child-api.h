@@ -45,7 +45,8 @@ struct chronicle_slot {
 	unsigned long retval;		/* return value the kernel reported. */
 	unsigned int nr;		/* index into the syscall table. */
 	int errno_post;			/* errno after return. */
-	bool do32bit;			/* selects which table nr indexes. */
+	uint8_t do32bit;		/* selects which table nr indexes (not
+					 * bool: see syscallrecord.do32bit). */
 	bool valid;			/* false in zero-init slots; the post-mortem
 					 * reader uses this to skip slots a freshly
 					 * spawned child has not yet filled. */

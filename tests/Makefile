@@ -1775,6 +1775,12 @@ FAKE_SRCS	+= arg_cleanup_test.c
 # the length slot.
 FAKE_SRCS	+= valresult_test.c
 
+# random_syscall/per-syscall-edges.c brings account_per_syscall_new_edges(),
+# whose per-syscall rows abi_byte_test.c holds, with reap_child()'s wedge
+# close-out, to the compat row a do32bit byte past 1 stands for.
+PARENT_SRCS	+= $(TOP)/random_syscall/per-syscall-edges.c
+FAKE_SRCS	+= abi_byte_test.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

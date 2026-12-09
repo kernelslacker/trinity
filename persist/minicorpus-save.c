@@ -134,7 +134,7 @@ void minicorpus_save_with_reason(struct syscallrecord *rec,
 	 * consumed only at periodic dump time. */
 	if (tmp.rq_sourced)
 		__atomic_fetch_add(
-			&shm->stats.pc_edge_source.rq_saves[nr][rec->do32bit],
+			&shm->stats.pc_edge_source.rq_saves[nr][tmp.do32bit],
 			1UL, __ATOMIC_RELAXED);
 
 	/* Per-syscall errno-source save counter.  Mirror of the rq_sourced

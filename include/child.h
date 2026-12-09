@@ -193,7 +193,7 @@ struct childdata {
 	 * shm->stats.syscall_wedge.count[] / childop_wedge_count[] in
 	 * include/stats.h for the exit_reason=19 motivation. */
 	bool wedge_accounted;
-	bool wedge_do32;
+	uint8_t wedge_do32;	/* not bool: see syscallrecord.do32bit */
 	unsigned int wedge_nr;
 	enum child_op_type wedge_op_type;
 	struct timespec wedge_start_tp;

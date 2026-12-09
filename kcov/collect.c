@@ -510,8 +510,10 @@ static void kcov_account_per_syscall(struct kcov_child *kc, unsigned int nr,
 	 * pre-existing reader (per_syscall_calls_abi() and the
 	 * frontier / cold-skip / warm-reserve callers above it, the
 	 * kcov_diag dump and the persist priors emitter) keeps
-	 * reading from the same array.  do32 is a bool so the
-	 * ternary keeps the index in {0, 1}. */
+	 * reading from the same array.  do32 is 0 or 1 because
+	 * kcov_collect()'s bool parameter normalised the record's
+	 * uint8_t do32bit; a ternary on a bool lvalue compiles to
+	 * nothing, so it could not keep a stray byte in range. */
 	{
 		struct childdata *ccps = this_child();
 

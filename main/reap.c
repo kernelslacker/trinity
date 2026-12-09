@@ -56,6 +56,7 @@ time_t *spawn_times;
  */
 void reap_child(struct childdata *child, int childno, bool child_dead)
 {
+	unsigned int wedge_nr;
 	pid_t pid;
 
 	if (child == NULL)
@@ -77,9 +78,10 @@ void reap_child(struct childdata *child, int childno, bool child_dead)
 	 * clamps the childop index on capture; the range check below is
 	 * belt-and-braces.  Clear the latch so no later path accounts the
 	 * same wedge twice (clean_childdata() clears it again for the next
-	 * occupant). */
-	if (child->wedge_accounted &&
-	    child->wedge_nr < MAX_NR_SYSCALL) {
+	 * occupant).  childdata is shared memory: the wedge_nr that passed
+	 * the bound check is the one that indexes. */
+	wedge_nr = child->wedge_nr;
+	if (child->wedge_accounted && wedge_nr < MAX_NR_SYSCALL) {
 		struct timespec now;
 		unsigned long long elapsed_us = 0;
 		unsigned int wop;
@@ -101,7 +103,7 @@ void reap_child(struct childdata *child, int childno, bool child_dead)
 		 * The per-childop total_us close-out stays unconditional
 		 * (range-checked wop is the authoritative axis). */
 		if (child->wedge_op_type == CHILD_OP_SYSCALL) {
-			__atomic_add_fetch(&shm->stats.syscall_wedge.total_us[child->wedge_nr][child->wedge_do32],
+			__atomic_add_fetch(&shm->stats.syscall_wedge.total_us[wedge_nr][child->wedge_do32 != 0],
 					   elapsed_us, __ATOMIC_RELAXED);
 		}
 
