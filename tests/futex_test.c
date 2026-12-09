@@ -1,12 +1,13 @@
 /*
- * Self-check for futex's sanitiser: a WAIT-family op leaves it with the
- * short timeout utime is clamped to, whichever futex words were picked,
- * never the address the generator drew, whose bytes the kernel would
- * take as a wait of any length.  A compat call reads the slot as its low
- * 32 bits, and a time32 one the timeout as an old_timespec32, so the
- * clamp must sit below 4 GiB in that layout for one, and so must the
- * futex words, where a mapping there can hold them.  A PI op is told by
- * its command, as the kernel decodes the op.
+ * Self-check for futex's sanitiser and final-slot hook: a call whose final
+ * op is a timed wait reaches the kernel with the short timeout utime is
+ * clamped to, whichever futex words were picked and whatever op the
+ * sanitiser built, never the address the generator drew, whose bytes the
+ * kernel would take as a wait of any length.  A compat call reads the
+ * slot as its low 32 bits, and a time32 one the timeout as an
+ * old_timespec32, so the clamp must sit below 4 GiB in that layout for
+ * one, and so must the futex words, where a mapping there can hold them.
+ * A PI op is told by its command, as the kernel decodes the op.
  */
 
 #include <limits.h>
@@ -18,6 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "arg_coupling.h"	/* validate_arg_coupling */
 #include "child.h"		/* struct childdata */
 #include "debug.h"		/* BUG */
 #include "arch.h"		/* page_size */
@@ -156,6 +158,11 @@ void futex_self_check(void);
 void futex_self_check(void)
 {
 	static const struct timespec drawn = { .tv_sec = LONG_MAX };
+	static const unsigned long rewritten_to[] = {
+		FUTEX_WAIT,
+		FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG | FUTEX_CLOCK_REALTIME,
+		FUTEX_LOCK_PI2,
+	};
 	static struct childdata compat;
 	struct syscallrecord rec, *crec = &compat.syscall;
 	bool armed = false;
@@ -172,11 +179,39 @@ void futex_self_check(void)
 		rec.a2 = FUTEX_WAIT;
 		rec.a4 = (unsigned long) &drawn;
 		syscall_futex.sanitise(&rec);
+		if (validate_arg_coupling(&rec, &syscall_futex) != 0)
+			BUG("futex: a FUTEX_WAIT was refused");
 
 		ts = (const struct timespec *) rec.a4;
 		if (ts == &drawn || ts->tv_sec > 1 || ts->tv_nsec >= 5000000)
 			BUG("futex: a FUTEX_WAIT kept the timeout the generator drew");
 	}
+
+	/* A WAKE the sanitiser built and a rewrite turned into a timed wait,
+	 * by the command whatever modifiers it carries, is clamped all the
+	 * same; one left a CMP_REQUEUE keeps its slot, nr_requeue to it. */
+	for (i = 0; i < ARRAY_SIZE(rewritten_to); i++) {
+		const struct timespec *ts;
+
+		memset(&rec, 0, sizeof(rec));
+		rec.a2 = FUTEX_WAKE;
+		syscall_futex.sanitise(&rec);
+		rec.a2 = rewritten_to[i];
+		rec.a4 = (unsigned long) &drawn;
+		if (validate_arg_coupling(&rec, &syscall_futex) != 0)
+			BUG("futex: a rewritten op was refused");
+
+		ts = (const struct timespec *) rec.a4;
+		if (ts == &drawn || ts->tv_sec > 1 || ts->tv_nsec >= 5000000)
+			BUG("futex: a rewrite onto a timed wait kept the timeout the generator drew");
+	}
+	memset(&rec, 0, sizeof(rec));
+	rec.a2 = FUTEX_WAKE;
+	syscall_futex.sanitise(&rec);
+	rec.a2 = FUTEX_CMP_REQUEUE;
+	rec.a4 = 3;
+	if (validate_arg_coupling(&rec, &syscall_futex) != 0 || rec.a4 != 3)
+		BUG("futex: a CMP_REQUEUE's nr_requeue was taken for a timeout");
 
 	/* A sanitiser builds the call in this_child()'s record, whose
 	 * being compat sends its buffers to the low pool. */
@@ -190,6 +225,8 @@ void futex_self_check(void)
 		crec->a2 = FUTEX_WAIT;
 		crec->a4 = (unsigned long) &drawn;
 		syscall_futex.sanitise(crec);
+		if (validate_arg_coupling(crec, &syscall_futex) != 0)
+			BUG("futex: a compat FUTEX_WAIT was refused");
 
 		if (crec->a4 > UINT32_MAX)
 			BUG("futex: a compat call's timeout lies past 4 GiB");

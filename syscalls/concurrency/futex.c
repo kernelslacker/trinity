@@ -298,8 +298,6 @@ static inline int random_futex_wake_op(void)
  */
 static void sanitise_futex(struct syscallrecord *rec)
 {
-	static __thread struct timespec utime_clamp;
-	struct timespec *utime;
 	struct __lock *lock1, *lock2;
 
 	if (RAND_BOOL() && futex_pi_cmd(rec->a2))
@@ -396,45 +394,6 @@ static void sanitise_futex(struct syscallrecord *rec)
 	}
 
 out_setclock:
-	/*
-	 * utime (a4) is declared ARG_ADDRESS, so the generic generator
-	 * points it at an arbitrary VA.  For WAIT-family ops the kernel
-	 * reads those bytes as struct timespec; tv_sec is treated as a
-	 * time_t and is >2^31 about half the time, parking the child in
-	 * FUTEX_WAIT past the in-child alarm(1) dodges (alarm-syscall
-	 * race, rt-mutex PI paths, transient D-state) until the parent's
-	 * 30s SIGKILL.  Clamp to a <=5 ms relative timespec instead, on
-	 * every branch: the generator's op is as likely a WAIT whichever
-	 * futex words were picked.
-	 */
-	switch (rec->a2) {
-	case FUTEX_WAIT:
-	case FUTEX_WAIT_PRIVATE:
-	case FUTEX_WAIT_BITSET:
-	case FUTEX_WAIT_BITSET_PRIVATE:
-	case FUTEX_WAIT_REQUEUE_PI:
-	case FUTEX_WAIT_REQUEUE_PI_PRIVATE:
-	case FUTEX_LOCK_PI:
-	case FUTEX_LOCK_PI_PRIVATE:
-	case FUTEX_LOCK_PI2:
-	case FUTEX_LOCK_PI2_PRIVATE:
-		/*
-		 * From the call's pool, which a compat call, reading the
-		 * slot as its low 32 bits, can reach; the per-thread
-		 * scratch only when the pool has none to give.
-		 */
-		utime = get_writable_struct(sizeof(*utime));
-		if (utime == NULL)
-			utime = &utime_clamp;
-		utime->tv_sec = rnd_modulo_u32(2);
-		utime->tv_nsec = rnd_modulo_u32(5 * 1000 * 1000);
-		time_struct_for_abi(rec, utime, 1);
-		rec->a4 = (unsigned long) utime;
-		break;
-	default:
-		break;
-	}
-
 	switch (rec->a2) {
 	case FUTEX_WAIT:
 	case FUTEX_WAIT_PRIVATE:
@@ -488,6 +447,50 @@ out_setclock:
 	}
 }
 
+/*
+ * utime (a4) is declared ARG_ADDRESS, so the generic generator points it
+ * at an arbitrary VA, which SKIP_BLANKET_SCRUB leaves there.  The timed
+ * waits (futex_cmd_has_timeout()) read those bytes as struct timespec;
+ * tv_sec is treated as a time_t and is >2^31 about half the time, parking
+ * the child in FUTEX_WAIT past the in-child alarm(1) dodges (alarm-syscall
+ * race, rt-mutex PI paths, transient D-state) until the parent's 30s
+ * SIGKILL.  So a call whose final op is one of them gets a relative
+ * timespec of at most a second and 5 ms instead.  The final op, not the
+ * one the sanitiser built: chain substitution or a RedQueen pin can
+ * rewrite a2 after it, and the commonest substitute, 0, is FUTEX_WAIT.
+ */
+static int vet_final_futex(struct syscallrecord *rec,
+			   const struct syscallentry *entry __unused__)
+{
+	static __thread struct timespec utime_clamp;
+	struct timespec *utime;
+
+	switch ((int) rec->a2 & FUTEX_OP_CMD_MASK) {
+	case FUTEX_WAIT:
+	case FUTEX_WAIT_BITSET:
+	case FUTEX_WAIT_REQUEUE_PI:
+	case FUTEX_LOCK_PI:
+	case FUTEX_LOCK_PI2:
+		break;
+	default:
+		return 0;
+	}
+
+	/*
+	 * From the call's pool, which a compat call, reading the slot as its
+	 * low 32 bits, can reach; the per-thread scratch only when the pool
+	 * has none to give.
+	 */
+	utime = get_writable_struct(sizeof(*utime));
+	if (utime == NULL)
+		utime = &utime_clamp;
+	utime->tv_sec = rnd_modulo_u32(2);
+	utime->tv_nsec = rnd_modulo_u32(5 * 1000 * 1000);
+	time_struct_for_abi(rec, utime, 1);
+	rec->a4 = (unsigned long) utime;
+	return 0;
+}
+
 static void post_futex(struct syscallrecord *rec)
 {
 	/*
@@ -523,6 +526,7 @@ struct syscallentry syscall_futex = {
 	/* Not REEXEC_SANITISE_OK: calls setpriority() + may acquire a futex lock (futex_trylock_or_wait). */
 	.flags = NEED_ALARM | IGNORE_ENOSYS | SKIP_BLANKET_SCRUB,
 	.sanitise = sanitise_futex,
+	.vet_final = vet_final_futex,
 	.post = post_futex,
 	.group = GROUP_IPC,
 };
