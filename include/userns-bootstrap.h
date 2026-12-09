@@ -23,12 +23,15 @@
  *
  * Returns:
  *    0      fn(arg) ran inside the namespace stack.
- *   -EPERM  unshare(CLONE_NEWUSER) was refused by the kernel (the
- *           typical cause is a hardened policy:
- *           user.max_user_namespaces=0 or
- *           kernel.unprivileged_userns_clone=0).  The caller should
- *           latch CHILDOP_LATCH_NS_UNSUPPORTED and stop retrying for
- *           the lifetime of the trinity child.
+ *   -EPERM  unshare(CLONE_NEWUSER) was refused by the kernel: a
+ *           chrooted caller, one whose ids the parent namespace does
+ *           not map, an LSM, a distro's
+ *           kernel.unprivileged_userns_clone=0, or a seccomp filter the
+ *           child installed.  Most of those are the child's own, so the
+ *           caller should stop retrying for the lifetime of the trinity
+ *           child and latch nothing for the fleet.
+ *           user.max_user_namespaces=0 answers ENOSPC, which comes back
+ *           as -EAGAIN.
  *   -EAGAIN transient setup failure -- fork() failed, an id-map or
  *           setgroups write failed, the secondary unshare() failed,
  *           or the grandchild died unexpectedly.  Caller should skip

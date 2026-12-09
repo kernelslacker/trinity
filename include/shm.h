@@ -326,14 +326,14 @@ struct shm_s {
 	int newnet_in_flight;
 
 	/* vsock-transport-churn per-grandchild unsupported latch
-	 * (childops/net/vsock-transport-churn.c).  Write sites include
+	 * (childops/net/vsock-transport-churn.c).  The write site is
 	 * vsock_transport_iter_setup() (AF_VSOCK socket()/bind() reject)
 	 * which fires from both the parent iter_one path and the
-	 * userns_run_in_ns() grandchild's iter_one_in_fresh_netns path,
-	 * plus the outer wrapper -EPERM branch; a process-local static
-	 * would die with the grandchild and every subsequent invocation
-	 * would re-attempt the same unsupported AF_VSOCK setup.  See
-	 * Documentation/shm-state.md (Per-childop feature-absent latches). */
+	 * userns_run_in_ns() grandchild's iter_one_in_fresh_netns path; a
+	 * process-local static would die with the grandchild and every
+	 * subsequent invocation would re-attempt the same unsupported
+	 * AF_VSOCK setup.  See Documentation/shm-state.md (Per-childop
+	 * feature-absent latches). */
 	bool vsock_transport_churn_ns_unsupported;
 
 	/*

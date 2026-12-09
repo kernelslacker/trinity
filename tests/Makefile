@@ -77,8 +77,15 @@ LDFLAGS		+= -Wl,--wrap=close
 # an AF_NETLINK socket() returns; genl_ops_test.c hands the genl family
 # resolver a unix socketpair that carries a canned controller reply.
 # Unhooked, an AF_NETLINK request fails, so no test can open a real
-# netlink socket; every other domain goes to the real call.
+# netlink socket; every other domain goes to the real call, an AF_VSOCK
+# one too unless vsock_transport_churn_test.c has set its hook.
 LDFLAGS		+= -Wl,--wrap=socket
+
+# userns_run_in_ns() stand-in: vsock_transport_churn_test.c wraps it so a
+# test can answer the call as a refused user namespace does, with no
+# grandchild; unarmed, userns_bootstrap_test.c and every other caller get
+# the real helper.
+LDFLAGS		+= -Wl,--wrap=userns_run_in_ns
 
 # kill probe injection: fake_parent.c wraps kill() so a test can fail a
 # kill(pid, 0) probe with any errno and count the probes.  The wrapper
@@ -1467,6 +1474,12 @@ FAKE_SRCS	+= rxrpc_key_install_test.c
 # fake_fds.c's hooks.
 PARENT_SRCS	+= $(TOP)/childops/net/sockmap-fin.c
 FAKE_SRCS	+= sockmap_fin_test.c
+
+# childops/net/vsock-transport-churn.c brings the vsock_transport_churn
+# childop, whose latches vsock_transport_churn_test.c drives through the
+# AF_VSOCK socket() hook of fake_net.c and a userns_run_in_ns() stand-in.
+PARENT_SRCS	+= $(TOP)/childops/net/vsock-transport-churn.c
+FAKE_SRCS	+= vsock_transport_churn_test.c
 
 # syscalls/concurrency/futex_wait.c brings futex_wait's sanitiser, whose
 # futex word and timeout futex_wait_test.c checks on a compat call.

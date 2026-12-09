@@ -39,15 +39,14 @@
  * as setup_failed (the #else branch below). */
 #if __has_include(<linux/vm_sockets.h>)
 
-/* Latch lives in shm (shm->vsock_transport_churn_ns_unsupported).
- * Write sites include vsock_transport_iter_setup() (AF_VSOCK socket() /
- * bind() rejection) which is called from both the parent-side iter_one
- * path AND the userns_run_in_ns() grandchild's iter_one_in_fresh_netns
- * path, plus the outer wrapper -EPERM branch.  Grandchild-side writes
- * to a process-local static would die with the grandchild on _exit()
- * and every subsequent invocation would re-attempt the same
- * unsupported AF_VSOCK setup.  RELAXED atomic load/store is safe:
- * only false -> true, idempotent write. */
+/* Latch lives in shm (shm->vsock_transport_churn_ns_unsupported).  Its
+ * one write site is vsock_transport_iter_setup() (AF_VSOCK socket() /
+ * bind() rejection), called from both the parent-side iter_one path AND
+ * the userns_run_in_ns() grandchild's iter_one_in_fresh_netns path.
+ * Grandchild-side writes to a process-local static would die with the
+ * grandchild on _exit() and every subsequent invocation would
+ * re-attempt the same unsupported AF_VSOCK setup.  RELAXED atomic
+ * load/store is safe: only false -> true, idempotent write. */
 static bool ns_unsupported_vsock_transport_churn(void)
 {
 	return __atomic_load_n(&shm->vsock_transport_churn_ns_unsupported,
@@ -59,6 +58,20 @@ static void mark_ns_unsupported_vsock_transport_churn(void)
 	__atomic_store_n(&shm->vsock_transport_churn_ns_unsupported, true,
 			 __ATOMIC_RELAXED);
 }
+
+/*
+ * The fresh-netns variant's userns_run_in_ns() answered -EPERM.  Unlike a
+ * kernel without AF_VSOCK, that can be this child's alone: create_user_ns()
+ * refuses a chrooted caller (a fuzzed chroot() makes one) and one whose ids
+ * the parent namespace does not map, and the grandchild inherits a seccomp
+ * filter the child installed.  So the latch is a static, held for this
+ * child's life, and the plain iteration, which needs no user namespace,
+ * takes the variant's place; a refusal that is the host's (an LSM, a
+ * distro's unprivileged_userns_clone=0) costs each child one failed fork.
+ * user.max_user_namespaces=0 is ENOSPC, which comes back as -EAGAIN and is
+ * retried.
+ */
+static bool userns_refused;
 
 #define VS_OUTER_BASE			4U
 #define VS_OUTER_CAP			16U
@@ -433,25 +446,8 @@ static void iter_one_in_fresh_netns(struct childdata *child,
 	int rc;
 
 	rc = userns_run_in_ns(CLONE_NEWNET, iter_one_in_fresh_netns_fn, &ctx);
-	if (rc == -EPERM) {
-		/* Hardened policy refused CLONE_NEWUSER
-		 * (user.max_user_namespaces=0 or
-		 * kernel.unprivileged_userns_clone=0).  Latch so the outer
-		 * loop stops retrying for the rest of this child's life. */
-		mark_ns_unsupported_vsock_transport_churn();
-		/* child->op_type lives in shared memory and can be scribbled
-		 * by a poisoned-arena write from a sibling; bounds-check the
-		 * snapshot before indexing the NR_CHILD_OP_TYPES-sized stats
-		 * array, mirroring the child.c dispatch loop guard. */
-		{
-			const enum child_op_type op = child->op_type;
-			if ((int) op >= 0 && op < NR_CHILD_OP_TYPES)
-				__atomic_store_n(&shm->stats.childop.latch_reason[op],
-						 CHILDOP_LATCH_NS_UNSUPPORTED,
-						 __ATOMIC_RELAXED);
-		}
-		return;
-	}
+	if (rc == -EPERM)
+		userns_refused = true;
 	/* rc < 0 (other): transient grandchild setup failure -- fork,
 	 * id-map write, or secondary CLONE_NEWNET unshare refused.  Skip
 	 * this iteration without latching; the failure is not policy and
@@ -784,7 +780,8 @@ bool vsock_transport_churn(struct childdata *child)
 		if (budget_elapsed_ns(&t_outer, VS_WALL_CAP_NS))
 			break;
 
-		if (rnd_modulo_u32(100U) < VS_UNSHARE_VARIANT_PCT)
+		if (!userns_refused &&
+		    rnd_modulo_u32(100U) < VS_UNSHARE_VARIANT_PCT)
 			iter_one_in_fresh_netns(child, &t_outer);
 		else
 			iter_one(child, &t_outer, &direct_calls);

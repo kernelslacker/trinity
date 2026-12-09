@@ -4,7 +4,7 @@
  * protocol table, so a draw falls back to a random type.  Nothing
  * disables a family, so the search for the next enabled one aborts.
  * Also the socket() seam every netlink socket of the test binary goes
- * through.
+ * through, and an AF_VSOCK one for the test that hooks it.
  */
 
 #include <errno.h>
@@ -28,10 +28,18 @@ const struct protoptr net_protocols[TRINITY_PF_MAX];
  */
 int (*fake_netlink_socket)(int type, int protocol);
 
+/*
+ * What an AF_VSOCK socket() returns while a test has set this; unset, the
+ * call goes to the kernel, which no test relies on.
+ */
+int (*fake_vsock_socket)(int type, int protocol);
+
 int __real_socket(int domain, int type, int protocol);
 int __wrap_socket(int domain, int type, int protocol);
 int __wrap_socket(int domain, int type, int protocol)
 {
+	if (domain == AF_VSOCK && fake_vsock_socket != NULL)
+		return fake_vsock_socket(type, protocol);
 	if (domain != AF_NETLINK)
 		return __real_socket(domain, type, protocol);
 	if (fake_netlink_socket == NULL) {
