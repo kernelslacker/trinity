@@ -7,6 +7,7 @@
  * them.  The object pool is a fake.
  */
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -74,6 +75,19 @@ static struct object objs[8];
 static unsigned int nr_objs;
 static unsigned int model_features = IORING_FEAT_SINGLE_MMAP;
 
+/* Setup flags of a ring a task other than the children owns the
+ * submissions of, or that takes only polled I/O. */
+#define UNSHARED_RING_FLAGS	(IORING_SETUP_SQPOLL | IORING_SETUP_IOPOLL | \
+				 IORING_SETUP_SINGLE_ISSUER | \
+				 IORING_SETUP_DEFER_TASKRUN)
+
+/* The rings the model refuses, as a kernel that cannot make them would. */
+static enum {
+	REFUSE_NONE,
+	REFUSE_CQSIZE,
+	REFUSE_SHAREABLE,
+} model_refuses;
+
 /* io_uring_setup() as far as the provider looks: the counts and offsets it
  * writes back, and a memfd it maps at IORING_OFF_SQ_RING and
  * IORING_OFF_SQES, holding the SQ ring mask the sanitiser reads. */
@@ -87,6 +101,13 @@ static bool model_io_uring_setup(long number, const unsigned long a[6],
 
 	if (number != __NR_io_uring_setup)
 		return false;
+	if ((model_refuses == REFUSE_CQSIZE &&
+	     (p->flags & IORING_SETUP_CQSIZE)) ||
+	    (model_refuses == REFUSE_SHAREABLE &&
+	     !(p->flags & UNSHARED_RING_FLAGS))) {
+		*ret = -EINVAL;
+		return true;
+	}
 	if (!(p->flags & IORING_SETUP_CQSIZE))
 		p->cq_entries = 2 * entries;
 	p->sq_entries = entries;
@@ -189,6 +210,37 @@ static void destroy_rings(void)
 	nr_objs = 0;
 	if (get_io_uring_ring() != NULL)
 		BUG("io_uring_enter: a destroyed ring stayed published");
+}
+
+/*
+ * The provider publishes a ring every child may submit to: the CQSIZE
+ * one, whose CQ is the deepest, when the kernel makes them all; without
+ * it the next; and none when the kernel makes only rings whose
+ * submissions the parent, or an SQ thread running as the parent, owns.
+ */
+static void check_published(void)
+{
+	const struct io_uringobj *ring;
+
+	make_rings();
+	ring = get_io_uring_ring();
+	if (ring == NULL || ring->setup_flags != IORING_SETUP_CQSIZE)
+		BUG("io_uring_enter: the published ring is not the CQSIZE one");
+	destroy_rings();
+
+	model_refuses = REFUSE_CQSIZE;
+	make_rings();
+	ring = get_io_uring_ring();
+	if (ring == NULL || ring->setup_flags != IORING_SETUP_CLAMP)
+		BUG("io_uring_enter: without a CQSIZE ring the CLAMP one is not published");
+	destroy_rings();
+
+	model_refuses = REFUSE_SHAREABLE;
+	make_rings();
+	if (get_io_uring_ring() != NULL)
+		BUG("io_uring_enter: a ring the children cannot submit to was published");
+	destroy_rings();
+	model_refuses = REFUSE_NONE;
 }
 
 /* What one SQE must hold, whichever child built it: an op safe beside
@@ -342,6 +394,7 @@ void io_uring_enter_self_check(void)
 		BUG("io_uring_enter: an earlier suite left a protected fd below the base");
 
 	check_split_cq();
+	check_published();
 	make_rings();
 	build_sqes(POOL_FD, POOL_FD);
 	/* Protected here, and another child's: where children park theirs. */

@@ -220,8 +220,8 @@ static void sanitise_io_uring_enter(struct syscallrecord *rec)
 	 *
 	 * The post-fork visibility hole (rings whose sq_ring/sqes are mapped
 	 * only in the regen-caller's VA) is closed at the publication site:
-	 * shm->mapped_ring is now init-phase-gated in open_io_uring_fd_config(),
-	 * so post-fork regen rings never reach this load.
+	 * shm->mapped_ring is published only from init_io_uring_fds(), before
+	 * fork, so post-fork regen rings never reach this load.
 	 */
 	if (ring == NULL || ring->sq_ring == NULL || ring->sqes == NULL ||
 	    ring->sq_entries == 0 || ring->sqe_mem == NULL)

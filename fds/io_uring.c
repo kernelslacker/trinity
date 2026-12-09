@@ -60,17 +60,20 @@ struct trinity_io_uring_params {
 
 /* Ring topologies to create at startup.  Varied flags exercise different
  * kernel submission/completion paths.  Failures are silently skipped —
- * SQPOLL and IOPOLL require privileges or hardware that may not be present. */
+ * SQPOLL and IOPOLL require privileges or hardware that may not be present.
+ * @publish marks the rings the children may submit to: see
+ * open_io_uring_fd_config(). */
 static const struct {
 	unsigned int entries;
 	unsigned int flags;
+	bool publish;
 } ring_configs[] = {
-	{ 4,  0 },
-	{ 16, IORING_SETUP_CLAMP },
-	{ 32, IORING_SETUP_CQSIZE },
-	{ 8,  IORING_SETUP_SQPOLL },
-	{ 4,  IORING_SETUP_IOPOLL },
-	{ 8,  IORING_SETUP_SINGLE_ISSUER | IORING_SETUP_DEFER_TASKRUN },
+	{ 4,  0, true },
+	{ 16, IORING_SETUP_CLAMP, true },
+	{ 32, IORING_SETUP_CQSIZE, true },
+	{ 8,  IORING_SETUP_SQPOLL, false },
+	{ 4,  IORING_SETUP_IOPOLL, false },
+	{ 8,  IORING_SETUP_SINGLE_ISSUER | IORING_SETUP_DEFER_TASKRUN, false },
 };
 
 /*
@@ -131,7 +134,7 @@ static void io_uring_dump(struct object *obj, enum obj_scope scope)
 }
 
 static int open_io_uring_fd_config(unsigned int entries, unsigned int flags,
-				   bool init_phase)
+				   bool publish)
 {
 #ifdef __NR_io_uring_setup
 	struct trinity_io_uring_params params;
@@ -220,36 +223,26 @@ static int open_io_uring_fd_config(unsigned int entries, unsigned int flags,
 	add_object(obj, OBJ_GLOBAL, OBJ_FD_IO_URING);
 
 	/*
-	 * Publish to shm->mapped_ring only for rings created during the
-	 * pre-fork init phase.  An init-time ring's sq_ring/sqes mappings
-	 * are inherited at the same VA by every child via fork(), which
-	 * is what get_io_uring_ring() consumers (sanitise_io_uring_enter
-	 * reading sq_off_mask via ring->sq_ring) need.  RELEASE store
-	 * pairs with the child-side ACQUIRE in get_io_uring_ring().
-	 *
-	 * Last-init-wins is deliberate: init_io_uring_fds() iterates
-	 * ring_configs[] and each successful open_io_uring_fd_config()
-	 * overwrites shm->mapped_ring with its own ring.  Downstream
-	 * consumers (io_uring_enter / io_uring_register sanitisers,
-	 * sanitise_io_uring_register cross-ring checks) only need ONE
-	 * valid set of inherited mappings; every ring populated in this
-	 * loop has equally usable sq_ring/sqes pointers because they
-	 * were all mapped pre-fork in the same parent VA space.  The
-	 * final iteration's ring is the one whose pointers survive
-	 * publication, but the choice is arbitrary by design.
-	 *
-	 * If a future caller needs a per-config ring (e.g. one whose
-	 * IORING_SETUP_* flags it can read off the obj), the right move
-	 * is a mapped_ring[] array indexed by config idx rather than
-	 * dropping the gate -- post-fork callers must not republish
-	 * because their mappings are not visible in other children.
+	 * Publish the ring the children submit to and register on.  Its
+	 * mappings, made here before fork, lie at the same address in every
+	 * child, which sanitise_io_uring_enter() needs; a ring made after
+	 * fork must never be published.  Only a ring every child may submit
+	 * to qualifies: an SQPOLL ring's SQ thread runs with the parent's
+	 * creds, files and mm, so a child's SQEs would run as the parent; a
+	 * SINGLE_ISSUER ring answers every task but the parent with -EEXIST,
+	 * submitting or registering (io_uring/tctx.c, register.c); an IOPOLL
+	 * one takes polled O_DIRECT I/O alone.  Of those that qualify the
+	 * last made wins, the CQSIZE ring with the deepest CQ.  The parent
+	 * registers no personality on it: an SQE naming one would run with
+	 * the parent's creds.  RELEASE pairs with the child-side ACQUIRE in
+	 * get_io_uring_ring().
 	 */
-	if (init_phase)
+	if (publish)
 		__atomic_store_n(&shm->mapped_ring, ring, __ATOMIC_RELEASE);
 
 	return true;
 #else
-	(void)entries; (void)flags;
+	(void)entries; (void)flags; (void)publish;
 	return false;
 #endif
 }
@@ -278,7 +271,7 @@ static int init_io_uring_fds(void)
 	for (i = 0; i < ARRAY_SIZE(ring_configs); i++)
 		count += open_io_uring_fd_config(ring_configs[i].entries,
 						 ring_configs[i].flags,
-						 true);
+						 ring_configs[i].publish);
 	return count > 0;
 }
 
