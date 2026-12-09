@@ -1,21 +1,93 @@
 # syscall-table-numbers.baseline
 #
 # Slots whose descriptor goes by another name than the kernel's call at
-# that number: an old-ABI call given the descriptor of the newer one that
-# takes the same arguments (oldstat, oldlstat, oldolduname, olduname), or
-# a call trinity names after the one it superseded (umount2, _newselect,
-# ugetrlimit).  <table>:<slot>:<descriptor>.
+# that number, because it is named for the function the kernel runs
+# there (sys_newstat runs stat, sys_lchown16 runs lchown on a table with
+# 16-bit uids, sys_umount runs umount2).  One <table>:<slot>:<descriptor>
+# per line, then the kernel's name for the slot and the function it runs.
 #
-# This list only shrinks.  A line fails once its slot holds its own
-# syscall.
+# A line says a descriptor stands in for the call on purpose, and needs
+# its reason; a slot holding the wrong descriptor is fixed, not listed.
+# A line fails once its slot holds its own syscall, where the numbering
+# source names the slot.
 
-include/syscalls-i386.h:18:stat
-include/syscalls-i386.h:52:umount
-include/syscalls-i386.h:59:olduname
-include/syscalls-i386.h:84:lstat
-include/syscalls-i386.h:109:uname
-include/syscalls-i386.h:142:select
-include/syscalls-i386.h:191:getrlimit
-include/syscalls-arm.h:52:umount
-include/syscalls-arm.h:142:select
-include/syscalls-arm.h:191:getrlimit
+include/syscalls-x86_64.h:4:newstat            # stat, run by sys_newstat
+include/syscalls-x86_64.h:5:newfstat           # fstat, run by sys_newfstat
+include/syscalls-x86_64.h:6:newlstat           # lstat, run by sys_newlstat
+include/syscalls-x86_64.h:166:umount           # umount2, run by sys_umount
+include/syscalls-i386.h:16:lchown16            # lchown, run by sys_lchown16
+include/syscalls-i386.h:18:stat                # oldstat, run by sys_stat
+include/syscalls-i386.h:22:oldumount           # umount, run by sys_oldumount
+include/syscalls-i386.h:23:setuid16            # setuid, run by sys_setuid16
+include/syscalls-i386.h:24:getuid16            # getuid, run by sys_getuid16
+include/syscalls-i386.h:46:setgid16            # setgid, run by sys_setgid16
+include/syscalls-i386.h:47:getgid16            # getgid, run by sys_getgid16
+include/syscalls-i386.h:49:geteuid16           # geteuid, run by sys_geteuid16
+include/syscalls-i386.h:50:getegid16           # getegid, run by sys_getegid16
+include/syscalls-i386.h:52:umount              # umount2, run by sys_umount
+include/syscalls-i386.h:59:olduname            # oldolduname, run by sys_olduname
+include/syscalls-i386.h:70:setreuid16          # setreuid, run by sys_setreuid16
+include/syscalls-i386.h:71:setregid16          # setregid, run by sys_setregid16
+include/syscalls-i386.h:80:getgroups16         # getgroups, run by sys_getgroups16
+include/syscalls-i386.h:81:setgroups16         # setgroups, run by sys_setgroups16
+include/syscalls-i386.h:84:lstat               # oldlstat, run by sys_lstat
+include/syscalls-i386.h:89:oldreaddir          # readdir, run by sys_old_readdir
+include/syscalls-i386.h:95:fchown16            # fchown, run by sys_fchown16
+include/syscalls-i386.h:106:newstat            # stat, run by sys_newstat
+include/syscalls-i386.h:107:newlstat           # lstat, run by sys_newlstat
+include/syscalls-i386.h:108:newfstat           # fstat, run by sys_newfstat
+include/syscalls-i386.h:109:uname              # olduname, run by sys_uname
+include/syscalls-i386.h:138:setfsuid16         # setfsuid, run by sys_setfsuid16
+include/syscalls-i386.h:139:setfsgid16         # setfsgid, run by sys_setfsgid16
+include/syscalls-i386.h:140:llseek             # _llseek, run by sys_llseek
+include/syscalls-i386.h:142:select             # _newselect, run by sys_select
+include/syscalls-i386.h:164:setresuid16        # setresuid, run by sys_setresuid16
+include/syscalls-i386.h:165:getresuid16        # getresuid, run by sys_getresuid16
+include/syscalls-i386.h:170:setresgid16        # setresgid, run by sys_setresgid16
+include/syscalls-i386.h:171:getresgid16        # getresgid, run by sys_getresgid16
+include/syscalls-i386.h:182:chown16            # chown, run by sys_chown16
+include/syscalls-i386.h:191:getrlimit          # ugetrlimit, run by sys_getrlimit
+include/syscalls-arm.h:16:lchown16             # lchown, run by sys_lchown16
+include/syscalls-arm.h:22:oldumount            # umount, run by sys_oldumount
+include/syscalls-arm.h:23:setuid16             # setuid, run by sys_setuid16
+include/syscalls-arm.h:24:getuid16             # getuid, run by sys_getuid16
+include/syscalls-arm.h:46:setgid16             # setgid, run by sys_setgid16
+include/syscalls-arm.h:47:getgid16             # getgid, run by sys_getgid16
+include/syscalls-arm.h:49:geteuid16            # geteuid, run by sys_geteuid16
+include/syscalls-arm.h:50:getegid16            # getegid, run by sys_getegid16
+include/syscalls-arm.h:52:umount               # umount2, run by sys_umount
+include/syscalls-arm.h:70:setreuid16           # setreuid, run by sys_setreuid16
+include/syscalls-arm.h:71:setregid16           # setregid, run by sys_setregid16
+include/syscalls-arm.h:80:getgroups16          # getgroups, run by sys_getgroups16
+include/syscalls-arm.h:81:setgroups16          # setgroups, run by sys_setgroups16
+include/syscalls-arm.h:95:fchown16             # fchown, run by sys_fchown16
+include/syscalls-arm.h:106:newstat             # stat, run by sys_newstat
+include/syscalls-arm.h:107:newlstat            # lstat, run by sys_newlstat
+include/syscalls-arm.h:108:newfstat            # fstat, run by sys_newfstat
+include/syscalls-arm.h:122:newuname            # uname, run by sys_newuname
+include/syscalls-arm.h:138:setfsuid16          # setfsuid, run by sys_setfsuid16
+include/syscalls-arm.h:139:setfsgid16          # setfsgid, run by sys_setfsgid16
+include/syscalls-arm.h:140:llseek              # _llseek, run by sys_llseek
+include/syscalls-arm.h:142:select              # _newselect, run by sys_select
+include/syscalls-arm.h:164:setresuid16         # setresuid, run by sys_setresuid16
+include/syscalls-arm.h:165:getresuid16         # getresuid, run by sys_getresuid16
+include/syscalls-arm.h:170:setresgid16         # setresgid, run by sys_setresgid16
+include/syscalls-arm.h:171:getresgid16         # getresgid, run by sys_getresgid16
+include/syscalls-arm.h:182:chown16             # chown, run by sys_chown16
+include/syscalls-arm.h:191:getrlimit           # ugetrlimit, run by sys_getrlimit
+include/syscalls-arm.h:341:sync_file_range2    # arm_sync_file_range, run by sys_sync_file_range2
+include/syscalls-aarch64.h:39:umount           # umount2, run by sys_umount
+include/syscalls-aarch64.h:71:sendfile64       # sendfile, run by sys_sendfile64
+include/syscalls-aarch64.h:80:newfstat         # fstat, run by sys_newfstat
+include/syscalls-aarch64.h:160:newuname        # uname, run by sys_newuname
+include/syscalls-aarch64.h:223:fadvise64_64    # fadvise64, run by sys_fadvise64_64
+include/syscalls-riscv64.h:39:umount           # umount2, run by sys_umount
+include/syscalls-riscv64.h:71:sendfile64       # sendfile, run by sys_sendfile64
+include/syscalls-riscv64.h:80:newfstat         # fstat, run by sys_newfstat
+include/syscalls-riscv64.h:160:newuname        # uname, run by sys_newuname
+include/syscalls-riscv64.h:223:fadvise64_64    # fadvise64, run by sys_fadvise64_64
+include/syscalls-loongarch.h:39:umount         # umount2, run by sys_umount
+include/syscalls-loongarch.h:71:sendfile64     # sendfile, run by sys_sendfile64
+include/syscalls-loongarch.h:80:newfstat       # fstat, run by sys_newfstat
+include/syscalls-loongarch.h:160:newuname      # uname, run by sys_newuname
+include/syscalls-loongarch.h:223:fadvise64_64  # fadvise64, run by sys_fadvise64_64

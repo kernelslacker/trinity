@@ -431,11 +431,13 @@ update this section to match `ls scripts/check-static/*.sh`.)
   `<asm/unistd_*.h>` number them; those hold the host's own arch's
   numbers, so the x86_64 and i386 tables are checked on an x86 host,
   where a header that yields no numbers fails the check, and skipped on
-  any other.  An entry may sit at its name's 32-bit-uid or y2038 twin; a
-  name with no number is skipped.  The slots that hold a descriptor by
-  another name on purpose are listed in
-  `scripts/check-static/syscall-table-numbers.baseline`, which only
-  shrinks.
+  any other.  An entry may sit at its name's 32-bit-uid or y2038 twin.  A
+  name with no number is held to its slot instead: where the numbering
+  names the slot the entry must be the call it names, and a slot the
+  numbering leaves unnamed, as host headers older than the table do for
+  its newest calls, is not checked.  The slots that hold a descriptor by
+  another name on purpose are listed, each with its reason, in
+  `scripts/check-static/syscall-table-numbers.baseline`.
 - `track-shared-region-pairing`: every `track_shared_region()` must
   have a matching `untrack_shared_region()` on every cleanup-goto exit
   path that can free or recycle the backing mapping.

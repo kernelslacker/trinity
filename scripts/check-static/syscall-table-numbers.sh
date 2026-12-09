@@ -8,9 +8,12 @@
 # builds.  Without one, the numbers come from the build host's uapi
 # <asm/unistd_*.h>, which hold its own arch's only, so the x86 tables are
 # checked on an x86 host, where both headers must preprocess, and the
-# check is skipped on any other.  An entry whose name has no number is
-# skipped.  An entry may also sit at its name's 32-bit-uid or y2038 twin
-# (__NR_<name>32, __NR_<name>64, __NR_<name>_time64), and
+# check is skipped on any other.  An entry may also sit at its name's
+# 32-bit-uid or y2038 twin (__NR_<name>32, __NR_<name>64,
+# __NR_<name>_time64).  An entry whose name has no number is held to its
+# slot instead: if the numbering source names that slot, the entry must
+# be the call it names.  A slot the source leaves unnamed, as headers
+# older than the table do for its newest calls, is not checked.
 # syscall-table-numbers.baseline lists the slots that hold a descriptor
 # by another name on purpose.
 
@@ -77,9 +80,10 @@ numbers() {
 	' "$LINUS_SRC/$tbl"
 }
 
-baseline=$(grep -v -e '^#' -e '^$' "$BASELINE")
+baseline=$(sed -e 's/#.*$//' -e 's/[[:space:]]*$//' -e '/^$/d' "$BASELINE")
 problems=""
 used=""
+named=""
 checked=""
 unchecked=""
 for pair in $TABLES; do
@@ -90,9 +94,10 @@ for pair in $TABLES; do
 		continue
 	fi
 	checked="$checked $file"
+	named="$named$(printf '%s\n' "$nrs" | awk -v file="$file" '{ print file ":" $2 }')"$'\n'
 	# The #else arm of a config switch is the same slot's other value.
 	found=$(printf '%s\n' "$nrs" | awk -v file="$file" '
-		FNR == NR { nr[$1] = $2; next }
+		FNR == NR { nr[$1] = $2; kernel[$2] = kernel[$2] " __NR_" $1; next }
 		/^#else/ { skip = 1; next }
 		/^#endif/ { skip = 0; next }
 		skip { next }
@@ -116,6 +121,11 @@ for pair in $TABLES; do
 			if (at != "")
 				printf "%s:%d:%s\t%s: slot %d holds syscall_%s, but%s\n",
 					file, idx, name, file, idx, name, at
+			# No number to compare: the entry must be the call the
+			# source names at its slot, if it names one.
+			else if (idx in kernel)
+				printf "%s:%d:%s\t%s: slot %d holds syscall_%s, which has no number on this arch, but the slot is%s\n",
+					file, idx, name, file, idx, name, kernel[idx]
 		}
 	' - "$ROOT/$file")
 	while IFS=$'\t' read -r key detail; do
@@ -141,6 +151,8 @@ for key in $baseline; do
 		*" ${key%%:*} "*) ;;
 		*) continue ;;
 	esac
+	# A slot the numbering source leaves unnamed was not checked.
+	printf '%s' "$named" | grep -Fxq "${key%:*}" || continue
 	printf '%s' "$used" | grep -Fxq "$key" ||
 		problems="$problems$key: baselined, but the slot holds its own syscall"$'\n'
 done
