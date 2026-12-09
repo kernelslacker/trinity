@@ -199,6 +199,16 @@ struct syscallrecord {
 	bool dispatch_args_valid;
 
 	/*
+	 * Bit N set: argument N+1 went to the kernel holding an fd this
+	 * child inherited from the parent's pool and still held, a number
+	 * its fd_hash snapshot maps.  __do_syscall() clears it with the
+	 * state that puts a call in flight and stamps it with the call's
+	 * arguments.  The parent watchdog evicts only these from the pool:
+	 * any other number names an fd of the child's own.
+	 */
+	uint8_t inherited_fd_args;
+
+	/*
 	 * Publish sequence counter for lock-free diagnostic readers.
 	 * Mutated by srec_publish_begin / srec_publish_end (see
 	 * syscall_record.h) which writers bracket around coherent field

@@ -211,6 +211,7 @@ void arg_cleanup_self_check(void);
 void valresult_self_check(void);
 void abi_byte_self_check(void);
 void syscall_alarm_self_check(void);
+void watchdog_evict_self_check(void);
 
 #define DEFAULT_TEST_SEED	0xa17e57ULL
 
@@ -1223,6 +1224,11 @@ int main(int argc, char **argv)
 	printf("  syscall_alarm_self_check ... ");
 	fflush(stdout);
 	syscall_alarm_self_check();
+	printf("OK\n");
+
+	printf("  watchdog_evict_self_check ... ");
+	fflush(stdout);
+	watchdog_evict_self_check();
 	printf("OK\n");
 
 	return 0;

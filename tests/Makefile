@@ -1786,6 +1786,13 @@ FAKE_SRCS	+= abi_byte_test.c
 # event ring the alarm path reaches faked.
 FAKE_SRCS	+= syscall_alarm_test.c
 
+# main/reap-watchdog.c brings check_children_progressing(), whose eviction
+# of a stuck call's fds watchdog_evict_test.c holds to the arguments
+# __do_syscall() stamped as inherited from the pool; dup_pool_test.c's
+# hooks answer for the fd_hash snapshot and remove_object_by_fd().
+PARENT_SRCS	+= $(TOP)/main/reap-watchdog.c
+FAKE_SRCS	+= watchdog_evict_test.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

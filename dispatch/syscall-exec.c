@@ -166,12 +166,22 @@ static bool maybe_inject_fault(struct childdata *child, enum syscallstate state)
  * pooled fd against.  An fd that blocks is usually only busy, so the
  * parent's object and every other child's copy stay.
  */
-static void child_watchdog_drop_fd(int fd, void *ctx)
+static void child_watchdog_drop_fd(int fd, unsigned int slot __unused__,
+				   void *ctx)
 {
 	struct childdata *child = ctx;
 
 	fd_hash_remove_local(fd);
 	child_fd_ring_remove(&child->live_fds, fd);
+}
+
+/* Builds rec->inherited_fd_args from the slots the kernel is handed. */
+static void stamp_inherited_fd(int fd, unsigned int slot, void *ctx)
+{
+	uint8_t *inherited = ctx;
+
+	if (fd_hash_lookup(fd) != NULL)
+		*inherited |= (uint8_t)(1U << slot);
 }
 
 /*
@@ -389,6 +399,7 @@ void __do_syscall(struct syscallrecord *rec, struct syscallentry *entry,
 	struct syscallrecord vetted;
 	unsigned long ret = 0;
 	unsigned long a1, a2, a3, a4, a5, a6;
+	uint8_t inherited = 0;
 	bool fault_armed = false;
 	int saved_errno = 0;
 	int call;
@@ -407,6 +418,9 @@ void __do_syscall(struct syscallrecord *rec, struct syscallentry *entry,
 	 * path; the matching load is paired with the AFTER snapshot
 	 * read inside the post handler. */
 	rec->_canary = REC_CANARY_MAGIC;
+	/* Nothing is stamped until this call's arguments are published
+	 * below: the previous call's stamp names its slots, not ours. */
+	rec->inherited_fd_args = 0;
 	srec_publish_end(rec);
 
 	/* Second blanket_address_scrub() pass, post-publish_end and
@@ -462,6 +476,11 @@ void __do_syscall(struct syscallrecord *rec, struct syscallentry *entry,
 	a4 = vetted.a4;
 	a5 = vetted.a5;
 	a6 = vetted.a6;
+	{
+		unsigned long args[6] = { a1, a2, a3, a4, a5, a6 };
+
+		for_each_fd_arg(entry, args, stamp_inherited_fd, &inherited);
+	}
 	srec_publish_begin(rec);
 	rec->a1 = a1;
 	rec->a2 = a2;
@@ -469,6 +488,7 @@ void __do_syscall(struct syscallrecord *rec, struct syscallentry *entry,
 	rec->a4 = a4;
 	rec->a5 = a5;
 	rec->a6 = a6;
+	rec->inherited_fd_args = inherited;
 	srec_publish_end(rec);
 
 	/* Non-tripwire dispatch-arg snapshot, shared with

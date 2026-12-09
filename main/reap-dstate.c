@@ -334,7 +334,8 @@ struct dstate_fd_print_ctx {
 	unsigned int n;
 };
 
-static void dstate_print_fd_arg(int fd, void *vctx)
+static void dstate_print_fd_arg(int fd, unsigned int slot __unused__,
+				void *vctx)
 {
 	struct dstate_fd_print_ctx *c = vctx;
 	int written;

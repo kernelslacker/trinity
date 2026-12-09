@@ -220,23 +220,29 @@ static void scream_stuck_child(struct childdata *child, int childno,
 struct stuck_fds {
 	int fds[6];
 	unsigned int n;
+	uint8_t inherited;	/* the child's rec->inherited_fd_args */
 };
 
-static void stuck_collect_fd(int fd, void *ctx)
+/* An fd argument the child did not stamp as inherited names an fd of its
+ * own, and the parent's object under that number is an unrelated one. */
+static void stuck_collect_fd(int fd, unsigned int slot, void *ctx)
 {
 	struct stuck_fds *held = ctx;
 
+	if (!(held->inherited & (1U << slot)))
+		return;
 	if (held->n < ARRAY_SIZE(held->fds))
 		held->fds[held->n++] = fd;
 }
 
 /*
- * Retire the fds the stuck syscall holds so the pool does not hand them
- * to the next child.  A call the 1-second alarm interrupts only drops
- * its fds from that child's own view (__do_syscall()), as blocking is
- * what many pooled fds do; a wedge that got this far had no alarm, or
- * one that could not interrupt it.  This decides which fds the fleet
- * keeps fuzzing, so it does not depend on -D.
+ * Retire the fds the stuck syscall inherited from the pool so the pool
+ * does not hand them to the next child.  A call the 1-second alarm
+ * interrupts only drops its fds from that child's own view
+ * (__do_syscall()), as blocking is what many pooled fds do; a wedge
+ * that got this far had no alarm, or one that could not interrupt it.
+ * This decides which fds the fleet keeps fuzzing, so it does not depend
+ * on -D.
  *
  * Run it after the SIGKILL: removing the object closes the parent's
  * copy, and close() calls the file's ->flush on every close, which
@@ -262,7 +268,8 @@ static void stuck_evict_fds(struct childdata *child,
 /*
  * Report the wedged syscall before the kill, while /proc still shows
  * it.  @pstate is the task's /proc state at the stall; its fd arguments
- * go to @held for the caller to evict.
+ * that hold an fd inherited from the pool go to @held for the caller to
+ * evict.
  */
 static void stuck_syscall_info(struct childdata *child, int childno,
 			       char pstate, struct stuck_fds *held)
@@ -275,6 +282,7 @@ static void stuck_syscall_info(struct childdata *child, int childno,
 	pid_t pid;
 	bool do32;
 	enum syscallstate state;
+	uint8_t inherited;
 	bool got;
 
 	pid = __atomic_load_n(&pids[childno], __ATOMIC_RELAXED);
@@ -297,6 +305,7 @@ static void stuck_syscall_info(struct childdata *child, int childno,
 		args[3] = rec->a4;
 		args[4] = rec->a5;
 		args[5] = rec->a6;
+		inherited = rec->inherited_fd_args;
 	}, got);
 
 	if (!got) {
@@ -359,6 +368,7 @@ static void stuck_syscall_info(struct childdata *child, int childno,
 				  promoted ? 1 : 0);
 	}
 
+	held->inherited = inherited;
 	if (state == BEFORE && entry != NULL)
 		for_each_fd_arg(entry, args, stuck_collect_fd, held);
 
@@ -371,15 +381,15 @@ static void stuck_syscall_info(struct childdata *child, int childno,
 		/* Same gate as the child-side watchdog in __do_syscall():
 		 * fd_arg_mask plus the ARG_SOCKETINFO-in-slot-0 mirror.
 		 * Outside that gate the syscall has no fd-bearing args at
-		 * all, so leave fdstr empty rather than print "(no fds)"
-		 * for every stuck non-fd syscall. */
+		 * all, so leave fdstr empty rather than print "(no pooled
+		 * fds)" for every stuck non-fd syscall. */
 		uint8_t gate = entry->fd_arg_mask;
 		if (entry->argtype[0] == ARG_SOCKETINFO)
 			gate |= 0x01;
 
 		if (gate != 0) {
 			if (held->n == 0) {
-				snprintf(fdstr, sizeof(fdstr), "(no fds)");
+				snprintf(fdstr, sizeof(fdstr), "(no pooled fds)");
 			} else if (held->n == 1) {
 				snprintf(fdstr, sizeof(fdstr), "(fd = %d)",
 					 held->fds[0]);

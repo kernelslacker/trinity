@@ -185,14 +185,15 @@ const char *fd_provider_name(enum objecttype type);
 
 /*
  * Walk every fd-bearing arg slot in entry's argtype[].  args[0..5] holds
- * the per-slot syscall argument values (a1..a6).  cb(fd, ctx) is invoked
- * once per slot whose argtype is is_fdarg(), plus argtype[0] == ARG_SOCKETINFO
- * (post-sanitise slot 0 holds the resulting fd, not the socketinfo struct;
- * is_fdarg() does not cover that case so we mirror it explicitly here).
+ * the per-slot syscall argument values (a1..a6).  cb(fd, slot, ctx) is
+ * invoked, slot 0-based, once per slot whose argtype is is_fdarg(), plus
+ * argtype[0] == ARG_SOCKETINFO (post-sanitise slot 0 holds the resulting
+ * fd, not the socketinfo struct; is_fdarg() does not cover that case so
+ * we mirror it explicitly here).
  * Values whose raw arg exceeds max_files_rlimit.rlim_cur are skipped.
  * No locking: caller owns a stable snapshot of args[].
  */
-typedef void (*fd_arg_cb)(int fd, void *ctx);
+typedef void (*fd_arg_cb)(int fd, unsigned int slot, void *ctx);
 
 static inline void for_each_fd_arg(const struct syscallentry *entry,
 				   const unsigned long args[6],
@@ -216,7 +217,7 @@ static inline void for_each_fd_arg(const struct syscallentry *entry,
 		if (fd > max_files_rlimit.rlim_cur)
 			continue;
 
-		cb((int) fd, ctx);
+		cb((int) fd, slot, ctx);
 	}
 }
 

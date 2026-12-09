@@ -251,12 +251,17 @@ static struct object *fake_find_local(enum objecttype type, int fd)
 }
 
 /* The child's snapshot of the global pool, as accept asks it about the
- * listener it took the connection on. */
+ * listener it took the connection on.  A test with a snapshot of its own
+ * answers through the hook instead. */
+struct fd_hash_entry *(*fake_fd_hash_lookup)(int fd);
+
 struct fd_hash_entry *fd_hash_lookup(int fd)
 {
 	static struct fd_hash_entry entry;
 	unsigned int i;
 
+	if (fake_fd_hash_lookup != NULL)
+		return fake_fd_hash_lookup(fd);
 	for (i = 0; i < POOL_MAX; i++) {
 		if (!pool[i].used || pool[i].local || pool[i].fd != fd)
 			continue;
@@ -327,10 +332,16 @@ void notify_child_fd_closed_range(struct childdata *child, int lo, int hi)
 	range_closes++;
 }
 
-/* The parent-side close path, a no-op in a child. */
+/* The parent-side close path, a no-op in a child.  A test that wants
+ * the numbers takes the call through the hook instead. */
+void (*fake_remove_object_by_fd)(int fd);
+
 void remove_object_by_fd(int fd)
 {
-	(void) fd;
+	if (fake_remove_object_by_fd != NULL) {
+		fake_remove_object_by_fd(fd);
+		return;
+	}
 	global_removes++;
 }
 
