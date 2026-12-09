@@ -5,11 +5,13 @@
  * sampled re-call reports.  Only a call on this task is compared, and the
  * task is the one the kernel was handed, which chain substitution can
  * rewrite after the sanitiser drew its own, as it, or a RedQueen pin, can
- * sched_getattr's size and flags.  A time32 call answers in the 32-bit
+ * sched_getattr's size and flags; a sibling's write to the slot after the
+ * dispatch does not move it either.  A time32 call answers in the 32-bit
  * layout, which the oracle widens before it compares; a compat
  * get_robust_list answers from a list the native re-call cannot read.
  */
 
+#include <sched.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -28,6 +30,8 @@
 #include "syscall.h"		/* struct syscallrecord */
 #include "syscalls/syscalls.h"	/* syscall_get_robust_list, syscall_sched_getattr */
 #include "utils.h"		/* ARRAY_SIZE */
+
+extern bool stomps_expected;	/* post_oracle_test.c */
 
 void pid_recall_self_check(void);
 
@@ -209,6 +213,54 @@ static void sched_attr_cases(void)
 }
 #endif
 
+/* sched_getparam calls the sanitiser built on pid @built, which the
+ * kernel ran on pid @ran, a sibling then writing @live into a1, each
+ * answering priority @prio; the anomalies the re-call reports. */
+static unsigned long sched_param_anomalies(pid_t built, pid_t ran, pid_t live,
+					   int prio)
+{
+	unsigned long before = shm->stats.oracle.sched_getparam_oracle_anomalies;
+	static struct syscallrecord rec;
+	unsigned int i;
+
+	stomps_expected = live != ran;
+	for (i = 0; i < RECALL_CALLS; i++) {
+		memset(&rec, 0, sizeof(rec));
+		rec.a1 = (unsigned long) built;
+		rec.a2 = (unsigned long) get_writable_address(sizeof(struct sched_param));
+		syscall_sched_getparam.sanitise(&rec);
+
+		((struct sched_param *) rec.a2)->sched_priority = prio;
+		ran_on(&rec, &syscall_sched_getparam, ran);
+		rec.a1 = (unsigned long) live;
+		rec.retval = 0;
+		syscall_sched_getparam.post(&rec);
+	}
+	stomps_expected = false;
+	return shm->stats.oracle.sched_getparam_oracle_anomalies - before;
+}
+
+static void sched_param_cases(void)
+{
+	pid_t other = gettid() + 1;
+	struct sched_param own;
+	int others;
+
+	if (sched_getparam(0, &own) != 0)
+		BUG("pid recall: cannot read this task's scheduling priority");
+	/* An RT kthread's, migration/N's or irq/N's. */
+	others = own.sched_priority + 1;
+
+	check("sched_getparam: a call answering this task's priority was reported",
+	      sched_param_anomalies(0, 0, 0, own.sched_priority) == 0);
+	check("sched_getparam: a call run on another task was compared with this one",
+	      sched_param_anomalies(0, other, other, others) == 0);
+	check("sched_getparam: a call run on this task answering another's priority was not reported",
+	      sched_param_anomalies(other, 0, 0, others) > 0);
+	check("sched_getparam: a write to a1 after the call was taken for the task it ran on",
+	      sched_param_anomalies(other, other, 0, others) == 0);
+}
+
 #ifdef SYS_sched_rr_get_interval
 /* sched_rr_get_interval calls on this task, under compat number @nr or
  * natively for 0, each answering the @len bytes at @answer; the
@@ -274,6 +326,7 @@ void pid_recall_self_check(void)
 #else
 	printf("(no sched_getattr) ");
 #endif
+	sched_param_cases();
 #ifdef SYS_sched_rr_get_interval
 	rr_interval_cases();
 #else

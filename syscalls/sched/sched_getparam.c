@@ -14,20 +14,18 @@
 
 #include "kernel/sched.h"
 /*
- * Snapshot of the two sched_getparam input args read by the post oracle,
+ * Snapshot of the sched_getparam param pointer read by the post oracle,
  * captured at sanitise time and consumed by the post handler.  Lives in
  * rec->post_state, a slot the syscall ABI does not expose, so a sibling
  * syscall scribbling rec->aN between the syscall returning and the post
- * handler running cannot retarget the pid self-filter or redirect the
- * source memcpy at a foreign user buffer.  The poison seed travels
- * with the pointer so a stomp cannot smear the seed against a heap
- * page that happens to still carry a residual pattern from an earlier
- * call.
+ * handler running cannot redirect the source memcpy at a foreign user
+ * buffer.  The poison seed travels with the pointer so a stomp cannot
+ * smear the seed against a heap page that happens to still carry a
+ * residual pattern from an earlier call.
  */
 #define SCHED_GETPARAM_POST_STATE_MAGIC	0x53475052UL	/* "SGPR" */
 struct sched_getparam_post_state {
 	unsigned long magic;
-	unsigned long pid;
 	unsigned long param;
 	uint64_t poison_seed;
 };
@@ -63,16 +61,15 @@ static void sanitise_sched_getparam(struct syscallrecord *rec)
 		return;
 
 	/*
-	 * Snapshot both input args plus the output-buffer poison seed for
-	 * the post oracle.  Without the pid/param snap the post handler
-	 * reads rec->aN at post-time, when a sibling syscall may have
-	 * scribbled the slots: looks_like_corrupted_ptr() cannot tell a
-	 * real-but-wrong heap address from the original param pointer, so
-	 * the source memcpy would touch a foreign allocation, and the pid
-	 * self-filter would resolve against a scribbled value.  The
-	 * poison seed travels with the pointer so a stomp cannot smear
-	 * the seed against a heap page that happens to still carry a
-	 * residual pattern from an earlier call.  Stamp the poison after
+	 * Snapshot the param pointer plus the output-buffer poison seed for
+	 * the post oracle.  Without the param snap the post handler reads
+	 * rec->a2 at post-time, when a sibling syscall may have scribbled
+	 * the slot: looks_like_corrupted_ptr() cannot tell a real-but-wrong
+	 * heap address from the original param pointer, so the source
+	 * memcpy would touch a foreign allocation.  The poison seed
+	 * travels with the pointer so a stomp cannot smear the seed
+	 * against a heap page that happens to still carry a residual
+	 * pattern from an earlier call.  Stamp the poison after
 	 * avoid_shared_buffer_out() so it lands on the final buffer the
 	 * kernel will see; the returned seed is fed back into
 	 * check_output_struct() in the post handler.  post_state is
@@ -85,7 +82,6 @@ static void sanitise_sched_getparam(struct syscallrecord *rec)
 	 */
 	snap = zmalloc_tracked(sizeof(*snap));
 	snap->magic       = SCHED_GETPARAM_POST_STATE_MAGIC;
-	snap->pid         = rec->a1;
 	snap->param       = rec->a2;
 	snap->poison_seed = poison_output_struct(buf, sizeof(struct sched_param), 0);
 	post_state_install(rec, snap);
@@ -105,16 +101,18 @@ static void sanitise_sched_getparam(struct syscallrecord *rec)
  *
  * Restrict to self (pid == 0 or pid == gettid()): re-calling for some
  * other pid races against that task's own sched_setparam and tells us
- * nothing.  Skip if the param pointer is NULL — the kernel rejects that
- * with -EFAULT and there is no buffer to compare.
+ * nothing.  The pid is the one the kernel was handed, which chain
+ * substitution can rewrite after the sanitiser.  Skip if the param
+ * pointer is NULL — the kernel rejects that with -EFAULT and there is no
+ * buffer to compare.
  *
- * TOCTOU defeat: the two input args (pid, param) are snapshotted at
- * sanitise time into a heap struct in rec->post_state, so a sibling
- * that scribbles rec->aN between syscall return and post entry cannot
- * retarget the pid self-filter or redirect the source memcpy at a
- * foreign user buffer.  The re-call is issued against a fresh private
- * stack buffer (do NOT pass the snapshot's param -- a sibling could
- * mutate the user buffer itself mid-syscall and forge a clean compare).
+ * TOCTOU defeat: the param pointer is snapshotted at sanitise time into
+ * a heap struct in rec->post_state, so a sibling that scribbles rec->a2
+ * between syscall return and post entry cannot redirect the source
+ * memcpy at a foreign user buffer.  The re-call is issued against a
+ * fresh private stack buffer (do NOT pass the snapshot's param -- a
+ * sibling could mutate the user buffer itself mid-syscall and forge a
+ * clean compare).
  *
  * If the re-call itself returns -1 (the original syscall succeeded but
  * the re-call lost a race or the task's sched class changed underneath),
@@ -125,6 +123,7 @@ static void post_sched_getparam(struct syscallrecord *rec)
 {
 	struct sched_getparam_post_state *snap;
 	struct sched_param local, syscall_buf;
+	pid_t pid;
 
 	/*
 	 * Canonical SNAPSHOT_OWNED bracket: shape -> ownership -> magic,
@@ -170,7 +169,8 @@ static void post_sched_getparam(struct syscallrecord *rec)
 	if ((long) rec->retval != 0)
 		goto out_free;
 
-	if (snap->pid != 0 && snap->pid != (unsigned long) gettid())
+	pid = (pid_t) get_arg_snapshot(rec, 1);
+	if (pid != 0 && pid != gettid())
 		goto out_free;
 
 	if (snap->param == 0)
@@ -205,5 +205,9 @@ struct syscallentry syscall_sched_getparam = {
 	.sanitise = sanitise_sched_getparam,
 	.rettype = RET_ZERO_SUCCESS,
 	.post = post_sched_getparam,
+	/* pid (a1): the re-call compares only a call on this task, and the
+	 * task is the one the kernel read, which chain substitution may have
+	 * rewritten after the sanitiser drew its own. */
+	.arg_snapshot_mask = (1u << 0),
 	.flags = REEXEC_SANITISE_OK,
 };
