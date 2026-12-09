@@ -257,7 +257,12 @@ DEPDIR= .deps
 
 -include $(SRCS:%.c=$(OBJDIR)$(DEPDIR)/%.d)
 
-$(VERSION_H): scripts/gen-versionh.sh Makefile $(wildcard .git)
+# Run on every make: nothing it could depend on tells it the commit moved,
+# since a linked worktree's .git is a file whose mtime never changes, and an
+# edit made since the last run only shows as the -dirty suffix.  The script
+# rewrites the header only when its content changes, so a second make
+# recompiles nothing.
+$(VERSION_H): FORCE
 	@scripts/gen-versionh.sh
 
 # The flavor trinity was last linked as, rewritten only when it changes,
