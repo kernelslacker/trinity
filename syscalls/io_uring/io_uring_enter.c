@@ -1,5 +1,8 @@
 /*
  *   SYSCALL_DEFINE6(io_uring_enter, unsigned int, fd, u32, to_submit, u32, min_complete, u32, flags, const sigset_t __user *, sig, size_t, sigsz)
+ *
+ * A call submits only on the published ring, whose SQEs the sanitiser
+ * builds, final slots included (vet_final_io_uring_enter()).
  */
 #include <string.h>
 #include <unistd.h>
@@ -180,6 +183,13 @@ static void sanitise_io_uring_enter(struct syscallrecord *rec)
 	unsigned int *sq_array;
 
 	/*
+	 * Submit nothing unless the SQEs below are built and their tail
+	 * published: the count ARG_RANGE drew would submit whatever lies
+	 * past the head of the ring a1 names, none of it built here.
+	 */
+	rec->a2 = 0;
+
+	/*
 	 * A child that could not park a protected fd at or above
 	 * PROTECTED_FD_HIGH_BASE (its soft RLIMIT_NOFILE not above it) holds
 	 * it where an fd another child put in an SQE can name it.  It submits
@@ -188,10 +198,8 @@ static void sanitise_io_uring_enter(struct syscallrecord *rec)
 	 * make the count nonzero again.
 	 */
 	if (lowest_protected_fd_in_range(STDERR_FILENO + 1,
-					 PROTECTED_FD_HIGH_BASE - 1) >= 0) {
-		rec->a2 = 0;
+					 PROTECTED_FD_HIGH_BASE - 1) >= 0)
 		return;
-	}
 
 	ring = get_io_uring_ring();
 	/*
@@ -213,10 +221,9 @@ static void sanitise_io_uring_enter(struct syscallrecord *rec)
 	 *   - sq_entries == 0 makes RAND_RANGE(1, 0) collapse and the slot
 	 *     write below walks a zero-length sqe mapping.
 	 *
-	 * On any of these, bail before the deref.  The syscall still fires
-	 * with the default ARG_FD_IO_URING fd / ARG_RANGE counts populated
-	 * by the framework — fuzz coverage is preserved, just with an empty
-	 * SQ ring update for this iteration.
+	 * On any of these, bail before the deref.  The syscall still fires,
+	 * with the fd and min_complete the framework drew and nothing to
+	 * submit, for its wait and flag paths.
 	 *
 	 * The post-fork visibility hole (rings whose sq_ring/sqes are mapped
 	 * only in the regen-caller's VA) is closed at the publication site:
@@ -293,6 +300,36 @@ static void sanitise_io_uring_enter(struct syscallrecord *rec)
 	rec->a2 = to_submit;
 }
 
+/*
+ * The sanitiser builds SQEs on the published ring alone, but the call
+ * submits what lies past the head of whichever ring the kernel resolves
+ * a1 to.  The pool also hands out the rings the provider did not
+ * publish, an early return leaves a1 as the pool drew it, and chain
+ * substitution can rewrite the fd, the count or the flags after the
+ * sanitiser.  Another ring's SQEs are whatever a child, or getrandom()
+ * into a fuzzed mmap() of its fd, last wrote there; the IOPOLL ring takes
+ * READV, which writes wherever the iovecs at its address point, trinity's
+ * own state included.  So the count is zeroed unless the final slots name
+ * the published ring, the call not refused, so the enter still runs its
+ * wait and flag paths.  Under IORING_ENTER_REGISTERED_RING the kernel
+ * reads a1 as an index into the task's registered rings
+ * (io_uring_ctx_get_file()), which io_uring_register() fills with any
+ * ring's fd, so a1 then says nothing of the ring.  Each slot is read
+ * once, the fd and the flags as the 32 bits the kernel reads.
+ */
+static int vet_final_io_uring_enter(struct syscallrecord *rec,
+				    const struct syscallentry *entry __unused__)
+{
+	const struct io_uringobj *ring = get_io_uring_ring();
+	unsigned int fd = (unsigned int) rec->a1;
+	unsigned int flags = (unsigned int) rec->a4;
+
+	if (ring == NULL || fd != (unsigned int) ring->fd ||
+	    (flags & IORING_ENTER_REGISTERED_RING))
+		rec->a2 = 0;
+	return 0;
+}
+
 struct syscallentry syscall_io_uring_enter = {
 	.name = "io_uring_enter",
 	.group = GROUP_IO_URING,
@@ -307,5 +344,6 @@ struct syscallentry syscall_io_uring_enter = {
 	/* Not REEXEC_SANITISE_OK: advances SQ ring tail in kernel-visible shared mmap; re-exec double-advances. */
 	.flags = NEED_ALARM | KCOV_REMOTE_HEAVY,
 	.sanitise = sanitise_io_uring_enter,
+	.vet_final = vet_final_io_uring_enter,
 	.bound_arg = 2,
 };

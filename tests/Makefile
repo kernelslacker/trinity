@@ -1376,10 +1376,11 @@ FAKE_SRCS	+= io_uring_setup_test.c
 
 # fds/io_uring.c brings the io_uring provider, which registers itself at
 # load time and publishes the ring the children submit to, and
-# syscalls/io_uring/io_uring_enter.c the sanitiser that builds SQEs on it.
+# syscalls/io_uring/io_uring_enter.c the sanitiser that builds SQEs on it
+# and the .vet_final hook that keeps a call's count off every other ring.
 # io_uring_enter_test.c runs the provider's init hook against a model of
 # io_uring_setup() and the object-pool hooks in fake_objects.c, then the
-# sanitiser.
+# sanitiser, and the hook through validate_arg_coupling().
 PARENT_SRCS	+= $(TOP)/fds/io_uring.c \
 		   $(TOP)/syscalls/io_uring/io_uring_enter.c
 FAKE_SRCS	+= io_uring_enter_test.c

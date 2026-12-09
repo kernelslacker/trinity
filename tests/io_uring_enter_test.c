@@ -1,13 +1,15 @@
 /*
  * Self-check for the io_uring ring the children submit to: the provider's
- * init (fds/io_uring.c) publishes one, and io_uring_enter's sanitiser
- * (syscalls/io_uring/io_uring_enter.c) builds SQEs on it.  io_uring_setup()
+ * init (fds/io_uring.c) publishes one, io_uring_enter's sanitiser
+ * (syscalls/io_uring/io_uring_enter.c) builds SQEs on it, and its
+ * .vet_final hook lets a call submit on no other.  io_uring_setup()
  * goes to a model through fake_syscall, a memfd at the kernel's mmap
  * offsets standing in for each ring, so the SQEs land where the test reads
  * them.  The object pool is a fake.
  */
 
 #include <errno.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -15,6 +17,7 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include "arg_coupling.h"	/* validate_arg_coupling */
 #include "child.h"		/* struct childdata */
 #include "debug.h"		/* BUG */
 #include "fake_objects.h"	/* fake_get_objhead, fake_{alloc,add}_object */
@@ -261,6 +264,33 @@ static void check_published(void)
 	model_refuses = REFUSE_NONE;
 }
 
+/*
+ * With no ring published, as on a kernel that makes only the rings the
+ * children cannot share, the pool still hands out those rings' fds: a
+ * call submits nothing on one, whether the count is the one ARG_RANGE
+ * drew or one a rewrite after the sanitiser put back.
+ */
+static void check_no_ring(void)
+{
+	struct syscallrecord rec;
+
+	model_refuses = REFUSE_SHAREABLE;
+	make_rings();
+	memset(&rec, 0, sizeof(rec));
+	rec.a1 = (unsigned long) objs[0].io_uringobj.fd;
+	rec.a2 = 4;
+	syscall_io_uring_enter.sanitise(&rec);
+	if (rec.a2 != 0)
+		BUG("io_uring_enter: with no ring published the call submits");
+
+	rec.a2 = 4;
+	if (validate_arg_coupling(&rec, &syscall_io_uring_enter) != 0 ||
+	    rec.a2 != 0)
+		BUG("io_uring_enter: with no ring published a rewritten count submits");
+	destroy_rings();
+	model_refuses = REFUSE_NONE;
+}
+
 /* What one SQE must hold, whichever child built it: an op safe beside
  * any field another SQE could lend it, none newer than IORING_OP_PIPE,
  * the last there was when the list was drawn up, or garbage no kernel
@@ -327,6 +357,79 @@ static void build_sqes(int drawn, int fd)
 		BUG("io_uring_enter: no SQE points at the ring's SQE memory");
 	if (garbage == 0)
 		BUG("io_uring_enter: no SQE carries a garbage op");
+}
+
+/*
+ * A mask a stray write corrupted stops the sanitiser before it publishes
+ * the tail, with nothing of its own on the ring to submit: the call
+ * submits nothing.
+ */
+static void check_corrupt_mask(void)
+{
+	struct io_uringobj *ring = get_io_uring_ring();
+	unsigned int *sq_mask = (unsigned int *)
+				((char *) ring->sq_ring + ring->off_mask);
+	unsigned int *sq_head = (unsigned int *)
+				((char *) ring->sq_ring + ring->off_head);
+	unsigned int *sq_tail = (unsigned int *)
+				((char *) ring->sq_ring + ring->off_tail);
+	unsigned int saved = *sq_mask;
+	struct syscallrecord rec;
+
+	/* From the head on, every slot the mask names lies past the SQEs. */
+	*sq_mask = UINT_MAX;
+	*sq_head = *sq_tail = ring->sq_entries;
+	memset(&rec, 0, sizeof(rec));
+	rec.a2 = 4;
+	syscall_io_uring_enter.sanitise(&rec);
+	if (*sq_tail != ring->sq_entries)
+		BUG("io_uring_enter: a corrupt mask did not stop the sanitiser");
+	if (rec.a2 != 0)
+		BUG("io_uring_enter: a call the corrupt mask stopped submits");
+	*sq_mask = saved;
+	*sq_head = *sq_tail = 0;
+}
+
+/*
+ * The final slots submit on the published ring alone, whose SQEs the
+ * sanitiser builds: not on another ring the pool or a rewrite put in a1,
+ * nor through IORING_ENTER_REGISTERED_RING, under which a1 indexes the
+ * task's registered rings.  The count is repaired, the call not refused.
+ * The kernel reads the fd as an unsigned int.
+ */
+static void check_final_slots(void)
+{
+	const struct io_uringobj *ring = get_io_uring_ring();
+	struct syscallrecord rec;
+	unsigned int i;
+
+	for (i = 0; i < nr_objs; i++) {
+		if (&objs[i].io_uringobj == ring)
+			continue;
+		memset(&rec, 0, sizeof(rec));
+		rec.a1 = (unsigned long) objs[i].io_uringobj.fd;
+		rec.a2 = 4;
+		rec.a4 = IORING_ENTER_GETEVENTS;
+		if (validate_arg_coupling(&rec, &syscall_io_uring_enter) != 0 ||
+		    rec.a2 != 0)
+			BUG("io_uring_enter: a call on a ring with no SQE of ours submits");
+	}
+
+	memset(&rec, 0, sizeof(rec));
+	rec.a1 = (unsigned long) ring->fd;
+	rec.a2 = 4;
+	rec.a4 = IORING_ENTER_GETEVENTS | IORING_ENTER_REGISTERED_RING;
+	if (validate_arg_coupling(&rec, &syscall_io_uring_enter) != 0 ||
+	    rec.a2 != 0)
+		BUG("io_uring_enter: a call through a registered ring submits");
+
+	memset(&rec, 0, sizeof(rec));
+	rec.a1 = (1UL << 32) | (unsigned long) ring->fd;
+	rec.a2 = 4;
+	rec.a4 = IORING_ENTER_GETEVENTS;
+	if (validate_arg_coupling(&rec, &syscall_io_uring_enter) != 0 ||
+	    rec.a2 != 4)
+		BUG("io_uring_enter: a call on the published ring lost its count");
 }
 
 /*
@@ -414,11 +517,14 @@ void io_uring_enter_self_check(void)
 	check_split_cq();
 	check_published();
 	check_no_sqpoll();
+	check_no_ring();
 	make_rings();
 	build_sqes(POOL_FD, POOL_FD);
 	/* Protected here, and another child's: where children park theirs. */
 	build_sqes(STDERR_FILENO, -1);
 	build_sqes(PROTECTED_FD_HIGH_BASE + 1, -1);
+	check_corrupt_mask();
+	check_final_slots();
 	check_unparked_child();
 	fake_random_fd_empty = true;
 	check_reap();
