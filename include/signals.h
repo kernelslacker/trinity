@@ -290,7 +290,8 @@ void sigxcpu_handler(int sig);
 void watchdog_signals_rearm(void);
 
 /*
- * The numeric fd returned by memfd_create() inside init_stderr_memfd().
+ * The numeric fd returned by memfd_create() inside init_stderr_memfd(),
+ * parked above PROTECTED_FD_HIGH_BASE.
  * The fd is kept open past the dup2(STDERR_FILENO) so child_fault_handler
  * can lseek+read the buffered pre-crash text into the bug log; until that
  * drain happens it MUST be steered away from close / dup2 / dup3 /

@@ -75,7 +75,8 @@
  *     size-changing syscall slots: a fuzz-induced ftruncate / fallocate /
  *     pwrite64 / lseek+write that extends the memfd to a multi-GB
  *     sparse size makes the bug-log drain materialise that range into
- *     the on-disk log on the next abort, swamping the host.
+ *     the on-disk log on the next abort, swamping the host.  The memfd
+ *     is parked above PROTECTED_FD_HIGH_BASE.
  *
  *   - the rotation-events JSONL sink (stats_rotation_event_fd()).  The
  *     parent opens it before fork and every child keeps it on purpose:

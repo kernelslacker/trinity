@@ -317,7 +317,8 @@ void reroll_protected_fd_arg(unsigned long *slot);
 
 /*
  * Where a child parks the fds trinity depends on (kcov PC/cmp, taint,
- * fail-nth, rotation sink, bug-log directory, writer-watch breakpoint).
+ * fail-nth, rotation sink, stderr capture memfd, bug-log directory,
+ * writer-watch breakpoint).
  * Opened or inherited before the fuzz loop, they sit on the lowest free
  * numbers (3, 4, ...): inside the working set of the pickers (live-fd
  * rings, typed-fd rerolls) and among the small numbers mutated fd args

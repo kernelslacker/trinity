@@ -108,7 +108,8 @@ static void capture_abort_msg_to_buglog(int bug_fd)
  * In-process anonymous file that backs the child's stderr after
  * init_stderr_memfd() runs.  The fd is kept open past the dup2 so
  * child_fault_handler() can lseek+read the buffered text back into
- * the on-disk bug log when the child actually crashes.  -1 means
+ * the on-disk bug log when the child actually crashes.  Parked above
+ * PROTECTED_FD_HIGH_BASE with the other fds the registry names.  -1 means
  * the memfd_create() failed (e.g. CONFIG_MEMFD_CREATE=n on a
  * stripped kernel) and stderr stays at its previous /dev/null
  * baseline -- the handler then skips the drain and produces only
@@ -177,7 +178,7 @@ void init_stderr_memfd(void)
 	buglog_dir_fd = fd_relocate_high(open(trinity_tmpdir_abs(),
 					      O_PATH | O_DIRECTORY | O_CLOEXEC));
 
-	fd = memfd_create("trinity-stderr", MFD_CLOEXEC);
+	fd = fd_relocate_high(memfd_create("trinity-stderr", MFD_CLOEXEC));
 	if (fd < 0)
 		return;
 	dup2(fd, STDERR_FILENO);
