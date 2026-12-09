@@ -405,6 +405,9 @@ unsigned long handle_arg_sockaddr(struct syscallentry *entry, struct syscallreco
 	generate_sockaddr((struct sockaddr **)&sockaddr, &sockaddrlen, PF_NOHINT);
 
 	publish_paired_length(entry, rec, argnum, sockaddrlen);
+	/* A sanitiser that replaces the slot orphans this buffer, which
+	 * cleanup_deferred_free() frees from here. */
+	rec->gen_orig[argnum - 1] = (unsigned long) sockaddr;
 	return (unsigned long) sockaddr;
 }
 

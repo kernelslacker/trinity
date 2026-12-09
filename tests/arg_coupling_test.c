@@ -898,11 +898,19 @@ int __wrap_cmsg_build(struct msghdr *m, enum cmsg_kind k, unsigned int family)
 static bool fake_sockaddr_drawable;
 static unsigned int fake_sockaddr_draws;
 
+/* arg_cleanup_test.c sets this to get the tracked buffer the real
+ * generator hands back, a sockaddr_in. */
+bool fake_sockaddr_alloc;
+
 void generate_sockaddr(struct sockaddr **addr, socklen_t *addrlen, int pf)
 {
-	(void) addr;
-	(void) addrlen;
 	(void) pf;
+	if (fake_sockaddr_alloc) {
+		*addr = zmalloc_tracked(sizeof(struct sockaddr_in));
+		(*addr)->sa_family = AF_INET;
+		*addrlen = sizeof(struct sockaddr_in);
+		return;
+	}
 	if (!fake_sockaddr_drawable)
 		BUG("send: a test built a sendmsg message");
 	fake_sockaddr_draws++;

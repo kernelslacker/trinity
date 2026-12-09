@@ -169,11 +169,11 @@ static const socklen_t bind_boundary_lens[] = {
 /*
  * The specific-shape builders below all publish their sockaddr through
  * zmalloc_tracked() and overwrite rec->a2.  The generic-layer's
- * ARG_SOCKADDR buffer already lives in the alloc_track ring and is left
- * to LRU rotation; the new buffer is what cleanup_deferred_free for
- * ARG_SOCKADDR frees at dispatch tail via deferred_free_enqueue.  This
- * is the same tracked-allocation shape generate_sockaddr() itself hands
- * back, so no reject noise is introduced.
+ * ARG_SOCKADDR buffer is freed by cleanup_deferred_free for ARG_SOCKADDR
+ * through gen_orig; the new buffer is what it frees at dispatch tail via
+ * deferred_free_enqueue.  This is the same tracked-allocation shape
+ * generate_sockaddr() itself hands back, so no reject noise is
+ * introduced.
  */
 static void bind_build_inet(struct syscallrecord *rec)
 {

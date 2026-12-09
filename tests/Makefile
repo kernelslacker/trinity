@@ -1729,6 +1729,10 @@ FAKE_SRCS	+= mutate_test.c
 # for epoll_volatility_test.c, to the 64-bit values of a 64-bit long.
 FAKE_SRCS	+= interesting_numbers_test.c
 
+# arg_cleanup_test.c runs generic_free_arg() on ARG_SOCKADDR and ARG_PATHNAME
+# slots a sanitiser has replaced, against args/argtype_table.c linked above.
+FAKE_SRCS	+= arg_cleanup_test.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

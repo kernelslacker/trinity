@@ -252,10 +252,11 @@ struct syscallrecord {
 	unsigned int	owned_count;
 
 	/*
-	 * Generator-original pointers for ARG_PATHNAME slots, indexed by
-	 * argnum-1.  Written by gen_arg_pathname() immediately after
-	 * zmalloc_tracked() allocates the buffer; read and cleared to zero
-	 * by cleanup_deferred_free() at the end of every dispatch.
+	 * Generator-original pointers for ARG_PATHNAME and ARG_SOCKADDR
+	 * slots, indexed by argnum-1.  Written by gen_arg_pathname() and
+	 * handle_arg_sockaddr() immediately after zmalloc_tracked()
+	 * allocates the buffer; read and cleared to zero by
+	 * cleanup_deferred_free() at the end of every dispatch.
 	 *
 	 * Purpose: detect when a per-syscall sanitiser replaced the slot
 	 * with a fresh zmalloc_tracked() buffer (e.g. sanitise_open()
