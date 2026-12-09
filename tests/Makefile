@@ -1404,9 +1404,13 @@ PARENT_SRCS	+= $(TOP)/args/pools/blob_corpus.c
 FAKE_SRCS	+= blob_corpus_test.c
 
 # syscalls/concurrency/futex.c brings futex's sanitiser, which
-# futex_test.c runs with every futex word pool empty.
+# futex_test.c runs with every futex word pool empty.  setpriority() is
+# wrapped, so the test sees the nice values the sanitiser sets for a PI
+# op and the reset at the call's end, which an unprivileged task could
+# not take; the wrapper forwards unless the test arms it.
 PARENT_SRCS	+= $(TOP)/syscalls/concurrency/futex.c
 FAKE_SRCS	+= futex_test.c
+LDFLAGS		+= -Wl,--wrap=setpriority
 
 # keyctl_test.c runs the sanitiser of the syscalls/keyctl/keyctl.c linked
 # above with no key serial or watch queue pool.

@@ -7,7 +7,9 @@
  * slot as its low 32 bits, and a time32 one the timeout as an
  * old_timespec32, so the clamp must sit below 4 GiB in that layout for
  * one, and so must the futex words, where a mapping there can hold them.
- * A PI op is told by its command, as the kernel decodes the op.
+ * A PI op is told by its command, as the kernel decodes the op, and the
+ * nice value the sanitiser sets for one is reset by what it set, whatever
+ * the op became.
  */
 
 #include <limits.h>
@@ -15,6 +17,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -41,6 +44,24 @@ extern unsigned long fake_heap_start, fake_heap_size;	/* fake_shm.c */
 uint32_t *get_shared_futex_word(void)
 {
 	return NULL;
+}
+
+/* setpriority() stand-in: armed, it counts the nice values set and the
+ * resets to 0 and leaves the task's alone; else it forwards. */
+static bool nice_armed;
+static unsigned int nice_sets, nice_resets;
+
+int __real_setpriority(int which, id_t who, int prio);
+int __wrap_setpriority(int which, id_t who, int prio);
+int __wrap_setpriority(int which, id_t who, int prio)
+{
+	if (!nice_armed)
+		return __real_setpriority(which, who, prio);
+	if (prio == 0)
+		nice_resets++;
+	else
+		nice_sets++;
+	return 0;
 }
 
 /* A child's mappings, one past 4 GiB and one below, which the futex
@@ -152,6 +173,53 @@ static void pi_composite_judged_by_command(void)
 		}
 	}
 	_exit(0);
+}
+
+/*
+ * A PI op the sanitiser set a nice value for, which a rewrite then turns
+ * into a FUTEX_WAKE, still has that nice value reset at the call's end,
+ * as the dispatcher ends it; a WAKE it built and a rewrite turned into a
+ * PI op has none to reset.
+ */
+static void nice_reset_by_what_was_set(void)
+{
+	struct syscallrecord rec;
+	unsigned int i;
+
+	fake_get_objhead = fake_no_objhead;
+	nice_armed = true;
+	/* The value the sanitiser draws can be 0, which the stand-in counts
+	 * as a reset: wait for any call from it, then count the call's end
+	 * afresh. */
+	for (i = 0; i < RUNS && nice_sets + nice_resets == 0; i++) {
+		memset(&rec, 0, sizeof(rec));
+		rec.a2 = FUTEX_LOCK_PI;
+		syscall_futex.sanitise(&rec);
+	}
+	if (nice_sets + nice_resets == 0)
+		BUG("futex: the sanitiser never set a nice value for a PI op");
+	nice_sets = nice_resets = 0;
+	rec.a2 = FUTEX_WAKE;
+	if (syscall_futex.post != NULL)
+		syscall_futex.post(&rec);
+	if (syscall_futex.cleanup != NULL)
+		syscall_futex.cleanup(&rec);
+	if (nice_sets != 0 || nice_resets != 1)
+		BUG("futex: a PI op rewritten to a WAKE kept the nice value its sanitiser set");
+
+	nice_sets = nice_resets = 0;
+	memset(&rec, 0, sizeof(rec));
+	rec.a2 = FUTEX_WAKE;
+	syscall_futex.sanitise(&rec);
+	rec.a2 = FUTEX_LOCK_PI;
+	if (syscall_futex.post != NULL)
+		syscall_futex.post(&rec);
+	if (syscall_futex.cleanup != NULL)
+		syscall_futex.cleanup(&rec);
+	if (nice_sets != 0 || nice_resets != 0)
+		BUG("futex: a WAKE rewritten to a PI op touched the nice value");
+	nice_armed = false;
+	fake_get_objhead = NULL;
 }
 
 void futex_self_check(void);
@@ -275,4 +343,5 @@ void futex_self_check(void)
 	fake_get_objhead = NULL;
 
 	pi_composite_judged_by_command();
+	nice_reset_by_what_was_set();
 }

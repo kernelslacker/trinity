@@ -296,13 +296,22 @@ static inline int random_futex_wake_op(void)
  * (3) WAKE_OP, or,
  * (4) a regular wake or directly requeueing.
  */
+/*
+ * Whether sanitise_futex() set a nice value that cleanup_futex() has not
+ * reset yet.  The reset goes by this and not by the op, which a chain
+ * substitution or RedQueen pin can rewrite between the two.
+ */
+static bool futex_niced;
+
 static void sanitise_futex(struct syscallrecord *rec)
 {
 	struct __lock *lock1, *lock2;
 
-	if (RAND_BOOL() && futex_pi_cmd(rec->a2))
+	if (RAND_BOOL() && futex_pi_cmd(rec->a2)) {
 		setpriority(PRIO_PROCESS, 0,
 			    RAND_RANGE(PRIO_MIN, PRIO_MAX - 1));
+		futex_niced = true;
+	}
 
 	/*
 	 * We can either use one of our reserved futexes, or grab an
@@ -491,15 +500,17 @@ static int vet_final_futex(struct syscallrecord *rec,
 	return 0;
 }
 
-static void post_futex(struct syscallrecord *rec)
+static void cleanup_futex(struct syscallrecord *rec __unused__)
 {
 	/*
 	 * Restore back to original priority; only useful
 	 * if root, otherwise the prio cannot be set back
 	 * (lowered) to zero.
 	 */
-	if (futex_pi_cmd(rec->a2))
+	if (futex_niced) {
 		setpriority(PRIO_PROCESS, 0, 0);
+		futex_niced = false;
+	}
 }
 
 struct syscallentry syscall_futex = {
@@ -527,6 +538,6 @@ struct syscallentry syscall_futex = {
 	.flags = NEED_ALARM | IGNORE_ENOSYS | SKIP_BLANKET_SCRUB,
 	.sanitise = sanitise_futex,
 	.vet_final = vet_final_futex,
-	.post = post_futex,
+	.cleanup = cleanup_futex,
 	.group = GROUP_IPC,
 };
