@@ -26,20 +26,19 @@ void register_fd_provider(const struct fd_provider *prov)
 		fd_providers = zmalloc(sizeof(struct fd_provider));
 		INIT_LIST_HEAD(&fd_providers->list);
 	}
+	/*
+	 * The pickers read this node, not the static descriptor, so copy the
+	 * whole struct: a field copied by hand can be left out unnoticed.
+	 * initialized is open_fds()'s state and always starts false.
+	 */
 	newnode = zmalloc(sizeof(struct fd_provider));
+	*newnode = *prov;
 	newnode->name = strdup(prov->name);
 	if (!newnode->name) {
 		free(newnode);
 		return;
 	}
-	newnode->objtype = prov->objtype;
-	newnode->enabled = prov->enabled;
-	newnode->init = prov->init;
-	newnode->get = prov->get;
-	newnode->child_init = prov->child_init;
-	newnode->child_ops = prov->child_ops;
-	newnode->try_replenish = prov->try_replenish;
-	newnode->poll_can_block = prov->poll_can_block;
+	newnode->initialized = false;
 	num_fd_providers++;
 
 	list_add_tail(&newnode->list, &fd_providers->list);
