@@ -399,6 +399,11 @@ static struct objhead *fake_pool_head(enum obj_scope scope,
 	return &head_view;
 }
 
+/* An object outside the fd pool that a test expects destroyed, and the
+ * pool it was destroyed from: arg_coupling_test.c's retired mappings. */
+struct object *fake_destroy_expected;
+enum objecttype fake_destroyed_type;
+
 /* Takes the object out of the pool and out of its head, the last slot
  * into the one it empties, as the real one does before it runs the head's
  * destructor, and records what it was asked to destroy.  It closes
@@ -410,6 +415,10 @@ void destroy_object(struct object *obj, enum obj_scope scope,
 {
 	unsigned int i;
 
+	if (fake_destroy_expected != NULL && obj == fake_destroy_expected) {
+		fake_destroyed_type = type;
+		return;
+	}
 	destroyed_scope = scope;
 	destroyed_type = type;
 	for (i = 0; i < POOL_MAX; i++) {

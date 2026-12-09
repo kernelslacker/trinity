@@ -3448,6 +3448,9 @@ static void mremap_fixed_target_off_image(void)
 	struct syscallentry mremap_entry = syscall_mremap;
 	unsigned int i;
 
+	/* No pool holds the test mapping.  mremap's sanitiser asks, to know
+	 * which pool a call that worked retires its entry from. */
+	fake_get_objhead = fake_no_objhead;
 	for (i = 0; i < MM_DRAWS; i++) {
 		struct syscallrecord *mrec = mm_call(&mremap_entry);
 
@@ -3458,6 +3461,7 @@ static void mremap_fixed_target_off_image(void)
 		mrec->retval = (unsigned long) -1L;
 		mremap_entry.post(mrec);
 	}
+	fake_get_objhead = NULL;
 	fake_this_child = NULL;
 }
 
@@ -3475,6 +3479,7 @@ static void mremap_fixed_target_checked_rounded(void)
 	uint64_t state = 0;
 	unsigned int i;
 
+	fake_get_objhead = fake_no_objhead;
 	for (i = 0; i < 1000; i++) {
 		mrec = mm_call(&mremap_entry);
 		state = rnd_state;
@@ -3504,6 +3509,7 @@ static void mremap_fixed_target_checked_rounded(void)
 	mrec->retval = (unsigned long) -1L;
 	mremap_entry.post(mrec);
 	fake_untrack_regions();
+	fake_get_objhead = NULL;
 	fake_this_child = NULL;
 }
 
@@ -3564,48 +3570,97 @@ static struct syscallrecord *mremap_drawn(struct syscallentry *entry,
 	BUG("mremap: the sanitiser never drew the call the case needs");
 }
 
-/* An mremap() that worked leaves the pool entry describing the mapping the
- * kernel made, where it returned and new_len long, as its VMA's extent too:
- * a munmap of it is held to that, not to the length it had before.  A
- * shrink in place, a shrink that moved, and a grow. */
-static void mremap_post_follows_mapping(void)
+/* A local anon pool holding only the test mapping's entry, which
+ * common_set_mmap_ptr_len() finds it in. */
+static struct object *entry_pool_array[1] = { &pool_obj };
+static struct objhead entry_pool_head = {
+	.array = entry_pool_array, .num_entries = 1, .array_capacity = 1,
+};
+
+static struct objhead *entry_pool(enum obj_scope scope, enum objecttype type)
+{
+	if (scope == OBJ_LOCAL && type == OBJ_MMAP_ANON)
+		return &entry_pool_head;
+	return NULL;
+}
+
+extern struct object *fake_destroy_expected;	/* dup_pool_test.c */
+extern enum objecttype fake_destroyed_type;	/* dup_pool_test.c */
+
+/* An mremap() that worked took its old range, all of the mapping or a
+ * prefix, out of the VMA the entry describes, which the entry cannot say
+ * the rest of, so it is retired as a munmap's is: an entry that owns its
+ * VMA unmaps the tail past the old range at once and is marked holed, and
+ * a borrowed clone marks the global entry it came from, so a refill does
+ * not clone that back with its prefix moved away.  The owned mapping is
+ * real and its prefix really moves, so what is left of it shows.  An
+ * entry found in a local pool leaves it. */
+static void mremap_retires_what_it_took(void)
 {
 	struct syscallentry mremap_entry = syscall_mremap;
-	struct syscallentry munmap_entry = syscall_munmap;
-	const unsigned long moved_to = POOL_MAP + 0x40000000UL;
-	unsigned int i;
+	const unsigned long len = 4 * page_size;
+	struct syscallrecord *mrec;
+	unsigned char vec;
+	unsigned long i;
+	void *moved;
+	char *p;
 
+	p = mmap(NULL, len, PROT_READ | PROT_WRITE,
+		 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (p == MAP_FAILED)
+		BUG("mremap: no mapping to move");
 	fake_get_objhead = fake_no_objhead;
-	for (i = 0; i < 3; i++) {
-		struct syscallrecord *mrec =
-			mremap_drawn(&mremap_entry, i == 2 ? MREMAP_DRAW_GROW :
-						    MREMAP_DRAW_SHRINK);
-		unsigned long to = i == 1 ? moved_to : POOL_MAP;
-		unsigned long new_len = mrec->a3;
-
-		mrec->retval = to;
-		mremap_entry.post(mrec);
-		if (pool_obj.map.ptr != (void *) to ||
-		    pool_obj.map.size != new_len ||
-		    pool_obj.map.tracked_size != new_len)
-			BUG("mremap: the pool entry does not describe the mapping the kernel made");
-
-		/* mm_call() would put the mapping back as it was. */
-		mrec = &mm_child.syscall;
-		memset(mrec, 0, sizeof(*mrec));
-		mrec->entry = &munmap_entry;
-		mrec->a1 = (unsigned long) &pool_obj.map;
-		munmap_entry.sanitise(mrec);
-		mrec->a1 = to;
-		mrec->a2 = new_len + page_size;
-		if (validate_arg_coupling(mrec, mrec->entry) != -1)
-			BUG("mremap: a munmap past the remapped mapping was kept");
-		mrec->a2 = new_len;
-		if (validate_arg_coupling(mrec, mrec->entry) != 0)
-			BUG("mremap: a munmap of the remapped mapping was refused");
-		mrec->retval = (unsigned long) -1L;
-		munmap_entry.post(mrec);
+	mrec = mremap_drawn(&mremap_entry, MREMAP_DRAW_MAYMOVE);
+	pool_obj.map.ptr = p;
+	pool_obj.map.size = pool_obj.map.tracked_size = len;
+	pool_obj.map.owns_vma = true;
+	/* Half the mapping, grown, which the tail keeps from growing in
+	 * place, so it moves. */
+	mrec->a1 = (unsigned long) p;
+	mrec->a2 = 2 * page_size;
+	mrec->a3 = 3 * page_size;
+	if (validate_arg_coupling(mrec, mrec->entry) != 0)
+		BUG("mremap: a move of the mapping's first half was refused");
+	moved = mremap(p, 2 * page_size, 3 * page_size, MREMAP_MAYMOVE);
+	if (moved == MAP_FAILED || moved == p)
+		BUG("mremap: the first half of the mapping did not move");
+	mrec->retval = (unsigned long) moved;
+	mremap_entry.post(mrec);
+	for (i = 0; i < len; i += page_size) {
+		if (mincore(p + i, page_size, &vec) == 0)
+			BUG("mremap: a retired entry left part of the VMA it owns mapped");
 	}
+	if (!pool_obj.map.holed || pool_obj.map.prot != 0)
+		BUG("mremap: an entry whose first half moved was left for a pick");
+	munmap(moved, 3 * page_size);
+	pool_obj.map.owns_vma = false;
+
+	memset(&retire_global, 0, sizeof(retire_global));
+	retire_global.obj_type = OBJ_MMAP_ANON;
+	retire_global.map.ptr = (void *) POOL_MAP;
+	fake_get_objhead = retire_pools;
+	mrec = mremap_drawn(&mremap_entry, MREMAP_DRAW_MAYMOVE);
+	mrec->a2 = 2 * page_size;
+	if (validate_arg_coupling(mrec, mrec->entry) != 0)
+		BUG("mremap: a move of the mapping's first pages was refused");
+	mrec->retval = POOL_MAP + 0x40000000UL;
+	mremap_entry.post(mrec);
+	if (!pool_obj.map.holed || !retire_global.map.holed)
+		BUG("mremap: a clone whose first pages moved left its global entry to be cloned back");
+
+	/* And it leaves the pool it is found in. */
+	fake_get_objhead = entry_pool;
+	fake_destroy_expected = &pool_obj;
+	fake_destroyed_type = OBJ_NONE;
+	mrec = mremap_drawn(&mremap_entry, MREMAP_DRAW_MAYMOVE);
+	mrec->a2 = 2 * page_size;
+	if (validate_arg_coupling(mrec, mrec->entry) != 0)
+		BUG("mremap: a move of the mapping's first pages was refused");
+	mrec->retval = POOL_MAP + 0x40000000UL;
+	mremap_entry.post(mrec);
+	if (fake_destroyed_type != OBJ_MMAP_ANON)
+		BUG("mremap: a retired entry was left in its pool");
+	fake_destroy_expected = NULL;
 	fake_get_objhead = NULL;
 	fake_this_child = NULL;
 }
@@ -3645,8 +3700,7 @@ static void mremap_sanitised_call_passes(struct syscallentry *entry)
  * address, a longer new_len, other flags.  MREMAP_DONTUNMAP alone only
  * hints at a target, so a DONTUNMAP move to a substituted address passes,
  * with the equal lengths the kernel requires of it; and a resize with no
- * fixed target is the kernel's to place, so a rewritten new_len passes,
- * and the post handler caches the new_len the kernel was handed. */
+ * fixed target is the kernel's to place, so a rewritten new_len passes. */
 static void mremap_rewrites_held(struct syscallentry *entry)
 {
 	const unsigned long whole = POOL_PAGES * page_size;
@@ -3707,9 +3761,6 @@ static void mremap_rewrites_held(struct syscallentry *entry)
 		BUG("mremap: a resize with a rewritten new_len was refused");
 	mrec->retval = elsewhere;
 	entry->post(mrec);
-	if (pool_obj.map.size != 3 * page_size ||
-	    pool_obj.map.tracked_size != 3 * page_size)
-		BUG("mremap: the post handler cached the new_len sanitise drew");
 }
 
 /* Nothing was drawn for a call without the call's own snapshot: none, a pid
@@ -3784,10 +3835,12 @@ static void mremap_held_to_vetted_call(void)
 {
 	struct syscallentry mremap_entry = syscall_mremap;
 
+	fake_get_objhead = fake_no_objhead;
 	mremap_sanitised_call_passes(&mremap_entry);
 	mremap_rewrites_held(&mremap_entry);
 	mremap_needs_its_snapshot(&mremap_entry);
 	mremap_compat_target_truncated(&mremap_entry);
+	fake_get_objhead = NULL;
 	fake_this_child = NULL;
 }
 
@@ -6214,7 +6267,7 @@ void arg_coupling_self_check(void)
 	image_table_covers_the_image();
 	mremap_fixed_target_off_image();
 	mremap_fixed_target_checked_rounded();
-	mremap_post_follows_mapping();
+	mremap_retires_what_it_took();
 	mremap_held_to_vetted_call();
 	mincore_held_to_vec();
 	move_pages_held_to_arrays();

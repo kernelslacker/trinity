@@ -5,10 +5,10 @@
  *
  * The old range stays inside the pool mapping the sanitiser picked, and a
  * fixed move goes where it vetted, final slots included (vet_final_mremap()).
+ * A call that worked retires the mapping's entry, as a munmap does.
  */
 
 #include <sys/mman.h>
-#include <sys/stat.h>
 #include "arch.h"
 #include "maps.h"
 #include "random.h"
@@ -51,24 +51,15 @@ static const unsigned long mremap_invalid_combos[] = {
 
 /*
  * Snapshot of the mremap call the sanitiser built: the old range in the
- * mapping it picked and the new length, which the post handler reads, and
- * the flags and target, which vet_final_mremap() holds a fixed move to.
- * Captured at sanitise time, its range and new length moved to the final
- * slots at dispatch, and consumed by the post handler.  Lives in
- * rec->post_state, a slot the syscall ABI does not expose, so a sibling
- * syscall scribbling rec->aN between the syscall returning and the post
- * handler running cannot smear the new_len value that gets cached into
- * map->size and map->tracked_size, or retarget the trinity-tracked map
- * pointer the post handler updates.
- *
- * Unlike the readlink/statfs family, post_mremap does not memcpy out of
- * a kernel-written user buffer; it writes the kernel's returned address
- * and the requested new length back into trinity's map bookkeeping.
- * The snap exists to defend the bookkeeping write itself: a stomped
- * new_len would cache the wrong size into map->size and let later pool
- * consumers walk off the actual mapping; a stomped map slot points the
- * same write at an unrelated heap allocation that the existing
- * corruption guard cannot tell apart from a real-but-wrong map pointer.
+ * mapping it picked, which the post handler retires, and the new length,
+ * flags and target, which vet_final_mremap() holds a fixed move to.
+ * Captured at sanitise time, its range moved to the final slots at
+ * dispatch, and consumed by the post handler.  Lives in rec->post_state,
+ * a slot the syscall ABI does not expose, so a sibling syscall scribbling
+ * rec->aN between the syscall returning and the post handler running
+ * cannot retarget the retirement at another range or at an unrelated heap
+ * allocation that the existing corruption guard cannot tell apart from a
+ * real-but-wrong map pointer.
  */
 #define MREMAP_POST_STATE_MAGIC	0x4D52454D5F4D4147UL	/* "MREM_MAG" */
 struct mremap_post_state {
@@ -77,6 +68,9 @@ struct mremap_post_state {
 	unsigned long new_len;
 	unsigned long flags;
 	unsigned long new_addr;
+	/* The OBJ_MMAP_* pool the mapping's entry is in, as munmap's
+	 * snapshot has it (struct munmap_post_state). */
+	unsigned long type;
 };
 
 /*
@@ -94,8 +88,7 @@ struct mremap_post_state {
  * alone only hints at the target (vrm_set_new_addr()).  A FIXED or MAYMOVE
  * bit the sanitiser did not draw is refused too, and a record with no
  * snapshot of ours drew none.  Refused rather than repaired, each slot
- * read once, as the kernel reads it: the low 32 bits for a compat call.  A
- * pass moves that new_len to the snapshot, which the post handler caches.
+ * read once, as the kernel reads it: the low 32 bits for a compat call.
  * Shape, then ownership, then magic, as post_state_claim_owned() orders
  * them.
  */
@@ -124,15 +117,13 @@ static int vet_final_mremap(struct syscallrecord *rec,
 		outputerr("arg-coupling: mremap rejected: the old range leaves the mapping sanitise picked, or the move is not one it vetted\n");
 		return -1;
 	}
-
-	if (range != NULL)
-		snap->new_len = new_len;
 	return 0;
 }
 
 static void sanitise_mremap(struct syscallrecord *rec)
 {
 	struct mremap_post_state *snap;
+	enum objecttype map_type = OBJ_NONE;
 	struct map *map;
 	unsigned long newaddr = 0;
 
@@ -143,7 +134,7 @@ static void sanitise_mremap(struct syscallrecord *rec)
 	 */
 	rec->post_state = 0;
 
-	map = common_set_mmap_ptr_len(NULL);
+	map = common_set_mmap_ptr_len(&map_type);
 	if (map == NULL) {
 		/* No mapping available; stash NULL for post_mremap to skip.
 		 * With no snapshot, vet_final_mremap() refuses a move, so
@@ -255,18 +246,16 @@ static void sanitise_mremap(struct syscallrecord *rec)
 						   rec->a3, rec->a4);
 
 	/*
-	 * Snapshot the two inputs the post handler reads.  Without this
-	 * the post handler reads rec->a3 and rec->a6 at post-time, when
-	 * a sibling syscall may have scribbled the slots.  rec->a6 is
+	 * Snapshot the inputs the post handler reads.  Without this the
+	 * post handler reads rec->a1, rec->a2 and rec->a6 at post-time,
+	 * when a sibling syscall may have scribbled the slots.  rec->a6 is
 	 * already corruption-guarded against pid scribbles, but
 	 * looks_like_corrupted_ptr() cannot tell a real-but-wrong heap
 	 * address from a real map pointer, so a foreign-heap stomp slips
-	 * the guard and the bookkeeping write lands in someone else's
-	 * allocation.  rec->a3 is unguarded entirely; a stomped value
-	 * caches the wrong size into map->size and a later consumer that
-	 * trusts m->size walks off the actual mapping.  The flags and the
-	 * target are kept as vetted for vet_final_mremap().  post_state
-	 * is private to the post handler and that hook.
+	 * the guard and the retirement lands in someone else's
+	 * allocation.  The new length, the flags and the target are kept
+	 * as vetted for vet_final_mremap().  post_state is private to the
+	 * post handler and that hook.
 	 * post_state_install pairs the rec->post_state assign with the
 	 * ownership-table register so the observable window between the
 	 * two is closed; post_mremap() will then gate the snap through
@@ -281,12 +270,18 @@ static void sanitise_mremap(struct syscallrecord *rec)
 	snap->new_len    = rec->a3;
 	snap->flags      = rec->a4;
 	snap->new_addr   = rec->a5;
+	snap->type       = (unsigned long) map_type;
 	post_state_install(rec, snap);
 }
 
 /*
- * If we successfully remapped a range, we need to update our record of it
- * so we don't re-use the old address.
+ * A remap that worked took the old range out of the VMA the entry
+ * describes, moved or resized, all of it or a prefix, and the entry's
+ * single (ptr, size) cannot say what is left, so the entry is retired as
+ * a munmap's is (see retire_holed_map()): one that owns its VMA unmaps the
+ * rest of it at once, and a borrowed clone marks its global source, so a
+ * refill does not clone that back with its prefix gone.  The mapping the
+ * kernel returned stays out of the pools.
  */
 static void post_mremap(struct syscallrecord *rec)
 {
@@ -320,76 +315,20 @@ static void post_mremap(struct syscallrecord *rec)
 		goto out_free;
 	}
 
+	retire_holed_map(map, (enum objecttype) snap->type,
+			 snap->range.addr, snap->range.len);
+
 	/*
 	 * Oracle: a successful mremap return must be page-aligned.
 	 * mremap may return the same address it received (no MREMAP_FIXED,
 	 * no resize-to-move) or a freshly placed address; either way the
-	 * kernel ABI requires a PAGE_SIZE-aligned base.  Caching a
-	 * misaligned ptr into map->ptr would corrupt every subsequent
-	 * consumer that trusts the bookkeeping pointer is a real VMA base.
+	 * kernel ABI requires a PAGE_SIZE-aligned base.
 	 */
 	if ((unsigned long) ptr & (page_size - 1)) {
 		output(0, "mremap oracle: returned addr %p is not page-aligned (page_size=%u)\n",
 		       ptr, page_size);
 		__atomic_add_fetch(&shm->stats.oracle.mmap_oracle_anomalies, 1,
 				   __ATOMIC_RELAXED);
-		goto out_free;
-	}
-
-	map->ptr = ptr;
-	map->size = snap->new_len;
-	/*
-	 * The VMA the entry now describes was made new_len long, and
-	 * tracked_size is that extent: map_destructor() and a whole-mapping
-	 * munmap unmap it, and map_range_vet() holds a later range to it.
-	 * Left at the old length, a shrink or a move has them reach past the
-	 * VMA into whatever is mapped there since.  The clamp below lowers
-	 * only size, as post_mmap()'s does.  The shared-region tracker never
-	 * sees the change: the entries over tracked regions are clones that
-	 * do not own their VMA, which map_destructor() never untracks, and
-	 * the sanitiser empties the old range of every one of them.
-	 */
-	map->tracked_size = snap->new_len;
-
-	/*
-	 * For file-backed maps, an mremap grow can produce a VMA covering
-	 * pages past the file's backing extent — accessing those pages
-	 * SIGBUSes BUS_ADRERR and burns the child before it contributes
-	 * coverage, the same crash class post_mmap clamps against.  Mirror
-	 * that clamp here: fstat the backing fd and shrink map->size to
-	 * the page-aligned in-bounds extent.  Anonymous maps (CHILD_ANON,
-	 * INITIAL_ANON) are kernel-backed across the grow and stay at the
-	 * requested length.  The original mmap offset is not preserved
-	 * across the mremap path, so be conservative and treat offset as
-	 * zero (clamp to st_size).  st_size == 0 covers /dev/zero,
-	 * /dev/mem, hugetlb fds, memfd_secret, kcov and friends whose
-	 * mappable extent is not reflected in stat — leave the requested
-	 * size alone for those, matching post_mmap.
-	 */
-	if (map->type == MMAPED_FILE && map->fd != -1) {
-		struct stat st;
-
-		if (fstat(map->fd, &st) == 0) {
-			if (st.st_size > 0) {
-				if ((unsigned long) st.st_size < map->size)
-					map->size = (unsigned long) st.st_size & PAGE_MASK;
-
-				if (map->size != snap->new_len)
-					__atomic_add_fetch(&shm->stats.diag.mmap_size_clamped,
-							   1, __ATOMIC_RELAXED);
-			}
-		} else {
-			/*
-			 * fstat failed -- the fd was closed or replaced
-			 * between the mremap return and the post handler.
-			 * Backed extent is unknown, so zero the size to
-			 * gate dirty_mapping off rather than walking past
-			 * EOF.  Mirrors the post_mmap fstat-failure stance.
-			 */
-			map->size = 0;
-			__atomic_add_fetch(&shm->stats.diag.mmap_size_clamped,
-					   1, __ATOMIC_RELAXED);
-		}
 	}
 
 out_free:
