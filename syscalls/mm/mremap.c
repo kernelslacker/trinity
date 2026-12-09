@@ -71,6 +71,10 @@ struct mremap_post_state {
 	/* The OBJ_MMAP_* pool the mapping's entry is in, as munmap's
 	 * snapshot has it (struct munmap_post_state). */
 	unsigned long type;
+	/* Whether the call leaves the old range mapped, which only the
+	 * final slots say: a DONTUNMAP move, or an old_len of 0, which
+	 * duplicates a shared mapping.  Set by vet_final_mremap(). */
+	bool kept;
 };
 
 /*
@@ -90,7 +94,8 @@ struct mremap_post_state {
  * snapshot of ours drew none.  Refused rather than repaired, each slot
  * read once, as the kernel reads it: the low 32 bits for a compat call.
  * Shape, then ownership, then magic, as post_state_claim_owned() orders
- * them.
+ * them.  A pass records whether the call leaves the old range mapped, for
+ * the post handler to unmap what an entry that owns its VMA keeps.
  */
 static int vet_final_mremap(struct syscallrecord *rec,
 			    const struct syscallentry *entry __unused__)
@@ -101,6 +106,7 @@ static int vet_final_mremap(struct syscallrecord *rec,
 	unsigned long new_len = rec->a3 & mask, flags = rec->a4 & mask;
 	unsigned long drawn = 0;
 	struct map_range *range = NULL;
+	struct page_span span;
 
 	if (!is_corrupt_ptr_shape(snap) && post_state_is_owned(snap) &&
 	    snap->magic == MREMAP_POST_STATE_MAGIC) {
@@ -117,6 +123,10 @@ static int vet_final_mremap(struct syscallrecord *rec,
 		outputerr("arg-coupling: mremap rejected: the old range leaves the mapping sanitise picked, or the move is not one it vetted\n");
 		return -1;
 	}
+	if (range != NULL)
+		snap->kept = (flags & MREMAP_DONTUNMAP) ||
+			     !map_range_pages(range->addr, range->len, false,
+					      false, &span);
 	return 0;
 }
 
@@ -285,8 +295,9 @@ static void sanitise_mremap(struct syscallrecord *rec)
  * single (ptr, size) cannot say what is left, so the entry is retired as
  * a munmap's is (see retire_holed_map()): one that owns its VMA unmaps the
  * rest of it at once, and a borrowed clone marks its global source, so a
- * refill does not clone that back with its prefix gone.  The mapping the
- * kernel returned stays out of the pools.
+ * refill does not clone that back with its prefix gone.  A call that left
+ * the old range mapped, DONTUNMAP or an old_len of 0, has the owner unmap
+ * all of it.  The mapping the kernel returned stays out of the pools.
  */
 static void post_mremap(struct syscallrecord *rec)
 {
@@ -321,7 +332,7 @@ static void post_mremap(struct syscallrecord *rec)
 	}
 
 	retire_holed_map(map, (enum objecttype) snap->type,
-			 snap->range.addr, snap->range.len);
+			 snap->range.addr, snap->range.len, snap->kept);
 
 	/*
 	 * Oracle: a successful mremap return must be page-aligned.

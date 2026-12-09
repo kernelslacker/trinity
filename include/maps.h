@@ -97,7 +97,7 @@ struct object;
 void map_destructor(struct object *obj);
 void map_destructor_shared(struct object *obj);
 void retire_holed_map(struct map *map, enum objecttype type,
-		      unsigned long addr, unsigned long len);
+		      unsigned long addr, unsigned long len, bool kept);
 void map_dump(struct object *obj, enum obj_scope scope);
 
 void setup_initial_mappings(void);

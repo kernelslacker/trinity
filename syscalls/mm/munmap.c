@@ -206,7 +206,7 @@ static void post_munmap(struct syscallrecord *rec)
 	 */
 	if (map != NULL)
 		retire_holed_map(map, (enum objecttype) snap->type,
-				 snap->range.addr, snap->range.len);
+				 snap->range.addr, snap->range.len, false);
 
 	/*
 	 * Oracle: 1-in-100 chance — verify the unmapped range is gone from

@@ -125,7 +125,7 @@ static void retire_skips_a_stray_global_slot(void)
 		BUG("maps retire: fork failed");
 	if (pid == 0) {
 		/* OBJ_NONE names no pool, so the clone leaves none. */
-		retire_holed_map(&clone->map, OBJ_NONE, 0, 0);
+		retire_holed_map(&clone->map, OBJ_NONE, 0, 0, false);
 		_exit(source->map.holed ? 0 : 1);
 	}
 	if (waitpid_eintr(pid, &status, 0) != pid || !WIFEXITED(status))

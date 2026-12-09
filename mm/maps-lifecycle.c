@@ -97,10 +97,13 @@ void map_destructor(struct object *obj)
  * source so a refill does not clone it back.  The entry leaves its pool when
  * @type names the one it is in, and otherwise stays, holed.  A caller that
  * cannot say how far the call reached passes a len of 0, and nothing is
- * unmapped.
+ * unmapped.  A call that took nothing out of the VMA, a DONTUNMAP move or a
+ * duplicate of a shared mapping, passes @kept, and @addr and @len go
+ * unread: all of the VMA is still mapped, so an entry that owns it unmaps
+ * all of it.
  */
 void retire_holed_map(struct map *map, enum objecttype type,
-		      unsigned long addr, unsigned long len)
+		      unsigned long addr, unsigned long len, bool kept)
 {
 	static const enum objecttype pools[] = {
 		OBJ_MMAP_ANON, OBJ_MMAP_FILE, OBJ_MMAP_TESTFILE,
@@ -116,15 +119,18 @@ void retire_holed_map(struct map *map, enum objecttype type,
 
 	if (map->owns_vma &&
 	    base >= 0x10000UL && base < 0x800000000000UL &&
-	    extent != 0 && extent <= GB(4UL) &&
-	    map_range_pages(addr, len, false, false, &hole) &&
-	    page_span_inside(&hole, base, extent)) {
+	    extent != 0 && extent <= GB(4UL)) {
 		unsigned long end = base + ((extent + page_size - 1) & PAGE_MASK);
 
-		if (hole.start > base)
-			munmap(map->ptr, hole.start - base);
-		if (hole.end < end)
-			munmap((void *) hole.end, end - hole.end);
+		if (kept) {
+			munmap(map->ptr, end - base);
+		} else if (map_range_pages(addr, len, false, false, &hole) &&
+			   page_span_inside(&hole, base, extent)) {
+			if (hole.start > base)
+				munmap(map->ptr, hole.start - base);
+			if (hole.end < end)
+				munmap((void *) hole.end, end - hole.end);
+		}
 	}
 
 	if (!map->owns_vma) {

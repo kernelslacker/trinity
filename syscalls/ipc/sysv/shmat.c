@@ -190,7 +190,7 @@ static void post_shmat(struct syscallrecord *rec)
 		post_handler_corrupt_ptr_bump(rec, NULL);
 
 	if (snap != NULL && !looks_like_corrupted_ptr(rec, snap->map))
-		retire_holed_map(snap->map, OBJ_NONE, 0, 0);
+		retire_holed_map(snap->map, OBJ_NONE, 0, 0, false);
 out:
 	post_state_release(rec, snap);
 }
