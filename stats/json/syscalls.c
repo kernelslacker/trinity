@@ -56,10 +56,16 @@ static bool json_emit_syscall(const struct syscalltable *table, unsigned int i,
 	 * (execve / execveat / vfork).  Non-zero here means the syscall
 	 * runs in a throwaway grandchild outside the parent kcov bracket,
 	 * so a zero-yield edges / kcov_calls ratio for this slot is by
-	 * design, not evidence the syscall is dead. */
-	printf(",\"attempted_calls\":%u,\"kcov_calls\":%lu,\"successes\":%u,\"failures\":%u,\"extrafork_calls\":%lu,\"errnos\":{",
-		rt->attempted, kcov_calls, rt->successes,
-		rt->failures, extrafork_calls);
+	 * design, not evidence the syscall is dead.
+	 *
+	 * nr and arch say which syscall the row is: a biarch build's two
+	 * tables give one name to a syscall's 32- and 64-bit twins and one
+	 * number to two different syscalls, so a consumer that groups rows
+	 * by either alone merges ABIs.  The timeseries rows are labelled
+	 * the same way. */
+	printf(",\"nr\":%u,\"arch\":\"%s\",\"attempted_calls\":%u,\"kcov_calls\":%lu,\"successes\":%u,\"failures\":%u,\"extrafork_calls\":%lu,\"errnos\":{",
+		nr, do32 ? "32" : "64", rt->attempted, kcov_calls,
+		rt->successes, rt->failures, extrafork_calls);
 	for (j = 0; j <= NR_ERRNOS; j++) {
 		if (rt->errnos[j] == 0)
 			continue;

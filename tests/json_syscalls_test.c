@@ -1,7 +1,8 @@
 /*
  * Self-check for the --stats-json syscalls array (stats/json/syscalls.c).
  * A biarch build's two tables give one number to different syscalls, so
- * each table's row carries its own ABI's EXTRA_FORK count.
+ * each table's row carries its own ABI's EXTRA_FORK count, and one name to
+ * a syscall's two ABIs, so each row says which ABI and number it is.
  */
 
 #include <stdbool.h>
@@ -25,10 +26,10 @@
 static struct syscall_runtime native_rt = { .attempted = 1 };
 static struct syscall_runtime compat_rt = { .attempted = 1 };
 static struct syscallentry native_entry = {
-	.name = "native", .number = NR, .rt = &native_rt,
+	.name = "twin", .number = NR, .rt = &native_rt,
 };
 static struct syscallentry compat_entry = {
-	.name = "compat", .number = NR, .rt = &compat_rt,
+	.name = "twin", .number = NR, .rt = &compat_rt,
 };
 static const struct syscalltable native_table[NR + 1] = {
 	[NR] = { .entry = &native_entry },
@@ -39,10 +40,12 @@ static const struct syscalltable compat_table[NR + 1] = {
 
 static const char want[] =
 	"\"syscalls\":["
-	"{\"name\":\"compat\",\"attempted_calls\":1,\"kcov_calls\":0,"
-	"\"successes\":0,\"failures\":0,\"extrafork_calls\":7,\"errnos\":{}},"
-	"{\"name\":\"native\",\"attempted_calls\":1,\"kcov_calls\":0,"
-	"\"successes\":0,\"failures\":0,\"extrafork_calls\":5,\"errnos\":{}}]";
+	"{\"name\":\"twin\",\"nr\":3,\"arch\":\"32\",\"attempted_calls\":1,"
+	"\"kcov_calls\":0,\"successes\":0,\"failures\":0,"
+	"\"extrafork_calls\":7,\"errnos\":{}},"
+	"{\"name\":\"twin\",\"nr\":3,\"arch\":\"64\",\"attempted_calls\":1,"
+	"\"kcov_calls\":0,\"successes\":0,\"failures\":0,"
+	"\"extrafork_calls\":5,\"errnos\":{}}]";
 
 /* The array as json_emit_syscalls_array() writes it to stdout. */
 static void emit(char *json, size_t size)
@@ -97,7 +100,7 @@ void json_syscalls_self_check(void)
 	emit(json, sizeof(json));
 	if (strcmp(json, want) != 0) {
 		fprintf(stderr, "\n    json syscalls printed:\n%s\n", json);
-		BUG("json syscalls: a row took its twin's EXTRA_FORK count");
+		BUG("json syscalls: a row took its twin's EXTRA_FORK count or does not name its ABI");
 	}
 
 	/* Back to the empty uniarch tables fake_parent.c provides. */

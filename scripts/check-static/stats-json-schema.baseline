@@ -19,6 +19,8 @@
 # Lines beginning with '#' and blank lines are ignored on read.
 syscalls	array
   syscalls.name	str
+  syscalls.nr	u32
+  syscalls.arch	str
   syscalls.attempted_calls	u32
   syscalls.kcov_calls	u64
   syscalls.successes	u32
