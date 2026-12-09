@@ -80,10 +80,15 @@ void cleanup_release_post_state(struct syscallrecord *rec)
 
 void rec_own(struct syscallrecord *rec, void *ptr)
 {
+	unsigned int n = rec->owned_count;
+
 	if (ptr == NULL)
 		return;
 
 	/*
+	 * The count lives in shm, so it is read once: a stray write between
+	 * the bound check and the store cannot index past owned[].
+	 *
 	 * Bound: REC_OWNED_MAX is sized so this branch never fires in
 	 * practice for in-tree callers (heaviest are ~3 buffers, bound
 	 * is 8).  A non-zero overflow rate is a bug to surface, not a
@@ -95,7 +100,7 @@ void rec_own(struct syscallrecord *rec, void *ptr)
 	 * accepts this trade-off, bounded by the assumption the fallback
 	 * is unreachable.
 	 */
-	if (rec->owned_count >= REC_OWNED_MAX) {
+	if (n >= REC_OWNED_MAX) {
 		__atomic_add_fetch(&shm->stats.deferred_free.rec_owned_overflow_to_ring, 1,
 				   __ATOMIC_RELAXED);
 		outputerr("rec_own: rec->owned[] saturated at %u entries for %s; falling back to deferred_free_enqueue_or_leak\n",
@@ -112,15 +117,26 @@ void rec_own(struct syscallrecord *rec, void *ptr)
 		return;
 	}
 
-	rec->owned[rec->owned_count++] = ptr;
+	rec->owned[n] = ptr;
+	rec->owned_count = n + 1;
 }
 
 void rec_owned_drain(struct syscallrecord *rec)
 {
+	unsigned int n = rec->owned_count;
 	unsigned int i;
 
-	if (rec->owned_count == 0)
+	if (n == 0)
 		return;
+
+	/*
+	 * The count lives in shm, where a stray write can leave it past
+	 * REC_OWNED_MAX.  Walk from one read of it, no further than
+	 * owned[] runs: the words past it belong to other fields of the
+	 * record, which the walk would hand to tracked_free_now() and zero.
+	 */
+	if (n > REC_OWNED_MAX)
+		n = REC_OWNED_MAX;
 
 	/*
 	 * Walk the carrier high-to-low so a longjmp-interrupted drain
@@ -134,7 +150,7 @@ void rec_owned_drain(struct syscallrecord *rec)
 	 * before free" discipline already used by free_ring_entry /
 	 * deferred_free_tick on the deferred-free ring itself.
 	 */
-	for (i = rec->owned_count; i > 0; i--) {
+	for (i = n; i > 0; i--) {
 		void *p = rec->owned[i - 1];
 		uintptr_t v = (uintptr_t)p;
 

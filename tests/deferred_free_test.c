@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <setjmp.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +21,7 @@
 #include "params.h"		/* extern bool deferred_free_batch */
 #include "shm.h"		/* extern struct shm_s *shm */
 #include "stats_ring.h"		/* extern struct stats_aggregate parent_stats */
+#include "syscall.h"		/* struct syscallrecord */
 
 /* ------------------------------------------------------------------ */
 /* mprotect failure-injection wrapper (fixtures 7 and 8)              */
@@ -1265,6 +1267,35 @@ static void fixture_pressure_fallbacks(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* Fixture 18: A scribbled owned_count stays inside owned[]           */
+/*                                                                     */
+/* rec_owned_drain() on a record whose count a stray write pushed past */
+/* REC_OWNED_MAX drains owned[] and stops.  The words past it are the  */
+/* record's other fields, which a walk trusting the count would zero.  */
+/* ------------------------------------------------------------------ */
+
+static void fixture_owned_count_bounded(void)
+{
+	static struct syscallrecord rec;
+	const unsigned char *raw = (const unsigned char *) &rec;
+	size_t count_end = offsetof(struct syscallrecord, owned_count) +
+			   sizeof(rec.owned_count);
+	size_t i;
+
+	memset(&rec, 0xa5, sizeof(rec));
+	memset(rec.owned, 0, sizeof(rec.owned));
+	rec.owned_count = 4 * REC_OWNED_MAX;
+
+	rec_owned_drain(&rec);
+
+	DF_ASSERT(rec.owned_count == 0);
+	for (i = 0; i < offsetof(struct syscallrecord, owned); i++)
+		DF_ASSERT(raw[i] == 0xa5);
+	for (i = count_end; i < sizeof(rec); i++)
+		DF_ASSERT(raw[i] == 0xa5);
+}
+
+/* ------------------------------------------------------------------ */
 /* Suite entry point                                                   */
 /* ------------------------------------------------------------------ */
 
@@ -1376,5 +1407,10 @@ void deferred_free_ownership_self_check(void)
 	printf("    fixture 17 (pressure_fallbacks) ... ");
 	fflush(stdout);
 	fixture_pressure_fallbacks();
+	printf("OK\n");
+
+	printf("    fixture 18 (owned_count_bounded) ... ");
+	fflush(stdout);
+	fixture_owned_count_bounded();
 	printf("OK\n");
 }
