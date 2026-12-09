@@ -5,7 +5,8 @@
  * (signals-safelist.c), but for the two its watchdogs count, or a realtime
  * one, which the child ignores.  A compat call reads its sigevent, as
  * compat mq_notify does, as a struct compat_sigevent, so that is what
- * either sanitiser builds for one.
+ * either sanitiser builds for one.  A few timers carry a disposition the
+ * kernel's good_sigevent() refuses, to reach its rejection path.
  */
 
 #include <signal.h>
@@ -47,10 +48,25 @@ static void timer_signal(int signo, bool *safe, bool *realtime)
 	*safe = true;
 }
 
+/* Whether good_sigevent() (kernel/time/posix-timers.c) takes a
+ * disposition.  SIGEV_SIGNAL is 0, so SIGEV_THREAD_ID alone is
+ * SIGEV_SIGNAL | SIGEV_THREAD_ID, one it takes. */
+static bool sigevent_accepted(int notify)
+{
+	switch (notify) {
+	case SIGEV_NONE:
+	case SIGEV_SIGNAL:
+	case SIGEV_THREAD:
+	case SIGEV_SIGNAL | SIGEV_THREAD_ID:
+		return true;
+	default:
+		return false;
+	}
+}
+
 /* A compat timer's sigevent as get_compat_sigevent() reads it: the
  * signal, a disposition the sanitiser draws, and the calling thread for
- * one that names a thread (SIGEV_SIGNAL is 0, so SIGEV_THREAD_ID is
- * SIGEV_SIGNAL | SIGEV_THREAD_ID). */
+ * one that names a thread. */
 static void compat_timer_cases(void)
 {
 	bool safe = false, realtime = false;
@@ -76,6 +92,7 @@ static void compat_timer_cases(void)
 		case SIGEV_THREAD:
 			break;
 		case SIGEV_THREAD_ID:
+		case SIGEV_THREAD | SIGEV_THREAD_ID:
 			if (sev->_sigev_un._tid != gettid())
 				BUG("timer_create: a compat timer names another thread than its caller");
 			break;
@@ -127,7 +144,7 @@ void timer_create_self_check(void);
 void timer_create_self_check(void)
 {
 	bool safe = false, realtime = false;
-	unsigned int i;
+	unsigned int i, refused = 0;
 
 	for (i = 0; i < TIMER_CREATE_ROUNDS; i++) {
 		struct syscallrecord rec;
@@ -137,11 +154,16 @@ void timer_create_self_check(void)
 		syscall_timer_create.sanitise(&rec);
 		free((void *) rec.post_state);
 		sev = (const struct sigevent *) rec.a2;
-		if (sev != NULL)
-			timer_signal(sev->sigev_signo, &safe, &realtime);
+		if (sev == NULL)
+			continue;
+		timer_signal(sev->sigev_signo, &safe, &realtime);
+		if (!sigevent_accepted(sev->sigev_notify))
+			refused++;
 	}
 	if (!safe || !realtime)
 		BUG("timer_create: a timer's signal is never a safe one, or never realtime");
+	if (refused == 0)
+		BUG("timer_create: no timer's disposition reaches good_sigevent()'s rejection path");
 
 	compat_timer_cases();
 	compat_mq_notify_cases();

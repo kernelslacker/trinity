@@ -193,10 +193,10 @@ static void timer_create_sanitise(struct syscallrecord *rec)
 
 		/* Disposition arms match the kernel's good_sigevent() acceptance
 		 * set: SIGEV_NONE, SIGEV_SIGNAL, SIGEV_THREAD, and the compound
-		 * SIGEV_SIGNAL|SIGEV_THREAD_ID.  A small bare-SIGEV_THREAD_ID
-		 * bucket is retained as a deliberate reject probe -- good_sigevent
-		 * falls it through to default: return NULL and the kernel emits
-		 * -EINVAL, exercising the rejection path itself. */
+		 * SIGEV_SIGNAL|SIGEV_THREAD_ID.  A small SIGEV_THREAD|
+		 * SIGEV_THREAD_ID bucket is a deliberate reject probe --
+		 * good_sigevent falls it through to default: return NULL and
+		 * the kernel emits -EINVAL, exercising the rejection path. */
 		if (r < 25) {
 			sigev->sigev_notify = SIGEV_NONE;
 		} else if (r < 55) {
@@ -207,9 +207,9 @@ static void timer_create_sanitise(struct syscallrecord *rec)
 			sigev->sigev_notify = SIGEV_SIGNAL | SIGEV_THREAD_ID;
 			sigev->_sigev_un._tid = (pid_t) syscall(SYS_gettid);
 		} else {
-			/* reject probe: bare SIGEV_THREAD_ID is not in
-			 * good_sigevent()'s switch and always -EINVALs. */
-			sigev->sigev_notify = SIGEV_THREAD_ID;
+			/* Reject probe.  Not a bare SIGEV_THREAD_ID: SIGEV_SIGNAL
+			 * is 0, so that is the accepted bucket above. */
+			sigev->sigev_notify = SIGEV_THREAD | SIGEV_THREAD_ID;
 			sigev->_sigev_un._tid = (pid_t) syscall(SYS_gettid);
 		}
 		sigevent_for_abi(rec, sigev);
