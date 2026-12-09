@@ -88,6 +88,9 @@ static enum {
 	REFUSE_SHAREABLE,
 } model_refuses;
 
+/* The setup flags of every ring the provider asked the model for. */
+static unsigned int model_asked;
+
 /* io_uring_setup() as far as the provider looks: the counts and offsets it
  * writes back, and a memfd it maps at IORING_OFF_SQ_RING and
  * IORING_OFF_SQES, holding the SQ ring mask the sanitiser reads. */
@@ -101,6 +104,7 @@ static bool model_io_uring_setup(long number, const unsigned long a[6],
 
 	if (number != __NR_io_uring_setup)
 		return false;
+	model_asked |= p->flags;
 	if ((model_refuses == REFUSE_CQSIZE &&
 	     (p->flags & IORING_SETUP_CQSIZE)) ||
 	    (model_refuses == REFUSE_SHAREABLE &&
@@ -218,6 +222,20 @@ static void destroy_rings(void)
  * it the next; and none when the kernel makes only rings whose
  * submissions the parent, or an SQ thread running as the parent, owns.
  */
+/*
+ * The provider makes no SQPOLL ring: its SQ thread would submit whatever a
+ * child writes into the ring, with the creds the parent made it with and
+ * in the parent's fd table and address space.
+ */
+static void check_no_sqpoll(void)
+{
+	model_asked = 0;
+	make_rings();
+	if (model_asked & IORING_SETUP_SQPOLL)
+		BUG("io_uring_enter: the provider makes an SQPOLL ring the children can fill");
+	destroy_rings();
+}
+
 static void check_published(void)
 {
 	const struct io_uringobj *ring;
@@ -395,6 +413,7 @@ void io_uring_enter_self_check(void)
 
 	check_split_cq();
 	check_published();
+	check_no_sqpoll();
 	make_rings();
 	build_sqes(POOL_FD, POOL_FD);
 	/* Protected here, and another child's: where children park theirs. */

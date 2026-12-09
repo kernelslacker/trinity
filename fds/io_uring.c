@@ -60,9 +60,15 @@ struct trinity_io_uring_params {
 
 /* Ring topologies to create at startup.  Varied flags exercise different
  * kernel submission/completion paths.  Failures are silently skipped —
- * SQPOLL and IOPOLL require privileges or hardware that may not be present.
- * @publish marks the rings the children may submit to: see
- * open_io_uring_fd_config(). */
+ * IOPOLL requires hardware that may not be present.  @publish marks the
+ * rings the children may submit to: see open_io_uring_fd_config().
+ *
+ * No SQPOLL ring: its SQ thread would submit whatever a child writes into
+ * it, with the creds the parent made it with and in the parent's fd table
+ * and address space.  Every child can write it, as it inherits the
+ * mappings and a fuzzed mmap() of the pooled fd maps them again, for
+ * getrandom() and the like to fill.  A child's own io_uring_setup() still
+ * reaches SQPOLL, with its own creds, files and mm. */
 static const struct {
 	unsigned int entries;
 	unsigned int flags;
@@ -71,7 +77,6 @@ static const struct {
 	{ 4,  0, true },
 	{ 16, IORING_SETUP_CLAMP, true },
 	{ 32, IORING_SETUP_CQSIZE, true },
-	{ 8,  IORING_SETUP_SQPOLL, false },
 	{ 4,  IORING_SETUP_IOPOLL, false },
 	{ 8,  IORING_SETUP_SINGLE_ISSUER | IORING_SETUP_DEFER_TASKRUN, false },
 };
@@ -227,15 +232,13 @@ static int open_io_uring_fd_config(unsigned int entries, unsigned int flags,
 	 * mappings, made here before fork, lie at the same address in every
 	 * child, which sanitise_io_uring_enter() needs; a ring made after
 	 * fork must never be published.  Only a ring every child may submit
-	 * to qualifies: an SQPOLL ring's SQ thread runs with the parent's
-	 * creds, files and mm, so a child's SQEs would run as the parent; a
-	 * SINGLE_ISSUER ring answers every task but the parent with -EEXIST,
-	 * submitting or registering (io_uring/tctx.c, register.c); an IOPOLL
-	 * one takes polled O_DIRECT I/O alone.  Of those that qualify the
-	 * last made wins, the CQSIZE ring with the deepest CQ.  The parent
-	 * registers no personality on it: an SQE naming one would run with
-	 * the parent's creds.  RELEASE pairs with the child-side ACQUIRE in
-	 * get_io_uring_ring().
+	 * to qualifies: a SINGLE_ISSUER ring answers every task but the
+	 * parent with -EEXIST, submitting or registering (io_uring/tctx.c,
+	 * register.c); an IOPOLL one takes polled O_DIRECT I/O alone.  Of
+	 * those that qualify the last made wins, the CQSIZE ring with the
+	 * deepest CQ.  The parent registers no personality on it: an SQE
+	 * naming one would run with the parent's creds.  RELEASE pairs with
+	 * the child-side ACQUIRE in get_io_uring_ring().
 	 */
 	if (publish)
 		__atomic_store_n(&shm->mapped_ring, ring, __ATOMIC_RELEASE);
