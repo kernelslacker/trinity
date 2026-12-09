@@ -312,6 +312,12 @@ LDFLAGS		+= -Wl,--wrap=fopen
 LDFLAGS		+= -Wl,--wrap=bind -Wl,--wrap=setsockopt -Wl,--wrap=accept4 \
 		   -Wl,--wrap=sendmsg -Wl,--wrap=recvmsg
 
+# sched_getaffinity() and sched_setaffinity() stand-ins: bind_cpu_test.c wraps
+# both so the mask a child inherits, and the pin it takes, are the test's to
+# say whatever CPUs the host has.  The wrappers forward to the real calls
+# unless armed.
+LDFLAGS		+= -Wl,--wrap=sched_getaffinity -Wl,--wrap=sched_setaffinity
+
 # ASAN target: `make -C tests ASAN=1` swaps in the ASAN knobs for the
 # integration path.  -Og +
 # -ggdb3 mirror the top-level `make asan` recipe so a failing
@@ -1669,6 +1675,12 @@ PARENT_SRCS	+= $(TOP)/utils/self_cgroup_paths.c
 PARENT_SRCS	+= $(TOP)/child/child-canary-state.c \
 		   $(TOP)/child/child-canary-stats.c
 FAKE_SRCS	+= canary_window_test.c
+
+# child/child-init-freeze.c brings bind_child_to_cpu(), the CPU pin a child
+# takes at start-up, which bind_cpu_test.c runs against the faked affinity
+# calls.  Same section-per-function treatment as the parent TUs above.
+PARENT_SRCS	+= $(TOP)/child/child-init-freeze.c
+FAKE_SRCS	+= bind_cpu_test.c
 
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout

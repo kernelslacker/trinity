@@ -49,9 +49,17 @@
 
 #include "kernel/sched.h"
 
-static void bind_child_to_cpu(struct childdata *child, int childno)
+/*
+ * Pin the child to one CPU of the affinity mask it inherited.  The CPU has
+ * to come from that mask: sched_setaffinity() checks a new mask against the
+ * cpuset and not against the task's current one, so a CPU picked from all
+ * those the host has online would take a run started under taskset out of
+ * its CPUs, and fail with EINVAL under a cpuset that lacks the pick.
+ */
+void bind_child_to_cpu(struct childdata *child, int childno)
 {
 	cpu_set_t set;
+	unsigned int nth;
 	unsigned int cpudest;
 	pid_t pid = __atomic_load_n(&pids[childno], __ATOMIC_RELAXED);
 
@@ -61,10 +69,18 @@ static void bind_child_to_cpu(struct childdata *child, int childno)
 	if (sched_getaffinity(pid, sizeof(set), &set) != 0)
 		return;
 
-	if (child->num >= num_online_cpus)
-		cpudest = child->num % num_online_cpus;
-	else
-		cpudest = child->num;
+	/* The kernel never reports an empty mask; this keeps the modulus
+	 * below from dividing by zero if it ever does. */
+	if (CPU_COUNT(&set) == 0)
+		return;
+
+	nth = child->num % CPU_COUNT(&set);
+	for (cpudest = 0; cpudest < CPU_SETSIZE; cpudest++) {
+		if (!CPU_ISSET(cpudest, &set))
+			continue;
+		if (nth-- == 0)
+			break;
+	}
 
 	CPU_ZERO(&set);
 	CPU_SET(cpudest, &set);

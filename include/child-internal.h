@@ -46,6 +46,7 @@ void init_child_isolate_io(void);
  * child-init-core.c) calls both across the TU boundary. */
 void init_child_freeze_shared(struct childdata *child, int childno);
 void init_child_rendezvous_parent(struct childdata *child, int childno);
+void bind_child_to_cpu(struct childdata *child, int childno);
 
 /* child-init-sandbox.c -- shm->ready barrier, fault-injector arm,
  * signal mask, per-child unshare()s, root-only drop_privs,
