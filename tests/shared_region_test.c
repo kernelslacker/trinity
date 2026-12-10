@@ -1,0 +1,429 @@
+/*
+ * The shared-region tracker (utils/shared_mem.c, shared_mem_bitmap.c and
+ * range_overlap.c): range_overlaps_shared() and shared_region_size_for()
+ * answer through a bitmap of 2 MiB chunks and a bitmap of size classes,
+ * which every track and untrack keeps in step by refcount, and
+ * range_in_tracked_shared() from the regions alone.  All three are held to
+ * an exact scan of the regions the test has tracked as they come and go,
+ * and the chunk bitmap to the regions it stands for.
+ */
+
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+
+#include "debug.h"		/* BUG */
+#include "rnd.h"
+#include "utils-internal.h"	/* shared_region_bitmap, tracked_size_bm,
+				   nr_shared_regions_overflow, SHARED_BITMAP_* */
+#include "utils-macros.h"	/* ARRAY_SIZE */
+#include "utils-mem.h"
+
+/* The registration calls the rest of the binary makes go to fake_shm.c. */
+void __real_track_shared_region(unsigned long addr, unsigned long size);
+bool __real_untrack_shared_region(unsigned long addr, unsigned long size);
+
+#define CHUNK		(1UL << SHARED_BITMAP_GRANULARITY_LOG2)
+
+/* Where the regions go: WINDOW_CHUNKS chunks well inside the bitmap's span,
+ * over the last 16 bits of one bitmap word, all of the next and the first
+ * 16 of the one after, and a stretch above the span, which the bitmap does
+ * not cover. */
+#define WINDOW		((1UL << 44) - 16 * CHUNK)
+#define WINDOW_CHUNKS	96UL
+#define WINDOW_BYTES	(WINDOW_CHUNKS * CHUNK)
+#define ABOVE		(SHARED_BITMAP_VA_SPAN + (1UL << 40))
+
+struct region {
+	unsigned long addr;
+	unsigned long size;
+};
+
+#define MAX_LIVE	24
+
+/* The regions tracked, in no particular order. */
+static struct region live[MAX_LIVE];
+static unsigned int nr_live;
+
+static void track(unsigned long addr, unsigned long size)
+{
+	if (nr_live >= MAX_LIVE)
+		BUG("shared regions: the test tracked more regions than it holds");
+	live[nr_live].addr = addr;
+	live[nr_live].size = size;
+	nr_live++;
+	__real_track_shared_region(addr, size);
+}
+
+static void untrack(unsigned long addr, unsigned long size)
+{
+	unsigned int i;
+
+	for (i = 0; i < nr_live; i++) {
+		if (live[i].addr == addr && live[i].size == size)
+			break;
+	}
+	if (i == nr_live)
+		BUG("shared regions: the test untracked a region it never tracked");
+	live[i] = live[--nr_live];
+	if (!__real_untrack_shared_region(addr, size))
+		BUG("shared regions: untrack_shared_region() missed a tracked region");
+}
+
+/* ---------- The exact answers, from the regions tracked ---------------- */
+
+/* A non-empty range overlaps a region it shares a byte with, and an empty
+ * one a region its address lies in; one that wraps counts as overlapping
+ * whatever is tracked, and a region of no bytes overlaps nothing. */
+static bool scan_overlaps(unsigned long addr, unsigned long len)
+{
+	unsigned int i;
+
+	if (len != 0 && addr > ULONG_MAX - len)
+		return true;
+
+	for (i = 0; i < nr_live; i++) {
+		unsigned long start = live[i].addr;
+		unsigned long end = start + live[i].size;
+
+		if (live[i].size == 0)
+			continue;
+		if (len == 0 ? (addr >= start && addr < end)
+			     : (addr < end && start < addr + len))
+			return true;
+	}
+	return false;
+}
+
+/* A non-empty range that one region holds whole; one that wraps is in none. */
+static bool scan_contains(unsigned long addr, unsigned long len)
+{
+	unsigned int i;
+
+	if (addr > ULONG_MAX - len)
+		return false;
+
+	for (i = 0; i < nr_live; i++) {
+		if (addr >= live[i].addr &&
+		    addr + len <= live[i].addr + live[i].size)
+			return true;
+	}
+	return false;
+}
+
+/* shared_region_size_for() answers with the bytes from @addr to the end of
+ * a region holding it, any of them where regions overlap, and 0 when none
+ * does. */
+static bool size_for_right(unsigned long addr, unsigned long got)
+{
+	bool held = false;
+	unsigned int i;
+
+	for (i = 0; i < nr_live; i++) {
+		unsigned long start = live[i].addr;
+		unsigned long end = start + live[i].size;
+
+		if (addr < start || addr >= end)
+			continue;
+		if (got == end - addr)
+			return true;
+		held = true;
+	}
+	return !held && got == 0;
+}
+
+static void dump_live(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < nr_live; i++)
+		fprintf(stderr, "  tracked %#lx + %#lx\n",
+			live[i].addr, live[i].size);
+}
+
+static void check_query(unsigned long addr, unsigned long len)
+{
+	bool overlaps = range_overlaps_shared(addr, len);
+	unsigned long size_for = shared_region_size_for(addr);
+	bool contained;
+
+	if (overlaps != scan_overlaps(addr, len)) {
+		fprintf(stderr, "shared regions: range_overlaps_shared(%#lx, %#lx) said %d\n",
+			addr, len, overlaps);
+		dump_live();
+		BUG("shared regions: range_overlaps_shared() disagreed with an exact scan");
+	}
+	if (!size_for_right(addr, size_for)) {
+		fprintf(stderr, "shared regions: shared_region_size_for(%#lx) said %#lx\n",
+			addr, size_for);
+		dump_live();
+		BUG("shared regions: shared_region_size_for() disagreed with an exact scan");
+	}
+	/* Every caller asks about a range of at least a byte. */
+	if (len == 0)
+		return;
+	contained = range_in_tracked_shared(addr, len);
+	if (contained != scan_contains(addr, len)) {
+		fprintf(stderr, "shared regions: range_in_tracked_shared(%#lx, %#lx) said %d\n",
+			addr, len, contained);
+		dump_live();
+		BUG("shared regions: range_in_tracked_shared() disagreed with an exact scan");
+	}
+}
+
+static bool chunk_bit(unsigned long addr)
+{
+	unsigned long bit = addr >> SHARED_BITMAP_GRANULARITY_LOG2;
+
+	return (shared_region_bitmap[bit / SHARED_BITMAP_BITS_PER_WORD] >>
+		(bit % SHARED_BITMAP_BITS_PER_WORD)) & 1UL;
+}
+
+/* A chunk's bit is set exactly while a tracked region has a byte in the
+ * chunk, and the size bitmap is empty exactly while no region of a byte or
+ * more is tracked: a bit left set past its last region, or cleared under a
+ * region still there, is a refcount that went wrong. */
+static void check_bitmaps(void)
+{
+	bool sized = false;
+	unsigned long c;
+	unsigned int i;
+
+	for (c = 0; c < WINDOW_CHUNKS; c++) {
+		unsigned long chunk = WINDOW + c * CHUNK;
+
+		if (chunk_bit(chunk) != scan_overlaps(chunk, CHUNK)) {
+			fprintf(stderr, "shared regions: the bit of chunk %#lx is %d\n",
+				chunk, chunk_bit(chunk));
+			dump_live();
+			BUG("shared regions: a chunk's bit disagreed with the regions in it");
+		}
+	}
+
+	for (i = 0; i < nr_live; i++)
+		sized |= live[i].size != 0;
+	if ((tracked_size_bm != 0) != sized) {
+		dump_live();
+		BUG("shared regions: the size bitmap disagreed with the regions tracked");
+	}
+}
+
+/*
+ * Every answer the tracker gives about the edges of what it holds: each
+ * region's first and last byte and the bytes either side, ranges that end
+ * at or reach into them, every chunk boundary of the window, a draw of
+ * ranges across it, and the ranges that wrap or reach past the span.
+ */
+static void check_all(void)
+{
+	static const unsigned long lens[] = { 0, 1, 4096, CHUNK, 3 * CHUNK };
+	unsigned long c;
+	unsigned int i;
+
+	check_bitmaps();
+
+	for (i = 0; i < nr_live; i++) {
+		unsigned long start = live[i].addr, size = live[i].size;
+		unsigned long end = start + size;
+
+		check_query(start, 1);
+		check_query(end - 1, 1);
+		check_query(start - 1, 1);
+		check_query(end, 1);
+		check_query(start - 4096, 4096);
+		check_query(start - 4096, 4097);
+		check_query(end - 1, 4096);
+		check_query(end, 4096);
+		check_query(start, size);
+		check_query(start - 1, size + 2);
+		if (size > 2)
+			check_query(start + 1, size - 2);
+		check_query(start, 0);
+		check_query(end - 1, 0);
+		check_query(end, 0);
+		check_query(start - 1, 0);
+	}
+
+	for (c = 1; c <= WINDOW_CHUNKS; c++) {
+		unsigned long b = WINDOW + c * CHUNK;
+
+		check_query(b - 1, 2);
+		check_query(b - 1, 1);
+		check_query(b, 1);
+		check_query(b, 0);
+		check_query(b - CHUNK, CHUNK);
+	}
+
+	for (i = 0; i < 32; i++) {
+		unsigned long addr = WINDOW - CHUNK +
+			rnd_modulo_u32(WINDOW_BYTES + 2 * CHUNK);
+		unsigned long len = i % 2 ? lens[rnd_modulo_u32(ARRAY_SIZE(lens))] :
+					    rnd_modulo_u32(WINDOW_BYTES);
+
+		check_query(addr, len);
+	}
+
+	check_query(ULONG_MAX - 7, 16);
+	check_query(ULONG_MAX, 1);
+	check_query(0, WINDOW + WINDOW_BYTES);
+	check_query(WINDOW, WINDOW_BYTES);
+	check_query(WINDOW - CHUNK, WINDOW_BYTES + 2 * CHUNK);
+	check_query(SHARED_BITMAP_VA_SPAN - 1, 2);
+	check_query(SHARED_BITMAP_VA_SPAN - 4096, ABOVE - SHARED_BITMAP_VA_SPAN + 8192);
+	check_query(ABOVE, 4096);
+}
+
+/* ---------- Cases ------------------------------------------------------ */
+
+/*
+ * Two regions of one size share a chunk, and one of them reaches into the
+ * next, whose bit is the first of the next bitmap word: untracking it
+ * clears the bit of the chunk it had alone and keeps the shared chunk's,
+ * and its size class's, for the region still there.
+ */
+static void neighbour_keeps_the_chunk(void)
+{
+	const struct region a = { WINDOW + 16 * CHUNK - 4096, 8192 };
+	const struct region b = { WINDOW + 15 * CHUNK + 0x10000, 8192 };
+
+	track(a.addr, a.size);
+	track(b.addr, b.size);
+	check_all();
+	if (!chunk_bit(a.addr) || !chunk_bit(a.addr + a.size - 1))
+		BUG("shared regions: a region straddling a chunk boundary did not set both bits");
+
+	untrack(a.addr, a.size);
+	check_all();
+	if (!range_overlaps_shared(b.addr, b.size) || chunk_bit(a.addr + a.size - 1))
+		BUG("shared regions: an untrack did not clear just the chunk its region had alone");
+
+	untrack(b.addr, b.size);
+	check_all();
+}
+
+/* A region tracked twice is held until it is untracked twice, and an
+ * untrack takes out only the exact pair a track put in. */
+static void untrack_pairs_with_track(void)
+{
+	const struct region r = { WINDOW + 5 * CHUNK + 4096, 3 * 4096 };
+
+	track(r.addr, r.size);
+	track(r.addr, r.size);
+	untrack(r.addr, r.size);
+	check_all();
+	if (!range_in_tracked_shared(r.addr, r.size))
+		BUG("shared regions: one untrack took out a region tracked twice");
+
+	if (__real_untrack_shared_region(r.addr, r.size + 1) ||
+	    __real_untrack_shared_region(r.addr + 1, r.size - 1) ||
+	    __real_untrack_shared_region(r.addr, 0))
+		BUG("shared regions: an untrack took out a pair that was never tracked");
+	check_all();
+
+	untrack(r.addr, r.size);
+	check_all();
+	if (__real_untrack_shared_region(r.addr, r.size))
+		BUG("shared regions: an untrack took out a region already gone");
+}
+
+/* A region of no bytes takes a slot and overlaps nothing; one above the
+ * span is in no chunk, and still found. */
+static void empty_and_high_regions(void)
+{
+	track(WINDOW + 7 * CHUNK, 0);
+	check_all();
+	track(ABOVE + 4096, 4096);
+	check_all();
+	if (!range_overlaps_shared(ABOVE + 8191, 1) ||
+	    shared_region_size_for(ABOVE + 4096 + 10) != 4096 - 10)
+		BUG("shared regions: a region above the bitmap's span was not found");
+	untrack(ABOVE + 4096, 4096);
+	untrack(WINDOW + 7 * CHUNK, 0);
+	check_all();
+}
+
+/* A region for regions_come_and_go(): a byte to several chunks long, or of
+ * no bytes, placed anywhere in the window, on a chunk boundary, straddling
+ * one or ending at one, or above the span. */
+static struct region draw_region(void)
+{
+	static const unsigned long sizes[] = {
+		0, 1, 8, 4096, CHUNK - 1, CHUNK, CHUNK + 1, 3 * CHUNK + 4096,
+	};
+	unsigned long boundary = WINDOW + (4 + rnd_modulo_u32(WINDOW_CHUNKS - 8)) * CHUNK;
+	struct region r;
+
+	if (rnd_modulo_u32(3) == 0)
+		r.size = 1 + rnd_modulo_u32(65536);
+	else
+		r.size = sizes[rnd_modulo_u32(ARRAY_SIZE(sizes))];
+
+	switch (rnd_modulo_u32(5)) {
+	case 0:
+		r.addr = WINDOW + rnd_modulo_u32(WINDOW_BYTES - 4 * CHUNK);
+		break;
+	case 1:
+		r.addr = boundary;
+		break;
+	case 2:
+		r.addr = boundary - 1 - rnd_modulo_u32(8192);
+		break;
+	case 3:
+		r.addr = boundary - r.size;
+		break;
+	default:
+		r.addr = ABOVE + rnd_modulo_u32(1U << 30);
+		break;
+	}
+	return r;
+}
+
+/* Regions tracked and untracked in a drawn order, a tracked one now and
+ * then tracked again, with every answer checked after each step. */
+static void regions_come_and_go(void)
+{
+	unsigned int step;
+
+	for (step = 0; step < 200; step++) {
+		if (nr_live < MAX_LIVE &&
+		    (nr_live == 0 || rnd_modulo_u32(3) != 0)) {
+			struct region r = draw_region();
+
+			if (nr_live != 0 && rnd_modulo_u32(8) == 0)
+				r = live[rnd_modulo_u32(nr_live)];
+			track(r.addr, r.size);
+		} else {
+			struct region r = live[rnd_modulo_u32(nr_live)];
+
+			untrack(r.addr, r.size);
+		}
+		check_all();
+	}
+
+	while (nr_live > 0)
+		untrack(live[0].addr, live[0].size);
+	check_all();
+}
+
+void shared_region_self_check(void);
+void shared_region_self_check(void)
+{
+	/* Later suites get the stream they would without this one. */
+	uint64_t state = rnd_state;
+
+	/* Every suite before takes out what it tracks. */
+	if (nr_shared_regions != 0 || nr_shared_regions_overflow != 0 ||
+	    tracked_size_bm != 0)
+		BUG("shared regions: the tracker did not start empty");
+	check_all();
+
+	neighbour_keeps_the_chunk();
+	untrack_pairs_with_track();
+	empty_and_high_regions();
+	regions_come_and_go();
+
+	if (nr_shared_regions != 0)
+		BUG("shared regions: the tracker kept a region past its untrack");
+	rnd_state = state;
+}

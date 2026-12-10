@@ -40,14 +40,15 @@
  * mainpid, outputerr, alloc_shared: minimum needed to link
  * utils/shared_str_heap.c into the test binary.  mainpid is stamped
  * with getpid() at test start-up so shared_str_heap_init()'s parent-
- * only guard is satisfied.  alloc_shared is the fake sibling of the
- * production allocator in utils/shared_mem.c; without CONFIG_GUARD_
- * SHARED the alloc_shared_pool() macro in utils-mem.h collapses to
- * alloc_shared(), so exporting alloc_shared alone is enough to
- * satisfy the pool call sites too.  Test-binary allocs do not need
- * MAP_SHARED (single-process harness, no fork), so a plain mmap of an
- * anonymous private region is sufficient; the returned region is
- * zeroed by the kernel.
+ * only guard is satisfied.  alloc_shared() is wrapped: utils/shared_mem.c
+ * is linked for its region tracker, and the production allocator there
+ * fills each mapping from the seeded RNG every later draw follows, and
+ * tracks it.  Without CONFIG_GUARD_SHARED the alloc_shared_pool() macro
+ * in utils-mem.h collapses to alloc_shared(), so wrapping alloc_shared
+ * alone is enough to satisfy the pool call sites too.  Test-binary
+ * allocs do not need MAP_SHARED (single-process harness, no fork), so a
+ * plain mmap of an anonymous private region is sufficient; the returned
+ * region is zeroed by the kernel.
  */
 pid_t mainpid;
 
@@ -55,7 +56,7 @@ pid_t mainpid;
  * declare these (trinity.h, utils-mem.h) drag in shm/state includes
  * we intentionally don't pull into the test binary. */
 void outputerr(const char *fmt, ...);
-void *alloc_shared(size_t size);
+void *__wrap_alloc_shared(size_t size);
 
 void outputerr(const char *fmt, ...)
 {
@@ -66,7 +67,7 @@ void outputerr(const char *fmt, ...)
 	va_end(ap);
 }
 
-void *alloc_shared(size_t size)
+void *__wrap_alloc_shared(size_t size)
 {
 	void *p = mmap(NULL, size, PROT_READ | PROT_WRITE,
 		       MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);

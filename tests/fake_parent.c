@@ -426,12 +426,6 @@ const char *alt_op_name(enum child_op_type op)
 	return NULL;
 }
 
-bool range_in_tracked_shared(unsigned long addr, unsigned long len)
-{
-	(void)addr; (void)len;
-	return false;
-}
-
 int open_buglog_and_drain_stderr(int sig)
 {
 	(void)sig;

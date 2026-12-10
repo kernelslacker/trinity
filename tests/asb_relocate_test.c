@@ -24,7 +24,9 @@
 				   the iovec scrubs, struct compat_iovec */
 #include "utils-macros.h"	/* ARRAY_SIZE, MB, GB */
 
-extern bool fake_overlaps_shared;	/* fake_shm.c */
+/* Region tracking in tests/fake_shm.c. */
+void fake_track_region(unsigned long addr, unsigned long size);
+void fake_untrack_regions(void);
 extern struct childdata *fake_this_child;	/* fake_shm.c */
 
 static char outside[64];
@@ -286,13 +288,18 @@ void asb_relocate_self_check(void)
 	fake_this_child = NULL;
 
 	/* Every range above overlaps something tracked, as the pool itself
-	 * does in a run and a range that wraps does by definition. */
-	fake_overlaps_shared = true;
+	 * does in a run and a range that wraps does by definition: each pool
+	 * is tracked with a page either side of it, and outside[] is too. */
+	fake_track_region(base - page_size, WRITABLE_POOL_BYTES + 2 * page_size);
+	if (low != 0)
+		fake_track_region(low - page_size,
+				  WRITABLE_POOL_BYTES + 2 * page_size);
+	fake_track_region((unsigned long) outside, sizeof(outside));
 	pool_exemption(base);
 	if (low != 0)
 		low_pool_exemption(low);
 	scrub_pool_exemption(base, low);
-	fake_overlaps_shared = false;
+	fake_untrack_regions();
 
 	oversize_refused();
 	non_null_address_draws();

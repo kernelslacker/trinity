@@ -64,7 +64,6 @@
 /* Region tracking in tests/fake_shm.c. */
 void fake_track_region(unsigned long addr, unsigned long size);
 void fake_untrack_regions(void);
-extern bool fake_overlaps_shared;
 extern bool fake_overlaps_libc_heap;
 
 extern struct childdata *fake_this_child;	/* fake_shm.c */
@@ -373,13 +372,13 @@ static void count_held_inside_buffer(void)
 		fake_track_region(end, 0x10000);
 
 		/* A buffer in no tracked region has no extent: a count that
-		 * reaches one is 0. */
+		 * reaches one is 0.  That region stays tracked for the slot-2
+		 * check after the loop. */
 		if (count_after(entry, slot, 0x10000000UL, 0x4000) != 0x4000)
 			BUG("arg coupling: a clear untracked buffer was cut");
-		fake_overlaps_shared = true;
+		fake_track_region(0x10002000UL, 0x1000);
 		if (count_after(entry, slot, 0x10000000UL, 0x4000) != 0)
 			BUG("arg coupling: an untracked buffer reaching a region kept its count");
-		fake_overlaps_shared = false;
 	}
 
 	/* An entry that does not carry the slot keeps whatever it has. */
@@ -389,10 +388,8 @@ static void count_held_inside_buffer(void)
 	/* The count can be as early as the second slot, the buffer the first. */
 	if (count_after(&second_slot, 2, end - tail, 0x7ffff000UL) != tail)
 		BUG("arg coupling: a count in slot 2 was not held to its buffer");
-	fake_overlaps_shared = true;
 	if (count_after(&second_slot, 2, 0x10000000UL, 0x4000) != 0)
 		BUG("arg coupling: a buffer in slot 1 reaching a region kept its count");
-	fake_overlaps_shared = false;
 
 	fake_untrack_regions();
 }
@@ -3085,9 +3082,8 @@ static void compat_msghdr_scrub_walks_compat_entries(void)
 	    iov[2].iov_base != 0x3000 || iov[3].iov_base != 0x4000)
 		BUG("arg coupling: a clean compat msghdr scrub moved an entry");
 
-	fake_overlaps_shared = true;
+	fake_track_region(0x1000, 0x4000);
 	scrub_compat_msghdr_for_kernel_write(&msg);
-	fake_overlaps_shared = false;
 	if (iov[0].iov_base != 0 || iov[0].iov_len != 0 ||
 	    iov[1].iov_base != 0 || iov[1].iov_len != 0)
 		BUG("arg coupling: an overlapping compat msghdr scrub left an entry standing");
@@ -3095,14 +3091,13 @@ static void compat_msghdr_scrub_walks_compat_entries(void)
 		BUG("arg coupling: a compat msghdr scrub walked past msg_iovlen");
 
 	iov[0].iov_base = 0x1000; iov[0].iov_len = 16;
-	fake_overlaps_shared = true;
 	msg.msg_iov = 0;
 	scrub_compat_msghdr_for_kernel_write(&msg);
 	msg.msg_iov = (unsigned int)(unsigned long) iov;
 	msg.msg_iovlen = 0;
 	scrub_compat_msghdr_for_kernel_write(&msg);
 	scrub_compat_msghdr_for_kernel_write(NULL);
-	fake_overlaps_shared = false;
+	fake_untrack_regions();
 	if (iov[0].iov_base != 0x1000 || iov[0].iov_len != 16)
 		BUG("arg coupling: a compat msghdr scrub acted on no array");
 }
@@ -3158,9 +3153,9 @@ static void compat_msghdr_fill_places_low_buffers(void)
 	iov[0].iov_len = 16;
 	msg.msg_iov = (unsigned int)(unsigned long) iov;
 	msg.msg_iovlen = 1;
-	fake_overlaps_shared = true;
+	fake_track_region(0x1000, 16);
 	fill_compat_msghdr(&msg, NULL, 0, IOV_KERNEL_WRITE);
-	fake_overlaps_shared = false;
+	fake_untrack_regions();
 	if (iov[0].iov_base != 0 || iov[0].iov_len != 0)
 		BUG("arg coupling: a compat msghdr fill left an overlapping iovec standing");
 	fake_this_child = NULL;
@@ -3328,8 +3323,9 @@ static void compat_array_fill(struct compat_iovec *iov)
  * 1024-entry compat array on the last slice, clean and overlapping,
  * and the final-stage validator over the same array.  The repair
  * walk itself is not asserted through validate_arg_coupling() here:
- * its range proof is a false stub in this binary, so the walk is
- * gated off and only the validator's survival over the array is
+ * its range proof finds the array in no tracked region, as the pool's
+ * registration is kept out of the tracker in this binary, so the walk
+ * is gated off and only the validator's survival over the array is
  * checked. */
 static void compat_iovec_walkers_use_compat_stride(void)
 {
@@ -3358,7 +3354,6 @@ static void compat_iovec_walkers_use_compat_stride(void)
 		BUG("arg coupling: a full compat array did not land on the last slice");
 
 	fake_random_fd_empty = true;
-	fake_overlaps_shared = false;
 	fake_overlaps_libc_heap = false;
 
 	/* Clean: every scrub leaves the pattern standing. */
@@ -3388,8 +3383,9 @@ static void compat_iovec_walkers_use_compat_stride(void)
 		compat_array_intact_except_collapse(iov, r->a5);
 	}
 
-	/* Overlapping: every scrub zeroes the array it is given. */
-	fake_overlaps_shared = true;
+	/* Overlapping: every scrub zeroes the array it is given, whose
+	 * entries all lie in one tracked region. */
+	fake_track_region(0x1000, (unsigned long) UIO_MAXIOV * 0x1000);
 	{
 		static struct syscallentry *const entries[] = {
 			&syscall_readv, &syscall_preadv, &syscall_preadv2,
@@ -3422,14 +3418,13 @@ static void compat_iovec_walkers_use_compat_stride(void)
 	}
 
 	/* A count of two scrubs exactly two entries, at 8-byte stride. */
-	fake_overlaps_shared = true;
 	compat_array_fill(iov);
 	r = child_call(&syscall_readv, true);
 	r->a1 = 10;
 	r->a2 = (unsigned long) iov;
 	r->a3 = 2;
 	syscall_readv.sanitise(r);
-	fake_overlaps_shared = false;
+	fake_untrack_regions();
 	if (iov[0].iov_base != 0 || iov[0].iov_len != 0 ||
 	    iov[1].iov_base != 0 || iov[1].iov_len != 0 ||
 	    iov[2].iov_base != 0x3000UL || iov[2].iov_len != 16 ||
@@ -3465,9 +3460,9 @@ static void compat_iovec_walkers_use_compat_stride(void)
 		    niov[2].iov_base != (void *) 0x3000UL || niov[2].iov_len != 24 ||
 		    niov[3].iov_base != (void *) 0x4000UL || niov[3].iov_len != 16)
 			BUG("arg coupling: a native iovec entry write used the compat stride");
-		fake_overlaps_shared = true;
+		fake_track_region(0x1000, 0x4000);
 		scrub_iovec_for_kernel_write_layout(niov, 4, false);
-		fake_overlaps_shared = false;
+		fake_untrack_regions();
 		if (niov[0].iov_base != NULL || niov[0].iov_len != 0)
 			BUG("arg coupling: a native layout scrub left an overlapping entry standing");
 

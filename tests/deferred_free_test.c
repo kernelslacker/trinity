@@ -1099,7 +1099,9 @@ static void fixture_retrack_clears_stale_slot(void)
 /* slot.                                                               */
 /* ------------------------------------------------------------------ */
 
-extern bool fake_overlaps_shared;	/* fake_shm.c */
+/* Region tracking in tests/fake_shm.c. */
+void fake_track_region(unsigned long addr, unsigned long size);
+void fake_untrack_regions(void);
 
 static void fixture_refused_pointers(void)
 {
@@ -1118,9 +1120,9 @@ static void fixture_refused_pointers(void)
 	DF_ASSERT(shm->stats.deferred_free.reject_untracked == base_untracked + 1);
 	DF_ASSERT(shm->stats.deferred_free.reject_shared_region == base_shared);
 
-	fake_overlaps_shared = true;
+	fake_track_region((unsigned long) shared, 16);
 	deferred_free_enqueue(shared);
-	fake_overlaps_shared = false;
+	fake_untrack_regions();
 	DF_ASSERT(shm->stats.deferred_free.reject_shared_region == base_shared + 1);
 	DF_ASSERT(shm->stats.deferred_free.reject_untracked == base_untracked + 1);
 

@@ -1,20 +1,20 @@
 /*
  * Test-binary shm provider: an in-process shm_s, page_size, this_child(),
- * the shared-region and heap probes, and the stubs that let
- * persist/deferred-free*.c link as REAL_SRCs.  A scaffold, not a mock of
- * production: plumb a shm-derived value (a child seed) through test_main.c
- * rather than inventing a global here.
+ * stand-ins for production's shared-region registrations, the heap probes,
+ * and the stubs that let persist/deferred-free*.c link as REAL_SRCs.  A
+ * scaffold, not a mock of production: plumb a shm-derived value (a child
+ * seed) through test_main.c rather than inventing a global here.
  */
 
-#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 
+#include "debug.h"		/* BUG */
 #include "shm.h"		/* struct shm_s, extern shm */
 #include "params.h"		/* bool deferred_free_batch */
 #include "stats_ring.h"		/* struct stats_ring, enum stats_field */
-#include "utils-mem.h"		/* track/untrack_shared_region, range_overlaps_shared,
-				   range_overlaps_libc_heap, is_in_glibc_heap,
+#include "utils-macros.h"	/* ARRAY_SIZE */
+#include "utils-mem.h"		/* range_overlaps_libc_heap, is_in_glibc_heap,
 				   heap_bounds_init */
 #include "utils-alloc.h"	/* deferred_free_reject_bump,
 				   looks_like_corrupted_ptr_pc,
@@ -42,24 +42,28 @@ unsigned int page_size = 4096;
  * a child for the duration of the call it drives. */
 struct childdata *fake_this_child;
 
-/* track_shared_region() below tracks nothing, so the table it fills is
- * always empty; register_loaded_image_segments() reads its count. */
-unsigned int nr_shared_regions;
-
 /* ---------- Function stubs ----------------------------------------------- */
 
-void track_shared_region(unsigned long addr, unsigned long size)
+/*
+ * The registrations production code makes.  utils/shared_mem.c is linked
+ * with track_shared_region() and untrack_shared_region() wrapped, so what
+ * their callers would track -- the pools test_main.c makes, this binary's
+ * own data and BSS, the deferred-free rings -- stays out of the tracker,
+ * which holds only what a test puts in with fake_track_region().  The
+ * untrack stand-in records how often it was asked to release a region,
+ * and the last one, and releases nothing.
+ */
+void __wrap_track_shared_region(unsigned long addr, unsigned long size);
+void __wrap_track_shared_region(unsigned long addr, unsigned long size)
 {
 	(void)addr; (void)size;
 }
 
-/* How many times untrack_shared_region() was asked to release a region,
- * and the last one it was asked for; nothing is tracked, so it releases
- * nothing. */
 unsigned int fake_untracks;
 unsigned long fake_untracked_addr, fake_untracked_size;
 
-bool untrack_shared_region(unsigned long addr, unsigned long size)
+bool __wrap_untrack_shared_region(unsigned long addr, unsigned long size);
+bool __wrap_untrack_shared_region(unsigned long addr, unsigned long size)
 {
 	fake_untracks++;
 	fake_untracked_addr = addr;
@@ -67,13 +71,12 @@ bool untrack_shared_region(unsigned long addr, unsigned long size)
 	return false;
 }
 
-/* What range_overlaps_shared() and shared_region_size_for() answer.
- * Nothing is tracked in the test binary, so the first says no and the
- * second 0 unless a test wants a range reported as shared or registers a
- * region with fake_track_region(). */
-bool fake_overlaps_shared;
-bool fake_overlaps_libc_heap;
+void __real_track_shared_region(unsigned long addr, unsigned long size);
+bool __real_untrack_shared_region(unsigned long addr, unsigned long size);
 
+/* The regions a test has the real tracker hold, for range_overlaps_shared(),
+ * range_in_tracked_shared() and shared_region_size_for() to answer from,
+ * until fake_untrack_regions() takes them all out again. */
 static struct {
 	unsigned long addr;
 	unsigned long size;
@@ -83,61 +86,27 @@ static unsigned int fake_nr_regions;
 void fake_track_region(unsigned long addr, unsigned long size);
 void fake_track_region(unsigned long addr, unsigned long size)
 {
-	if (fake_nr_regions < sizeof(fake_regions) / sizeof(fake_regions[0])) {
-		fake_regions[fake_nr_regions].addr = addr;
-		fake_regions[fake_nr_regions].size = size;
-		fake_nr_regions++;
-	}
+	if (fake_nr_regions >= ARRAY_SIZE(fake_regions))
+		BUG("fake shm: more regions than fake_untrack_regions() can take out");
+	fake_regions[fake_nr_regions].addr = addr;
+	fake_regions[fake_nr_regions].size = size;
+	fake_nr_regions++;
+	__real_track_shared_region(addr, size);
 }
 
 void fake_untrack_regions(void);
 void fake_untrack_regions(void)
 {
-	fake_nr_regions = 0;
-}
-
-/* The production test: a wrapped range counts as overlapping, an empty one
- * only when its address lies strictly inside a region. */
-bool range_overlaps_shared(unsigned long addr, unsigned long len)
-{
-	unsigned int i;
-
-	if (fake_overlaps_shared)
-		return true;
-	if (len != 0 && addr > ULONG_MAX - len)
-		return true;
-
-	for (i = 0; i < fake_nr_regions; i++) {
-		unsigned long rstart = fake_regions[i].addr;
-		unsigned long rend = rstart + fake_regions[i].size;
-
-		if (len == 0 ? (addr >= rstart && addr < rend)
-			     : (addr < rend && rstart < addr + len))
-			return true;
+	while (fake_nr_regions > 0) {
+		fake_nr_regions--;
+		if (!__real_untrack_shared_region(fake_regions[fake_nr_regions].addr,
+						  fake_regions[fake_nr_regions].size))
+			BUG("fake shm: a region fake_track_region() tracked was gone");
 	}
-	return false;
 }
 
-unsigned long shared_region_size_for(unsigned long addr)
-{
-	unsigned int i;
-
-	for (i = 0; i < fake_nr_regions; i++) {
-		unsigned long rstart = fake_regions[i].addr;
-		unsigned long rsize = fake_regions[i].size;
-
-		if (addr >= rstart && addr < rstart + rsize)
-			return rsize - (addr - rstart);
-	}
-	return 0;
-}
-
-/* Owned by utils/shared_mem.c in production; the pathname pool sizes its
- * index with it. */
-bool shared_size_mul(size_t a, size_t b, size_t *out)
-{
-	return !__builtin_mul_overflow(a, b, out);
-}
+/* What range_overlaps_libc_heap() answers. */
+bool fake_overlaps_libc_heap;
 
 bool range_overlaps_libc_heap(unsigned long addr, unsigned long len)
 {
