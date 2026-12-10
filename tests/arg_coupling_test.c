@@ -58,7 +58,7 @@
 #include "syscalls/syscalls.h"		/* syscall_read, syscall_pread64 */
 #include "kernel/prctl.h"		/* PR_SET_MDWE, PR_FUTEX_HASH */
 #include "utils-macros.h"		/* ARRAY_SIZE */
-#include "utils-mem.h"			/* log_mm_syscall_post_gate_heap_slip */
+#include "utils-mem.h"			/* range_overlaps_image */
 #include "valresult.h"			/* valresult_alloc */
 
 /* Region tracking in tests/fake_shm.c. */
@@ -138,9 +138,14 @@ int get_random_pkey_id(void)
 	return pkey_drawn;
 }
 
-void log_mm_syscall_post_gate_heap_slip(const char *syscall_name,
-					unsigned long addr, unsigned long len,
-					unsigned long detail)
+void __wrap_log_mm_syscall_post_gate_heap_slip(const char *syscall_name,
+					       unsigned long addr,
+					       unsigned long len,
+					       unsigned long detail);
+void __wrap_log_mm_syscall_post_gate_heap_slip(const char *syscall_name,
+					       unsigned long addr,
+					       unsigned long len,
+					       unsigned long detail)
 {
 	(void) addr;
 	(void) len;

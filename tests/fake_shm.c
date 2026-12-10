@@ -14,8 +14,6 @@
 #include "params.h"		/* bool deferred_free_batch */
 #include "stats_ring.h"		/* struct stats_ring, enum stats_field */
 #include "utils-macros.h"	/* ARRAY_SIZE */
-#include "utils-mem.h"		/* range_overlaps_libc_heap, is_in_glibc_heap,
-				   heap_bounds_init */
 #include "utils-alloc.h"	/* deferred_free_reject_bump,
 				   looks_like_corrupted_ptr_pc,
 				   log_self_corrupt_culprit */
@@ -105,10 +103,19 @@ void fake_untrack_regions(void)
 	}
 }
 
+/*
+ * The heap probes.  utils/heap_bounds.c is linked with these three
+ * wrapped: its snapshot is the process's own, and once taken would judge
+ * every later suite's pointers against the real heap, so a suite says
+ * what is heap through the stand-ins instead.  heap_bounds_test.c runs
+ * the real ones in children of its own.
+ */
+
 /* What range_overlaps_libc_heap() answers. */
 bool fake_overlaps_libc_heap;
 
-bool range_overlaps_libc_heap(unsigned long addr, unsigned long len)
+bool __wrap_range_overlaps_libc_heap(unsigned long addr, unsigned long len);
+bool __wrap_range_overlaps_libc_heap(unsigned long addr, unsigned long len)
 {
 	(void)addr; (void)len;
 	return fake_overlaps_libc_heap;
@@ -121,7 +128,8 @@ bool range_overlaps_libc_heap(unsigned long addr, unsigned long len)
 unsigned long fake_heap_start;
 unsigned long fake_heap_size;
 
-bool is_in_glibc_heap(const void *p)
+bool __wrap_is_in_glibc_heap(const void *p);
+bool __wrap_is_in_glibc_heap(const void *p)
 {
 	unsigned long v = (unsigned long)p;
 
@@ -130,7 +138,8 @@ bool is_in_glibc_heap(const void *p)
 	return v >= fake_heap_start && v - fake_heap_start < fake_heap_size;
 }
 
-void heap_bounds_init(void)
+void __wrap_heap_bounds_init(void);
+void __wrap_heap_bounds_init(void)
 {
 }
 

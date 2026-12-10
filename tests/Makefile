@@ -1853,6 +1853,21 @@ LDFLAGS		+= -Wl,--wrap=track_shared_region \
 PARENT_SRCS	+= $(TOP)/utils/locks.c
 FAKE_SRCS	+= lock_recovery_test.c
 
+# utils/heap_bounds.c brings the libc heap snapshot, heap_bounds_init(),
+# and is_in_glibc_heap(), range_overlaps_libc_heap() and
+# range_inside_libc_heap() over it, which heap_bounds_test.c runs in
+# children of its own against a break it moves and mappings it names.
+# The first three are wrapped: every other caller keeps fake_shm.c's
+# stand-ins, through which a suite says what is heap.  So is
+# log_mm_syscall_post_gate_heap_slip(), for arg_coupling_test.c's, which
+# records the syscall a slip is logged for.
+PARENT_SRCS	+= $(TOP)/utils/heap_bounds.c
+FAKE_SRCS	+= heap_bounds_test.c
+LDFLAGS		+= -Wl,--wrap=is_in_glibc_heap \
+		   -Wl,--wrap=range_overlaps_libc_heap \
+		   -Wl,--wrap=heap_bounds_init \
+		   -Wl,--wrap=log_mm_syscall_post_gate_heap_slip
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

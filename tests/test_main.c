@@ -218,6 +218,7 @@ void watchdog_evict_self_check(void);
 void stats_timeseries_self_check(void);
 void shared_region_self_check(void);
 void lock_recovery_self_check(void);
+void heap_bounds_self_check(void);
 
 #define DEFAULT_TEST_SEED	0xa17e57ULL
 
@@ -1265,6 +1266,11 @@ int main(int argc, char **argv)
 	printf("  lock_recovery_self_check ... ");
 	fflush(stdout);
 	lock_recovery_self_check();
+	printf("OK\n");
+
+	printf("  heap_bounds_self_check ... ");
+	fflush(stdout);
+	heap_bounds_self_check();
 	printf("OK\n");
 
 	return 0;
