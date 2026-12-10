@@ -27,6 +27,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <linux/dcbnl.h>
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
 #include <linux/xfrm.h>
@@ -35,19 +36,19 @@
 
 /* DCB rtnetlink attributes — older uapi headers may not expose every
  * symbol (DCB grew incrementally), so guard each constant we touch. */
-#ifndef DCB_ATTR_IFNAME
+#ifndef HAVE_DCB_ATTR_IFNAME
 #define DCB_ATTR_IFNAME		1
 #endif
-#ifndef DCB_ATTR_IEEE
+#ifndef HAVE_DCB_ATTR_IEEE
 #define DCB_ATTR_IEEE		13
 #endif
-#ifndef DCB_ATTR_IEEE_ETS
+#ifndef HAVE_DCB_ATTR_IEEE_ETS
 #define DCB_ATTR_IEEE_ETS	1
 #endif
-#ifndef DCB_ATTR_IEEE_PFC
+#ifndef HAVE_DCB_ATTR_IEEE_PFC
 #define DCB_ATTR_IEEE_PFC	2
 #endif
-#ifndef DCB_ATTR_IEEE_APP_TABLE
+#ifndef HAVE_DCB_ATTR_IEEE_APP_TABLE
 #define DCB_ATTR_IEEE_APP_TABLE	3
 #endif
 

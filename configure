@@ -1203,6 +1203,62 @@ check_enum_member linux/ioprio.h IOPRIO_CLASS_INVALID IOPRIO_HINT_NONE \
 # The enum members syscalls/concurrency/rseq.c falls back on.
 check_enum_member linux/rseq.h RSEQ_FLAG_SLICE_EXT_DEFAULT_ON
 
+# The enum members net/netlink/msg-tables.c falls back on.
+check_enum_member linux/if_link.h IFLA_PROTO_DOWN_REASON \
+	IFLA_PARENT_DEV_NAME IFLA_PARENT_DEV_BUS_NAME IFLA_TSO_MAX_SIZE \
+	IFLA_TSO_MAX_SEGS IFLA_ALLMULTI IFLA_DEVLINK_PORT IFLA_DPLL_PIN \
+	IFLA_MAX_PACING_OFFLOAD_HORIZON IFLA_NETNS_IMMUTABLE IFLA_HEADROOM \
+	IFLA_TAILROOM
+
+# The enum members net/netlink/msg-tables.c falls back on.
+check_enum_member linux/if_addr.h IFA_MULTICAST
+
+# The enum members net/netlink/msg-tables.c falls back on.
+check_enum_member linux/neighbour.h NDA_FDB_EXT_ATTRS
+
+# The enum members net/netlink/msg-tables.c falls back on.
+check_enum_member linux/fib_rules.h FRA_UID_RANGE FRA_PROTOCOL FRA_IP_PROTO \
+	FRA_SPORT_RANGE FRA_DPORT_RANGE FRA_DSCP FRA_FLOWLABEL \
+	FRA_FLOWLABEL_MASK FRA_SPORT_MASK FRA_DPORT_MASK FRA_DSCP_MASK
+
+# The enum members net/netlink/msg-tables.c falls back on.
+check_enum_member linux/nexthop.h NHA_GROUP_STATS
+
+# The enum members net/netlink/msg-tables.c falls back on.
+check_enum_member linux/netconf.h NETCONFA_FORCE_FORWARDING
+
+# The enum members net/netlink/msg-tables.c falls back on.
+check_enum_member linux/xfrm.h XFRMA_NAT_KEEPALIVE_INTERVAL XFRMA_SA_PCPU \
+	XFRMA_IPTFS_DROP_TIME XFRMA_IPTFS_REORDER_WINDOW \
+	XFRMA_IPTFS_DONT_FRAG XFRMA_IPTFS_INIT_DELAY XFRMA_IPTFS_MAX_QSIZE \
+	XFRMA_IPTFS_PKT_SIZE
+
+# The enum members net/netlink/msg-internal.h falls back on.
+check_enum_member linux/dcbnl.h DCB_ATTR_IFNAME DCB_ATTR_IEEE \
+	DCB_ATTR_IEEE_ETS DCB_ATTR_IEEE_PFC DCB_ATTR_IEEE_APP_TABLE
+
+# The enum members net/netlink/msg-rtnl-tc.c falls back on.
+check_enum_member linux/pkt_sched.h TCA_STAB_BASE TCA_STAB_DATA
+
+# The enum members net/netlink/nfnl/nftables.c falls back on.
+check_enum_member linux/netfilter/nf_tables.h NFT_MSG_NEWSETELEM \
+	NFT_MSG_GETSETELEM NFT_MSG_DELSETELEM NFT_MSG_NEWOBJ NFT_MSG_DELOBJ \
+	NFT_MSG_GETOBJ_RESET NFT_MSG_NEWFLOWTABLE NFT_MSG_DELFLOWTABLE \
+	NFT_MSG_GETRULE_RESET NFT_MSG_DESTROYTABLE NFT_MSG_DESTROYCHAIN \
+	NFT_MSG_DESTROYRULE NFT_MSG_DESTROYSET NFT_MSG_DESTROYSETELEM \
+	NFT_MSG_DESTROYOBJ NFT_MSG_DESTROYFLOWTABLE NFT_MSG_GETSETELEM_RESET \
+	NFTA_SET_ELEM_KEY NFTA_SET_ELEM_DATA NFTA_SET_ELEM_FLAGS \
+	NFTA_SET_ELEM_TIMEOUT NFTA_SET_ELEM_EXPIRATION \
+	NFTA_SET_ELEM_USERDATA NFTA_SET_ELEM_EXPR NFTA_SET_ELEM_OBJREF \
+	NFTA_SET_ELEM_KEY_END NFTA_SET_ELEM_EXPRESSIONS NFTA_OBJ_TABLE \
+	NFTA_OBJ_NAME NFTA_OBJ_TYPE NFTA_OBJ_DATA NFTA_OBJ_USERDATA \
+	NFTA_FLOWTABLE_TABLE NFTA_FLOWTABLE_NAME NFTA_FLOWTABLE_HOOK \
+	NFTA_FLOWTABLE_FLAGS
+
+# The enum members net/netlink/nfnl/ctnetlink.c falls back on.
+check_enum_member linux/netfilter/nfnetlink_conntrack.h CTA_SECMARK \
+	CTA_SECCTX
+
 #############################################################################################
 
 check_header linux/fsmap.h USE_FSMAP

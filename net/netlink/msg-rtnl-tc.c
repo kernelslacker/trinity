@@ -36,8 +36,10 @@ size_t gen_rta_action_payload(unsigned char *p, size_t avail,
  * UAPI fallbacks for the stab sub-namespace.  pkt_sched.h on stripped
  * sysroots may omit the TCA_STAB_* enum; values are stable UAPI.
  */
-#ifndef TCA_STAB_BASE
+#ifndef HAVE_TCA_STAB_BASE
 #define TCA_STAB_BASE	1
+#endif
+#ifndef HAVE_TCA_STAB_DATA
 #define TCA_STAB_DATA	2
 #endif
 

@@ -23,10 +23,10 @@
  * and ct_nla_policy has no entry for it, so the kernel never validates
  * it.
  */
-#ifndef CTA_SECMARK
+#ifndef HAVE_CTA_SECMARK
 #define CTA_SECMARK        17
 #endif
-#ifndef CTA_SECCTX
+#ifndef HAVE_CTA_SECCTX
 #define CTA_SECCTX         19
 #endif
 

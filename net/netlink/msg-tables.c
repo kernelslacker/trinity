@@ -146,40 +146,40 @@ const size_t link_kinds_n = ARRAY_SIZE(link_kinds);
  * Each call picks a random entry from the appropriate list. */
 
 /* Newer IFLA_* attrs may be missing from older system headers. */
-#ifndef IFLA_PROTO_DOWN_REASON
+#ifndef HAVE_IFLA_PROTO_DOWN_REASON
 #define IFLA_PROTO_DOWN_REASON		55
 #endif
-#ifndef IFLA_PARENT_DEV_NAME
+#ifndef HAVE_IFLA_PARENT_DEV_NAME
 #define IFLA_PARENT_DEV_NAME		56
 #endif
-#ifndef IFLA_PARENT_DEV_BUS_NAME
+#ifndef HAVE_IFLA_PARENT_DEV_BUS_NAME
 #define IFLA_PARENT_DEV_BUS_NAME	57
 #endif
-#ifndef IFLA_TSO_MAX_SIZE
+#ifndef HAVE_IFLA_TSO_MAX_SIZE
 #define IFLA_TSO_MAX_SIZE		59
 #endif
-#ifndef IFLA_TSO_MAX_SEGS
+#ifndef HAVE_IFLA_TSO_MAX_SEGS
 #define IFLA_TSO_MAX_SEGS		60
 #endif
-#ifndef IFLA_ALLMULTI
+#ifndef HAVE_IFLA_ALLMULTI
 #define IFLA_ALLMULTI			61
 #endif
-#ifndef IFLA_DEVLINK_PORT
+#ifndef HAVE_IFLA_DEVLINK_PORT
 #define IFLA_DEVLINK_PORT		62
 #endif
-#ifndef IFLA_DPLL_PIN
+#ifndef HAVE_IFLA_DPLL_PIN
 #define IFLA_DPLL_PIN			65
 #endif
-#ifndef IFLA_MAX_PACING_OFFLOAD_HORIZON
+#ifndef HAVE_IFLA_MAX_PACING_OFFLOAD_HORIZON
 #define IFLA_MAX_PACING_OFFLOAD_HORIZON	66
 #endif
-#ifndef IFLA_NETNS_IMMUTABLE
+#ifndef HAVE_IFLA_NETNS_IMMUTABLE
 #define IFLA_NETNS_IMMUTABLE		67
 #endif
-#ifndef IFLA_HEADROOM
+#ifndef HAVE_IFLA_HEADROOM
 #define IFLA_HEADROOM			68
 #endif
-#ifndef IFLA_TAILROOM
+#ifndef HAVE_IFLA_TAILROOM
 #define IFLA_TAILROOM			69
 #endif
 
@@ -206,7 +206,7 @@ const unsigned short ifla_attrs[] = {
 const size_t ifla_attrs_n = ARRAY_SIZE(ifla_attrs);
 
 /* Newer IFA_* attrs may be missing from older system headers. */
-#ifndef IFA_MULTICAST
+#ifndef HAVE_IFA_MULTICAST
 #define IFA_MULTICAST			7
 #endif
 
@@ -236,7 +236,7 @@ const unsigned short rta_attrs[] = {
 const size_t rta_attrs_n = ARRAY_SIZE(rta_attrs);
 
 /* Newer NDA_* attrs may be missing from older system headers. */
-#ifndef NDA_FDB_EXT_ATTRS
+#ifndef HAVE_NDA_FDB_EXT_ATTRS
 #define NDA_FDB_EXT_ATTRS		14
 #endif
 
@@ -249,37 +249,37 @@ const unsigned short nda_attrs[] = {
 const size_t nda_attrs_n = ARRAY_SIZE(nda_attrs);
 
 /* Newer FRA_* attrs may be missing from older system headers. */
-#ifndef FRA_UID_RANGE
+#ifndef HAVE_FRA_UID_RANGE
 #define FRA_UID_RANGE			20
 #endif
-#ifndef FRA_PROTOCOL
+#ifndef HAVE_FRA_PROTOCOL
 #define FRA_PROTOCOL			21
 #endif
-#ifndef FRA_IP_PROTO
+#ifndef HAVE_FRA_IP_PROTO
 #define FRA_IP_PROTO			22
 #endif
-#ifndef FRA_SPORT_RANGE
+#ifndef HAVE_FRA_SPORT_RANGE
 #define FRA_SPORT_RANGE			23
 #endif
-#ifndef FRA_DPORT_RANGE
+#ifndef HAVE_FRA_DPORT_RANGE
 #define FRA_DPORT_RANGE			24
 #endif
-#ifndef FRA_DSCP
+#ifndef HAVE_FRA_DSCP
 #define FRA_DSCP			25
 #endif
-#ifndef FRA_FLOWLABEL
+#ifndef HAVE_FRA_FLOWLABEL
 #define FRA_FLOWLABEL			26
 #endif
-#ifndef FRA_FLOWLABEL_MASK
+#ifndef HAVE_FRA_FLOWLABEL_MASK
 #define FRA_FLOWLABEL_MASK		27
 #endif
-#ifndef FRA_SPORT_MASK
+#ifndef HAVE_FRA_SPORT_MASK
 #define FRA_SPORT_MASK			28
 #endif
-#ifndef FRA_DPORT_MASK
+#ifndef HAVE_FRA_DPORT_MASK
 #define FRA_DPORT_MASK			29
 #endif
-#ifndef FRA_DSCP_MASK
+#ifndef HAVE_FRA_DSCP_MASK
 #define FRA_DSCP_MASK			30
 #endif
 
@@ -329,7 +329,7 @@ const struct nlattr_width tca_attrs[] = {
 const size_t tca_attrs_n = ARRAY_SIZE(tca_attrs);
 
 /* Newer NHA_* attrs may be missing from older system headers. */
-#ifndef NHA_GROUP_STATS
+#ifndef HAVE_NHA_GROUP_STATS
 #define NHA_GROUP_STATS			15
 #endif
 
@@ -347,7 +347,7 @@ const unsigned short nha_attrs[] = {
 const size_t nha_attrs_n = ARRAY_SIZE(nha_attrs);
 
 /* Newer NETCONFA_* attrs may be missing from older system headers. */
-#ifndef NETCONFA_FORCE_FORWARDING
+#ifndef HAVE_NETCONFA_FORCE_FORWARDING
 #define NETCONFA_FORCE_FORWARDING	9
 #endif
 
@@ -388,28 +388,28 @@ const size_t bridge_vlandb_attrs_n = ARRAY_SIZE(bridge_vlandb_attrs);
  * the family cares about gets to run.
  */
 /* Newer XFRMA_* attrs may be missing from older system headers. */
-#ifndef XFRMA_NAT_KEEPALIVE_INTERVAL
+#ifndef HAVE_XFRMA_NAT_KEEPALIVE_INTERVAL
 #define XFRMA_NAT_KEEPALIVE_INTERVAL	34
 #endif
-#ifndef XFRMA_SA_PCPU
+#ifndef HAVE_XFRMA_SA_PCPU
 #define XFRMA_SA_PCPU			35
 #endif
-#ifndef XFRMA_IPTFS_DROP_TIME
+#ifndef HAVE_XFRMA_IPTFS_DROP_TIME
 #define XFRMA_IPTFS_DROP_TIME		36
 #endif
-#ifndef XFRMA_IPTFS_REORDER_WINDOW
+#ifndef HAVE_XFRMA_IPTFS_REORDER_WINDOW
 #define XFRMA_IPTFS_REORDER_WINDOW	37
 #endif
-#ifndef XFRMA_IPTFS_DONT_FRAG
+#ifndef HAVE_XFRMA_IPTFS_DONT_FRAG
 #define XFRMA_IPTFS_DONT_FRAG		38
 #endif
-#ifndef XFRMA_IPTFS_INIT_DELAY
+#ifndef HAVE_XFRMA_IPTFS_INIT_DELAY
 #define XFRMA_IPTFS_INIT_DELAY		39
 #endif
-#ifndef XFRMA_IPTFS_MAX_QSIZE
+#ifndef HAVE_XFRMA_IPTFS_MAX_QSIZE
 #define XFRMA_IPTFS_MAX_QSIZE		40
 #endif
-#ifndef XFRMA_IPTFS_PKT_SIZE
+#ifndef HAVE_XFRMA_IPTFS_PKT_SIZE
 #define XFRMA_IPTFS_PKT_SIZE		41
 #endif
 
