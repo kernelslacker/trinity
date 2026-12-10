@@ -24,8 +24,10 @@
  * it, but it's defined here for completeness so future walker
  * extensions don't trip on a missing constant.
  *
- * GTPA_* are enum members, not preprocessor macros, so the #ifndef
- * guards always fire.  This header pulls <linux/gtp.h> first so the
+ * GTPA_* are enum members, not preprocessor macros, so #ifndef cannot
+ * tell whether the host header has one.  configure compile-tests each and
+ * emits HAVE_<SYMBOL>, and a fallback below exists only where the header
+ * lacks the member.  This header pulls <linux/gtp.h> first so the
  * canonical enum body is parsed before the fallback macros become
  * live, regardless of the consumer's include order.
  */
@@ -35,15 +37,15 @@
 #ifndef GTP_GENL_VERSION
 #define GTP_GENL_VERSION		0
 #endif
-#ifndef GTPA_PAD
+#ifndef HAVE_GTPA_PAD
 #define GTPA_PAD			10
 #endif
-#ifndef GTPA_PEER_ADDR6
+#ifndef HAVE_GTPA_PEER_ADDR6
 #define GTPA_PEER_ADDR6			11
 #endif
-#ifndef GTPA_MS_ADDR6
+#ifndef HAVE_GTPA_MS_ADDR6
 #define GTPA_MS_ADDR6			12
 #endif
-#ifndef GTPA_FAMILY
+#ifndef HAVE_GTPA_FAMILY
 #define GTPA_FAMILY			13
 #endif

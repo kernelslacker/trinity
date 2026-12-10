@@ -18,46 +18,46 @@
  * enum ordering so the wire-format ids the kernel parses match the
  * ones the generator emits.
  */
-#ifndef FOU_ATTR_PORT
+#ifndef HAVE_FOU_ATTR_PORT
 #define FOU_ATTR_PORT			1
 #endif
-#ifndef FOU_ATTR_AF
+#ifndef HAVE_FOU_ATTR_AF
 #define FOU_ATTR_AF			2
 #endif
-#ifndef FOU_ATTR_IPPROTO
+#ifndef HAVE_FOU_ATTR_IPPROTO
 #define FOU_ATTR_IPPROTO		3
 #endif
-#ifndef FOU_ATTR_TYPE
+#ifndef HAVE_FOU_ATTR_TYPE
 #define FOU_ATTR_TYPE			4
 #endif
-#ifndef FOU_ATTR_REMCSUM_NOPARTIAL
+#ifndef HAVE_FOU_ATTR_REMCSUM_NOPARTIAL
 #define FOU_ATTR_REMCSUM_NOPARTIAL	5
 #endif
-#ifndef FOU_ATTR_LOCAL_V4
+#ifndef HAVE_FOU_ATTR_LOCAL_V4
 #define FOU_ATTR_LOCAL_V4		6
 #endif
-#ifndef FOU_ATTR_LOCAL_V6
+#ifndef HAVE_FOU_ATTR_LOCAL_V6
 #define FOU_ATTR_LOCAL_V6		7
 #endif
-#ifndef FOU_ATTR_PEER_V4
+#ifndef HAVE_FOU_ATTR_PEER_V4
 #define FOU_ATTR_PEER_V4		8
 #endif
-#ifndef FOU_ATTR_PEER_V6
+#ifndef HAVE_FOU_ATTR_PEER_V6
 #define FOU_ATTR_PEER_V6		9
 #endif
-#ifndef FOU_ATTR_PEER_PORT
+#ifndef HAVE_FOU_ATTR_PEER_PORT
 #define FOU_ATTR_PEER_PORT		10
 #endif
-#ifndef FOU_ATTR_IFINDEX
+#ifndef HAVE_FOU_ATTR_IFINDEX
 #define FOU_ATTR_IFINDEX		11
 #endif
 
-#ifndef FOU_CMD_ADD
+#ifndef HAVE_FOU_CMD_ADD
 #define FOU_CMD_ADD			1
 #endif
-#ifndef FOU_CMD_DEL
+#ifndef HAVE_FOU_CMD_DEL
 #define FOU_CMD_DEL			2
 #endif
-#ifndef FOU_CMD_GET
+#ifndef HAVE_FOU_CMD_GET
 #define FOU_CMD_GET			3
 #endif

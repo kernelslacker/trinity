@@ -16,37 +16,37 @@
  * match the upstream uapi enum ordering so the wire-format ids the
  * kernel parses match the ones the generator emits.
  */
-#ifndef SEG6_ATTR_DST
+#ifndef HAVE_SEG6_ATTR_DST
 #define SEG6_ATTR_DST			1
 #endif
-#ifndef SEG6_ATTR_DSTLEN
+#ifndef HAVE_SEG6_ATTR_DSTLEN
 #define SEG6_ATTR_DSTLEN		2
 #endif
-#ifndef SEG6_ATTR_HMACKEYID
+#ifndef HAVE_SEG6_ATTR_HMACKEYID
 #define SEG6_ATTR_HMACKEYID		3
 #endif
-#ifndef SEG6_ATTR_SECRET
+#ifndef HAVE_SEG6_ATTR_SECRET
 #define SEG6_ATTR_SECRET		4
 #endif
-#ifndef SEG6_ATTR_SECRETLEN
+#ifndef HAVE_SEG6_ATTR_SECRETLEN
 #define SEG6_ATTR_SECRETLEN		5
 #endif
-#ifndef SEG6_ATTR_ALGID
+#ifndef HAVE_SEG6_ATTR_ALGID
 #define SEG6_ATTR_ALGID			6
 #endif
-#ifndef SEG6_ATTR_HMACINFO
+#ifndef HAVE_SEG6_ATTR_HMACINFO
 #define SEG6_ATTR_HMACINFO		7
 #endif
 
-#ifndef SEG6_CMD_SETHMAC
+#ifndef HAVE_SEG6_CMD_SETHMAC
 #define SEG6_CMD_SETHMAC		1
 #endif
-#ifndef SEG6_CMD_DUMPHMAC
+#ifndef HAVE_SEG6_CMD_DUMPHMAC
 #define SEG6_CMD_DUMPHMAC		2
 #endif
-#ifndef SEG6_CMD_SET_TUNSRC
+#ifndef HAVE_SEG6_CMD_SET_TUNSRC
 #define SEG6_CMD_SET_TUNSRC		3
 #endif
-#ifndef SEG6_CMD_GET_TUNSRC
+#ifndef HAVE_SEG6_CMD_GET_TUNSRC
 #define SEG6_CMD_GET_TUNSRC		4
 #endif

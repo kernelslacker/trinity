@@ -18,47 +18,47 @@
  * enum ordering so the wire-format ids the kernel parses match the
  * ones the generator emits.
  */
-#ifndef IOAM6_ATTR_NS_ID
+#ifndef HAVE_IOAM6_ATTR_NS_ID
 #define IOAM6_ATTR_NS_ID		1
 #endif
-#ifndef IOAM6_ATTR_NS_DATA
+#ifndef HAVE_IOAM6_ATTR_NS_DATA
 #define IOAM6_ATTR_NS_DATA		2
 #endif
-#ifndef IOAM6_ATTR_NS_DATA_WIDE
+#ifndef HAVE_IOAM6_ATTR_NS_DATA_WIDE
 #define IOAM6_ATTR_NS_DATA_WIDE		3
 #endif
-#ifndef IOAM6_ATTR_SC_ID
+#ifndef HAVE_IOAM6_ATTR_SC_ID
 #define IOAM6_ATTR_SC_ID		4
 #endif
-#ifndef IOAM6_ATTR_SC_DATA
+#ifndef HAVE_IOAM6_ATTR_SC_DATA
 #define IOAM6_ATTR_SC_DATA		5
 #endif
-#ifndef IOAM6_ATTR_SC_NONE
+#ifndef HAVE_IOAM6_ATTR_SC_NONE
 #define IOAM6_ATTR_SC_NONE		6
 #endif
-#ifndef IOAM6_ATTR_PAD
+#ifndef HAVE_IOAM6_ATTR_PAD
 #define IOAM6_ATTR_PAD			7
 #endif
 
-#ifndef IOAM6_CMD_ADD_NAMESPACE
+#ifndef HAVE_IOAM6_CMD_ADD_NAMESPACE
 #define IOAM6_CMD_ADD_NAMESPACE		1
 #endif
-#ifndef IOAM6_CMD_DEL_NAMESPACE
+#ifndef HAVE_IOAM6_CMD_DEL_NAMESPACE
 #define IOAM6_CMD_DEL_NAMESPACE		2
 #endif
-#ifndef IOAM6_CMD_DUMP_NAMESPACES
+#ifndef HAVE_IOAM6_CMD_DUMP_NAMESPACES
 #define IOAM6_CMD_DUMP_NAMESPACES	3
 #endif
-#ifndef IOAM6_CMD_ADD_SCHEMA
+#ifndef HAVE_IOAM6_CMD_ADD_SCHEMA
 #define IOAM6_CMD_ADD_SCHEMA		4
 #endif
-#ifndef IOAM6_CMD_DEL_SCHEMA
+#ifndef HAVE_IOAM6_CMD_DEL_SCHEMA
 #define IOAM6_CMD_DEL_SCHEMA		5
 #endif
-#ifndef IOAM6_CMD_DUMP_SCHEMAS
+#ifndef HAVE_IOAM6_CMD_DUMP_SCHEMAS
 #define IOAM6_CMD_DUMP_SCHEMAS		6
 #endif
-#ifndef IOAM6_CMD_NS_SET_SCHEMA
+#ifndef HAVE_IOAM6_CMD_NS_SET_SCHEMA
 #define IOAM6_CMD_NS_SET_SCHEMA		7
 #endif
 

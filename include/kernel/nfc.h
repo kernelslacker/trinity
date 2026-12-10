@@ -2,7 +2,7 @@
 #include <linux/nfc.h>
 
 /* existing NFC_ATTR fallbacks */
-#ifndef NFC_ATTR_TARGET_ATS
+#ifndef HAVE_NFC_ATTR_TARGET_ATS
 #define NFC_ATTR_TARGET_ATS	32
 #endif
 #ifndef NFC_ATS_MAXSIZE
