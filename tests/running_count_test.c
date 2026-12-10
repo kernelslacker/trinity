@@ -89,7 +89,9 @@ static void lowered_mirror_does_not_empty_the_pid_map(void)
 	fake_parent_reset();
 }
 
-/* A mirror at zero must not stop the per-tick reap of an exited child. */
+/* A mirror at zero must not stop the per-tick reap of an exited child, and
+ * the reap must leave it at zero: it counts down unsigned, and a wrapped
+ * count reads as a full fleet to fork()'s capacity check. */
 static void zeroed_mirror_does_not_stop_the_reap(void)
 {
 	siginfo_t si;
@@ -111,6 +113,8 @@ static void zeroed_mirror_does_not_stop_the_reap(void)
 
 	if (pids[2] != EMPTY_PIDSLOT || fake_slot_log[2].reaps != 1)
 		BUG("running count: a zero mirror kept the reaper from collecting an exited child");
+	if (shm->running_childs != 0)
+		BUG("running count: reaping a child under a zero mirror wrapped the count");
 }
 
 /* A mirror at zero must not leave a live child out of the kill. */

@@ -4,7 +4,8 @@
  * slot must come out of an epoch reset still parked: nothing at the
  * boundary proves its task is gone.  Forked children held in pause()
  * stand in for tasks the kernel has not released.  The reset must also
- * disarm fork_children()'s spawn-stall deadline.
+ * disarm fork_children()'s spawn-stall deadline and zero the running
+ * count.
  */
 
 #include <signal.h>
@@ -290,6 +291,19 @@ static void stall_deadline_cleared(void)
 		BUG("epoch reset: kept the last epoch's spawn-stall deadline");
 }
 
+/* No child is running at the boundary, so a mirror a stray write moved
+ * over the epoch is brought back to zero, not carried into the next. */
+static void running_mirror_zeroed(void)
+{
+	fake_parent_reset();
+	shm->running_childs = 7;
+
+	reset_at_boundary();
+
+	if (shm->running_childs != 0)
+		BUG("epoch reset: kept the last epoch's running count");
+}
+
 /* A child can overwrite the ring pointers in its childdata.  The reset
  * must not write through them, must leave the next occupant pointing at
  * the rings the parent allocated, and must keep out of a parked slot,
@@ -366,5 +380,6 @@ void epoch_reset_self_check(void)
 	quarantine_threshold_spans_epochs();
 	last_slot_quarantined_stops();
 	stall_deadline_cleared();
+	running_mirror_zeroed();
 	scribbled_ring_pointers_healed();
 }
