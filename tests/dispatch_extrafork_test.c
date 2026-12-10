@@ -74,7 +74,8 @@ void kcov_note_extrafork(struct kcov_child *kc, unsigned int nr, bool do32)
 	extrafork_note_do32 = do32;
 }
 
-void validator_rejected_bump(void) { }
+void __wrap_validator_rejected_bump(void);
+void __wrap_validator_rejected_bump(void) { }
 
 void nested_address_scrub(struct syscallentry *entry, struct syscallrecord *rec)
 {

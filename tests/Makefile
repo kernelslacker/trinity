@@ -1874,6 +1874,26 @@ LDFLAGS		+= -Wl,--wrap=is_in_glibc_heap \
 		   -Wl,--wrap=heap_bounds_init \
 		   -Wl,--wrap=log_mm_syscall_post_gate_heap_slip
 
+# utils/corrupt_ptr.c brings the bookkeeping behind looks_like_corrupted_ptr():
+# the fleet-wide count, the per-child attribution shards and the sampled
+# log, and health/breadcrumb_ring.c the breadcrumb each refusal leaves.
+# corrupt_ptr_attr_test.c runs them through __real_.  Every entry point
+# another suite stands in for is wrapped, so fake_shm.c, post_oracle_test.c,
+# errno_gradient_test.c and dispatch_extrafork_test.c keep the stand-ins
+# their cases refuse nothing, or count bumps, through.
+PARENT_SRCS	+= $(TOP)/utils/corrupt_ptr.c \
+		   $(TOP)/health/breadcrumb_ring.c
+FAKE_SRCS	+= corrupt_ptr_attr_test.c
+LDFLAGS		+= -Wl,--wrap=looks_like_corrupted_ptr \
+		   -Wl,--wrap=looks_like_corrupted_ptr_pc \
+		   -Wl,--wrap=log_self_corrupt_culprit \
+		   -Wl,--wrap=deferred_free_reject_bump \
+		   -Wl,--wrap=post_handler_corrupt_ptr_bump_site \
+		   -Wl,--wrap=post_handler_corrupt_ptr_bump_at \
+		   -Wl,--wrap=post_handler_corrupt_ptr_bump_retfd \
+		   -Wl,--wrap=arg_shadow_stomp_bump \
+		   -Wl,--wrap=validator_rejected_bump
+
 # corrupt_ptr_shape_test.c holds is_corrupt_ptr_shape(), the band test of
 # include/utils-alloc.h behind looks_like_corrupted_ptr(), to real pointers
 # and to the values a kernel write leaves over one.

@@ -72,8 +72,14 @@ static unsigned int failed;
 unsigned int stomps;
 bool stomps_expected;
 
-void post_handler_corrupt_ptr_bump_site(struct syscallrecord *rec,
-					void *caller_pc, const char *site)
+/* utils/corrupt_ptr.c is linked with these wrapped: a bump the post
+ * handlers make lands here. */
+void __wrap_post_handler_corrupt_ptr_bump_site(struct syscallrecord *rec,
+					       void *caller_pc,
+					       const char *site);
+void __wrap_post_handler_corrupt_ptr_bump_site(struct syscallrecord *rec,
+					       void *caller_pc,
+					       const char *site)
 {
 	(void) rec;
 	(void) caller_pc;
@@ -81,9 +87,12 @@ void post_handler_corrupt_ptr_bump_site(struct syscallrecord *rec,
 	bumps++;
 }
 
-void post_handler_corrupt_ptr_bump_at(struct syscallrecord *rec,
-				      void *caller_pc,
-				      enum corrupt_ptr_site site)
+void __wrap_post_handler_corrupt_ptr_bump_at(struct syscallrecord *rec,
+					     void *caller_pc,
+					     enum corrupt_ptr_site site);
+void __wrap_post_handler_corrupt_ptr_bump_at(struct syscallrecord *rec,
+					     void *caller_pc,
+					     enum corrupt_ptr_site site)
 {
 	(void) rec;
 	(void) caller_pc;
@@ -91,8 +100,12 @@ void post_handler_corrupt_ptr_bump_at(struct syscallrecord *rec,
 	bumps++;
 }
 
-void arg_shadow_stomp_bump(struct syscallrecord *rec, unsigned int argnum,
-			   unsigned long shadow, unsigned long current)
+void __wrap_arg_shadow_stomp_bump(struct syscallrecord *rec,
+				  unsigned int argnum, unsigned long shadow,
+				  unsigned long current);
+void __wrap_arg_shadow_stomp_bump(struct syscallrecord *rec,
+				  unsigned int argnum, unsigned long shadow,
+				  unsigned long current)
 {
 	(void) rec;
 	(void) argnum;

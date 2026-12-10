@@ -34,7 +34,8 @@ void arena_liveness_probe(struct syscallentry *entry,
 	(void)entry; (void)rec;
 }
 
-void post_handler_corrupt_ptr_bump_retfd(struct syscallrecord *rec)
+void __wrap_post_handler_corrupt_ptr_bump_retfd(struct syscallrecord *rec);
+void __wrap_post_handler_corrupt_ptr_bump_retfd(struct syscallrecord *rec)
 {
 	(void)rec;
 }

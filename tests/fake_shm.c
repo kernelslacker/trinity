@@ -157,26 +157,35 @@ bool __wrap_stats_ring_enqueue(struct stats_ring *ring, enum stats_field field,
 	return true;
 }
 
-void deferred_free_reject_bump(void *caller_pc)
+/* The bookkeeping in utils/corrupt_ptr.c, wrapped: no pointer is refused,
+ * and no refusal recorded.  corrupt_ptr_attr_test.c runs the real calls
+ * through __real_. */
+void __wrap_deferred_free_reject_bump(void *caller_pc);
+void __wrap_deferred_free_reject_bump(void *caller_pc)
 {
 	(void)caller_pc;
 }
 
-bool looks_like_corrupted_ptr_pc(struct syscallrecord *rec, const void *p,
-				 void *caller_pc)
+bool __wrap_looks_like_corrupted_ptr_pc(struct syscallrecord *rec,
+					const void *p, void *caller_pc);
+bool __wrap_looks_like_corrupted_ptr_pc(struct syscallrecord *rec,
+					const void *p, void *caller_pc)
 {
 	(void)rec; (void)p; (void)caller_pc;
 	return false;
 }
 
-bool looks_like_corrupted_ptr(struct syscallrecord *rec, const void *p)
+bool __wrap_looks_like_corrupted_ptr(struct syscallrecord *rec, const void *p);
+bool __wrap_looks_like_corrupted_ptr(struct syscallrecord *rec, const void *p)
 {
 	(void)rec; (void)p;
 	return false;
 }
 
-void log_self_corrupt_culprit(const char *site, unsigned long wild,
-			      const struct syscallrecord *rec)
+void __wrap_log_self_corrupt_culprit(const char *site, unsigned long wild,
+				     const struct syscallrecord *rec);
+void __wrap_log_self_corrupt_culprit(const char *site, unsigned long wild,
+				     const struct syscallrecord *rec)
 {
 	(void)site; (void)wild; (void)rec;
 }
