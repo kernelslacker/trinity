@@ -17,7 +17,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/capability.h>
-#include <linux/fanotify.h>
 #include <linux/mempolicy.h>	/* MPOL_F_NODE */
 #include <limits.h>
 #include <sched.h>
@@ -43,6 +42,7 @@
 #include "deferred-free.h"	/* tracked_free_now */
 #include "fake_parent.h"	/* fake_output_log */
 #include "kernel/compat.h"	/* struct old_timeval32, ... */
+#include "kernel/fanotify.h"	/* FAN_*, newer bits included */
 #include "kernel/io_uring.h"	/* IORING_REGISTER_* */
 #include "kernel/prctl.h"	/* PR_THP_DISABLE_EXCEPT_ADVISED */
 #include "kernel/sched.h"	/* SCHED_EXT, SCHED_RESET_ON_FORK */

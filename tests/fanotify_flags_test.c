@@ -8,11 +8,11 @@
  * fanotify_init() lets it make.
  */
 
-#include <linux/fanotify.h>
 #include <stdbool.h>
 
 #include "debug.h"		/* BUG */
 #include "fanotify.h"		/* get_fanotify_init_flags */
+#include "kernel/fanotify.h"	/* FAN_*, newer bits included */
 
 #define ROUNDS	1024
 
