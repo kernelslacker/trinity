@@ -58,7 +58,7 @@ every translation unit lives under one of the directories below.
 | [stats/](stats/CLAUDE.md) | Telemetry aggregation and operator-facing reporting |
 | [lib/](lib/CLAUDE.md) | Generic reusable primitives, no shared state |
 | [utils/](utils/CLAUDE.md) | General-purpose runtime support |
-| `tests/` | Unit-test binary (`make test-bin` / `test-asan` / `test-ndebug`): PURE modules linked against fake shm and RNG providers, no fuzzer process |
+| `tests/` | Unit-test binary (`make test-bin` / `test-asan` / `test-ndebug`, or `make check` for check-static and all three): PURE modules linked against fake shm and RNG providers, no fuzzer process |
 
 ## Notes for editors
 
@@ -125,11 +125,12 @@ every translation unit lives under one of the directories below.
   `check-reexec-coverage.baseline`); the two schema gates regenerate with
   `--regen`.
 - `make check-static` never executes the trinity binary, and the
-  `no-trinity-exec` gate keeps it that way. The one fixture that does,
-  `scripts/check-runtime-json-output.sh` (a `--dry-run` cross-check of the
-  JSON/JSONL output against the schema baselines), is the opt-in
-  `make check-runtime`; run it only on a host where starting the fuzzer is
-  acceptable.
+  `no-trinity-exec` gate keeps it that way; nor does it run the unit-test
+  binary, which `make check` runs after it. The one fixture that does run
+  trinity, `scripts/check-runtime-json-output.sh` (a `--dry-run`
+  cross-check of the JSON/JSONL output against the schema baselines), is
+  the opt-in `make check-runtime`; run it only on a host where starting
+  the fuzzer is acceptable.
 
 ## Code structure — files & functions
 

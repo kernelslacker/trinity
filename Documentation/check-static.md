@@ -3,8 +3,11 @@
 `make check-static` runs a battery of structural consistency checks
 against the source tree.  It is the bridge between "the code compiled"
 and "the code is internally consistent."  The checks are cheap (the whole
-battery takes well under a minute) and none of them executes the fuzzer;
-the slowest compile probe code or run the unit-test binary.
+battery takes well under a minute), and none of them runs the fuzzer or
+the unit-test binary: the slowest compile probe code, and the uapi value
+checks run the probes they build, programs that print constants.  `make
+check` runs the battery and then the unit-test binary in its three
+flavours (`make test-bin`, `test-asan` and `test-ndebug`).
 
 Trinity's fuzzer binary cannot safely run on developer hosts; it only
 runs on an isolated fuzz machine.  Architectural invariants that would
@@ -412,13 +415,6 @@ update this section to match `ls scripts/check-static/*.sh`.)
   `f->offset > size || f->size > size - f->offset`.
   Array-index expressions of the form `buf[f->offset + byte_off]` are
   excluded (the index is bounded by an earlier guard).
-- `test-bin-asan-suite`: runs `make test-asan`, which builds
-  `tests/test-bin-asan` (the PURE-module test binary under
-  `-fsanitize=address`) and runs every fixture in it.  They include the
-  per-child lossless op-count plausibility guard: per-drain delta ceiling,
-  first-drain scribble rejection, and recovery by rebase, including that
-  a clock-like scribble never rebases.  Catches a red fixture before it
-  escapes to the tree.
 - `syscall-metadata`: sanity on the argument metadata of every `struct
   syscallentry` in `syscalls/`.  An `ARG_RANGE` slot N must declare both
   `.arg_params[N].range.low` and `.hi`, an `ARG_LIST` or `ARG_OP` slot N

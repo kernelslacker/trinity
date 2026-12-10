@@ -152,6 +152,15 @@ test-asan: check-config
 test-ndebug: check-config
 	@$(MAKE) --no-print-directory -C tests NDEBUG=1
 
+# `make check` -- the static battery, then the test binary in each flavour,
+# one after another, so a failure's output is not interleaved with
+# another's.  check-static itself runs no test binary.
+.PHONY: check
+check: check-static
+	@$(MAKE) --no-print-directory test-bin
+	@$(MAKE) --no-print-directory test-asan
+	@$(MAKE) --no-print-directory test-ndebug
+
 
 MACHINE		:= $(shell $(CC) -dumpmachine)
 SYSCALLS_ARCH	:= $(shell case "$(MACHINE)" in \
