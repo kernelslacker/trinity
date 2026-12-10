@@ -28,12 +28,24 @@ bool __real_untrack_shared_region(unsigned long addr, unsigned long size);
 
 /* Where the regions go: WINDOW_CHUNKS chunks well inside the bitmap's span,
  * over the last 16 bits of one bitmap word, all of the next and the first
- * 16 of the one after, and a stretch above the span, which the bitmap does
- * not cover. */
+ * 16 of the one after; the last EDGE_CHUNKS chunks below the top of the
+ * span, under regions that straddle it; and a stretch above the span,
+ * which the bitmap does not cover. */
 #define WINDOW		((1UL << 44) - 16 * CHUNK)
 #define WINDOW_CHUNKS	96UL
 #define WINDOW_BYTES	(WINDOW_CHUNKS * CHUNK)
+#define EDGE_CHUNKS	4UL
+#define EDGE		(SHARED_BITMAP_VA_SPAN - EDGE_CHUNKS * CHUNK)
 #define ABOVE		(SHARED_BITMAP_VA_SPAN + (1UL << 40))
+
+/* The chunks whose bits the test reads and whose boundaries it asks about. */
+static const struct {
+	unsigned long base;
+	unsigned long chunks;
+} watched[] = {
+	{ WINDOW, WINDOW_CHUNKS },
+	{ EDGE, EDGE_CHUNKS },
+};
 
 struct region {
 	unsigned long addr;
@@ -187,17 +199,19 @@ static bool chunk_bit(unsigned long addr)
 static void check_bitmaps(void)
 {
 	bool sized = false;
+	unsigned int i, w;
 	unsigned long c;
-	unsigned int i;
 
-	for (c = 0; c < WINDOW_CHUNKS; c++) {
-		unsigned long chunk = WINDOW + c * CHUNK;
+	for (w = 0; w < ARRAY_SIZE(watched); w++) {
+		for (c = 0; c < watched[w].chunks; c++) {
+			unsigned long chunk = watched[w].base + c * CHUNK;
 
-		if (chunk_bit(chunk) != scan_overlaps(chunk, CHUNK)) {
-			fprintf(stderr, "shared regions: the bit of chunk %#lx is %d\n",
-				chunk, chunk_bit(chunk));
-			dump_live();
-			BUG("shared regions: a chunk's bit disagreed with the regions in it");
+			if (chunk_bit(chunk) != scan_overlaps(chunk, CHUNK)) {
+				fprintf(stderr, "shared regions: the bit of chunk %#lx is %d\n",
+					chunk, chunk_bit(chunk));
+				dump_live();
+				BUG("shared regions: a chunk's bit disagreed with the regions in it");
+			}
 		}
 	}
 
@@ -212,14 +226,15 @@ static void check_bitmaps(void)
 /*
  * Every answer the tracker gives about the edges of what it holds: each
  * region's first and last byte and the bytes either side, ranges that end
- * at or reach into them, every chunk boundary of the window, a draw of
- * ranges across it, and the ranges that wrap or reach past the span.
+ * at or reach into them, every chunk boundary the test watches, a draw of
+ * ranges across the window, and the ranges that wrap or reach past the
+ * span.
  */
 static void check_all(void)
 {
 	static const unsigned long lens[] = { 0, 1, 4096, CHUNK, 3 * CHUNK };
+	unsigned int i, w;
 	unsigned long c;
-	unsigned int i;
 
 	check_bitmaps();
 
@@ -245,14 +260,16 @@ static void check_all(void)
 		check_query(start - 1, 0);
 	}
 
-	for (c = 1; c <= WINDOW_CHUNKS; c++) {
-		unsigned long b = WINDOW + c * CHUNK;
+	for (w = 0; w < ARRAY_SIZE(watched); w++) {
+		for (c = 1; c <= watched[w].chunks; c++) {
+			unsigned long b = watched[w].base + c * CHUNK;
 
-		check_query(b - 1, 2);
-		check_query(b - 1, 1);
-		check_query(b, 1);
-		check_query(b, 0);
-		check_query(b - CHUNK, CHUNK);
+			check_query(b - 1, 2);
+			check_query(b - 1, 1);
+			check_query(b, 1);
+			check_query(b, 0);
+			check_query(b - CHUNK, CHUNK);
+		}
 	}
 
 	for (i = 0; i < 32; i++) {
@@ -327,6 +344,26 @@ static void untrack_pairs_with_track(void)
 		BUG("shared regions: an untrack took out a region already gone");
 }
 
+/*
+ * A region straddling the top of the bitmap's span: a query wholly below
+ * the span, inside the region's lower part, finds it, as the scan finds its
+ * upper part, and untracking it clears the chunks it set.  It is tracked
+ * alone, so the size bitmap is all that keeps the empty-tracker short cut
+ * from answering.
+ */
+static void straddling_region(void)
+{
+	const struct region r = { SHARED_BITMAP_VA_SPAN - 2 * CHUNK, 4 * CHUNK };
+
+	track(r.addr, r.size);
+	if (!range_overlaps_shared(r.addr + 4096, 4096) ||
+	    shared_region_size_for(r.addr + 4096) != r.size - 4096)
+		BUG("shared regions: a query below the span missed a region straddling it");
+	check_all();
+	untrack(r.addr, r.size);
+	check_all();
+}
+
 /* A region of no bytes takes a slot and overlaps nothing; one above the
  * span is in no chunk, and still found. */
 static void empty_and_high_regions(void)
@@ -345,7 +382,7 @@ static void empty_and_high_regions(void)
 
 /* A region for regions_come_and_go(): a byte to several chunks long, or of
  * no bytes, placed anywhere in the window, on a chunk boundary, straddling
- * one or ending at one, or above the span. */
+ * one or ending at one, above the span, or straddling its top. */
 static struct region draw_region(void)
 {
 	static const unsigned long sizes[] = {
@@ -359,7 +396,7 @@ static struct region draw_region(void)
 	else
 		r.size = sizes[rnd_modulo_u32(ARRAY_SIZE(sizes))];
 
-	switch (rnd_modulo_u32(5)) {
+	switch (rnd_modulo_u32(6)) {
 	case 0:
 		r.addr = WINDOW + rnd_modulo_u32(WINDOW_BYTES - 4 * CHUNK);
 		break;
@@ -372,8 +409,14 @@ static struct region draw_region(void)
 	case 3:
 		r.addr = boundary - r.size;
 		break;
-	default:
+	case 4:
 		r.addr = ABOVE + rnd_modulo_u32(1U << 30);
+		break;
+	default:
+		r.addr = SHARED_BITMAP_VA_SPAN - 1 -
+			 rnd_modulo_u32((EDGE_CHUNKS - 1) * CHUNK);
+		r.size = SHARED_BITMAP_VA_SPAN - r.addr + 1 +
+			 rnd_modulo_u32(3 * CHUNK);
 		break;
 	}
 	return r;
@@ -420,6 +463,7 @@ void shared_region_self_check(void)
 
 	neighbour_keeps_the_chunk();
 	untrack_pairs_with_track();
+	straddling_region();
 	empty_and_high_regions();
 	regions_come_and_go();
 

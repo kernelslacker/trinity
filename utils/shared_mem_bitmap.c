@@ -36,11 +36,12 @@
  * would let a fuzzed mmap call clobber trinity's own shared state.
  *
  * Span 1<<47 covers the canonical x86_64 user VA on default
- * (4-level page table) kernels.  Regions registered outside the span
+ * (4-level page table) kernels.  Regions registered above the span
  * (5-level page tables, or unusually high mappings) are still recorded
- * in the authoritative shared_regions[]; shared_bitmap_mark() simply
- * no-ops for them and range_overlaps_shared() falls back to a linear
- * scan over shared_regions[] for above-span queries.  At 1 bit per
+ * in the authoritative shared_regions[]; shared_bitmap_mark() marks
+ * nothing for them (a region straddling the span marks its part below
+ * it), and range_overlaps_shared() falls back to a linear scan over
+ * shared_regions[] for above-span queries.  At 1 bit per
  * 2 MiB, the bitmap is
  * 1<<26 bits = 8 MiB of BSS, but it is mostly zero pages: only the
  * 4 KiB pages that cover actually-set bits ever fault in, so true
@@ -96,13 +97,12 @@ static inline void shared_bitmap_clear(unsigned long bit)
  * from the tail of alloc_shared() and track_shared_region() so the
  * bitmap stays in sync with shared_regions[].  size==0 is a no-op
  * (matches the "empty region overlaps nothing" semantics callers rely
- * on).  An out-of-span (or span-straddling) registration is a no-op
- * here: the bitmap only covers [0, SHARED_BITMAP_VA_SPAN), but
- * shared_regions[] is the authoritative registry and registration
- * already recorded the region there.  The query path falls back to a
- * linear scan over shared_regions[] for addresses the bitmap can't
- * cover, so the safety invariant ("no fuzzed mm syscall clobbers a
- * tracked region") still holds.
+ * on).  The bitmap only covers [0, SHARED_BITMAP_VA_SPAN): a region
+ * above the span marks nothing, and one that straddles it marks the
+ * chunks of its part below.  The query path falls back to the linear
+ * scan over shared_regions[] only for a query that reaches past the
+ * span, so a query wholly below it answers from the bitmap alone, and
+ * a straddling region that marked nothing would go unseen there.
  */
 void shared_bitmap_mark(unsigned long addr, unsigned long size)
 {
@@ -111,11 +111,13 @@ void shared_bitmap_mark(unsigned long addr, unsigned long size)
 	if (size == 0)
 		return;
 
-	if (addr >= SHARED_BITMAP_VA_SPAN ||
-	    size > SHARED_BITMAP_VA_SPAN - addr)
+	if (addr >= SHARED_BITMAP_VA_SPAN)
 		return;
 
-	end = addr + size - 1;
+	if (size > SHARED_BITMAP_VA_SPAN - addr)
+		end = SHARED_BITMAP_VA_SPAN - 1;
+	else
+		end = addr + size - 1;
 	first = addr >> SHARED_BITMAP_GRANULARITY_LOG2;
 	last = end >> SHARED_BITMAP_GRANULARITY_LOG2;
 
@@ -139,10 +141,9 @@ void shared_bitmap_mark(unsigned long addr, unsigned long size)
  * been located, so an inconsistency (refcount==0 on a chunk the caller
  * believes it tracked) is a tree-state bug worth BUG()ing on rather
  * than silently masking -- a stuck bit with refcount==0 would falsely
- * reject every fuzzed mm syscall touching the chunk forever.  An
- * out-of-span (or span-straddling) unmark is a no-op for the same
- * reason mark() no-ops above the span: the bitmap doesn't track those
- * addresses, so there is nothing to clear.
+ * reject every fuzzed mm syscall touching the chunk forever.  It
+ * clears the same chunks mark() set: none for a region above the span,
+ * and only those below the span for one that straddles it.
  */
 void shared_bitmap_unmark(unsigned long addr, unsigned long size)
 {
@@ -151,11 +152,13 @@ void shared_bitmap_unmark(unsigned long addr, unsigned long size)
 	if (size == 0)
 		return;
 
-	if (addr >= SHARED_BITMAP_VA_SPAN ||
-	    size > SHARED_BITMAP_VA_SPAN - addr)
+	if (addr >= SHARED_BITMAP_VA_SPAN)
 		return;
 
-	end = addr + size - 1;
+	if (size > SHARED_BITMAP_VA_SPAN - addr)
+		end = SHARED_BITMAP_VA_SPAN - 1;
+	else
+		end = addr + size - 1;
 	first = addr >> SHARED_BITMAP_GRANULARITY_LOG2;
 	last = end >> SHARED_BITMAP_GRANULARITY_LOG2;
 
