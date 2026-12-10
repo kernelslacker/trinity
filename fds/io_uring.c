@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <string.h>
 #include <unistd.h>
@@ -147,6 +148,7 @@ static int open_io_uring_fd_config(unsigned int entries, unsigned int flags,
 	struct io_uringobj *ring;
 	size_t sq_ring_sz, sqes_sz;
 	void *sq_ring, *sqes;
+	struct stat st;
 	int fd;
 
 	memset(&params, 0, sizeof(params));
@@ -160,8 +162,11 @@ static int open_io_uring_fd_config(unsigned int entries, unsigned int flags,
 		return false;
 
 	/* io_uring_enter reaps the CQ through its head in the SQ ring's
-	 * mapping, where IORING_FEAT_SINGLE_MMAP (5.4) puts it. */
-	if (!(params.features & IORING_FEAT_SINGLE_MMAP)) {
+	 * mapping, where IORING_FEAT_SINGLE_MMAP (5.4) puts it.  The
+	 * published ring is told apart from another under its number by
+	 * its file, so a ring whose file cannot be read is not made. */
+	if (!(params.features & IORING_FEAT_SINGLE_MMAP) ||
+	    fstat(fd, &st) != 0) {
 		close(fd);
 		return false;
 	}
@@ -210,6 +215,8 @@ static int open_io_uring_fd_config(unsigned int entries, unsigned int flags,
 	}
 	ring = &obj->io_uringobj;
 	ring->fd = fd;
+	ring->dev = st.st_dev;
+	ring->ino = st.st_ino;
 	ring->setup_flags = flags;
 	ring->sq_ring = sq_ring;
 	ring->sq_ring_sz = sq_ring_sz;

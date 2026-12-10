@@ -433,6 +433,41 @@ static void check_final_slots(void)
 }
 
 /*
+ * A child that frees the published ring's number, as close_range() can,
+ * gets it back from an io_uring_setup() of its own, which takes the lowest
+ * free fd: the number then names that ring, whose SQEs the sanitiser did
+ * not build, and the call submits nothing.  Put back, the published ring
+ * keeps its count.
+ */
+static void check_reused_number(void)
+{
+	const struct io_uringobj *ring = get_io_uring_ring();
+	struct syscallrecord rec;
+	int saved, other;
+
+	saved = dup(ring->fd);
+	other = memfd_create("io_uring-other", MFD_CLOEXEC);
+	if (saved < 0 || other < 0 || dup2(other, ring->fd) != ring->fd)
+		BUG("io_uring_enter: cannot stand another ring in at the published number");
+
+	memset(&rec, 0, sizeof(rec));
+	rec.a1 = (unsigned long) ring->fd;
+	rec.a2 = 4;
+	if (validate_arg_coupling(&rec, &syscall_io_uring_enter) != 0 ||
+	    rec.a2 != 0)
+		BUG("io_uring_enter: a call on another ring under the published number submits");
+
+	if (dup2(saved, ring->fd) != ring->fd)
+		BUG("io_uring_enter: cannot put the published ring back");
+	close(saved);
+	close(other);
+	rec.a2 = 4;
+	if (validate_arg_coupling(&rec, &syscall_io_uring_enter) != 0 ||
+	    rec.a2 != 4)
+		BUG("io_uring_enter: the published ring, put back, lost its count");
+}
+
+/*
  * A child holding a protected fd below the base, where an fd another
  * child put in an SQE can name it, submits nothing, not even a count a
  * rewrite after the sanitiser puts back, and builds nothing; one that
@@ -549,6 +584,7 @@ void io_uring_enter_self_check(void)
 	build_sqes(PROTECTED_FD_HIGH_BASE + 1, -1);
 	check_corrupt_mask();
 	check_final_slots();
+	check_reused_number();
 	check_unparked_child();
 	fake_random_fd_empty = true;
 	check_reap();

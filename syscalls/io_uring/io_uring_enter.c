@@ -6,6 +6,7 @@
  * PROTECTED_FD_HIGH_BASE, final slots included (vet_final_io_uring_enter()).
  */
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "arch.h"
@@ -319,7 +320,11 @@ static void sanitise_io_uring_enter(struct syscallrecord *rec)
  * ring's fd, so a1 then says nothing of the ring.  A child holding a
  * protected fd below PROTECTED_FD_HIGH_BASE submits nothing at all, by
  * the sanitiser's test: the published ring holds SQEs built by children
- * that parked theirs, whose fds below the base can name its own.  Each
+ * that parked theirs, whose fds below the base can name its own.  Nor
+ * does the number alone name the published ring: a child that frees it,
+ * as close_range() can, gets it back from an io_uring_setup() of its own,
+ * so the file has to be the one the provider recorded, which on a kernel
+ * that gives every io_uring file the one anon inode passes any ring.  Each
  * slot is read once, the fd and the flags as the 32 bits the kernel
  * reads.
  */
@@ -329,11 +334,14 @@ static int vet_final_io_uring_enter(struct syscallrecord *rec,
 	const struct io_uringobj *ring = get_io_uring_ring();
 	unsigned int fd = (unsigned int) rec->a1;
 	unsigned int flags = (unsigned int) rec->a4;
+	struct stat st;
 
 	if (ring == NULL || fd != (unsigned int) ring->fd ||
 	    (flags & IORING_ENTER_REGISTERED_RING) ||
 	    lowest_protected_fd_in_range(STDERR_FILENO + 1,
-					 PROTECTED_FD_HIGH_BASE - 1) >= 0)
+					 PROTECTED_FD_HIGH_BASE - 1) >= 0 ||
+	    fstat((int) fd, &st) != 0 ||
+	    st.st_dev != ring->dev || st.st_ino != ring->ino)
 		rec->a2 = 0;
 	return 0;
 }

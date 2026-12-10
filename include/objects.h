@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <sys/types.h>
 #include "compiler.h"
 #include "futex.h"
 #include "list.h"
@@ -212,6 +213,10 @@ struct dmabufobj {
 
 struct io_uringobj {
 	int fd;
+	/* The ring's file, which a number freed and handed out again to
+	 * another ring no longer names (vet_final_io_uring_enter()). */
+	dev_t dev;
+	ino_t ino;
 	unsigned int setup_flags;
 	void *sq_ring;		/* mmap'd SQ ring, NULL if not mapped */
 	void *sqes;		/* mmap'd SQE array */
