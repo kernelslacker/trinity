@@ -295,6 +295,38 @@ static void spins_recover(void)
 	}
 }
 
+/*
+ * A fleet child spinning in lock() leaves once the run is ending rather than
+ * wait on its holder: with the syscall count reached it exits as a clean
+ * finish, and with any other reason it exits with that reason.  The holder
+ * is live, so nothing but leaving ends the spin before its alarm.
+ */
+static void child_spin_leaves_an_ending_run(void)
+{
+	static const enum exit_reasons reasons[] = {
+		EXIT_REACHED_COUNT, EXIT_USER_REQUEST, EXIT_SHM_CORRUPTION,
+	};
+	unsigned int i;
+	lock_t lk;
+	pid_t pid;
+
+	pid = hold(&lk, HOLDER_LIVE);
+	for (i = 0; i < ARRAY_SIZE(reasons); i++) {
+		int want = reasons[i] == EXIT_REACHED_COUNT ? EXIT_SUCCESS : (int) reasons[i];
+		int status;
+
+		__atomic_store_n(&shm->exit_reason, reasons[i], __ATOMIC_RELAXED);
+		status = spin(&lk, false, 2000, NULL);
+		__atomic_store_n(&shm->exit_reason, STILL_RUNNING, __ATOMIC_RELAXED);
+		if (!WIFEXITED(status) || WEXITSTATUS(status) != want) {
+			fprintf(stderr, "lock recovery: exit reason %d: child spin status %#x\n",
+				reasons[i], status);
+			BUG("lock recovery: a child's lock() did not leave with the run's exit reason");
+		}
+	}
+	end_holder(pid, HOLDER_LIVE);
+}
+
 /* A holder that locks again ends with EXIT_LOCKING_CATASTROPHE rather than
  * waiting on itself. */
 static void relock_is_fatal(void)
@@ -463,6 +495,7 @@ void lock_recovery_self_check(void)
 	sweep_recovers();
 	force_bust_recovers();
 	spins_recover();
+	child_spin_leaves_an_ending_run();
 	relock_is_fatal();
 	held_count_gates_family_sweeps();
 
