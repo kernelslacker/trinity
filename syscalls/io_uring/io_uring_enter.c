@@ -2,7 +2,8 @@
  *   SYSCALL_DEFINE6(io_uring_enter, unsigned int, fd, u32, to_submit, u32, min_complete, u32, flags, const sigset_t __user *, sig, size_t, sigsz)
  *
  * A call submits only on the published ring, whose SQEs the sanitiser
- * builds, final slots included (vet_final_io_uring_enter()).
+ * builds, and never from a child with a protected fd below
+ * PROTECTED_FD_HIGH_BASE, final slots included (vet_final_io_uring_enter()).
  */
 #include <string.h>
 #include <unistd.h>
@@ -193,9 +194,10 @@ static void sanitise_io_uring_enter(struct syscallrecord *rec)
 	 * A child that could not park a protected fd at or above
 	 * PROTECTED_FD_HIGH_BASE (its soft RLIMIT_NOFILE not above it) holds
 	 * it where an fd another child put in an SQE can name it.  It submits
-	 * nothing, and builds no SQEs: in a run where no child could park its
-	 * fds the ring then holds none, should a rewrite after this sanitiser
-	 * make the count nonzero again.
+	 * nothing, and so builds no SQEs.  The ring still holds those of
+	 * children that did park theirs, should a rewrite after this
+	 * sanitiser make the count nonzero again, so
+	 * vet_final_io_uring_enter() holds the rule on the final slots.
 	 */
 	if (lowest_protected_fd_in_range(STDERR_FILENO + 1,
 					 PROTECTED_FD_HIGH_BASE - 1) >= 0)
@@ -314,8 +316,12 @@ static void sanitise_io_uring_enter(struct syscallrecord *rec)
  * wait and flag paths.  Under IORING_ENTER_REGISTERED_RING the kernel
  * reads a1 as an index into the task's registered rings
  * (io_uring_ctx_get_file()), which io_uring_register() fills with any
- * ring's fd, so a1 then says nothing of the ring.  Each slot is read
- * once, the fd and the flags as the 32 bits the kernel reads.
+ * ring's fd, so a1 then says nothing of the ring.  A child holding a
+ * protected fd below PROTECTED_FD_HIGH_BASE submits nothing at all, by
+ * the sanitiser's test: the published ring holds SQEs built by children
+ * that parked theirs, whose fds below the base can name its own.  Each
+ * slot is read once, the fd and the flags as the 32 bits the kernel
+ * reads.
  */
 static int vet_final_io_uring_enter(struct syscallrecord *rec,
 				    const struct syscallentry *entry __unused__)
@@ -325,7 +331,9 @@ static int vet_final_io_uring_enter(struct syscallrecord *rec,
 	unsigned int flags = (unsigned int) rec->a4;
 
 	if (ring == NULL || fd != (unsigned int) ring->fd ||
-	    (flags & IORING_ENTER_REGISTERED_RING))
+	    (flags & IORING_ENTER_REGISTERED_RING) ||
+	    lowest_protected_fd_in_range(STDERR_FILENO + 1,
+					 PROTECTED_FD_HIGH_BASE - 1) >= 0)
 		rec->a2 = 0;
 	return 0;
 }

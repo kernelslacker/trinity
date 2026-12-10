@@ -434,17 +434,24 @@ static void check_final_slots(void)
 
 /*
  * A child holding a protected fd below the base, where an fd another
- * child put in an SQE can name it, submits nothing and builds nothing;
- * one that parked its fds there submits.
+ * child put in an SQE can name it, submits nothing, not even a count a
+ * rewrite after the sanitiser puts back, and builds nothing; one that
+ * parked its fds above the base submits, a rewritten count included.
  */
 static void check_unparked_child(void)
 {
+	/* Below the base: the first number past stderr, the pool fd the
+	 * SQEs carry, and the last. */
+	static const int unparked[] = {
+		STDERR_FILENO + 1, POOL_FD, PROTECTED_FD_HIGH_BASE - 1,
+	};
 	struct io_uringobj *ring = get_io_uring_ring();
 	unsigned int *tail = (unsigned int *)
 			     ((char *) ring->sq_ring + ring->off_tail);
 	struct io_uring_sqe *sqes = ring->sqes;
 	static struct childdata child;
 	struct syscallrecord rec;
+	unsigned int i;
 
 	memset(&child, 0, sizeof(child));
 	child.kcov.fd = POOL_FD;
@@ -464,11 +471,28 @@ static void check_unparked_child(void)
 	if (*tail != 0 || sqes[0].user_data != 0 || sqes[0].opcode != 0)
 		BUG("io_uring_enter: a child with a protected fd below the base builds SQEs");
 
-	child.kcov.fd = PROTECTED_FD_HIGH_BASE + 2;
+	/* On the published ring, which holds the SQEs of children that
+	 * parked theirs. */
+	for (i = 0; i < ARRAY_SIZE(unparked); i++) {
+		child.kcov.fd = unparked[i];
+		rec.a1 = (unsigned long) ring->fd;
+		rec.a2 = 1;
+		if (validate_arg_coupling(&rec, &syscall_io_uring_enter) != 0 ||
+		    rec.a2 != 0)
+			BUG("io_uring_enter: a child with a protected fd below the base submits a rewritten count");
+	}
+
+	/* The first number fd_relocate_high() parks an fd at. */
+	child.kcov.fd = PROTECTED_FD_HIGH_BASE;
 	memset(&rec, 0, sizeof(rec));
 	syscall_io_uring_enter.sanitise(&rec);
 	if (rec.a2 == 0)
 		BUG("io_uring_enter: a child that parked its protected fds submits nothing");
+
+	rec.a2 = 3;
+	if (validate_arg_coupling(&rec, &syscall_io_uring_enter) != 0 ||
+	    rec.a2 != 3)
+		BUG("io_uring_enter: a child that parked its protected fds lost a rewritten count");
 
 	fake_random_fd = -1;
 	fake_this_child = NULL;
