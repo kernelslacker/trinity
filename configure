@@ -640,10 +640,15 @@ check_enum_member linux/bpf.h BPF_TRACE_KPROBE_SESSION \
 	BPF_TRACE_FEXIT_MULTI BPF_TRACE_FSESSION_MULTI
 
 # BPF_F_LOCK, BPF_F_CPU and BPF_F_ALL_CPUS are members of the anonymous
-# map-update flags enum.  The BPF_MAP_CREATE flags are enum members too, but
-# include/kernel/bpf.h shims them with plain #ifndef fallbacks of the same
-# value, which always define.
+# map-update flags enum.
 check_enum_member linux/bpf.h BPF_F_LOCK BPF_F_CPU BPF_F_ALL_CPUS
+
+# The BPF_MAP_CREATE flags are members of an anonymous enum too.  BPF_F_LINK
+# is left out: <linux/bpf.h> also defines it as a macro, which #ifndef sees.
+check_enum_member linux/bpf.h BPF_F_NO_COMMON_LRU BPF_F_MMAPABLE \
+	BPF_F_PRESERVE_ELEMS BPF_F_INNER_MAP BPF_F_PATH_FD \
+	BPF_F_VTYPE_BTF_OBJ_FD BPF_F_TOKEN_FD BPF_F_SEGV_ON_FAULT \
+	BPF_F_NO_USER_CONV
 
 # BPF_F_RB_OVERWRITE, a ring buffer's map_create flag, added in 6.19-rc1.
 check_enum_member linux/bpf.h BPF_F_RB_OVERWRITE

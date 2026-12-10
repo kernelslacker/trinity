@@ -9,11 +9,9 @@
  * included first so a probe that misfires cannot put a macro ahead of the
  * enum bodies, whatever the consumer's include order.  The map-update
  * flags BPF_F_LOCK, BPF_F_CPU and BPF_F_ALL_CPUS are enum members and are
- * probed like the rest.  So are the BPF_MAP_CREATE flags, members of an
- * anonymous enum (BPF_F_LINK alone also has a macro of its name), but
- * their plain #ifndef fallbacks further down always define, shadowing
- * each member with a macro of the same value: harmless while the values
- * match upstream's.
+ * probed like the rest, as are the BPF_MAP_CREATE flags, members of an
+ * anonymous enum, except BPF_F_LINK: <linux/bpf.h> also defines it as a
+ * macro, which #ifndef sees.
  */
 #include <linux/bpf.h>
 
@@ -260,7 +258,7 @@ struct bpf_common_attr {
 #define BPF_MAP_TYPE_RHASH		35
 #endif
 
-#ifndef BPF_F_NO_COMMON_LRU
+#ifndef HAVE_BPF_F_NO_COMMON_LRU
 #define BPF_F_NO_COMMON_LRU     (1U << 1)
 #endif
 
@@ -276,31 +274,31 @@ struct bpf_common_attr {
 #endif
 
 /* Flags referenced from the MAP_CREATE schema annotation. */
-#ifndef BPF_F_MMAPABLE
+#ifndef HAVE_BPF_F_MMAPABLE
 # define BPF_F_MMAPABLE			(1U << 10)
 #endif
-#ifndef BPF_F_PRESERVE_ELEMS
+#ifndef HAVE_BPF_F_PRESERVE_ELEMS
 # define BPF_F_PRESERVE_ELEMS		(1U << 11)
 #endif
-#ifndef BPF_F_INNER_MAP
+#ifndef HAVE_BPF_F_INNER_MAP
 # define BPF_F_INNER_MAP		(1U << 12)
 #endif
 #ifndef BPF_F_LINK
 # define BPF_F_LINK			(1U << 13)
 #endif
-#ifndef BPF_F_PATH_FD
+#ifndef HAVE_BPF_F_PATH_FD
 # define BPF_F_PATH_FD			(1U << 14)
 #endif
-#ifndef BPF_F_VTYPE_BTF_OBJ_FD
+#ifndef HAVE_BPF_F_VTYPE_BTF_OBJ_FD
 # define BPF_F_VTYPE_BTF_OBJ_FD		(1U << 15)
 #endif
-#ifndef BPF_F_TOKEN_FD
+#ifndef HAVE_BPF_F_TOKEN_FD
 # define BPF_F_TOKEN_FD			(1U << 16)
 #endif
-#ifndef BPF_F_SEGV_ON_FAULT
+#ifndef HAVE_BPF_F_SEGV_ON_FAULT
 # define BPF_F_SEGV_ON_FAULT		(1U << 17)
 #endif
-#ifndef BPF_F_NO_USER_CONV
+#ifndef HAVE_BPF_F_NO_USER_CONV
 # define BPF_F_NO_USER_CONV		(1U << 18)
 #endif
 #ifndef HAVE_BPF_F_RB_OVERWRITE

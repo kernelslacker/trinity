@@ -17,36 +17,16 @@
 #include "bpf.h"
 
 /*
- * MAP_CREATE flag mask.  Names absent from the local uapi header
- * vintage drop out via #ifdef so an older /usr/include/linux/bpf.h
- * doesn't break the build; the cost is a tiny gap in the mask which
- * the kernel still rejects up-stream of any field-level validation.
+ * MAP_CREATE flag mask.  Some of these are enum members, not macros, so
+ * #ifdef cannot tell whether the uapi header has one; include/kernel/bpf.h
+ * gives every name a value, from the header or from its own fallback.
  */
 #define MAP_CREATE_FLAGS_MASK ( \
 	BPF_F_NO_PREALLOC | BPF_F_NO_COMMON_LRU | BPF_F_NUMA_NODE | \
 	BPF_F_RDONLY | BPF_F_WRONLY | BPF_F_STACK_BUILD_ID | \
 	BPF_F_ZERO_SEED | BPF_F_RDONLY_PROG | BPF_F_WRONLY_PROG | \
-	BPF_F_CLONE | BPF_F_MMAPABLE | BPF_F_INNER_MAP | BPF_F_LINK)
-
-#ifdef BPF_F_PRESERVE_ELEMS
-# define MAP_CREATE_FLAGS_PRESERVE	BPF_F_PRESERVE_ELEMS
-#else
-# define MAP_CREATE_FLAGS_PRESERVE	0UL
-#endif
-#ifdef BPF_F_VTYPE_BTF_OBJ_FD
-# define MAP_CREATE_FLAGS_VTYPE	BPF_F_VTYPE_BTF_OBJ_FD
-#else
-# define MAP_CREATE_FLAGS_VTYPE	0UL
-#endif
-#ifdef BPF_F_TOKEN_FD
-# define MAP_CREATE_FLAGS_TOKEN_FD	BPF_F_TOKEN_FD
-#else
-# define MAP_CREATE_FLAGS_TOKEN_FD	0UL
-#endif
-
-#define MAP_CREATE_FLAGS_FULL_MASK \
-	(MAP_CREATE_FLAGS_MASK | MAP_CREATE_FLAGS_PRESERVE | \
-	 MAP_CREATE_FLAGS_VTYPE | MAP_CREATE_FLAGS_TOKEN_FD)
+	BPF_F_CLONE | BPF_F_MMAPABLE | BPF_F_INNER_MAP | BPF_F_LINK | \
+	BPF_F_PRESERVE_ELEMS | BPF_F_VTYPE_BTF_OBJ_FD | BPF_F_TOKEN_FD)
 
 /*
  * MAP_CREATE variant: every gate field that the kernel validates
@@ -72,7 +52,7 @@ const struct struct_field bpf_attr_MAP_CREATE_fields[BPF_ATTR_MAP_CREATE_FIELDS_
 	FIELDX(union bpf_attr, max_entries, FT_RANGE,
 	       .u.range = { 0, 1024 }),
 	FIELDX(union bpf_attr, map_flags, FT_FLAGS,
-	       .u.flags.mask = MAP_CREATE_FLAGS_FULL_MASK,
+	       .u.flags.mask = MAP_CREATE_FLAGS_MASK,
 	       .mutate_weight = 80),
 	FIELDX(union bpf_attr, inner_map_fd, FT_FD),
 	FIELDX(union bpf_attr, numa_node, FT_RANGE,
