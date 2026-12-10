@@ -1868,6 +1868,11 @@ LDFLAGS		+= -Wl,--wrap=is_in_glibc_heap \
 		   -Wl,--wrap=heap_bounds_init \
 		   -Wl,--wrap=log_mm_syscall_post_gate_heap_slip
 
+# corrupt_ptr_shape_test.c holds is_corrupt_ptr_shape(), the band test of
+# include/utils-alloc.h behind looks_like_corrupted_ptr(), to real pointers
+# and to the values a kernel write leaves over one.
+FAKE_SRCS	+= corrupt_ptr_shape_test.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.
