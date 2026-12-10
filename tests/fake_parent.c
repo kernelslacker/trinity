@@ -335,7 +335,11 @@ void canary_queue_on_crash(int childno, int signo)
 	fake_slot_log[childno].canary_signo = signo;
 }
 
-void record_reap(int childno, int childstatus)
+/* Wrapped at link time: the real record_reap() in main/reap-fastdie.c is
+ * __real_record_reap(), for the fast-die tests.  The reaper's reaps land
+ * here and only get logged. */
+void __wrap_record_reap(int childno, int childstatus);
+void __wrap_record_reap(int childno, int childstatus)
 {
 	fake_slot_log[childno].reaps++;
 	fake_slot_log[childno].reap_status = childstatus;

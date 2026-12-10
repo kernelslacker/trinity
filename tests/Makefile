@@ -1814,6 +1814,13 @@ FAKE_SRCS	+= syscall_alarm_test.c
 PARENT_SRCS	+= $(TOP)/main/reap-watchdog.c
 FAKE_SRCS	+= watchdog_evict_test.c
 
+# main/reap-fastdie.c brings the fork-die-respawn detector, whose ring
+# reap_fastdie_test.c fills through __real_record_reap(); the reaper tests
+# keep fake_parent.c's stand-in, which only logs the reap.
+PARENT_SRCS	+= $(TOP)/main/reap-fastdie.c
+FAKE_SRCS	+= reap_fastdie_test.c
+LDFLAGS		+= -Wl,--wrap=record_reap
+
 # stats/log.c brings the --stats timeseries sink, whose window records
 # stats_timeseries_test.c reads back.  Its stats_log_write() is wrapped:
 # stats_render_test.c captures the dump lines through a stand-in of its own.

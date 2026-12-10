@@ -47,6 +47,7 @@ void inode_spewer_self_check(void);
 void persist_util_self_check(void);
 void reap_stop_self_check(void);
 void reap_dead_kids_self_check(void);
+void reap_fastdie_self_check(void);
 void extrafork_reap_self_check(void);
 void pidns_init_self_check(void);
 void userns_bootstrap_self_check(void);
@@ -407,6 +408,11 @@ int main(int argc, char **argv)
 	printf("  reap_dead_kids_self_check ... ");
 	fflush(stdout);
 	reap_dead_kids_self_check();
+	printf("OK\n");
+
+	printf("  reap_fastdie_self_check ... ");
+	fflush(stdout);
+	reap_fastdie_self_check();
 	printf("OK\n");
 
 	printf("  extrafork_reap_self_check ... ");
