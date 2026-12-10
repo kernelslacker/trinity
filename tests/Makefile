@@ -13,7 +13,12 @@
 # seam.  New PURE modules migrate onto the test target one at a time
 # by adding them to REAL_SRCS below.  PARENT_SRCS is the exception: a
 # few non-PURE TUs, linked with --gc-sections so that only the code a
-# test reaches needs fakes (fake_parent.c).
+# test reaches needs fakes (fake_parent.c).  A directory the code links
+# whole, as a registry that names every grammar in it does, is linked by
+# wildcard rather than file by file: a file added there joins the link
+# beside its siblings, --gc-sections keeps only what a test reaches, and
+# a file that reaches a symbol the test binary lacks fails the link
+# instead of slipping in.
 #
 # Object files and the linked binary are keyed by build flavor:
 #   normal -> build/          + test-bin
