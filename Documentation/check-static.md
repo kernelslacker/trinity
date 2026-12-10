@@ -471,38 +471,43 @@ update this section to match `ls scripts/check-static/*.sh`.)
 - `track-shared-region-pairing`: every `track_shared_region()` must
   have a matching `untrack_shared_region()` on every cleanup-goto exit
   path that can free or recycle the backing mapping.
-- `uapi-enum-probes`: every enum fallback in `include/kernel/` -- a `#define`
-  under `#ifndef HAVE_<SYMBOL>` -- is paired with a `check_enum_member`
-  compile-test in `configure` that emits that name, and every symbol
-  `configure` probes has such a fallback.  An enum member is not a macro, so
-  `#ifndef` cannot tell whether the installed header has it and `configure`
-  decides instead.  The two halves are typed by hand in two files, and a name
-  that does not match fails silently: a guard nothing emits is always taken,
-  so the fallback macro shadows the real member on every host, and a probe
-  nothing falls back on probes for nothing.  Also fails a guard whose
-  `#define` names another symbol.  Self-tests a planted tree with each
-  mismatch, and with a comment that names a guard and the helper's own
-  definition, which must not fire.
+- `uapi-enum-probes`: every enum fallback -- a `#define` under
+  `#ifndef HAVE_<SYMBOL>`, in `include/kernel/` or at its use site in a `.c`
+  file -- is paired with a `check_enum_member` compile-test in `configure`
+  that emits that name, and every symbol `configure` probes has such a
+  fallback.  A guard counts when the next line is the `#define`; one that
+  holds a typedef or a struct, as `HAVE_TERMIOS2` does, is not a fallback.
+  An enum member is not a macro, so `#ifndef` cannot tell whether the
+  installed header has it and `configure` decides instead.  The two halves
+  are typed by hand in two files, and a name that does not match fails
+  silently: a guard nothing emits is always taken, so the fallback macro
+  shadows the real member on every host, and a probe nothing falls back on
+  probes for nothing.  Also fails a guard whose `#define` names another
+  symbol.  Self-tests a planted tree with each mismatch, and with a comment
+  that names a guard and the helper's own definition, which must not fire.
   The converse hazard is a fallback under a plain `#ifndef <SYMBOL>` (or
-  `#if !defined(<SYMBOL>)`) whose symbol a uapi header declares as an enum
-  member: it shadows the member in the same way.  The members are read out of
-  the headers as text, from the kernel directories of the compiler's include
-  path and, with `TRINITY_LINUS_SRC` set, from that tree's `include/uapi` and
-  `arch/*/include/uapi`, which a host's own headers trail.  A member its
-  header also `#define`s under its own name, as `linux/in.h` does for
-  `IPPROTO_*`, is not shadowed, since `#ifndef` sees that macro.  The
-  offenders of the day are pinned, one `<file> <SYMBOL>` per line, in
-  `scripts/check-static/uapi-enum-probes.baseline` to be fixed one by one: a
-  new one fails, and so does a line whose fallback is gone from its file.  A
-  host that reads older headers sees fewer members than the baseline holds,
-  which is not an error.  `--regen` adds what the headers show and drops what
-  is gone, never a fallback that is still there, so run it with a current
-  kernel tree and review the diff.  It fails closed on too few enum members
-  found.  The self-test plants a uapi header and a mirror header with what a
-  looser scan gets wrong: a macro argument that looks like a member, a member
-  behind a preprocessor line, a name only in a comment, a member with a macro
-  of its own, one in a `typedef enum`, the `#if !defined()` form, and a
-  baseline with a line that must go and one that must stay.
+  `#if !defined(<SYMBOL>)`), wherever it is, whose symbol a uapi header
+  declares as an enum member: it shadows the member in the same way.  Every
+  `.c` and `.h` file that git tracks, or holds untracked and unignored, and
+  that has an `#ifndef` or `#if !defined` line is read.  The members are
+  read out of the headers as text, from the kernel directories of the
+  compiler's include path and, with `TRINITY_LINUS_SRC` set, from that
+  tree's `include/uapi` and `arch/*/include/uapi`, which a host's own headers
+  trail.  A member its header also `#define`s under its own name, as
+  `linux/in.h` does for `IPPROTO_*`, is not shadowed, since `#ifndef` sees
+  that macro.  The offenders of the day are pinned, one `<file> <SYMBOL>` per
+  line, in `scripts/check-static/uapi-enum-probes.baseline` to be fixed one
+  by one: a new one fails, and so does a line whose fallback is gone from its
+  file.  A host that reads older headers sees fewer members than the
+  baseline holds, which is not an error.  `--regen` adds what the headers
+  show and drops what is gone, never a fallback that is still there, so run
+  it with a current kernel tree and review the diff.  It fails closed on too
+  few enum members found.  The self-test plants a uapi header, a mirror
+  header and a `.c` file with what a looser scan gets wrong: a macro argument
+  that looks like a member, a member behind a preprocessor line, a name only
+  in a comment, a member with a macro of its own, one in a `typedef enum`,
+  the `#if !defined()` form, and a baseline with a line that must go and one
+  that must stay.
 - `uapi-shim-values`: every integer `#define` in the tree (decimal or hex,
   with an optional U or L suffix and one pair of parentheses, or a single-bit
   shift) that a probe can resolve, against the installed uapi

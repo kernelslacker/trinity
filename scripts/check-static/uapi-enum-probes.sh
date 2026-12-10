@@ -1,13 +1,14 @@
 #!/bin/bash
 #
-# uapi-enum-probes: every enum fallback in include/kernel/ is paired with the
-# configure compile-test that decides it, and no fallback under a plain
-# #ifndef shadows an enum member.
+# uapi-enum-probes: every enum fallback is paired with the configure
+# compile-test that decides it, and no fallback under a plain #ifndef shadows
+# an enum member.
 #
-# An enum member is not a macro, so a mirror header's #ifndef cannot tell
-# whether the installed uapi header has it.  configure compile-tests the
-# member (check_enum_member HEADER SYMBOL...) and emits HAVE_<SYMBOL>, and the
-# mirror header defines the fallback only under
+# An enum member is not a macro, so a fallback's #ifndef cannot tell whether
+# the installed uapi header has it.  configure compile-tests the member
+# (check_enum_member HEADER SYMBOL...) and emits HAVE_<SYMBOL>, and the
+# fallback, in a mirror header under include/kernel/ or at its use site in a
+# .c file, is defined only under
 #
 #	#ifndef HAVE_<SYMBOL>
 #	#define <SYMBOL> <value>
@@ -21,9 +22,9 @@
 # #define is some other symbol's, the slip a long run of copied triples
 # invites.
 #
-# A fallback under a plain "#ifndef <SYMBOL>" (or "#if !defined(<SYMBOL>)")
-# shadows in the same way when a uapi header declares <SYMBOL> as an enum
-# member.  The members are read out of the headers as text: the kernel
+# A fallback under a plain "#ifndef <SYMBOL>" (or "#if !defined(<SYMBOL>)"),
+# wherever it is, shadows in the same way when a uapi header declares <SYMBOL>
+# as an enum member.  The members are read out of the headers as text: the kernel
 # directories of the compiler's include path and, with TRINITY_LINUS_SRC set,
 # the uapi directories of that tree, which a host's own headers trail.  A
 # member its header also #defines under its own name, as linux/in.h does for
@@ -80,36 +81,10 @@ probes() {
 	' "$1/configure"
 }
 
-# guards TREE: "SYMBOL FILE:LINE DEFINED" for every "#ifndef HAVE_SYMBOL" in
-# TREE/include/kernel/*.h, DEFINED being the first name #defined under it.
-guards() {
-	local f
-
-	for f in "$1"/include/kernel/*.h; do
-		strip_c_comments "$f" | awk -v file="${f#"$1"/}" '
-			/^[ \t]*#[ \t]*ifndef[ \t]+HAVE_[A-Z0-9_]+/ {
-				sym = $0
-				sub(/^[ \t]*#[ \t]*ifndef[ \t]+HAVE_/, "", sym)
-				sub(/[^A-Z0-9_].*$/, "", sym)
-				pending = sym
-				at = NR
-				next
-			}
-			pending != "" && /^[ \t]*#[ \t]*define[ \t]/ {
-				def = $0
-				sub(/^[ \t]*#[ \t]*define[ \t]+/, "", def)
-				sub(/[^A-Za-z0-9_].*$/, "", def)
-				printf "%s %s:%d %s\n", pending, file, at, def
-				pending = ""
-			}
-		'
-	done
-}
-
-# audit TREE: one line per mismatch between the probes and the guards.
+# audit TREE: one line per mismatch between the probes of TREE/configure and
+# the guards scan_sites left behind.
 audit() {
 	probes "$1" | sort -u > "$work/probes"
-	guards "$1" > "$work/guards"
 
 	awk -v pfile="$work/probes" '
 		FILENAME == pfile { probe[$1]; next }
@@ -129,15 +104,23 @@ audit() {
 	' "$work/probes" "$work/guards" | sort
 }
 
-# plain_shims TREE: "FILE SYMBOL LINE" for every fallback in
-# TREE/include/kernel/*.h under a plain "#ifndef SYMBOL" or "#if !defined(SYMBOL)"
-# whose first line is "#define SYMBOL".  A fallback under "#ifndef HAVE_SYMBOL"
-# is not plain: its guard names another symbol than the one it defines.
-plain_shims() {
-	local f
+# sites TREE: the .c and .h files of TREE that can hold a fallback, the ones
+# with an "#ifndef" or an "#if !defined" line: those git tracks and those it
+# neither tracks nor ignores, as list_c_sources has them.
+sites() {
+	(cd "$1" && list_c_sources | xargs -r grep -l -E '^[[:space:]]*#[[:space:]]*(ifndef|if[[:space:]]+!defined)')
+}
 
-	for f in "$1"/include/kernel/*.h; do
-		strip_c_comments "$f" | awk -v file="${f#"$1"/}" '
+# scan_sites TREE: read the fallbacks of every site in TREE, one of two kinds.
+# A fallback is an "#ifndef NAME" (or "#if !defined(NAME)") with a "#define" on
+# the next line.  $work/guards gets "SYMBOL FILE:LINE DEFINED" for each one
+# under "#ifndef HAVE_SYMBOL", DEFINED being the name its #define defines, and
+# $work/shims "FILE SYMBOL LINE" for each plain one whose #define defines NAME.
+scan_sites() {
+	local tree="$1" f
+
+	sites "$tree" | while IFS= read -r f; do
+		strip_c_comments "$tree/$f" | awk -v file="$f" '
 			/^[ \t]*#[ \t]*ifndef[ \t]+[A-Za-z_][A-Za-z0-9_]*/ ||
 			/^[ \t]*#[ \t]*if[ \t]+![ \t]*defined[ \t]*\(?[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*\)?[ \t]*$/ {
 				pending = $0
@@ -153,13 +136,17 @@ plain_shims() {
 					def = $0
 					sub(/^[ \t]*#[ \t]*define[ \t]+/, "", def)
 					sub(/[^A-Za-z0-9_].*$/, "", def)
-					if (def == pending)
-						printf "%s %s %d\n", file, def, at
+					if (pending ~ /^HAVE_[A-Z0-9_]+$/)
+						printf "G %s %s:%d %s\n", substr(pending, 6), file, at, def
+					else if (def == pending)
+						printf "P %s %s %d\n", file, def, at
 				}
 				pending = ""
 			}
 		'
-	done
+	done > "$work/sites"
+	sed -n 's/^G //p' "$work/sites" > "$work/guards"
+	sed -n 's/^P //p' "$work/sites" > "$work/shims"
 }
 
 # enum_only DIR...: the enum members declared in the headers under DIR..., one
@@ -213,16 +200,15 @@ uapi_dirs() {
 	fi
 }
 
-# scan TREE BASELINE DIR...: read the plain fallbacks of TREE, the enum members
-# of the headers under DIR... and the lines of BASELINE, leaving $work/enums,
-# $work/shims (every plain fallback, "FILE SYMBOL LINE"), $work/shadows (those
-# of an enum member) and $work/pinned (the baseline's "FILE SYMBOL" lines).
+# scan BASELINE DIR...: read the enum members of the headers under DIR... and
+# the lines of BASELINE, leaving $work/enums, $work/shadows (the plain
+# fallbacks scan_sites found that are of an enum member) and $work/pinned (the
+# baseline's "FILE SYMBOL" lines).
 scan() {
-	local tree="$1" base="$2"
+	local base="$1"
 
-	shift 2
+	shift
 	enum_only "$@" > "$work/enums"
-	plain_shims "$tree" > "$work/shims"
 	awk 'FILENAME == ARGV[1] { member[$1]; next } $2 in member' \
 		"$work/enums" "$work/shims" > "$work/shadows"
 	sed -e 's/#.*$//' -e 's/[[:space:]]*$//' -e '/^$/d' "$base" 2>/dev/null |
@@ -253,12 +239,12 @@ regen_baseline() {
 	cat <<'EOF'
 # uapi-enum-probes.baseline
 #
-# Fallbacks in include/kernel/ under a plain "#ifndef SYMBOL" although SYMBOL
-# is an enum member of a uapi header, not a macro.  The #ifndef is always
-# taken, so the macro shadows the real member on every host.  Each wants a
-# check_enum_member probe in configure and an #ifndef HAVE_SYMBOL guard, as
-# the fallbacks uapi-enum-probes pairs with a probe have; uapi-shim-values
-# keeps the values right meanwhile.
+# Fallbacks under a plain "#ifndef SYMBOL", in include/kernel/ and at their
+# use sites in .c files, although SYMBOL is an enum member of a uapi header,
+# not a macro.  The #ifndef is always taken, so the macro shadows the real
+# member on every host.  Each wants a check_enum_member probe in configure and
+# an #ifndef HAVE_SYMBOL guard, as the fallbacks uapi-enum-probes pairs with a
+# probe have; uapi-shim-values keeps the values right meanwhile.
 #
 # One "<file> <SYMBOL>" per line, sorted.  This list only shrinks: a fallback
 # missing here fails the check, and so does a line whose fallback has been
@@ -280,7 +266,7 @@ EOF
 # scanners and the join are three moving parts, and a broken one reads as a
 # clean tree.
 # ---------------------------------------------------------------------------
-mkdir -p "$work/st/include/kernel"
+mkdir -p "$work/st/include/kernel" "$work/st/src"
 cat > "$work/st/configure" <<'EOF'
 # check_enum_member HEADER SYMBOL...: a comment is not a call.
 check_enum_member()
@@ -290,6 +276,21 @@ check_enum_member()
 check_enum_member linux/fake.h ST_PAIRED ST_NO_GUARD \
 	ST_CONTINUED
 check_enum_member linux/other.h ST_SWAPPED
+check_enum_member linux/local.h ST_LOCAL_PAIRED
+EOF
+cat > "$work/st/src/local.c" <<'EOF'
+#ifndef HAVE_ST_LOCAL_PAIRED
+#define ST_LOCAL_PAIRED	6
+#endif
+#ifndef HAVE_ST_LOCAL_NO_PROBE
+#define ST_LOCAL_NO_PROBE	7
+#endif
+#ifndef HAVE_ST_NOT_A_FALLBACK
+struct st_local {
+	int x;
+};
+#define ST_LOCAL_LATER	8
+#endif
 EOF
 cat > "$work/st/include/kernel/fake.h" <<'EOF'
 /*
@@ -311,18 +312,21 @@ cat > "$work/st/include/kernel/fake.h" <<'EOF'
 #endif
 EOF
 
+scan_sites "$work/st"
 st_out="$(audit "$work/st")"
 st_want="configure: check_enum_member probes ST_NO_GUARD but nothing falls back on HAVE_ST_NO_GUARD
 include/kernel/fake.h:12: HAVE_ST_NO_PROBE has no check_enum_member probe in configure
-include/kernel/fake.h:15: #ifndef HAVE_ST_SWAPPED guards a #define of ST_ELSEWHERE"
+include/kernel/fake.h:15: #ifndef HAVE_ST_SWAPPED guards a #define of ST_ELSEWHERE
+src/local.c:4: HAVE_ST_LOCAL_NO_PROBE has no check_enum_member probe in configure"
 if [ "$st_out" != "$(printf '%s\n' "$st_want" | sort)" ]; then
 	{
 		echo "  $NAME: self-test reported:"
 		printf '%s\n' "$st_out" | sed 's/^/    /'
 		echo "  expected exactly:"
 		printf '%s\n' "$st_want" | sed 's/^/    /'
-		echo "  (ST_PAIRED and ST_CONTINUED are planted negatives, as is the guard"
-		echo "  inside a comment and the helper's own definition and comment)"
+		echo "  (ST_PAIRED, ST_CONTINUED and ST_LOCAL_PAIRED are planted negatives, as is"
+		echo "  the guard inside a comment, the helper's own definition and comment, and a"
+		echo "  HAVE_ guard that holds no fallback of its own)"
 	} >&2
 	echo "FAIL: $NAME: self-test misclassified the planted tree"
 	exit 1
@@ -330,9 +334,9 @@ fi
 
 # The shadow half: a uapi header with an enum body that has a macro of its
 # own and a comma inside parentheses, against a mirror header with every
-# fallback shape, and a baseline with a line that must go and one that must
-# stay.
-mkdir -p "$work/st2/include/kernel" "$work/st2/uapi/linux"
+# fallback shape and a fallback at the use site in a .c file, and a baseline
+# with a line that must go and one that must stay.
+mkdir -p "$work/st2/include/kernel" "$work/st2/uapi/linux" "$work/st2/src"
 cat > "$work/st2/uapi/linux/fake.h" <<'EOF'
 /* enum { ST_IN_COMMENT_ENUM }; is a mention, not a declaration */
 enum st_flags {
@@ -344,6 +348,7 @@ enum st_flags {
 	ST_ENUM_COND,
 #endif
 	ST_ENUM_HAVE = 5,
+	ST_ENUM_LOCAL = 12,
 	ST_SELF,
 #define ST_SELF ST_SELF
 };
@@ -387,6 +392,11 @@ cat > "$work/st2/include/kernel/shadow.h" <<'EOF'
 #define ST_OTHER_DEFINE	11
 #endif
 EOF
+cat > "$work/st2/src/local.c" <<'EOF'
+#ifndef ST_ENUM_LOCAL
+#define ST_ENUM_LOCAL	12
+#endif
+EOF
 cat > "$work/st2/baseline" <<'EOF'
 # a comment, then lines with and without one of their own
 include/kernel/shadow.h ST_ENUM_KNOWN	# fixed some day
@@ -394,12 +404,14 @@ include/kernel/shadow.h ST_PLAIN_MACRO
 include/kernel/shadow.h ST_ENUM_HAVE
 include/kernel/shadow.h ST_GONE
 EOF
-scan "$work/st2" "$work/st2/baseline" "$work/st2/uapi"
+scan_sites "$work/st2"
+scan "$work/st2/baseline" "$work/st2/uapi"
 st_out="$(drift)"
 st_want="include/kernel/shadow.h:1: plain #ifndef ST_ENUM_NEW shadows an enum member of a uapi header
 include/kernel/shadow.h:7: plain #ifndef ST_ENUM_DEFINED_FORM shadows an enum member of a uapi header
 include/kernel/shadow.h:10: plain #ifndef ST_ENUM_COND shadows an enum member of a uapi header
 include/kernel/shadow.h:13: plain #ifndef ST_TYPEDEF_MEMBER shadows an enum member of a uapi header
+src/local.c:1: plain #ifndef ST_ENUM_LOCAL shadows an enum member of a uapi header
 $BASELINE_REL: include/kernel/shadow.h ST_ENUM_HAVE is no longer a plain #ifndef fallback: drop the line
 $BASELINE_REL: include/kernel/shadow.h ST_GONE is no longer a plain #ifndef fallback: drop the line"
 st_regen="$(regen_baseline | sed -e '/^#/d' -e '/^$/d')"
@@ -408,7 +420,8 @@ include/kernel/shadow.h ST_ENUM_DEFINED_FORM
 include/kernel/shadow.h ST_ENUM_KNOWN
 include/kernel/shadow.h ST_ENUM_NEW
 include/kernel/shadow.h ST_PLAIN_MACRO
-include/kernel/shadow.h ST_TYPEDEF_MEMBER"
+include/kernel/shadow.h ST_TYPEDEF_MEMBER
+src/local.c ST_ENUM_LOCAL"
 if [ "$st_out" != "$(printf '%s\n' "$st_want" | LC_ALL=C sort)" ] ||
    [ "$st_regen" != "$st_regen_want" ]; then
 	{
@@ -435,8 +448,9 @@ fi
 [ -r "$ROOT/configure" ] || { echo "FAIL: $NAME: no configure under $ROOT"; exit 1; }
 command -v perl >/dev/null 2>&1 || { echo "FAIL: $NAME: perl not found in PATH"; exit 1; }
 
+scan_sites "$ROOT"
 mapfile -t dirs < <(uapi_dirs)
-scan "$ROOT" "$ROOT/$BASELINE_REL" ${dirs[@]+"${dirs[@]}"}
+scan "$ROOT/$BASELINE_REL" ${dirs[@]+"${dirs[@]}"}
 enums_n="$(wc -l < "$work/enums" | tr -d ' ')"
 if [ "$enums_n" -lt "$MIN_ENUMS" ]; then
 	echo "  $NAME: only $enums_n uapi enum member(s) found in ${#dirs[@]} header directories, expected >= $MIN_ENUMS." >&2
@@ -451,9 +465,9 @@ if [ "$MODE" = "regen" ]; then
 	exit 0
 fi
 
-guards_n="$(guards "$ROOT" | wc -l | tr -d ' ')"
+guards_n="$(wc -l < "$work/guards" | tr -d ' ')"
 if [ "$guards_n" -lt "$MIN_GUARDS" ]; then
-	echo "  $NAME: only $guards_n HAVE_ guard(s) found in include/kernel/, expected >= $MIN_GUARDS." >&2
+	echo "  $NAME: only $guards_n HAVE_ guard(s) found in the tree, expected >= $MIN_GUARDS." >&2
 	echo "FAIL: $NAME: guard floor: $guards_n < $MIN_GUARDS"
 	exit 1
 fi
