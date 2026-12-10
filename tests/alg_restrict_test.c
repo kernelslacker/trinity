@@ -37,10 +37,22 @@
  * kernel without it. */
 static const char *restrict_value;
 
+/* Another suite's text for another path: the next fopen() of
+ * fake_fopen_path reads fake_fopen_text, once, while that is set. */
+const char *fake_fopen_path;
+const char *fake_fopen_text;
+
 FILE *__real_fopen(const char *path, const char *mode);
 FILE *__wrap_fopen(const char *path, const char *mode);
 FILE *__wrap_fopen(const char *path, const char *mode)
 {
+	if (fake_fopen_text != NULL && fake_fopen_path != NULL &&
+	    strcmp(path, fake_fopen_path) == 0) {
+		const char *text = fake_fopen_text;
+
+		fake_fopen_text = NULL;
+		return fmemopen((void *) text, strlen(text), "r");
+	}
 	if (strcmp(path, RESTRICT_PATH) != 0)
 		return __real_fopen(path, mode);
 	if (restrict_value == NULL) {

@@ -5,7 +5,8 @@
  * range_overlaps_libc_heap() and range_inside_libc_heap() judge pointers
  * and ranges by it, the brk arena up to the live break.  Each case runs in
  * a child, as the snapshot is the process's own; the rest of the binary
- * gets fake_shm.c's stand-ins.
+ * gets fake_shm.c's stand-ins.  Where a case needs maps no process can be
+ * made to have, it stages them through alg_restrict_test.c's fopen() seam.
  */
 
 #include <stdbool.h>
@@ -18,8 +19,12 @@
 
 #include "debug.h"		/* BUG */
 #include "kernel/prctl.h"	/* PR_SET_VMA, PR_SET_VMA_ANON_NAME */
+#include "shm.h"		/* shm->stats.diag */
+#include "stats_ring.h"		/* parent_stats */
 #include "utils.h"		/* waitpid_eintr */
 #include "utils-internal.h"	/* range_inside_libc_heap */
+
+extern const char *fake_fopen_path, *fake_fopen_text;	/* alg_restrict_test.c */
 
 bool __real_is_in_glibc_heap(const void *p);
 bool __real_range_overlaps_libc_heap(unsigned long addr, unsigned long len);
@@ -195,6 +200,103 @@ static void late_region_found(void)
 	BUG("heap bounds: a region named after the snapshot was never found");
 }
 
+/* The maps a case stages, a private writable region named as an allocator
+ * names its arena per line, read by the next snapshot in place of the
+ * process's own. */
+static char staged_maps[8192];
+static size_t staged_used;
+
+static void stage_region(unsigned long start, unsigned long end)
+{
+	int n = snprintf(staged_maps + staged_used,
+			 sizeof(staged_maps) - staged_used,
+			 "%lx-%lx rw-p 00000000 00:00 0          [anon:trinity-test-arena]\n",
+			 start, end);
+
+	if (n < 0 || (size_t) n >= sizeof(staged_maps) - staged_used)
+		BUG("heap bounds: the staged maps do not fit");
+	staged_used += n;
+}
+
+static void snapshot_staged_maps(void)
+{
+	fake_fopen_path = "/proc/self/maps";
+	fake_fopen_text = staged_maps;
+	__real_heap_bounds_init();
+	if (fake_fopen_text != NULL)
+		BUG("heap bounds: the snapshot did not read the staged maps");
+}
+
+#define STAGED_REGIONS	64
+#define STAGED_REGION(i)	(0x10000000000UL + (i) * 0x2000UL)
+
+/* A snapshot that finds more named regions than it holds keeps the lowest,
+ * all of them up to its cap, and counts each one it leaves out; staged, so
+ * no region the process already has takes a place. */
+static void named_region_overflow(void)
+{
+	unsigned long before = shm->stats.diag.heap_extra_regions_overflow;
+	unsigned int i, kept;
+
+	for (i = 0; i < STAGED_REGIONS; i++)
+		stage_region(STAGED_REGION(i), STAGED_REGION(i) + 0x1000);
+	snapshot_staged_maps();
+
+	for (kept = 0; kept < STAGED_REGIONS; kept++) {
+		if (!__real_is_in_glibc_heap((void *) STAGED_REGION(kept)))
+			break;
+	}
+	if (kept == 0 || kept == STAGED_REGIONS)
+		BUG("heap bounds: the snapshot held no region, or never reached its cap");
+	for (i = kept; i < STAGED_REGIONS; i++) {
+		if (__real_is_in_glibc_heap((void *) STAGED_REGION(i)))
+			BUG("heap bounds: the snapshot held a region past one it left out");
+	}
+	if (shm->stats.diag.heap_extra_regions_overflow !=
+	    before + STAGED_REGIONS - kept)
+		BUG("heap bounds: the snapshot did not count each region it left out");
+}
+
+/*
+ * A snapshot taken before the break first moved has no brk arena.  Each look
+ * at a range in the arena that falls between the snapshot's named regions
+ * is counted, and enough of them make it take a new snapshot, which reads
+ * the [heap] line: the look that takes it finds the range there.  The first
+ * snapshot reads staged maps that name a region on either side of the arena
+ * and hold no [heap] line.
+ */
+static void arena_found_on_a_later_look(void)
+{
+	unsigned long before = parent_stats.heap_pointer_outside_cache;
+	unsigned long counted, last;
+	unsigned int looks;
+
+	if (sbrk(pagesz) == (void *) -1)
+		BUG("heap bounds: cannot move the break");
+	last = (unsigned long) sbrk(0) - 1;
+	stage_region(0x1000, 0x2000);
+	stage_region(0x7f0000000000UL, 0x7f0000001000UL);
+	snapshot_staged_maps();
+
+	for (looks = 1; looks <= 1000; looks++) {
+		bool found = __real_range_overlaps_libc_heap(last, 1);
+
+		if (looks == 1 && found)
+			BUG("heap bounds: the staged snapshot held the brk arena");
+		if (found)
+			break;
+	}
+	if (looks > 1000)
+		BUG("heap bounds: no later look found the brk arena");
+	counted = parent_stats.heap_pointer_outside_cache - before;
+	if (counted == 0)
+		BUG("heap bounds: a look between the named regions was not counted");
+	/* A look the new snapshot answers from its [heap] line goes uncounted,
+	 * so one after the look that took the snapshot found it too late. */
+	if (counted != looks)
+		BUG("heap bounds: the look that took a new snapshot did not find the brk arena");
+}
+
 void heap_bounds_self_check(void);
 void heap_bounds_self_check(void)
 {
@@ -203,6 +305,10 @@ void heap_bounds_self_check(void)
 		   "heap bounds: an unknown layout was not taken as permissive");
 	in_a_child(brk_arena,
 		   "heap bounds: the brk arena was not held to the live break");
+	in_a_child(named_region_overflow,
+		   "heap bounds: the snapshot's cap on named regions misbehaved");
+	in_a_child(arena_found_on_a_later_look,
+		   "heap bounds: a later look did not find the brk arena");
 	if (!in_a_child(named_regions,
 			"heap bounds: a named allocator region was misjudged") ||
 	    !in_a_child(late_region_found,

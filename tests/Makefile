@@ -318,8 +318,9 @@ LDFLAGS		+= -Wl,--wrap=ebpf_gen_program
 LDFLAGS		+= -Wl,--wrap=accept_unblocker_fire
 
 # sysctl seam: alg_restrict_test.c wraps fopen() so a test can say what
-# /proc/sys/crypto/af_alg_restrict reads as, or that it is missing; every
-# other path goes to the real call.
+# /proc/sys/crypto/af_alg_restrict reads as, or that it is missing, and so
+# heap_bounds_test.c can hand one open of /proc/self/maps a text of its
+# own; every other path goes to the real call.
 LDFLAGS		+= -Wl,--wrap=fopen
 
 # AF_ALG socket setup seam: alg_restrict_test.c wraps bind(),
