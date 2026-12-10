@@ -25,6 +25,10 @@
 
 #include "fake_parent.h"
 
+/* The bound the zombie reaper documents, ZOMBIE_REAP_TIMEOUT_SEC in
+ * main/reap-zombie.c. */
+#define ZOMBIE_REAP_TIMEOUT_SEC	300
+
 /*
  * End the epoch the way main_loop() does and reset at the boundary the
  * way epoch_loop() does.  A reset only follows an epoch that ended on its
@@ -182,6 +186,61 @@ static void zeroed_gauge_does_not_hide_an_expired_slot(void)
 		BUG("zombie reaper: a zeroed gauge kept an expired slot from quarantine");
 	if (shm->stats.zombie_reaper.slots_pending != 0)
 		BUG("zombie reaper: the gauge counts a quarantined slot");
+
+	kill(pid, SIGKILL);
+	(void)waitpid_eintr(pid, NULL, 0);
+}
+
+/*
+ * A parked task that outlives the zombie reap timeout is quarantined, not
+ * recycled: its slot gets no replacement child, and none of the cleanup a
+ * confirmed death runs, since the task may still be running in the
+ * kernel.  The reaper counts it as timed out and quarantined, not as
+ * reaped.
+ */
+static void expired_slot_is_quarantined_not_recycled(void)
+{
+	const struct fake_slot_log *log = &fake_slot_log[5];
+	pid_t pid;
+
+	fake_parent_reset();
+	pid = quarantine_slot(5);
+
+	if (log->replaced != 0)
+		BUG("zombie reaper: refilled the slot of a task the kernel never released");
+	if (log->classified_pid != 0 || log->sysv_drained != 0)
+		BUG("zombie reaper: cleaned up after a task the kernel never released");
+	if (shm->stats.zombie_reaper.timed_out != 1 ||
+	    shm->stats.zombie_reaper.quarantined != 1 ||
+	    shm->stats.zombie_reaper.reaped != 0)
+		BUG("zombie reaper: a quarantine was not counted as one");
+
+	kill(pid, SIGKILL);
+	(void)waitpid_eintr(pid, NULL, 0);
+}
+
+/*
+ * A task that has been parked one second short of the bound is still
+ * pending, and one that has waited it out is quarantined.  The fake clock
+ * keeps the seconds from moving under the test.
+ */
+static void parked_slot_waits_out_the_timeout(void)
+{
+	pid_t pid;
+
+	fake_parent_reset();
+	fake_clock_start();
+	pid = park_slot(5);
+
+	zombie_since[5] -= ZOMBIE_REAP_TIMEOUT_SEC - 1;
+	process_zombie_pending();
+	if (zombie_quarantined[5] || zombie_pids[5] != pid)
+		BUG("zombie reaper: quarantined a task before the timeout");
+
+	zombie_since[5] -= 1;
+	process_zombie_pending();
+	if (!zombie_quarantined[5])
+		BUG("zombie reaper: did not quarantine a task at the timeout");
 
 	kill(pid, SIGKILL);
 	(void)waitpid_eintr(pid, NULL, 0);
@@ -375,6 +434,8 @@ void epoch_reset_self_check(void)
 	zombie_pending_survives_reset();
 	zeroed_gauge_does_not_hide_a_parked_slot();
 	zeroed_gauge_does_not_hide_an_expired_slot();
+	parked_slot_waits_out_the_timeout();
+	expired_slot_is_quarantined_not_recycled();
 	carried_slot_reaped_by_drain();
 	quarantined_slot_survives_reset();
 	quarantine_threshold_spans_epochs();
