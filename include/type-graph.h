@@ -80,10 +80,11 @@ struct type_graph_edge {
 	 */
 	uint32_t key;
 	/*
-	 * Packed (obj_type << 8) | consumer_arg secondary key.  A slot
-	 * with a matching primary key but a mismatched secondary key
-	 * belongs to a different handoff -- the probe continues past
-	 * it rather than merging distinct edges.
+	 * Packed (producer_do32 << 17) | (consumer_do32 << 16) |
+	 * (obj_type << 8) | consumer_arg secondary key.  A slot with a
+	 * matching primary key but a mismatched secondary key belongs to
+	 * a different handoff -- the probe continues past it rather than
+	 * merging distinct edges.
 	 */
 	uint32_t sub_key;
 

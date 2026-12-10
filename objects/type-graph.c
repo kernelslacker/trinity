@@ -70,11 +70,11 @@ static uint32_t hash_id(unsigned int owner, unsigned long id)
 }
 
 static uint32_t hash_edge(uint16_t producer_nr, uint16_t consumer_nr,
-			  uint8_t obj_type, uint8_t consumer_arg)
+			  uint32_t sub_key)
 {
 	uint32_t x = ((uint32_t)producer_nr << 16) | (uint32_t)consumer_nr;
 
-	x ^= ((uint32_t)obj_type << 8) | (uint32_t)consumer_arg;
+	x ^= sub_key;
 	x *= 0x9e3779b1u;
 	x ^= x >> 16;
 	return x;
@@ -94,9 +94,18 @@ static uint32_t edge_key(uint16_t producer_nr, uint16_t consumer_nr)
 	return (p << 16) | c;
 }
 
-static uint32_t edge_sub_key(uint8_t obj_type, uint8_t consumer_arg)
+/*
+ * The ABIs go in the key as well: a biarch build's two tables give one
+ * number to different syscalls, so a handoff between the two numbers on
+ * the one ABI is not the same edge as one on the other.  They sit above
+ * the 16 bits the dumps decode the object type and the arg from.
+ */
+static uint32_t edge_sub_key(uint8_t obj_type, uint8_t consumer_arg,
+			     uint8_t producer_do32, uint8_t consumer_do32)
 {
-	return ((uint32_t)obj_type << 8) | (uint32_t)consumer_arg;
+	return ((uint32_t)(producer_do32 != 0) << 17) |
+	       ((uint32_t)(consumer_do32 != 0) << 16) |
+	       ((uint32_t)obj_type << 8) | (uint32_t)consumer_arg;
 }
 
 static void ema_bump(uint32_t *cell, uint32_t inc)
@@ -242,9 +251,9 @@ void type_graph_observe_consume(unsigned int consumer_nr, bool do32bit,
 }
 
 /*
- * Locate the edge slot for (p, c, t, a), inserting into an empty
- * slot within TYPE_GRAPH_EDGE_PROBES linear probes if none exists
- * yet.  Returns NULL when every candidate slot belongs to a
+ * Locate the edge slot for (p, c, t, a) on the two ABIs, inserting into
+ * an empty slot within TYPE_GRAPH_EDGE_PROBES linear probes if none
+ * exists yet.  Returns NULL when every candidate slot belongs to a
  * different edge -- caller bumps edge_pool_exhausted.  A lost-race insert
  * can leave a duplicate slot for the same edge in a narrow window; that is
  * acceptable at this graph's observability grain.
@@ -257,8 +266,9 @@ static struct type_graph_edge *edge_lookup_or_insert(uint16_t producer_nr,
 						     uint8_t consumer_do32)
 {
 	uint32_t want_key = edge_key(producer_nr, consumer_nr);
-	uint32_t want_sub = edge_sub_key(obj_type, consumer_arg);
-	uint32_t h = hash_edge(producer_nr, consumer_nr, obj_type, consumer_arg);
+	uint32_t want_sub = edge_sub_key(obj_type, consumer_arg,
+					 producer_do32, consumer_do32);
+	uint32_t h = hash_edge(producer_nr, consumer_nr, want_sub);
 	unsigned int i;
 
 	for (i = 0; i < TYPE_GRAPH_EDGE_PROBES; i++) {
