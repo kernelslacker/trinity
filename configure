@@ -47,30 +47,81 @@ check_header()
 	fi
 }
 
-# check_enum_member HEADER SYMBOL...: an enum member is not a preprocessor
-# symbol, so the #ifndef in a shim header cannot tell whether HEADER has it.
-# Compile-test each member and emit HAVE_<SYMBOL>; the shim header defines
-# its fallback under #ifndef HAVE_<SYMBOL>.
-check_enum_member()
+# enum_members_compile HEADER SYMBOL...: succeed if a program that names every
+# SYMBOL, an integer constant, compiles with HEADER included.  With no SYMBOL
+# it tests the include alone.
+enum_members_compile()
 {
 	local hdr="$1" sym
+
 	shift
+	{
+		echo "#include <$hdr>"
+		echo "int main(void)"
+		echo "{"
+		if [ $# -gt 0 ]; then
+			echo "	static const long members[] = {"
+			for sym in "$@"; do
+				echo "		$sym,"
+			done
+			echo "	};"
+			echo "	return members[0] != 0;"
+		else
+			echo "	return 0;"
+		fi
+		echo "}"
+	} >"$TMP.c"
+
+	${CC} ${CFLAGS} -fsyntax-only "$TMP.c" &>"$TMP.log"
+}
+
+# enum_members_try HEADER SYMBOL...: record in ENUM_HAVE each SYMBOL that
+# HEADER declares.  The list compiles as one when HEADER has them all; when it
+# does not, it is halved, down to the lone symbol that fails for being missing.
+enum_members_try()
+{
+	local hdr="$1" sym half
+
+	shift
+	if enum_members_compile "$hdr" "$@"; then
+		for sym in "$@"; do
+			ENUM_HAVE[$sym]=1
+		done
+	elif [ $# -gt 1 ]; then
+		half=$(($# / 2))
+		enum_members_try "$hdr" "${@:1:half}"
+		enum_members_try "$hdr" "${@:half+1}"
+	fi
+}
+
+# check_enum_member HEADER SYMBOL...: an enum member is not a preprocessor
+# symbol, so the #ifndef in a shim header cannot tell whether HEADER has it.
+# Compile-test the members and emit HAVE_<SYMBOL> for each; the shim header
+# defines its fallback under #ifndef HAVE_<SYMBOL>.  A header that has them
+# all costs one compile, and a header that lacks the newest few, a few more.
+# One that is not there fails every list however it is cut, so that is found
+# out by itself before the list is halved.
+check_enum_member()
+{
+	local hdr="$1" sym half
+	local -A ENUM_HAVE=()
+
+	shift
+	[ $# -gt 0 ] || return 0
+
+	if enum_members_compile "$hdr" "$@"; then
+		for sym in "$@"; do
+			ENUM_HAVE[$sym]=1
+		done
+	elif [ $# -gt 1 ] && enum_members_compile "$hdr"; then
+		half=$(($# / 2))
+		enum_members_try "$hdr" "${@:1:half}"
+		enum_members_try "$hdr" "${@:half+1}"
+	fi
 
 	for sym in "$@"; do
 		echo -n "[*] Checking if $hdr has $sym.. "
-		rm -f "$TMP" || exit 1
-
-		cat >"$TMP.c" << EOF
-#include <$hdr>
-
-int main(void)
-{
-	return $sym;
-}
-EOF
-
-		${CC} ${CFLAGS} "$TMP.c" -o "$TMP" &>"$TMP.log"
-		if [ ! -x "$TMP" ]; then
+		if [ -z "${ENUM_HAVE[$sym]:-}" ]; then
 			echo $RED "[NO]" $COL_RESET
 			MISSING_DEFS=1
 		else
