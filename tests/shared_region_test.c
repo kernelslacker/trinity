@@ -108,7 +108,8 @@ static bool scan_overlaps(unsigned long addr, unsigned long len)
 	return false;
 }
 
-/* A non-empty range that one region holds whole; one that wraps is in none. */
+/* A range that one region holds whole, an empty one being held by a region
+ * its address lies in; one that wraps is in none. */
 static bool scan_contains(unsigned long addr, unsigned long len)
 {
 	unsigned int i;
@@ -117,8 +118,10 @@ static bool scan_contains(unsigned long addr, unsigned long len)
 		return false;
 
 	for (i = 0; i < nr_live; i++) {
-		if (addr >= live[i].addr &&
-		    addr + len <= live[i].addr + live[i].size)
+		unsigned long start = live[i].addr;
+		unsigned long end = start + live[i].size;
+
+		if (addr >= start && (len == 0 ? addr < end : addr + len <= end))
 			return true;
 	}
 	return false;
@@ -172,9 +175,6 @@ static void check_query(unsigned long addr, unsigned long len)
 		dump_live();
 		BUG("shared regions: shared_region_size_for() disagreed with an exact scan");
 	}
-	/* Every caller asks about a range of at least a byte. */
-	if (len == 0)
-		return;
 	contained = range_in_tracked_shared(addr, len);
 	if (contained != scan_contains(addr, len)) {
 		fprintf(stderr, "shared regions: range_in_tracked_shared(%#lx, %#lx) said %d\n",
@@ -344,6 +344,27 @@ static void untrack_pairs_with_track(void)
 		BUG("shared regions: an untrack took out a region already gone");
 }
 
+/* An empty range is in a region only where its address lies inside one:
+ * at the region's first or last byte, not at the byte past its end, and
+ * not at the start of a region of no bytes. */
+static void empty_range_inside_only(void)
+{
+	const struct region r = { WINDOW + 9 * CHUNK, 4096 };
+	const struct region none = { WINDOW + 11 * CHUNK, 0 };
+
+	track(r.addr, r.size);
+	track(none.addr, none.size);
+	if (!range_in_tracked_shared(r.addr, 0) ||
+	    !range_in_tracked_shared(r.addr + r.size - 1, 0) ||
+	    range_in_tracked_shared(r.addr + r.size, 0) ||
+	    range_in_tracked_shared(none.addr, 0))
+		BUG("shared regions: an empty range was held in a region it is not inside");
+	check_all();
+	untrack(none.addr, none.size);
+	untrack(r.addr, r.size);
+	check_all();
+}
+
 /*
  * A region straddling the top of the bitmap's span: a query wholly below
  * the span, inside the region's lower part, finds it, as the scan finds its
@@ -461,6 +482,7 @@ void shared_region_self_check(void)
 		BUG("shared regions: the tracker did not start empty");
 	check_all();
 
+	empty_range_inside_only();
 	neighbour_keeps_the_chunk();
 	untrack_pairs_with_track();
 	straddling_region();

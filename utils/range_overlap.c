@@ -327,7 +327,7 @@ bool range_in_tracked_shared(unsigned long addr, unsigned long len)
 		unsigned long rstart = r->addr;
 		unsigned long rend = rstart + r->size;
 
-		if (addr >= rstart && end <= rend)
+		if (addr >= rstart && (len == 0 ? addr < rend : end <= rend))
 			return true;
 	}
 	return false;
