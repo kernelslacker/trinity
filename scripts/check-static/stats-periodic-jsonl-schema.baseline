@@ -1,16 +1,15 @@
 # stats-periodic-jsonl-schema.baseline
 #
-# Field names for the periodic JSONL surfaces emitted by
-# stats/log.c (stats_timeseries_emit_window) and the terminal
-# record written by stats_timeseries_close().
-#
-# Two sections:
-#   [terminal]  -- fields in the shutdown terminal record
-#   [window]    -- fields in a periodic window record
-#                  (only present when >= 10001 ops were run)
+# Field names for the periodic JSONL records written by stats/log.c,
+# the top-level keys of each, sorted: [terminal] from the end-of-run
+# record in stats_timeseries_close(), [window] from the record
+# stats_timeseries_emit_window() builds out of its stats_ts_emit_*()
+# helpers and the per_syscall array.  A window record is only written
+# once a run has passed 10000 ops, so a quick dry-run rarely shows one;
+# both sections come from the source.
 #
 # Regenerate after a field-name change with:
-#   scripts/check-runtime-json-output.sh --regen
+#   scripts/check-static/stats-periodic-jsonl-schema.sh --regen
 # and commit the diff alongside the code change.
 
 [terminal]

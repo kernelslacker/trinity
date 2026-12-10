@@ -121,9 +121,9 @@ every translation unit lives under one of the directories below.
 - `scripts/check-static/*.sh` enforce invariants, several against checked-in
   `.baseline` files (schemas, grandfather lists, pinned values). A change that
   alters what a baseline pins must update it in the same commit (common ones:
-  `stats-json-schema.baseline`, `stats-rotation-jsonl-schema.baseline`,
-  `check-reexec-coverage.baseline`); the two schema gates regenerate with
-  `--regen`.
+  `stats-json-schema.baseline`, `stats-periodic-jsonl-schema.baseline`,
+  `stats-rotation-jsonl-schema.baseline`, `check-reexec-coverage.baseline`);
+  the three schema gates regenerate with `--regen`.
 - `make check-static` never executes the trinity binary, and the
   `no-trinity-exec` gate keeps it that way; nor does it run the unit-test
   binary, which `make check` runs after it. The one fixture that does run

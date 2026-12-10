@@ -70,11 +70,12 @@ cross-checks all three machine-readable output surfaces against their
 baselines: (1) final stats JSON (`--stats-json`) key-paths and
 value-types versus the source-reconstruction baseline produced by
 `stats-json-schema.sh` — a source-reconstruction error and a
-binary-emission error produce different failures; (2) periodic JSONL
-terminal-record field names versus
+binary-emission error produce different failures; (2) the live periodic
+JSONL terminal and window records' field names versus
 `scripts/check-static/stats-periodic-jsonl-schema.baseline` (the
 `-N 15000` run crosses the >10000-op window-emit threshold so both
-terminal and window records are validated); (3) the live rotation-event
+records are validated; the source side of both sections is pinned by
+the static `stats-periodic-jsonl-schema` check); (3) the live rotation-event
 JSONL terminal record against the `[terminal]` section of
 `scripts/check-static/stats-rotation-jsonl-schema.baseline`, and any
 live rotation record against its `[rotation]` section (live rotation
@@ -376,6 +377,24 @@ update this section to match `ls scripts/check-static/*.sh`.)
   `STAT_FIELD*()` grammar is `scripts/check-static/stat_fields.py`,
   shared with `check-stats-reachable`; a `STAT_FIELD`-named call it does
   not parse fails both gates, so a new variant is taught there once.
+- `stats-periodic-jsonl-schema`: pin the field names of the periodic JSONL
+  records.  `stats/log.c` writes the window record from the
+  `stats_ts_emit_*()` helpers that `stats_timeseries_emit_window()` calls,
+  plus its per-syscall array, and the end-of-run record as one `fprintf()`
+  in `stats_timeseries_close()`.  The check walks both functions in source
+  order, reading each helper in where it is called, joins the string
+  literals they write into the text of the record and takes its top-level
+  `"key":` names.  Sorted, they must equal the `[window]` and `[terminal]`
+  sections of `stats-periodic-jsonl-schema.baseline`, so a field added,
+  dropped or renamed without regenerating the baseline trips the check,
+  and a key written twice fails whatever the baseline holds.  The walk
+  fails closed: a function it cannot find, a write it cannot read (a
+  format that is not a literal, or a call into code outside `stats/log.c`
+  while the record is open), a record count other than one, or fewer
+  fields than a floor well below the real counts is an error, not a pass.
+  The keys inside the `by_strategy`, `by_childop` and `per_syscall` rows
+  are not pinned.  Regenerate with `--regen` (both sections come from the
+  source) and review the baseline diff.
 - `stats-rotation-jsonl-schema`: pin the field names of the rotation-event
   JSONL records.  `stats/rotation_event.c` writes the rotation record from
   one `snprintf()` format string in `stats_rotation_event_emit()` and the
