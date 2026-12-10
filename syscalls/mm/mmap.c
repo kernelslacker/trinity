@@ -10,8 +10,6 @@
  */
 #include <stdint.h>
 #include <sys/mman.h>
-#include <linux/magic.h>
-#include <sys/vfs.h>
 #include <sys/stat.h>
 #include <string.h>
 #include "maps.h"
@@ -210,31 +208,6 @@ static int vet_final_mmap(struct syscallrecord *rec,
 	return -1;
 }
 
-/*
- * How far a MAP_FIXED call of @len replaces: the kernel rounds the length
- * up to the huge page size of a hugetlbfs file, or for an anonymous
- * MAP_HUGETLB to the size its flags encode (ksys_mmap_pgoff()).
- * ULONG_MAX when that rounding wraps.
- */
-static unsigned long mmap_fixed_extent(unsigned long len, unsigned long flags,
-				       int fd)
-{
-	unsigned long huge = 0;
-	struct statfs sfs;
-
-	if (!(flags & MAP_ANONYMOUS)) {
-		if (fstatfs(fd, &sfs) == 0 && sfs.f_type == HUGETLBFS_MAGIC)
-			huge = sfs.f_bsize;
-	} else if (flags & MAP_HUGETLB) {
-		huge = hugetlb_flag_size(flags);
-	}
-	if (huge == 0 || (huge & (huge - 1)) != 0)
-		return len;
-	if (len > ULONG_MAX - (huge - 1))
-		return ULONG_MAX;
-	return (len + (huge - 1)) & ~(huge - 1);
-}
-
 static void sanitise_mmap(struct syscallrecord *rec)
 {
 	struct mmap_post_state *snap;
@@ -354,8 +327,8 @@ static void sanitise_mmap(struct syscallrecord *rec)
 	 * overlap rather than punching, so leave it alone.
 	 */
 	if (rec->a4 & MAP_FIXED) {
-		unsigned long extent = mmap_fixed_extent(rec->a2, rec->a4,
-							 (int) rec->a5);
+		unsigned long extent = map_vma_len(rec->a2,
+				mmap_huge_size(rec->a4, (int) rec->a5));
 
 		if (RANGE_OVERLAPS_SHARED_AUDITED("mmap", rec->a1, extent) ||
 		    range_overlaps_libc_heap(rec->a1, extent) ||
@@ -632,6 +605,7 @@ static void post_mmap(struct syscallrecord *rec)
 	 * (obj->map.tracked_size = len) before its own fstat clamp.
 	 */
 	new->map.tracked_size = rec->a2;
+	new->map.huge_size = mmap_huge_size(rec->a4, (int) rec->a5);
 	new->map.prot = rec->a3;
 	/*
 	 * Preserve the actual flags word passed to mmap() so map_dump()

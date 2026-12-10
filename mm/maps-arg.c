@@ -1,6 +1,8 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <sys/mman.h>
+#include <sys/vfs.h>
+#include <linux/magic.h>
 
 #include "arch.h"
 #include "child.h"
@@ -183,6 +185,46 @@ unsigned long hugetlb_flag_size(unsigned long flags)
 		}
 	}
 	return default_size;
+}
+
+/*
+ * The huge page size the kernel rounds the length of an mmap() of @flags
+ * over @fd up to (ksys_mmap_pgoff()): a hugetlbfs file's, whose f_bsize
+ * fstatfs() reports, whatever the flags encode, or for an anonymous
+ * MAP_HUGETLB the size its flags encode.  0 for any other mapping.
+ */
+unsigned long mmap_huge_size(unsigned long flags, int fd)
+{
+	unsigned long huge = 0;
+	struct statfs sfs;
+
+	if (!(flags & MAP_ANONYMOUS)) {
+		if (fstatfs(fd, &sfs) == 0 && sfs.f_type == HUGETLBFS_MAGIC)
+			huge = sfs.f_bsize;
+	} else if (flags & MAP_HUGETLB) {
+		huge = hugetlb_flag_size(flags);
+	}
+	return huge;
+}
+
+/*
+ * How long the VMA of a mapping made @len bytes long is: the length rounded
+ * up to the mapping's huge page size @huge (ksys_mmap_pgoff(), and mremap's
+ * lengths alike in align_hugetlb()), or to a page for an ordinary mapping,
+ * whose @huge is 0.  A @huge that is no power of two above a page, which no
+ * hstate has, counts as 0: rounding short only leaves a munmap refused, but
+ * rounding long takes whatever lies past the VMA.  ULONG_MAX when the
+ * rounding wraps.
+ */
+unsigned long map_vma_len(unsigned long len, unsigned long huge)
+{
+	unsigned long granule = page_size;
+
+	if (huge > page_size && (huge & (huge - 1)) == 0)
+		granule = huge;
+	if (len > ULONG_MAX - (granule - 1))
+		return ULONG_MAX;
+	return (len + granule - 1) & ~(granule - 1);
 }
 
 /*

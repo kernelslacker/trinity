@@ -68,13 +68,17 @@ struct mremap_post_state {
 	struct map_range range;
 	/* The sanitiser's, which vet_final_mremap() holds a fixed move to,
 	 * then the final slot as the kernel reads it: the length of the
-	 * mapping a call that worked returned. */
+	 * mapping a call that worked returned, but for the huge page
+	 * rounding below. */
 	unsigned long new_len;
 	unsigned long flags;
 	unsigned long new_addr;
 	/* The OBJ_MMAP_* pool the mapping's entry is in, as munmap's
 	 * snapshot has it (struct munmap_post_state). */
 	unsigned long type;
+	/* The mapping's huge page size (struct map's huge_size), which the
+	 * kernel rounds new_len up to for the mapping it returns. */
+	unsigned long huge_size;
 	/* Whether the call leaves the old range mapped, which only the
 	 * final slots say: a DONTUNMAP move, or an old_len of 0, which
 	 * duplicates a shared mapping.  Set by vet_final_mremap(). */
@@ -100,7 +104,7 @@ struct mremap_post_state {
  * Shape, then ownership, then magic, as post_state_claim_owned() orders
  * them.  A pass records whether the call leaves the old range mapped, for
  * the post handler to unmap what an entry that owns its VMA keeps, and the
- * new length, which is how long the mapping the call returns is.
+ * new length, which sets how long the mapping the call returns is.
  */
 static int vet_final_mremap(struct syscallrecord *rec,
 			    const struct syscallentry *entry __unused__)
@@ -276,8 +280,9 @@ static void sanitise_mremap(struct syscallrecord *rec)
 	 * address from a real map pointer, so a foreign-heap stomp slips
 	 * the guard and the retirement lands in someone else's
 	 * allocation.  The new length, the flags and the target are kept
-	 * as vetted for vet_final_mremap().  post_state is private to the
-	 * post handler and that hook.
+	 * as vetted for vet_final_mremap(), and the mapping's huge page size
+	 * for the unmap of what the call returns.  post_state is private to
+	 * the post handler and that hook.
 	 * post_state_install pairs the rec->post_state assign with the
 	 * ownership-table register so the observable window between the
 	 * two is closed; post_mremap() will then gate the snap through
@@ -293,24 +298,29 @@ static void sanitise_mremap(struct syscallrecord *rec)
 	snap->flags      = rec->a4;
 	snap->new_addr   = rec->a5;
 	snap->type       = (unsigned long) map_type;
+	snap->huge_size  = map->huge_size;
 	post_state_install(rec, snap);
 }
 
 /*
- * Unmap what a call that worked returned: new_len bytes at the address, a
- * mapping the call made or the old range left where it was.  The address
- * is read from the record, which a stray write can reach, so a range that
- * is not page aligned or wraps, or that lies on a tracked region, the heap
- * or trinity's image, is not one the call made and stays.  So does a
- * hugetlb mapping whose length the kernel rounded up to its huge page: the
- * munmap of the page-aligned length is refused for it.
+ * Unmap what a call that worked returned: a mapping the call made or the
+ * old range left where it was, new_len bytes at the address, which for a
+ * hugetlb mapping, of huge page size @huge, the kernel rounded up to that
+ * (align_hugetlb()) and which then starts on a huge page boundary.  The
+ * address is read from the record, which a stray write can reach, so a
+ * range that does not start on such a boundary or wraps, or that lies on a
+ * tracked region, the heap or trinity's image, is not one the call made and
+ * stays.  So does a hugetlb one past 4 GiB, as retire_holed_map() leaves a
+ * VMA that long, the length a stray write to a huge page size could ask for.
  */
-static void unmap_returned(unsigned long addr, unsigned long new_len)
+static void unmap_returned(unsigned long addr, unsigned long new_len,
+			   unsigned long huge)
 {
 	struct page_span pages;
-	unsigned long len;
+	unsigned long len = map_vma_len(new_len, huge);
 
-	if (!map_range_pages(addr, new_len, false, false, &pages))
+	if ((huge != 0 && len > GB(4UL)) || map_vma_len(addr, huge) != addr ||
+	    !map_range_pages(addr, len, false, false, &pages))
 		return;
 	len = pages.end - pages.start;
 	if (RANGE_OVERLAPS_SHARED_AUDITED("mremap-ret", pages.start, len) ||
@@ -372,7 +382,8 @@ static void post_mremap(struct syscallrecord *rec)
 	retire_holed_map(map, (enum objecttype) snap->type,
 			 snap->range.addr, snap->range.len, snap->kept);
 	if (owned)
-		unmap_returned((unsigned long) ptr, snap->new_len);
+		unmap_returned((unsigned long) ptr, snap->new_len,
+			       snap->huge_size);
 
 	/*
 	 * Oracle: a successful mremap return must be page-aligned.

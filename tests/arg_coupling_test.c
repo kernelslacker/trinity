@@ -604,6 +604,61 @@ static struct syscallrecord *mm_call(struct syscallentry *entry)
 	return mrec;
 }
 
+/* post_mmap()'s object hooks under record_mapping(): the entry it makes
+ * is the test mapping's, and joins no pool. */
+static struct object *pool_obj_alloc(void)
+{
+	return &pool_obj;
+}
+
+static void pool_obj_add(struct object *obj, enum obj_scope scope,
+			 enum objecttype type)
+{
+	(void) obj;
+	(void) scope;
+	(void) type;
+}
+
+/* Have post_mmap() record what an mmap() of @flags over @fd made @len bytes
+ * long at @p as the test mapping's entry, after mm_call(); memset() the
+ * entry's map to zero after the case, as post_mmap() sets fields no other
+ * case resets. */
+static void record_mapping(void *p, unsigned long len, unsigned long flags,
+			   int fd)
+{
+	struct syscallrecord mmap_rec;
+
+	memset(&mmap_rec, 0, sizeof(mmap_rec));
+	mmap_rec.retval = (unsigned long) p;
+	mmap_rec.a2 = len;
+	mmap_rec.a3 = PROT_READ | PROT_WRITE;
+	mmap_rec.a4 = flags;
+	mmap_rec.a5 = (unsigned long) fd;
+	fake_alloc_object = pool_obj_alloc;
+	fake_add_object = pool_obj_add;
+	syscall_mmap.post(&mmap_rec);
+	fake_alloc_object = NULL;
+	fake_add_object = NULL;
+}
+
+/* A hugetlb mapping that reserves no huge page, which a host with none free
+ * still makes; nothing may touch its pages. */
+#define HUGETLB_NORESERVE \
+	(MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB | MAP_NORESERVE)
+
+/* Whether any of a VMA @len bytes long at @p is still mapped, looked at in
+ * sixteen places and its last page. */
+static bool vma_left_mapped(char *p, unsigned long len)
+{
+	unsigned char vec;
+	unsigned long off;
+
+	for (off = 0; off < len; off += len / 16)
+		if (mincore(p + off, page_size, &vec) == 0)
+			return true;
+	return mincore(p + len - page_size, page_size, &vec) == 0;
+}
+
 /* A call's record, this_child()'s, which a child builds its calls in, so
  * that the pool its buffers come from follows the call's ABI. */
 static struct syscallrecord *child_call(struct syscallentry *entry,
@@ -1597,6 +1652,42 @@ static void munmap_retires_what_it_holed(struct syscallentry *entry)
 	fake_get_objhead = fake_no_objhead;
 }
 
+/* A hugetlb mapping's VMA runs on past the length asked for to the next
+ * huge page boundary (ksys_mmap_pgoff()), and a munmap that would split it
+ * short of one is refused (hugetlb_vm_op_split()), so retiring an entry
+ * that owns one unmaps the rest up to that boundary.  The mapping is real,
+ * a huge page and a half of the default size, and post_mmap() records it.
+ * The kernel's munmap of the first huge page is done here first. */
+static void munmap_retires_hugetlb_vma(struct syscallentry *entry)
+{
+	const unsigned long huge = hugetlb_flag_size(MAP_HUGETLB);
+	const unsigned long len = huge + huge / 2;
+	struct syscallrecord *mrec;
+	char *p = MAP_FAILED;
+
+	if (huge != 0)
+		p = mmap(NULL, len, PROT_READ | PROT_WRITE, HUGETLB_NORESERVE,
+			 -1, 0);
+	if (p == MAP_FAILED) {
+		printf("(no hugetlb mapping, skipping munmap's hugetlb retirement) ");
+		return;
+	}
+	mrec = mm_call(entry);
+	record_mapping(p, len, HUGETLB_NORESERVE, -1);
+	entry->sanitise(mrec);
+	mrec->a1 = (unsigned long) p;
+	mrec->a2 = huge;
+	if (validate_arg_coupling(mrec, mrec->entry) != 0)
+		BUG("munmap: a huge page inside a hugetlb mapping was refused");
+	if (munmap(p, huge) != 0)
+		BUG("munmap: the kernel kept a whole huge page");
+	mrec->retval = 0;
+	entry->post(mrec);
+	if (vma_left_mapped(p, 2 * huge))
+		BUG("munmap: a retired hugetlb entry left part of the VMA it owns mapped");
+	memset(&pool_obj.map, 0, sizeof(pool_obj.map));
+}
+
 /* munmap's final range stays inside the mapping its sanitiser picked. */
 static void munmap_range_held_to_mapping(void)
 {
@@ -1615,6 +1706,7 @@ static void munmap_range_held_to_mapping(void)
 	munmap_rewritten_range_held(&munmap_entry);
 	munmap_post_acts_on_final_range(&munmap_entry);
 	munmap_retires_what_it_holed(&munmap_entry);
+	munmap_retires_hugetlb_vma(&munmap_entry);
 	munmap_needs_its_snapshot(&munmap_entry);
 	munmap_compat_slots_truncated(&munmap_entry);
 
@@ -1683,6 +1775,32 @@ static void range_pages_read_as_the_kernel_does(void)
 	    page_span_inside(&pages, POOL_MAP + pg, 2 * pg) ||
 	    page_span_inside(&pages, POOL_MAP, ULONG_MAX))
 		BUG("maps: pages outside a mapping were judged inside it");
+}
+
+/* A mapping's VMA runs on to the next boundary of its huge page size, or of
+ * a page for an ordinary mapping, whose size is 0, and for a size no power
+ * of two above a page, which no hstate has; a length that rounds past the
+ * top of the address space reads as ULONG_MAX. */
+static void vma_len_read_as_the_kernel_maps_it(void)
+{
+	const unsigned long pg = page_size;
+	const struct {
+		unsigned long len, huge, vma;
+	} cases[] = {
+		{ pg + 1, 0, 2 * pg },
+		{ MB(2) + pg, MB(2), MB(4) },
+		{ MB(4), MB(2), MB(4) },
+		{ GB(1) + 1, GB(1), GB(2) },
+		{ MB(2) + pg, MB(3), MB(2) + pg },
+		{ pg + 1, 2, 2 * pg },
+		{ ULONG_MAX - MB(1), MB(2), ULONG_MAX },
+		{ ULONG_MAX - pg + 2, 0, ULONG_MAX },
+	};
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(cases); i++)
+		if (map_vma_len(cases[i].len, cases[i].huge) != cases[i].vma)
+			BUG("maps: a VMA's length was not read as the kernel maps it");
 }
 
 /* set_mempolicy_home_node's sanitiser turns the ARG_MMAP handle into the
@@ -3847,6 +3965,75 @@ static void mremap_retire_follows_what_is_left(void)
 		mremap_retire_leaves(&cases[i]);
 }
 
+/* An mremap() of a hugetlb mapping has the kernel round old_len and new_len
+ * up to its huge page size (align_hugetlb()), so the call takes its old
+ * range on to a huge page boundary and returns a mapping that much longer
+ * than new_len: retiring the entry unmaps the rest of the VMA from that
+ * boundary, and the owner unmaps all of what was returned, each range
+ * ending on a huge page boundary, as a munmap of a hugetlb VMA has to.  The
+ * mapping is real, as munmap's hugetlb one, and the call is made in place:
+ * a shrink of all of it to a page, which takes its second huge page, and a
+ * resize of half a huge page to a quarter, which changes nothing.  The
+ * kernel checks even an unused new_addr against the huge page size, so the
+ * C library's stub is handed one. */
+static void mremap_retires_hugetlb_vma(void)
+{
+	struct syscallentry mremap_entry = syscall_mremap;
+	const unsigned long huge = hugetlb_flag_size(MAP_HUGETLB);
+	const unsigned long len = huge + huge / 2;
+	const struct {
+		unsigned long old_len, new_len;
+		const char *what;
+	} cases[] = {
+		{ len, page_size, "a shrink in place" },
+		{ huge / 2, huge / 4, "a resize that changes nothing" },
+	};
+	struct syscallrecord *mrec;
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(cases); i++) {
+		char *p = MAP_FAILED;
+		void *ret;
+
+		if (huge != 0)
+			p = mmap(NULL, len, PROT_READ | PROT_WRITE,
+				 HUGETLB_NORESERVE, -1, 0);
+		if (p == MAP_FAILED) {
+			printf("(no hugetlb mapping, skipping mremap's hugetlb retirement) ");
+			return;
+		}
+		fake_get_objhead = fake_no_objhead;
+		mrec = mm_call(&mremap_entry);
+		record_mapping(p, len, HUGETLB_NORESERVE, -1);
+		mremap_entry.sanitise(mrec);
+		mrec->a1 = (unsigned long) p;
+		mrec->a2 = cases[i].old_len;
+		mrec->a3 = cases[i].new_len;
+		mrec->a4 = 0;
+		if (validate_arg_coupling(mrec, mrec->entry) != 0)
+			BUG("mremap: a call in place on a hugetlb mapping was refused");
+		ret = mremap(p, cases[i].old_len, cases[i].new_len, 0, NULL);
+		if (ret == MAP_FAILED) {
+			printf("(no %s of a hugetlb mapping, skipping) ",
+			       cases[i].what);
+			mrec->retval = (unsigned long) -1L;
+			mremap_entry.post(mrec);
+			munmap(p, 2 * huge);
+		} else {
+			mrec->retval = (unsigned long) ret;
+			mremap_entry.post(mrec);
+			if (vma_left_mapped(p, 2 * huge)) {
+				fprintf(stderr, "mremap: %s of a hugetlb mapping left some of it mapped\n",
+					cases[i].what);
+				BUG("mremap: a hugetlb entry's VMA or what the call returned was left mapped");
+			}
+		}
+		memset(&pool_obj.map, 0, sizeof(pool_obj.map));
+	}
+	fake_get_objhead = NULL;
+	fake_this_child = NULL;
+}
+
 /* Whether the munmap wrap was asked to unmap [addr, addr + len). */
 static bool munmap_was_asked(unsigned long addr, unsigned long len)
 {
@@ -3918,6 +4105,72 @@ static void mremap_returned_range_guarded(void)
 		BUG("mremap: a return that is not page aligned was unmapped");
 	if (post_unmaps_returned(ULONG_MAX - page_size + 1, true, false))
 		BUG("mremap: a returned range that wraps was unmapped");
+}
+
+/* The post handler over a call on the first two pages of a hugetlb entry,
+ * huge page size @huge, that owns its VMA, the made-up pool mapping: a
+ * DONTUNMAP move, or with @dontunmap false a resize in place, returning
+ * @ret, with the munmap wrap keeping what it is asked for.  How many ranges
+ * it asked to unmap. */
+static unsigned int post_unmaps_hugetlb(unsigned long huge, bool dontunmap,
+					unsigned long ret)
+{
+	struct syscallentry mremap_entry = syscall_mremap;
+	struct syscallrecord *mrec;
+
+	fake_get_objhead = fake_no_objhead;
+	pool_obj.map.huge_size = huge;
+	if (dontunmap) {
+		mrec = mremap_drawn(&mremap_entry, MREMAP_DRAW_DONTUNMAP);
+	} else {
+		mrec = mm_call(&mremap_entry);
+		mremap_entry.sanitise(mrec);
+		mrec->a4 = 0;
+	}
+	pool_obj.map.owns_vma = true;
+	mrec->a1 = POOL_MAP;
+	mrec->a2 = 2 * page_size;
+	mrec->a3 = 2 * page_size;
+	if (validate_arg_coupling(mrec, mrec->entry) != 0)
+		BUG("mremap: a call on a hugetlb entry's first pages was refused");
+	mrec->retval = ret;
+	nr_munmap_asked = 0;
+	munmap_swallow = true;
+	mremap_entry.post(mrec);
+	munmap_swallow = false;
+	memset(&pool_obj.map, 0, sizeof(pool_obj.map));
+	fake_get_objhead = NULL;
+	fake_this_child = NULL;
+	return nr_munmap_asked;
+}
+
+/* A DONTUNMAP move leaves all of the old VMA mapped, so the owner of a
+ * hugetlb entry unmaps all of it, up to the huge page boundary past its
+ * length, and what an mremap() returned up to the huge page boundary the
+ * kernel rounded new_len to (align_hugetlb()), from the huge page boundary
+ * such a mapping starts on: a return off one is not one the call made.  A
+ * huge page size past 4 GiB, which no pool mapping has and only a stray
+ * write leaves, has nothing unmapped, of the entry's VMA or of what was
+ * returned, even where that size divides the return and the range is clear
+ * of every region the handler keeps off, as nothing the test maps lies 32
+ * TiB up.  The cases run over made-up addresses, and the munmap wrap unmaps
+ * nothing. */
+static void mremap_hugetlb_unmaps_whole_huge_pages(void)
+{
+	const unsigned long scribbled = GB(8), clear = 1UL << 45;
+
+	if (post_unmaps_hugetlb(MB(2), true, MREMAP_RETURNED) != 2 ||
+	    !munmap_was_asked(POOL_MAP, MB(2)) ||
+	    !munmap_was_asked(MREMAP_RETURNED, MB(2)))
+		BUG("mremap: a hugetlb entry's VMA or its DONTUNMAP move's mapping was not unmapped to a huge page boundary");
+	if (post_unmaps_hugetlb(MB(2), false, POOL_MAP) != 1 ||
+	    !munmap_was_asked(POOL_MAP, MB(2)))
+		BUG("mremap: what a resize of a hugetlb entry returned was not unmapped to a huge page boundary");
+	if (post_unmaps_hugetlb(MB(2), false, POOL_MAP + page_size) != 0)
+		BUG("mremap: a return off a huge page boundary was unmapped for a hugetlb entry");
+	if (post_unmaps_hugetlb(scribbled, true, MREMAP_RETURNED) != 0 ||
+	    post_unmaps_hugetlb(scribbled, false, clear) != 0)
+		BUG("mremap: a huge page size past 4 GiB had a range unmapped");
 }
 
 /* A compat call hands the kernel the low 32 bits of new_len, so the mapping
@@ -5601,6 +5854,57 @@ static void mmap_fixed_held_to_huge_extent(void)
 	fake_this_child = NULL;
 }
 
+/* post_mmap() records the huge page size the kernel rounded the length of
+ * the mapping up to (ksys_mmap_pgoff()): an anonymous MAP_HUGETLB's from
+ * its flags, the default where they encode none, and a hugetlbfs file's
+ * from the file, whatever the flags encode; 0 for any other mapping.  The
+ * mappings are made up, the files memfds, a hugetlbfs one where the kernel
+ * makes one. */
+static void post_mmap_records_huge_size(void)
+{
+	struct syscallentry mmap_entry = syscall_mmap;
+	const unsigned long dflt = hugetlb_flag_size(MAP_HUGETLB);
+	const unsigned long huge_1g = 30UL << MAP_HUGE_SHIFT;
+	const int plain = memfd_create("huge-size-plain", 0);
+	const int hugetlbfs = memfd_create("huge-size-hugetlbfs", MFD_HUGETLB);
+	const struct {
+		unsigned long flags;
+		int fd;
+		unsigned long huge;
+	} cases[] = {
+		{ MAP_PRIVATE | MAP_ANONYMOUS, -1, 0 },
+		{ MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB, -1, dflt },
+		{ MAP_SHARED | MAP_ANONYMOUS | MAP_HUGETLB | huge_1g, -1, GB(1) },
+		{ MAP_SHARED, plain, 0 },
+		{ MAP_SHARED, hugetlbfs, dflt },
+		{ MAP_SHARED | MAP_HUGETLB | huge_1g, hugetlbfs, dflt },
+	};
+	unsigned int i;
+
+	if (plain < 0)
+		BUG("mmap: no memfd to map");
+	if (hugetlbfs < 0)
+		printf("(no hugetlbfs memfd, skipping post_mmap's hugetlbfs cases) ");
+	for (i = 0; i < ARRAY_SIZE(cases); i++) {
+		if (cases[i].fd < 0 && !(cases[i].flags & MAP_ANONYMOUS))
+			continue;
+		mm_call(&mmap_entry);
+		record_mapping((void *) POOL_MAP, page_size, cases[i].flags,
+			       cases[i].fd);
+		if (pool_obj.map.huge_size != cases[i].huge) {
+			fprintf(stderr, "mmap: flags %#lx over fd %d recorded a huge page size of %#lx\n",
+				cases[i].flags, cases[i].fd,
+				pool_obj.map.huge_size);
+			BUG("mmap: post_mmap() recorded a mapping's huge page size wrongly");
+		}
+		memset(&pool_obj.map, 0, sizeof(pool_obj.map));
+	}
+	if (hugetlbfs >= 0)
+		close(hugetlbfs);
+	close(plain);
+	fake_this_child = NULL;
+}
+
 /* A shmat call the sanitiser built for segment @shmid over the mapping
  * fake_map_drawn names, redrawn until it keeps SHM_REMAP. */
 static void shmat_remap_drawn(int shmid, bool compat)
@@ -6622,6 +6926,7 @@ void arg_coupling_self_check(void)
 	keyed_range_stays_keyed();
 	munmap_range_held_to_mapping();
 	range_pages_read_as_the_kernel_does();
+	vma_len_read_as_the_kernel_maps_it();
 	home_node_range_held_to_mapping();
 	home_node_range_gets_a_policy();
 	map_shadow_stack_compat_unmaps_its_mapping();
@@ -6635,7 +6940,9 @@ void arg_coupling_self_check(void)
 	mremap_fixed_target_spread();
 	mremap_retires_what_it_took();
 	mremap_retire_follows_what_is_left();
+	mremap_retires_hugetlb_vma();
 	mremap_returned_range_guarded();
+	mremap_hugetlb_unmaps_whole_huge_pages();
 	mremap_compat_returned_len();
 	mremap_held_to_vetted_call();
 	mincore_held_to_vec();
@@ -6647,6 +6954,7 @@ void arg_coupling_self_check(void)
 	mmap_fixed_off_image();
 	hugetlb_flag_size_read();
 	mmap_fixed_held_to_huge_extent();
+	post_mmap_records_huge_size();
 	shmat_remap_held_to_vetted_call();
 	ipc_shmat_held();
 	ipc_semget_nsems_held();

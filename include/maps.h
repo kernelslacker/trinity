@@ -31,7 +31,8 @@ struct map {
 	 *               pages.  For an empty / unbacked file this is 0.
 	 *
 	 * tracked_size: VMA extent passed to track_shared_region() at create
-	 *               time.  Equals the length the kernel actually mapped and
+	 *               time.  Equals the length the kernel actually mapped,
+	 *               short of a hugetlb mapping's rounding (huge_size), and
 	 *               is what untrack_shared_region() must be called with at
 	 *               teardown -- the shared_regions[] tracker matches the
 	 *               (addr, len) pair exactly; an under-sized untrack drops
@@ -48,6 +49,17 @@ struct map {
 	 */
 	unsigned long size;
 	unsigned long tracked_size;
+	/*
+	 * The huge page size the kernel rounded the mapping's length up to
+	 * (ksys_mmap_pgoff()), 0 for an ordinary mapping.  The VMA runs on
+	 * past size and tracked_size to the next huge page boundary, mremap
+	 * rounds its lengths up to it too, and a munmap that would split the
+	 * VMA off such a boundary is refused (hugetlb_vm_op_split()), so
+	 * retiring the entry unmaps as far as map_vma_len() says.  Learnt
+	 * when the entry is made, as fd can be closed or reused by the time
+	 * of an unmap.
+	 */
+	unsigned long huge_size;
 	int prot;
 	int flags;
 	int fd;
@@ -197,6 +209,18 @@ bool map_range_pages(unsigned long addr, unsigned long len, bool compat,
 unsigned long hugetlb_flag_size(unsigned long flags);
 bool page_span_inside(const struct page_span *pages, unsigned long base,
 		      unsigned long size);
+
+/*
+ * The huge page size the kernel rounds the length of an mmap() of @flags
+ * over @fd up to, 0 for an ordinary mapping.  See mm/maps-arg.c.
+ */
+unsigned long mmap_huge_size(unsigned long flags, int fd);
+
+/*
+ * How long the VMA of a mapping made @len bytes long is, @huge its huge
+ * page size or 0; ULONG_MAX when that wraps.  See mm/maps-arg.c.
+ */
+unsigned long map_vma_len(unsigned long len, unsigned long huge);
 
 /*
  * A range a sanitiser built inside one pool mapping, as the call's private

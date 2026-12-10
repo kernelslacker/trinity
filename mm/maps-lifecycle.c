@@ -92,7 +92,11 @@ void map_destructor(struct object *obj)
  * map's holed) rather than left for a pick to build a range in.  An entry
  * that owns its VMA unmaps the rest of it now, while nothing else can have
  * been placed in the range, under the band and cap map_destructor() checks;
- * the destructor unmaps nothing for a holed entry.  A borrowed clone leaves
+ * the destructor unmaps nothing for a holed entry.  A hugetlb VMA runs on to
+ * the huge page boundary past the entry's length, and an mremap of one takes
+ * its old range on to such a boundary (align_hugetlb()), so both ends are
+ * rounded up by the entry's huge page size: a munmap that would split a
+ * hugetlb VMA anywhere else is refused.  A borrowed clone leaves
  * its global source's VMA alone, as map_destructor() does, but marks the
  * source so a refill does not clone it back.  The entry leaves its pool when
  * @type names the one it is in, and otherwise stays, holed.  A caller that
@@ -111,6 +115,7 @@ void retire_holed_map(struct map *map, enum objecttype type,
 	unsigned long base = (unsigned long) map->ptr;
 	unsigned long extent = map->tracked_size > map->size ?
 			       map->tracked_size : map->size;
+	unsigned long vma_len = map_vma_len(extent, map->huge_size);
 	struct page_span hole;
 	unsigned int i;
 
@@ -119,13 +124,15 @@ void retire_holed_map(struct map *map, enum objecttype type,
 
 	if (map->owns_vma &&
 	    base >= 0x10000UL && base < 0x800000000000UL &&
-	    extent != 0 && extent <= GB(4UL)) {
-		unsigned long end = base + ((extent + page_size - 1) & PAGE_MASK);
+	    extent != 0 && vma_len <= GB(4UL)) {
+		unsigned long end = base + vma_len;
 
 		if (kept) {
 			munmap(map->ptr, end - base);
 		} else if (map_range_pages(addr, len, false, false, &hole) &&
 			   page_span_inside(&hole, base, extent)) {
+			hole.end = base + map_vma_len(hole.end - base,
+						      map->huge_size);
 			if (hole.start > base)
 				munmap(map->ptr, hole.start - base);
 			if (hole.end < end)
