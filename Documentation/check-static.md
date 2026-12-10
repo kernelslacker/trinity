@@ -460,6 +460,26 @@ update this section to match `ls scripts/check-static/*.sh`.)
   `#define` names another symbol.  Self-tests a planted tree with each
   mismatch, and with a comment that names a guard and the helper's own
   definition, which must not fire.
+  The converse hazard is a fallback under a plain `#ifndef <SYMBOL>` (or
+  `#if !defined(<SYMBOL>)`) whose symbol a uapi header declares as an enum
+  member: it shadows the member in the same way.  The members are read out of
+  the headers as text, from the kernel directories of the compiler's include
+  path and, with `TRINITY_LINUS_SRC` set, from that tree's `include/uapi` and
+  `arch/*/include/uapi`, which a host's own headers trail.  A member its
+  header also `#define`s under its own name, as `linux/in.h` does for
+  `IPPROTO_*`, is not shadowed, since `#ifndef` sees that macro.  The
+  offenders of the day are pinned, one `<file> <SYMBOL>` per line, in
+  `scripts/check-static/uapi-enum-probes.baseline` to be fixed one by one: a
+  new one fails, and so does a line whose fallback is gone from its file.  A
+  host that reads older headers sees fewer members than the baseline holds,
+  which is not an error.  `--regen` adds what the headers show and drops what
+  is gone, never a fallback that is still there, so run it with a current
+  kernel tree and review the diff.  It fails closed on too few enum members
+  found.  The self-test plants a uapi header and a mirror header with what a
+  looser scan gets wrong: a macro argument that looks like a member, a member
+  behind a preprocessor line, a name only in a comment, a member with a macro
+  of its own, one in a `typedef enum`, the `#if !defined()` form, and a
+  baseline with a line that must go and one that must stay.
 - `uapi-shim-values`: every integer `#define` in the tree (decimal or hex,
   with an optional U or L suffix and one pair of parentheses, or a single-bit
   shift) that a probe can resolve, against the installed uapi
