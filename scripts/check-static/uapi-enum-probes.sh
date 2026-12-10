@@ -24,20 +24,18 @@
 #
 # A fallback under a plain "#ifndef <SYMBOL>" (or "#if !defined(<SYMBOL>)"),
 # wherever it is, shadows in the same way when a uapi header declares <SYMBOL>
-# as an enum member.  The members are read out of the headers as text: the kernel
-# directories of the compiler's include path and, with TRINITY_LINUS_SRC set,
-# the uapi directories of that tree, which a host's own headers trail.  A
-# member its header also #defines under its own name, as linux/in.h does for
-# IPPROTO_*, is not shadowed, since #ifndef sees that macro.  The offenders
-# are listed in uapi-enum-probes.baseline to be fixed one by one: a new one
-# fails, and so does a line whose fallback is gone.  --regen rewrites the
-# baseline.
+# as an enum member, and this check fails it.  The members are read out of the
+# headers as text: the kernel directories of the compiler's include path and,
+# with TRINITY_LINUS_SRC set, the uapi directories of that tree.  A host's own
+# headers trail the kernel's, so a fallback of a member newer than they are
+# passes there and fails where the headers are current.  A member its header
+# also #defines under its own name, as linux/in.h does for IPPROTO_*, is not
+# shadowed, since #ifndef sees that macro.
 
 set -u
 
 NAME="uapi-enum-probes"
 ROOT="${REPO_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
-BASELINE_REL="scripts/check-static/uapi-enum-probes.baseline"
 
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
@@ -48,12 +46,7 @@ source "$(dirname "$0")/lib.sh"
 MIN_GUARDS=50
 MIN_ENUMS=5000
 
-MODE="check"
-case "${1:-}" in
-	--regen) MODE="regen" ;;
-	"")      ;;
-	*)       echo "FAIL: $NAME: unknown arg: $1"; exit 1 ;;
-esac
+[ $# -eq 0 ] || { echo "FAIL: $NAME: takes no argument, got: $1"; exit 1; }
 
 work="$(mktemp -d)" || { echo "FAIL: $NAME: mktemp failed"; exit 1; }
 trap 'rm -rf "$work"' EXIT
@@ -200,65 +193,14 @@ uapi_dirs() {
 	fi
 }
 
-# scan BASELINE DIR...: read the enum members of the headers under DIR... and
-# the lines of BASELINE, leaving $work/enums, $work/shadows (the plain
-# fallbacks scan_sites found that are of an enum member) and $work/pinned (the
-# baseline's "FILE SYMBOL" lines).
+# scan DIR...: read the enum members of the headers under DIR..., leaving
+# $work/enums and $work/shadows: a report line for each plain fallback that
+# scan_sites found and that is of one of them.
 scan() {
-	local base="$1"
-
-	shift
 	enum_only "$@" > "$work/enums"
-	awk 'FILENAME == ARGV[1] { member[$1]; next } $2 in member' \
-		"$work/enums" "$work/shims" > "$work/shadows"
-	sed -e 's/#.*$//' -e 's/[[:space:]]*$//' -e '/^$/d' "$base" 2>/dev/null |
-		LC_ALL=C sort -u > "$work/pinned"
-}
-
-# drift: one line per way the scan's shadows differ from its baseline: a
-# fallback nobody listed, and a line whose fallback is gone.
-drift() {
-	awk -v base="$BASELINE_REL" '
-		FILENAME == ARGV[1] { pinned[$1 " " $2]; next }
-		FILENAME == ARGV[2] { shim[$1 " " $2]; next }
-		!(($1 " " $2) in pinned) {
-			printf "%s:%d: plain #ifndef %s shadows an enum member of a uapi header\n", $1, $3, $2
-		}
-		END {
-			for (k in pinned)
-				if (!(k in shim))
-					printf "%s: %s is no longer a plain #ifndef fallback: drop the line\n", base, k
-		}
-	' "$work/pinned" "$work/shims" "$work/shadows" | LC_ALL=C sort
-}
-
-# regen_baseline: the baseline for the scan's state, a header and then every
-# shadow and every listed line whose fallback is still there.  A line is only
-# dropped for a fallback that is gone, so reading older headers loses none.
-regen_baseline() {
-	cat <<'EOF'
-# uapi-enum-probes.baseline
-#
-# Fallbacks under a plain "#ifndef SYMBOL", in include/kernel/ and at their
-# use sites in .c files, although SYMBOL is an enum member of a uapi header,
-# not a macro.  The #ifndef is always taken, so the macro shadows the real
-# member on every host.  Each wants a check_enum_member probe in configure and
-# an #ifndef HAVE_SYMBOL guard, as the fallbacks uapi-enum-probes pairs with a
-# probe have; uapi-shim-values keeps the values right meanwhile.
-#
-# One "<file> <SYMBOL>" per line, sorted.  This list only shrinks: a fallback
-# missing here fails the check, and so does a line whose fallback has been
-# fixed or removed.  Refresh it, with a current kernel tree so that the
-# members newer than this host's headers are seen, by
-#   TRINITY_LINUS_SRC=<kernel tree> scripts/check-static/uapi-enum-probes.sh --regen
-# which adds what the headers show and drops what is gone.
-
-EOF
-	{
-		awk '{ print $1, $2 }' "$work/shadows"
-		awk 'FILENAME == ARGV[1] { shim[$1 " " $2]; next } ($1 " " $2) in shim' \
-			"$work/shims" "$work/pinned"
-	} | LC_ALL=C sort -u
+	awk 'FILENAME == ARGV[1] { member[$1]; next }
+	     $2 in member { printf "%s:%d: plain #ifndef %s shadows an enum member of a uapi header\n", $1, $3, $2 }' \
+		"$work/enums" "$work/shims" | LC_ALL=C sort -t: -k1,1 -k2,2n > "$work/shadows"
 }
 
 # ---------------------------------------------------------------------------
@@ -334,14 +276,12 @@ fi
 
 # The shadow half: a uapi header with an enum body that has a macro of its
 # own and a comma inside parentheses, against a mirror header with every
-# fallback shape and a fallback at the use site in a .c file, and a baseline
-# with a line that must go and one that must stay.
+# fallback shape and a fallback at the use site in a .c file.
 mkdir -p "$work/st2/include/kernel" "$work/st2/uapi/linux" "$work/st2/src"
 cat > "$work/st2/uapi/linux/fake.h" <<'EOF'
 /* enum { ST_IN_COMMENT_ENUM }; is a mention, not a declaration */
 enum st_flags {
 	ST_ENUM_NEW,
-	ST_ENUM_KNOWN = 1,
 	ST_ENUM_DEFINED_FORM = 2,
 	ST_PAREN = ST_FN(ST_ARG_ONE, ST_ARG_TWO, ST_ARG_THREE),
 #ifdef ST_COND
@@ -360,9 +300,6 @@ EOF
 cat > "$work/st2/include/kernel/shadow.h" <<'EOF'
 #ifndef ST_ENUM_NEW
 #define ST_ENUM_NEW	1
-#endif
-#ifndef ST_ENUM_KNOWN
-#define ST_ENUM_KNOWN	2
 #endif
 #if !defined(ST_ENUM_DEFINED_FORM)
 #define ST_ENUM_DEFINED_FORM	3
@@ -397,46 +334,22 @@ cat > "$work/st2/src/local.c" <<'EOF'
 #define ST_ENUM_LOCAL	12
 #endif
 EOF
-cat > "$work/st2/baseline" <<'EOF'
-# a comment, then lines with and without one of their own
-include/kernel/shadow.h ST_ENUM_KNOWN	# fixed some day
-include/kernel/shadow.h ST_PLAIN_MACRO
-include/kernel/shadow.h ST_ENUM_HAVE
-include/kernel/shadow.h ST_GONE
-EOF
 scan_sites "$work/st2"
-scan "$work/st2/baseline" "$work/st2/uapi"
-st_out="$(drift)"
+scan "$work/st2/uapi"
 st_want="include/kernel/shadow.h:1: plain #ifndef ST_ENUM_NEW shadows an enum member of a uapi header
-include/kernel/shadow.h:7: plain #ifndef ST_ENUM_DEFINED_FORM shadows an enum member of a uapi header
-include/kernel/shadow.h:10: plain #ifndef ST_ENUM_COND shadows an enum member of a uapi header
-include/kernel/shadow.h:13: plain #ifndef ST_TYPEDEF_MEMBER shadows an enum member of a uapi header
-src/local.c:1: plain #ifndef ST_ENUM_LOCAL shadows an enum member of a uapi header
-$BASELINE_REL: include/kernel/shadow.h ST_ENUM_HAVE is no longer a plain #ifndef fallback: drop the line
-$BASELINE_REL: include/kernel/shadow.h ST_GONE is no longer a plain #ifndef fallback: drop the line"
-st_regen="$(regen_baseline | sed -e '/^#/d' -e '/^$/d')"
-st_regen_want="include/kernel/shadow.h ST_ENUM_COND
-include/kernel/shadow.h ST_ENUM_DEFINED_FORM
-include/kernel/shadow.h ST_ENUM_KNOWN
-include/kernel/shadow.h ST_ENUM_NEW
-include/kernel/shadow.h ST_PLAIN_MACRO
-include/kernel/shadow.h ST_TYPEDEF_MEMBER
-src/local.c ST_ENUM_LOCAL"
-if [ "$st_out" != "$(printf '%s\n' "$st_want" | LC_ALL=C sort)" ] ||
-   [ "$st_regen" != "$st_regen_want" ]; then
+include/kernel/shadow.h:4: plain #ifndef ST_ENUM_DEFINED_FORM shadows an enum member of a uapi header
+include/kernel/shadow.h:7: plain #ifndef ST_ENUM_COND shadows an enum member of a uapi header
+include/kernel/shadow.h:10: plain #ifndef ST_TYPEDEF_MEMBER shadows an enum member of a uapi header
+src/local.c:1: plain #ifndef ST_ENUM_LOCAL shadows an enum member of a uapi header"
+st_out="$(cat "$work/shadows")"
+if [ "$st_out" != "$st_want" ]; then
 	{
 		echo "  $NAME: shadow self-test reported:"
 		printf '%s\n' "$st_out" | sed 's/^/    /'
-		echo "  and regenerated:"
-		printf '%s\n' "$st_regen" | sed 's/^/    /'
 		echo "  expected exactly:"
 		printf '%s\n' "$st_want" | sed 's/^/    /'
-		echo "  and regenerated:"
-		printf '%s\n' "$st_regen_want" | sed 's/^/    /'
 		echo "  (ST_ARG_TWO, ST_SELF, ST_PLAIN_MACRO, ST_IN_COMMENT_ENUM, ST_ENUM_HAVE and"
-		echo "  ST_OTHER_DEFINE are planted negatives; ST_ENUM_KNOWN is listed, and the"
-		echo "  regenerated baseline keeps ST_PLAIN_MACRO, a fallback these headers do not"
-		echo "  show as shadowing, and drops the two lines whose fallback is gone)"
+		echo "  ST_OTHER_DEFINE are planted negatives)"
 	} >&2
 	echo "FAIL: $NAME: self-test misclassified the planted shadows"
 	exit 1
@@ -450,19 +363,12 @@ command -v perl >/dev/null 2>&1 || { echo "FAIL: $NAME: perl not found in PATH";
 
 scan_sites "$ROOT"
 mapfile -t dirs < <(uapi_dirs)
-scan "$ROOT/$BASELINE_REL" ${dirs[@]+"${dirs[@]}"}
+scan ${dirs[@]+"${dirs[@]}"}
 enums_n="$(wc -l < "$work/enums" | tr -d ' ')"
 if [ "$enums_n" -lt "$MIN_ENUMS" ]; then
 	echo "  $NAME: only $enums_n uapi enum member(s) found in ${#dirs[@]} header directories, expected >= $MIN_ENUMS." >&2
 	echo "FAIL: $NAME: enum floor: $enums_n < $MIN_ENUMS"
 	exit 1
-fi
-
-if [ "$MODE" = "regen" ]; then
-	regen_baseline > "$work/baseline.new" || { echo "FAIL: $NAME: cannot write the baseline"; exit 1; }
-	cp "$work/baseline.new" "$ROOT/$BASELINE_REL" || { echo "FAIL: $NAME: cannot write $BASELINE_REL"; exit 1; }
-	echo "REGEN: $NAME: wrote $(grep -vc -e '^#' -e '^$' "$work/baseline.new") line(s) to $BASELINE_REL"
-	exit 0
 fi
 
 guards_n="$(wc -l < "$work/guards" | tr -d ' ')"
@@ -484,18 +390,16 @@ if [ -n "$out" ]; then
 	exit 1
 fi
 
-out="$(drift)"
-if [ -n "$out" ]; then
+if [ -s "$work/shadows" ]; then
 	{
-		echo "  $NAME: plain #ifndef fallbacks of uapi enum members differ from $BASELINE_REL:"
-		printf '%s\n' "$out" | sed 's/^/    /'
+		echo "  $NAME: plain #ifndef fallbacks of uapi enum members:"
+		sed 's/^/    /' "$work/shadows"
 		echo "  fix: probe the member in configure (check_enum_member HEADER SYMBOL) and put"
-		echo "       the fallback under #ifndef HAVE_SYMBOL, then drop its baseline line."
-		echo "       If only the baseline is out of date, run this check with --regen."
+		echo "       the fallback under #ifndef HAVE_SYMBOL."
 	} >&2
-	echo "FAIL: $NAME: $(printf '%s\n' "$out" | wc -l | tr -d ' ') plain enum fallback(s) differ from the baseline"
+	echo "FAIL: $NAME: $(wc -l < "$work/shadows" | tr -d ' ') plain #ifndef fallback(s) shadow a uapi enum member"
 	exit 1
 fi
 
-echo "PASS: $NAME: $guards_n enum fallback(s), each paired with its configure probe; $(wc -l < "$work/shadows" | tr -d ' ') of $enums_n uapi enum members have a plain #ifndef fallback, all in the baseline ($(wc -l < "$work/pinned" | tr -d ' ') lines)"
+echo "PASS: $NAME: $guards_n enum fallback(s), each paired with its configure probe; none of $enums_n uapi enum members has a plain #ifndef fallback"
 exit 0
