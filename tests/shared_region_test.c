@@ -5,16 +5,25 @@
  * which every track and untrack keeps in step by refcount, and
  * range_in_tracked_shared() from the regions alone.  All three are held to
  * an exact scan of the regions the test has tracked as they come and go,
- * and the chunk bitmap to the regions it stands for.
+ * and the chunk bitmap to the regions it stands for, in the main array and
+ * in the overflow tail past it.
  */
 
+#include <fcntl.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "debug.h"		/* BUG */
 #include "rnd.h"
+#include "shm.h"		/* shm->stats.diag */
+#include "utils.h"		/* MAX_SHARED_ALLOCS, waitpid_eintr */
 #include "utils-internal.h"	/* shared_region_bitmap, tracked_size_bm,
 				   nr_shared_regions_overflow, SHARED_BITMAP_* */
 #include "utils-macros.h"	/* ARRAY_SIZE */
@@ -470,6 +479,146 @@ static void regions_come_and_go(void)
 	check_all();
 }
 
+/* ---------- Past MAX_SHARED_ALLOCS -------------------------------------- */
+
+/* register_shared_overflow() BUG()s on the first region past the cap under
+ * ASAN, by design, so nothing ever parks in the overflow tail there. */
+#ifdef __SANITIZE_ADDRESS__
+#define TAIL_REACHABLE	false
+#else
+#define TAIL_REACHABLE	true
+#endif
+
+/* Run @check in a child, as it leaves the tracker full. */
+static void in_a_child(void (*check)(void), const char *failure)
+{
+	int status;
+	pid_t pid;
+
+	pid = fork();
+	if (pid < 0)
+		BUG("shared regions: fork failed");
+	if (pid == 0) {
+		check();
+		_exit(0);
+	}
+	if (waitpid_eintr(pid, &status, 0) != pid)
+		BUG("shared regions: cannot reap the check's child");
+	if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+		BUG(failure);
+}
+
+/* Where the regions of no bytes go that fill shared_regions[], so that the
+ * next registration lands past MAX_SHARED_ALLOCS: no query sees them. */
+#define FILLER		0x1000UL
+
+/* stderr on /dev/null, for the line each registration past
+ * MAX_SHARED_ALLOCS logs and the BUG() that refuses one; the old stderr is
+ * returned. */
+static int quiet_stderr(void)
+{
+	int saved = dup(STDERR_FILENO);
+	int null = open("/dev/null", O_WRONLY | O_CLOEXEC);
+
+	if (saved < 0 || null < 0 || dup2(null, STDERR_FILENO) < 0)
+		BUG("shared regions: cannot quiet stderr");
+	close(null);
+	return saved;
+}
+
+/*
+ * Past MAX_SHARED_ALLOCS a region parks in the overflow tail, counted,
+ * where every query and untrack finds it and its bits and size class are
+ * set and cleared as in the main array; a slot the main array frees takes
+ * the next region.
+ */
+static void tail_regions_found(void)
+{
+	const struct region a = { WINDOW + 20 * CHUNK, 4096 };
+	const struct region b = { WINDOW + 20 * CHUNK + 0x10000, 3 * 4096 };
+	const struct region c = { WINDOW + 30 * CHUNK - 4096, 8192 };
+	unsigned long before = shm->stats.diag.shared_region_overflow;
+	int saved;
+
+	while (nr_shared_regions < MAX_SHARED_ALLOCS)
+		__real_track_shared_region(FILLER + nr_shared_regions, 0);
+	saved = quiet_stderr();
+	track(a.addr, a.size);
+	track(b.addr, b.size);
+	if (dup2(saved, STDERR_FILENO) < 0)
+		BUG("shared regions: cannot restore stderr");
+	close(saved);
+	if (nr_shared_regions_overflow != 2 ||
+	    shm->stats.diag.shared_region_overflow != before + 2)
+		BUG("shared regions: the regions past the cap were not parked and counted");
+	check_all();
+
+	untrack(a.addr, a.size);
+	check_all();
+
+	if (!__real_untrack_shared_region(FILLER, 0))
+		BUG("shared regions: a region of no bytes was not there to untrack");
+	track(c.addr, c.size);
+	if (nr_shared_regions != MAX_SHARED_ALLOCS || nr_shared_regions_overflow != 1)
+		BUG("shared regions: a slot the main array freed did not take the next region");
+	check_all();
+
+	untrack(b.addr, b.size);
+	untrack(c.addr, c.size);
+	check_all();
+}
+
+/*
+ * A registration with no slot left stops the run rather than leave a
+ * region unguarded: under ASAN the first past MAX_SHARED_ALLOCS, by
+ * design, and in any build the first past the overflow tail.  The child
+ * says through a pipe how far it got: 'T' once the tail is full, 'X' if
+ * the registration past it returned.
+ */
+static void no_slot_left_is_fatal(void)
+{
+	char got[4] = "";
+	int status, ends[2];
+	ssize_t n;
+	pid_t pid;
+
+	if (pipe(ends) != 0)
+		BUG("shared regions: no pipe to hear from the child");
+	pid = fork();
+	if (pid < 0)
+		BUG("shared regions: fork failed");
+	if (pid == 0) {
+		close(ends[0]);
+		while (nr_shared_regions < MAX_SHARED_ALLOCS)
+			__real_track_shared_region(FILLER + nr_shared_regions, 0);
+		quiet_stderr();
+		if (TAIL_REACHABLE) {
+			for (unsigned int i = 0; i < SHARED_REGIONS_OVERFLOW_TAIL; i++)
+				__real_track_shared_region(FILLER + MAX_SHARED_ALLOCS + i, 0);
+			if (write(ends[1], "T", 1) != 1)
+				_exit(1);
+		}
+		__real_track_shared_region(FILLER - 1, 0);
+		if (write(ends[1], "X", 1) != 1)
+			_exit(1);
+		_exit(0);
+	}
+	close(ends[1]);
+	n = read(ends[0], got, sizeof(got) - 1);
+	close(ends[0]);
+	if (waitpid_eintr(pid, &status, 0) != pid)
+		BUG("shared regions: cannot reap the child");
+	if (n < 0)
+		BUG("shared regions: cannot hear from the child");
+	got[n] = '\0';
+	if (strcmp(got, TAIL_REACHABLE ? "T" : "") != 0 ||
+	    !WIFSIGNALED(status) || WTERMSIG(status) != SIGABRT) {
+		fprintf(stderr, "shared regions: the child said \"%s\" and ended with status %#x\n",
+			got, status);
+		BUG("shared regions: a registration with no slot left did not stop the run");
+	}
+}
+
 void shared_region_self_check(void);
 void shared_region_self_check(void)
 {
@@ -491,5 +640,12 @@ void shared_region_self_check(void)
 
 	if (nr_shared_regions != 0)
 		BUG("shared regions: the tracker kept a region past its untrack");
+
+	if (TAIL_REACHABLE)
+		in_a_child(tail_regions_found,
+			   "shared regions: a region in the overflow tail was misjudged");
+	else
+		printf("(ASAN: the first region past MAX_SHARED_ALLOCS is fatal, skipping the overflow tail's queries) ");
+	no_slot_left_is_fatal();
 	rnd_state = state;
 }
