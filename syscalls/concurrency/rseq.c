@@ -11,7 +11,7 @@ enum rseq_flags_compat {
 	RSEQ_FLAG_UNREGISTER_COMPAT = (1 << 0),
 };
 
-#ifndef RSEQ_FLAG_SLICE_EXT_DEFAULT_ON
+#ifndef HAVE_RSEQ_FLAG_SLICE_EXT_DEFAULT_ON
 #define RSEQ_FLAG_SLICE_EXT_DEFAULT_ON (1 << 1)
 #endif
 
