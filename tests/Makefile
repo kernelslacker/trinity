@@ -1285,9 +1285,9 @@ PARENT_SRCS	+= $(TOP)/objects/registry-pick.c \
 		   $(TOP)/mm/maps-lifecycle.c
 FAKE_SRCS	+= objpool_reader_test.c
 
-# maps_name_test.c runs map_destructor() and the pool clones of the
-# mm/maps-lifecycle.c linked above over fake pools, and the post handler
-# of the syscalls/mm/mmap.c linked above too.
+# maps_name_test.c runs map_destructor(), map_destructor_shared(), mmap_fd()
+# and the pool clones of the mm/maps-lifecycle.c linked above over fake
+# pools, and the post handler of the syscalls/mm/mmap.c linked above too.
 FAKE_SRCS	+= maps_name_test.c
 
 # maps_pick_test.c runs get_map_handle() over a pool it installs through

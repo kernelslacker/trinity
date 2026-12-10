@@ -55,9 +55,10 @@ struct map {
 	 * past size and tracked_size to the next huge page boundary, mremap
 	 * rounds its lengths up to it too, and a munmap that would split the
 	 * VMA off such a boundary is refused (hugetlb_vm_op_split()), so
-	 * retiring the entry unmaps as far as map_vma_len() says.  Learnt
-	 * when the entry is made, as fd can be closed or reused by the time
-	 * of an unmap.
+	 * every unmap of the entry, the destructors' included, reaches as far
+	 * as map_vma_len() says, while untrack_shared_region() keeps the pair
+	 * that was tracked.  Learnt when the entry is made, as fd can be
+	 * closed or reused by the time of an unmap.
 	 */
 	unsigned long huge_size;
 	int prot;

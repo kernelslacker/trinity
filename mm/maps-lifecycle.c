@@ -21,6 +21,7 @@ void map_destructor(struct object *obj)
 {
 	struct map *map;
 	size_t extent;
+	unsigned long vma_len;
 
 	map = &obj->map;
 	/*
@@ -33,6 +34,15 @@ void map_destructor(struct object *obj)
 	 * clamped leave tracked_size == 0 and fall back to map->size.
 	 */
 	extent = map->tracked_size ? map->tracked_size : map->size;
+	/*
+	 * The VMA runs on to where map_vma_len() says: a hugetlb mapping's
+	 * past extent to a boundary of its huge page size, and a munmap that
+	 * ends short of one is refused (hugetlb_vm_op_split()).  So that is
+	 * what goes, while untrack_shared_region() takes the pair that was
+	 * tracked, and the GB(4) cap below holds the VMA's length, which a
+	 * scribbled huge_size could stretch too.
+	 */
+	vma_len = map_vma_len(extent, map->huge_size);
 	/*
 	 * Ownership gate: only the struct map that CREATED the VMA is
 	 * entitled to release it.  init_child_mappings() and
@@ -78,9 +88,9 @@ void map_destructor(struct object *obj)
 	    map->ptr != NULL &&
 	    (uintptr_t)map->ptr >= 0x10000UL &&
 	    (uintptr_t)map->ptr < 0x800000000000UL &&
-	    extent != 0 && extent <= GB(4UL)) {
+	    extent != 0 && vma_len <= GB(4UL)) {
 		untrack_shared_region((unsigned long)map->ptr, extent);
-		munmap(map->ptr, extent);
+		munmap(map->ptr, vma_len);
 	}
 	map->name = NULL;
 }
@@ -187,6 +197,7 @@ void map_destructor_shared(struct object *obj)
 {
 	struct map *map;
 	size_t extent;
+	unsigned long vma_len;
 
 	map = &obj->map;
 	/*
@@ -207,22 +218,24 @@ void map_destructor_shared(struct object *obj)
 	 * map->tracked_size for exactly these two calls.  Legacy callsites
 	 * that pre-date the field leave tracked_size == 0; fall back to
 	 * map->size for those (they set size to the real VMA extent because
-	 * they never clamped).
+	 * they never clamped).  munmap() goes on to the boundary a hugetlb
+	 * VMA runs on to, as in map_destructor().
 	 */
 	extent = map->tracked_size ? map->tracked_size : map->size;
+	vma_len = map_vma_len(extent, map->huge_size);
 	/*
 	 * Same destructor-munmap gate as map_destructor() above: range-
-	 * validate map->ptr and cap extent before untrack+munmap so an
-	 * in-place .ptr / .tracked_size scribble cannot drive a wild
-	 * unmap of trinity's own bookkeeping.  See map_destructor() for
-	 * the full rationale.
+	 * validate map->ptr and cap the VMA's length before untrack+munmap
+	 * so an in-place .ptr / .tracked_size / .huge_size scribble cannot
+	 * drive a wild unmap of trinity's own bookkeeping.  See
+	 * map_destructor() for the full rationale.
 	 */
 	if (map->ptr != NULL &&
 	    (uintptr_t)map->ptr >= 0x10000UL &&
 	    (uintptr_t)map->ptr < 0x800000000000UL &&
-	    extent != 0 && extent <= GB(4UL)) {
+	    extent != 0 && vma_len <= GB(4UL)) {
 		untrack_shared_region((unsigned long)map->ptr, extent);
-		munmap(map->ptr, extent);
+		munmap(map->ptr, vma_len);
 	}
 	/*
 	 * Gate the name free on shared-heap residency.  Only this variant
@@ -334,6 +347,7 @@ void clone_global_mmap_pool(enum objecttype type)
 		newobj->map.name = m->name;
 		newobj->map.size = m->size;
 		newobj->map.tracked_size = m->tracked_size;
+		newobj->map.huge_size = m->huge_size;
 		newobj->map.prot = m->prot;
 		newobj->map.flags = m->flags;
 		newobj->map.fd = m->fd;
@@ -435,6 +449,7 @@ void init_child_mappings(void)
 			newobj->map.name = m->name;
 			newobj->map.size = m->size;
 			newobj->map.tracked_size = m->tracked_size;
+			newobj->map.huge_size = m->huge_size;
 			newobj->map.prot = m->prot;
 			newobj->map.flags = m->flags;
 			newobj->map.fd = m->fd;
@@ -542,6 +557,7 @@ retry_mmap:
 		int mmap_flags = (int) get_rand_mmap_flags();
 
 		obj->map.flags = mmap_flags;
+		obj->map.huge_size = mmap_huge_size(mmap_flags, fd);
 		obj->map.ptr = mmap(NULL, obj->map.size, prot, mmap_flags,
 				    fd, offset);
 	}
@@ -598,10 +614,12 @@ retry_mmap:
 	/*
 	 * A zero-clamped entry has no walkable extent and would only be
 	 * rejected by every get_map_handle() consumer.  Drop it at the
-	 * seed site instead of polluting the pool.
+	 * seed site instead of polluting the pool, and its VMA with it, as
+	 * far as a hugetlb one runs on (map_vma_len()).
 	 */
 	if (obj->map.size == 0) {
-		munmap(obj->map.ptr, len > 0 ? len : page_size);
+		munmap(obj->map.ptr, map_vma_len(len > 0 ? len : page_size,
+						 obj->map.huge_size));
 		free_shared_str(obj->map.name);
 		obj->map.name = NULL;
 		deferred_free_enqueue(obj);

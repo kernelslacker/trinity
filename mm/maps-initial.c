@@ -53,13 +53,15 @@ static bool try_alloc_zero_map(unsigned long size, int prot, int flags, const ch
 	new->map.size = size;
 	/*
 	 * Anonymous initial mappings are never clamped: the kernel-backed VMA
-	 * extent equals size.  Set tracked_size explicitly so the destructor's
+	 * extent equals size, short of a hugetlb one's rounding (huge_size).
+	 * Set tracked_size explicitly so the destructor's
 	 * tracked_size ? tracked_size : size fallback doesn't have to special-
 	 * case zero-initialised entries -- the ternary survives, but losing
 	 * the fallback dependency makes any future field-typed audit (e.g. an
 	 * untrack length not pulled from tracked_size) immediately wrong.
 	 */
 	new->map.tracked_size = size;
+	new->map.huge_size = mmap_huge_size(mmap_flags, -1);
 	new->map.prot = prot;
 	new->map.flags = flags;
 	new->map.fd = -1;
@@ -84,7 +86,8 @@ static bool try_alloc_zero_map(unsigned long size, int prot, int flags, const ch
 		 * range_overlaps_shared() guards reject legitimate fuzzed
 		 * mm-syscalls against it. */
 		untrack_shared_region((unsigned long)new->map.ptr, size);
-		munmap(new->map.ptr, new->map.size);
+		munmap(new->map.ptr, map_vma_len(new->map.size,
+						 new->map.huge_size));
 		tracked_free_now(new);
 		errno = ENOMEM;
 		return false;

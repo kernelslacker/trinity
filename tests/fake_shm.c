@@ -53,9 +53,17 @@ void track_shared_region(unsigned long addr, unsigned long size)
 	(void)addr; (void)size;
 }
 
+/* How many times untrack_shared_region() was asked to release a region,
+ * and the last one it was asked for; nothing is tracked, so it releases
+ * nothing. */
+unsigned int fake_untracks;
+unsigned long fake_untracked_addr, fake_untracked_size;
+
 bool untrack_shared_region(unsigned long addr, unsigned long size)
 {
-	(void)addr; (void)size;
+	fake_untracks++;
+	fake_untracked_addr = addr;
+	fake_untracked_size = size;
 	return false;
 }
 
