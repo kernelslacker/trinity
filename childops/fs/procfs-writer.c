@@ -26,6 +26,7 @@
 #include "shm.h"
 #include "text-payloads.h"
 #include "trinity.h"
+#include "uid.h"
 #include "utils.h"
 
 #define MAX_DISCOVERY_ENTRIES	1024
@@ -52,9 +53,11 @@ static bool discovery_done;
 
 /*
  * Per-child cache of inherited entries that the dropped-privilege child
- * cannot actually open.  Discovery in the parent uses access(W_OK), but
- * childops execute after the uid+caps drop, so the inherited table is
- * dominated by paths the child is forbidden to touch.  Without a child-
+ * cannot actually open.  Discovery in the parent judges each node before
+ * any child exists, but childops execute after the uid+caps drop, and a
+ * root run's table still holds nodes a given child is refused: its own
+ * per-task files once it is not dumpable, the net sysctls outside a
+ * userns lane, and whatever an ACL or an LSM refuses.  Without a child-
  * side prune the draws keep picking those paths for the child's whole
  * lifetime, open() failures dominate, and the existing open/write
  * counters report a write coverage far higher than what reaches a
@@ -535,7 +538,29 @@ static enum tree_kind tree_for_path(const char *path)
 	return TREE_PROC;
 }
 
-static void add_entry(const char *path)
+/*
+ * A root run's children drop to nobody, with no groups and no
+ * capabilities, before they write (drop_privs()), so the root parent's
+ * access() admits nodes none of them can open, enough to fill the table on
+ * their own.  Admit only what nobody could write by the node's mode bits.
+ * The net sysctls stay: a userns-lane child writes its own netns's, which
+ * net_ctl_permission() lets the netns's owner write as far as the table's
+ * owner bits do, the bits root's access() holds them to.
+ */
+static bool dropped_child_may_write(const char *path, const struct stat *st)
+{
+	if (orig_uid != 0 || strncmp(path, "/proc/sys/net/", 14) == 0)
+		return true;
+	if (st->st_uid == nobody_uid)
+		return st->st_mode & S_IWUSR;
+	if (st->st_gid == nobody_gid)
+		return st->st_mode & S_IWGRP;
+	return st->st_mode & S_IWOTH;
+}
+
+/* @st is the node's, or NULL for a per-task file: the child's own, which
+ * the parent cannot stat, so it is always tried. */
+static void add_entry(const char *path, const struct stat *st)
 {
 	size_t len;
 
@@ -559,6 +584,8 @@ static void add_entry(const char *path)
 	 * admission unless the operator has opted into --dangerous.
 	 */
 	if (!path_allowed(path) && path_denied(path) && !dangerous)
+		return;
+	if (st != NULL && !dropped_child_may_write(path, st))
 		return;
 	if (access(path, W_OK) != 0)
 		return;
@@ -650,7 +677,7 @@ static void walk_dir(const char *root, unsigned int depth_left)
 			if (depth_left > 0 && (!in_class || class_dir_new(&st)))
 				walk_dir(child, depth_left - 1);
 		} else if (S_ISREG(st.st_mode)) {
-			add_entry(child);
+			add_entry(child, &st);
 		}
 
 		if (nr_entries >= MAX_DISCOVERY_ENTRIES)
@@ -686,15 +713,15 @@ static void add_per_task_files(const char *base)
 		if ((size_t)snprintf(path, sizeof(path), "%s/%s",
 				     base, names[i]) >= sizeof(path))
 			continue;
-		add_entry(path);
+		add_entry(path, NULL);
 	}
 }
 
 /*
- * The roots claim the table's slots in the order they are walked.  A root
- * run admits every debugfs node, thousands of them, and the children that
- * drop privileges can open none, so debugfs goes last, after the per-task
- * files and the allow-listed families the op exists for.
+ * The roots claim the table's slots in the order they are walked.  An
+ * access() that passes every node admits all of debugfs, thousands of
+ * nodes, so debugfs goes last, after the per-task files and the
+ * allow-listed families the op exists for.
  */
 static void discover_targets(void)
 {
@@ -711,9 +738,9 @@ static void discover_targets(void)
 }
 
 /*
- * Per-tree write outcomes.  Discovery in the parent walks under root and
- * keeps every node access(W_OK) accepts, but writes happen in the child
- * after uid+caps drop, so many opens and writes fail.  Counting these
+ * Per-tree write outcomes.  Discovery in the parent judges each node
+ * before any child exists, but writes happen in the child after the
+ * uid+caps drop, so many opens and writes still fail.  Counting these
  * separately turns the dump from "attempts" into "did we actually land
  * any bytes in the kernel parser, and where did the rest fall off?"
  */

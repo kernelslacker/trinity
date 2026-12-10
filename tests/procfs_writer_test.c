@@ -1,15 +1,17 @@
 /*
  * Self-check for procfs_writer's discovery.  The table holds a bounded
- * number of nodes and a root run admits every node of debugfs, thousands of
- * them, so what is walked first claims the slots: the per-task files and the
- * sysctls the op exists for go before debugfs, which is walked once, last,
- * and not again inside the /sys/kernel walk.  access() answers as a root
- * run's does, or admits only the per-task files so that every walk runs to
- * its end, and records the paths it is asked about.  The walks read the
- * host's /proc and /sys, where debugfs may be out of the test user's reach,
- * and nothing is written.  Each case runs in a child, as the table is built
- * once per process.  /sys/class holds a link to each device's directory, and
- * the walk goes into those links and no others.
+ * number of nodes and an access() that passes every node admits all of
+ * debugfs, thousands of them, so what is walked first claims the slots: the
+ * per-task files and the sysctls the op exists for go before debugfs, which
+ * is walked once, last, and not again inside the /sys/kernel walk.  A root
+ * run, whose access() passes nearly every node, admits only what its
+ * children, dropped to nobody, could write.  access() answers yes to every
+ * path, or admits only the per-task files so that every walk runs to its
+ * end, and records the paths it is asked about.  The walks read the host's
+ * /proc and /sys, where debugfs may be out of the test user's reach, and
+ * nothing is written.  Each case runs in a child, as the table is built once
+ * per process.  /sys/class holds a link to each device's directory, and the
+ * walk goes into those links and no others.
  */
 
 #include <dirent.h>
@@ -27,11 +29,15 @@
 
 #include "child-api.h"		/* procfs_writer_init */
 #include "debug.h"		/* BUG */
+#include "uid.h"		/* orig_uid, nobody_uid, nobody_gid */
 #include "utils.h"		/* waitpid_eintr */
+#include "utils-macros.h"	/* ARRAY_SIZE */
 
 #define DEBUGFS		"/sys/kernel/debug/"
 #define PER_TASK	"/proc/self/"
 #define SYSCLASS	"/sys/class/"
+#define NET_SYSCTL	"/proc/sys/net/"
+#define ROOT_SYSCTL	"/proc/sys/kernel/hostname"
 
 /* How the access() stand-in answers while it records: yes to every path,
  * as a root run's access(W_OK) does for a regular file, or only to the
@@ -99,8 +105,8 @@ static int compare_paths(const void *a, const void *b)
 	return strcmp(*(char * const *) a, *(char * const *) b);
 }
 
-/* A root run admits every path, and debugfs can fill the table alone: the
- * per-task files and the sysctls get a slot all the same. */
+/* With every path admitted, debugfs can fill the table alone: the per-task
+ * files and the sysctls get a slot all the same. */
 static void root_run_keeps_the_families(void)
 {
 	policy = ACCESS_ROOT;
@@ -110,6 +116,58 @@ static void root_run_keeps_the_families(void)
 		BUG("procfs_writer: the per-task files did not get into a full table");
 	if (probed_under("/proc/sys/") == 0)
 		BUG("procfs_writer: the sysctls did not get into a full table");
+}
+
+/* Whether a child dropped to nobody, with no groups and no capabilities,
+ * could write the node at @path by its mode bits. */
+static bool nobody_may_write(const char *path)
+{
+	struct stat st;
+
+	if (stat(path, &st) != 0)
+		return false;
+	if (st.st_uid == nobody_uid)
+		return st.st_mode & S_IWUSR;
+	if (st.st_gid == nobody_gid)
+		return st.st_mode & S_IWGRP;
+	return st.st_mode & S_IWOTH;
+}
+
+/* Who nobody is for root_run_admits_what_nobody_may_write(), which runs in
+ * a child of its own. */
+static uid_t as_nobody_uid;
+static gid_t as_nobody_gid;
+
+/* A root run's children drop to nobody before they write, and the root
+ * parent's access() passes nearly every node, so the walks admit only what
+ * nobody could write by its mode bits, besides the per-task files, which
+ * are the child's own, and the net sysctls, which a userns-lane child
+ * writes in its own netns.  Unless nobody owns it, a root-owned sysctl is
+ * out. */
+static void root_run_admits_what_nobody_may_write(void)
+{
+	unsigned int i;
+
+	nobody_uid = as_nobody_uid;
+	nobody_gid = as_nobody_gid;
+	orig_uid = 0;
+	policy = ACCESS_ROOT;
+	procfs_writer_init();
+
+	if (!was_probed(PER_TASK "comm"))
+		BUG("procfs_writer: a root run left out the per-task files");
+	if (probed_under(NET_SYSCTL) == 0)
+		BUG("procfs_writer: a root run left out the net sysctls");
+	if (nobody_uid != 0 && was_probed(ROOT_SYSCTL))
+		BUG("procfs_writer: a root run admitted a sysctl only root can write");
+	for (i = 0; i < nr_probed; i++) {
+		if (under(probed[i], PER_TASK) || under(probed[i], NET_SYSCTL))
+			continue;
+		if (!nobody_may_write(probed[i])) {
+			fprintf(stderr, "procfs_writer: %s\n", probed[i]);
+			BUG("procfs_writer: a root run admitted a node nobody can write");
+		}
+	}
 }
 
 /* Every walk to its end: debugfs comes after everything else, and no path
@@ -277,8 +335,21 @@ static void in_a_child(void (*check)(void), const char *failure)
 void procfs_writer_self_check(void);
 void procfs_writer_self_check(void)
 {
+	/* Nobody as the test user, whose own nodes the walks may find, then as
+	 * root's uid and as its gid, which own nearly every node: the owner's
+	 * bits decide each node, then the group's. */
+	const uid_t uids[] = { getuid() != 0 ? getuid() : 65534, 0, 65534 };
+	const gid_t gids[] = { getuid() != 0 ? getgid() : 65534, 65534, 0 };
+	unsigned int i;
+
 	in_a_child(root_run_keeps_the_families,
-		   "procfs_writer: a root run's debugfs crowded the sysctls out of the table");
+		   "procfs_writer: debugfs crowded the sysctls out of a table that admits every path");
+	for (i = 0; i < ARRAY_SIZE(uids); i++) {
+		as_nobody_uid = uids[i];
+		as_nobody_gid = gids[i];
+		in_a_child(root_run_admits_what_nobody_may_write,
+			   "procfs_writer: a root run admitted nodes its children, dropped to nobody, cannot write");
+	}
 	in_a_child(debugfs_is_walked_once_and_last,
 		   "procfs_writer: debugfs was not walked once, after the other roots");
 	in_a_child(class_devices_are_walked_once,
