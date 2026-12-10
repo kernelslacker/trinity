@@ -15,7 +15,6 @@
 #include "cmp_hints-internal.h"
 #include "debug.h"		/* BUG */
 #include "kcov.h"
-#include "locks.h"
 #include "syscall.h"
 #include "utils-mem.h"		/* range_readable_user */
 
@@ -41,16 +40,6 @@ bool range_readable_user(const void *addr, size_t len)
 	(void) addr;
 	(void) len;
 	return true;
-}
-
-void lock(lock_t *lk)
-{
-	(void) lk;
-}
-
-void unlock(lock_t *lk)
-{
-	(void) lk;
 }
 
 bool cmp_hints_pool_corrupted(struct cmp_hint_pool *pool,

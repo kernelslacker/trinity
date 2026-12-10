@@ -27,7 +27,6 @@
 #include "fd-event.h"
 #include "health/signals-internal.h"
 #include "kmsg-monitor.h"
-#include "locks.h"
 #include "main-internal.h"
 #include "main/reap-internal.h"
 #include "params.h"
@@ -278,17 +277,6 @@ bool pidmap_empty(void)
 bool pid_alive(pid_t pid)
 {
 	return kill(pid, 0) == 0;
-}
-
-/* No child holds a lock in a test. */
-bool check_all_locks(void)
-{
-	return false;
-}
-
-void force_bust_lock(lock_t *lk)
-{
-	(void)lk;
 }
 
 bool is_tainted(void)

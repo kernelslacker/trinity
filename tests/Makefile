@@ -591,8 +591,8 @@ MINICORPUS_SRCS	:= \
 # chain_corpus_load_file(), with the fd and stale-tmp helpers from
 # MINICORPUS_SRCS.  Same section-per-function treatment, so the init and
 # snapshot code and the rest of the chain cluster stay out of the link;
-# chain_corpus_test.c uses the lock fakes from cmp_collect_test.c and
-# the persist envelope from MINICORPUS_SRCS.
+# chain_corpus_test.c takes the ring's lock through utils/locks.c, linked
+# below, and uses the persist envelope from MINICORPUS_SRCS.
 CHAIN_SRCS	:= \
 	$(TOP)/random_syscall/chain-corpus.c \
 	$(TOP)/random_syscall/chain-persist.c
@@ -1844,6 +1844,14 @@ PARENT_SRCS	+= $(TOP)/utils/shared_mem.c \
 FAKE_SRCS	+= shared_region_test.c
 LDFLAGS		+= -Wl,--wrap=track_shared_region \
 		   -Wl,--wrap=untrack_shared_region -Wl,--wrap=alloc_shared
+
+# utils/locks.c brings trylock(), lock() and unlock() and the recovery of a
+# lock whose holder is gone: check_all_locks()'s sweep, the spin in lock()
+# and force_bust_lock(), which lock_recovery_test.c runs against holders it
+# forks, reaped, left zombies, alive under a start time not theirs, and
+# alive.  Every other suite takes and drops its locks through them too.
+PARENT_SRCS	+= $(TOP)/utils/locks.c
+FAKE_SRCS	+= lock_recovery_test.c
 
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
