@@ -18,30 +18,21 @@
  * oldest headers we build against: the four THRESHOLD commands and the
  * three THRESHOLD attributes do not exist on a 6.12-vintage
  * <linux/thermal.h>, and referencing them unguarded fails the build
- * rather than just skipping the newer commands.  Values are the ABI
- * positions in enum thermal_genl_cmd / enum thermal_genl_attr; the same
- * per-symbol #ifndef model as mptcp_pm / cifs / ila.
+ * rather than just skipping the newer commands.  kernel/thermal.h carries
+ * THRESHOLD_GET and the three attributes; the other three commands are
+ * this file's alone.  Values are the ABI positions in enum
+ * thermal_genl_cmd / enum thermal_genl_attr; the same per-symbol model as
+ * mptcp_pm / cifs / ila, each shim under the HAVE_ guard of the probe that
+ * tests its member.
  */
-#ifndef THERMAL_GENL_CMD_THRESHOLD_GET
-#define THERMAL_GENL_CMD_THRESHOLD_GET		7
-#endif
-#ifndef THERMAL_GENL_CMD_THRESHOLD_ADD
+#ifndef HAVE_THERMAL_GENL_CMD_THRESHOLD_ADD
 #define THERMAL_GENL_CMD_THRESHOLD_ADD		8
 #endif
-#ifndef THERMAL_GENL_CMD_THRESHOLD_DELETE
+#ifndef HAVE_THERMAL_GENL_CMD_THRESHOLD_DELETE
 #define THERMAL_GENL_CMD_THRESHOLD_DELETE	9
 #endif
-#ifndef THERMAL_GENL_CMD_THRESHOLD_FLUSH
+#ifndef HAVE_THERMAL_GENL_CMD_THRESHOLD_FLUSH
 #define THERMAL_GENL_CMD_THRESHOLD_FLUSH	10
-#endif
-#ifndef THERMAL_GENL_ATTR_THRESHOLD
-#define THERMAL_GENL_ATTR_THRESHOLD		24
-#endif
-#ifndef THERMAL_GENL_ATTR_THRESHOLD_TEMP
-#define THERMAL_GENL_ATTR_THRESHOLD_TEMP	25
-#endif
-#ifndef THERMAL_GENL_ATTR_THRESHOLD_DIRECTION
-#define THERMAL_GENL_ATTR_THRESHOLD_DIRECTION	26
 #endif
 
 /*

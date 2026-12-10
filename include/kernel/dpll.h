@@ -21,32 +21,34 @@
  *   DPLL_A_PIN_FRACTIONAL_FREQUENCY_OFFSET_PPT (30) appended in 7.0
  *   DPLL_A_PIN_OPERSTATE        (32) appended in 7.2
  *
- * DPLL_A_* are enum members, not preprocessor macros, so the #ifndef
- * guards always fire.  This header pulls <linux/dpll.h> first so the
+ * DPLL_A_* are enum members, not preprocessor macros, so #ifndef cannot
+ * tell whether the host header has one.  configure compile-tests each and
+ * emits HAVE_<SYMBOL>, and a fallback below exists only where the header
+ * lacks the member.  This header pulls <linux/dpll.h> first so the
  * canonical enum body is parsed before the fallback macros become
  * live, regardless of the consumer's include order.
  */
-#ifndef DPLL_A_LOCK_STATUS_ERROR
+#ifndef HAVE_DPLL_A_LOCK_STATUS_ERROR
 #define DPLL_A_LOCK_STATUS_ERROR	10
 #endif
-#ifndef DPLL_A_CLOCK_QUALITY_LEVEL
+#ifndef HAVE_DPLL_A_CLOCK_QUALITY_LEVEL
 #define DPLL_A_CLOCK_QUALITY_LEVEL	11
 #endif
-#ifndef DPLL_A_PHASE_OFFSET_MONITOR
+#ifndef HAVE_DPLL_A_PHASE_OFFSET_MONITOR
 #define DPLL_A_PHASE_OFFSET_MONITOR	12
 #endif
-#ifndef DPLL_A_PHASE_OFFSET_AVG_FACTOR
+#ifndef HAVE_DPLL_A_PHASE_OFFSET_AVG_FACTOR
 #define DPLL_A_PHASE_OFFSET_AVG_FACTOR	13
 #endif
-#ifndef DPLL_A_FREQUENCY_MONITOR
+#ifndef HAVE_DPLL_A_FREQUENCY_MONITOR
 #define DPLL_A_FREQUENCY_MONITOR	14
 #endif
-#ifndef DPLL_A_PIN_REFERENCE_SYNC
+#ifndef HAVE_DPLL_A_PIN_REFERENCE_SYNC
 #define DPLL_A_PIN_REFERENCE_SYNC	28
 #endif
-#ifndef DPLL_A_PIN_FRACTIONAL_FREQUENCY_OFFSET_PPT
+#ifndef HAVE_DPLL_A_PIN_FRACTIONAL_FREQUENCY_OFFSET_PPT
 #define DPLL_A_PIN_FRACTIONAL_FREQUENCY_OFFSET_PPT	30
 #endif
-#ifndef DPLL_A_PIN_OPERSTATE
+#ifndef HAVE_DPLL_A_PIN_OPERSTATE
 #define DPLL_A_PIN_OPERSTATE		32
 #endif
