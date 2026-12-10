@@ -1,12 +1,14 @@
 # stats-periodic-jsonl-schema.baseline
 #
 # Field names for the periodic JSONL records written by stats/log.c,
-# the top-level keys of each, sorted: [terminal] from the end-of-run
-# record in stats_timeseries_close(), [window] from the record
-# stats_timeseries_emit_window() builds out of its stats_ts_emit_*()
-# helpers and the per_syscall array.  A window record is only written
-# once a run has passed 10000 ops, so a quick dry-run rarely shows one;
-# both sections come from the source.
+# each list sorted.  [terminal] and [window] are the top-level keys
+# of the end-of-run record in stats_timeseries_close() and of the
+# record stats_timeseries_emit_window() builds out of its
+# stats_ts_emit_*() helpers.  Each key of the window record that
+# holds rows has a section named for it, the keys of those rows.  A
+# window record is only written once a run has passed 10000 ops, so
+# a quick dry-run rarely shows one; every section comes from the
+# source.
 #
 # Regenerate after a field-name change with:
 #   scripts/check-static/stats-periodic-jsonl-schema.sh --regen
@@ -58,4 +60,56 @@ trace_loss_delta
 trace_truncated
 trace_truncated_delta
 window_sec
+
+[by_strategy]
+pulls
+pulls_delta
+reward_calls
+reward_calls_delta
+reward_pc_edges
+reward_pc_edges_delta
+strategy
+
+[by_childop]
+calls_with_edges
+calls_with_edges_delta
+canary_active
+canary_promoted
+edges_clean
+edges_clean_delta
+edges_discovered
+edges_discovered_delta
+invocations
+invocations_delta
+kcov_op_attempts
+kcov_op_bracketed
+kcov_op_skipped_cmp
+kcov_op_skipped_inactive
+kcov_op_skipped_nested
+kcov_op_skipped_sample
+name
+op
+would_demote
+would_demote_delta
+would_promote
+would_promote_delta
+
+[per_syscall]
+arch
+attempted_calls
+cmp_hint_pc_wins
+cmp_hint_pc_wins_gained
+cmp_hyp_live_injected
+cmp_hyp_live_injected_gained
+cmp_injected
+cmp_injected_gained
+edges
+edges_gained
+kcov_calls
+local_edges
+local_edges_gained
+name
+nr
+remote_edges
+remote_edges_gained
 
