@@ -419,8 +419,15 @@ update this section to match `ls scripts/check-static/*.sh`.)
   first-drain scribble rejection, and recovery by rebase, including that
   a clock-like scribble never rebases.  Catches a red fixture before it
   escapes to the tree.
-- `syscall-metadata`: best-effort sanity on `struct syscallentry` --
-  ARG_RANGE arguments must declare low/high bounds.
+- `syscall-metadata`: sanity on the argument metadata of every `struct
+  syscallentry` in `syscalls/`.  An `ARG_RANGE` slot N must declare both
+  `.arg_params[N].range.low` and `.hi`, an `ARG_LIST` or `ARG_OP` slot N
+  must declare `.arg_params[N].list`, and `.num_args` is at most 6.  The
+  scan is textual, on comment-stripped source.  An entry whose `};` it
+  does not recognise is still checked, when the next entry starts or the
+  file ends, so an odd terminator cannot hide it.  It fails closed on too
+  few entries, and self-tests both directions on a planted tree, odd
+  terminators and comment-only slots and bounds included.
 - `syscall-table-numbers`: every entry of a syscall table sits at its
   syscall's number, the index `do_syscall()` issues.  With a kernel tree
   in `TRINITY_LINUS_SRC`, all six tables are numbered by their arch's
