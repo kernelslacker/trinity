@@ -26,31 +26,31 @@
 #define OVS_VPORT_VERSION	0x1
 #endif
 
-#ifndef OVS_DP_CMD_NEW
+#ifndef HAVE_OVS_DP_CMD_NEW
 #define OVS_DP_CMD_NEW		1
 #endif
 
-#ifndef OVS_DP_ATTR_NAME
+#ifndef HAVE_OVS_DP_ATTR_NAME
 #define OVS_DP_ATTR_NAME	1
 #endif
-#ifndef OVS_DP_ATTR_UPCALL_PID
+#ifndef HAVE_OVS_DP_ATTR_UPCALL_PID
 #define OVS_DP_ATTR_UPCALL_PID	2
 #endif
 
-#ifndef OVS_VPORT_CMD_NEW
+#ifndef HAVE_OVS_VPORT_CMD_NEW
 #define OVS_VPORT_CMD_NEW	1
 #endif
-#ifndef OVS_VPORT_CMD_DEL
+#ifndef HAVE_OVS_VPORT_CMD_DEL
 #define OVS_VPORT_CMD_DEL	2
 #endif
 
-#ifndef OVS_VPORT_TYPE_GRE
+#ifndef HAVE_OVS_VPORT_TYPE_GRE
 #define OVS_VPORT_TYPE_GRE	3
 #endif
-#ifndef OVS_VPORT_TYPE_VXLAN
+#ifndef HAVE_OVS_VPORT_TYPE_VXLAN
 #define OVS_VPORT_TYPE_VXLAN	4
 #endif
-#ifndef OVS_VPORT_TYPE_GENEVE
+#ifndef HAVE_OVS_VPORT_TYPE_GENEVE
 #define OVS_VPORT_TYPE_GENEVE	5
 #endif
 
@@ -60,35 +60,33 @@
  *   PORT_NO 1, TYPE 2, NAME 3, OPTIONS 4, UPCALL_PID 5, STATS 6,
  *   PAD 7, IFINDEX 8, NETNSID 9, UPCALL_STATS 10
  *
- * These are enum MEMBERS upstream, not macros, which is the trap: the
- * preprocessor cannot see an enum member, so #ifndef is always true and
- * the value below is not a fallback -- it is a macro that SHADOWS the
- * real enum in every translation unit that includes this header, on
- * every kernel, however new the installed uapi headers are.  A wrong
- * number here is therefore not "wrong on old systems", it is wrong
- * everywhere, silently, and it stays wrong because the shim is what the
- * compiler sees.
+ * These are enum MEMBERS upstream, not macros, so the preprocessor cannot
+ * see them and #ifndef cannot tell whether the installed uapi header has
+ * one: configure compile-tests each and emits HAVE_<SYMBOL>, and the value
+ * below is a fallback only where the header lacks the member.  A wrong
+ * number here is wrong on exactly those hosts, so it has to match the
+ * upstream enum.
  */
-#ifndef OVS_VPORT_ATTR_PORT_NO
+#ifndef HAVE_OVS_VPORT_ATTR_PORT_NO
 #define OVS_VPORT_ATTR_PORT_NO	1
 #endif
-#ifndef OVS_VPORT_ATTR_TYPE
+#ifndef HAVE_OVS_VPORT_ATTR_TYPE
 #define OVS_VPORT_ATTR_TYPE	2
 #endif
-#ifndef OVS_VPORT_ATTR_NAME
+#ifndef HAVE_OVS_VPORT_ATTR_NAME
 #define OVS_VPORT_ATTR_NAME	3
 #endif
-#ifndef OVS_VPORT_ATTR_OPTIONS
+#ifndef HAVE_OVS_VPORT_ATTR_OPTIONS
 #define OVS_VPORT_ATTR_OPTIONS	4
 #endif
-#ifndef OVS_VPORT_ATTR_UPCALL_PID
+#ifndef HAVE_OVS_VPORT_ATTR_UPCALL_PID
 #define OVS_VPORT_ATTR_UPCALL_PID	5
 #endif
 
-#ifndef OVS_TUNNEL_ATTR_DST_PORT
+#ifndef HAVE_OVS_TUNNEL_ATTR_DST_PORT
 #define OVS_TUNNEL_ATTR_DST_PORT	1
 #endif
 
-#ifndef OVS_PACKET_ATTR_UPCALL_PID
+#ifndef HAVE_OVS_PACKET_ATTR_UPCALL_PID
 #define OVS_PACKET_ATTR_UPCALL_PID	12
 #endif

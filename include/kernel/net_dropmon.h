@@ -19,100 +19,100 @@
  * so the wire-format ids the kernel parses match the ones the
  * generator emits.
  */
-#ifndef NET_DM_CMD_ALERT
+#ifndef HAVE_NET_DM_CMD_ALERT
 #define NET_DM_CMD_ALERT			1
 #endif
-#ifndef NET_DM_CMD_CONFIG
+#ifndef HAVE_NET_DM_CMD_CONFIG
 #define NET_DM_CMD_CONFIG			2
 #endif
-#ifndef NET_DM_CMD_START
+#ifndef HAVE_NET_DM_CMD_START
 #define NET_DM_CMD_START			3
 #endif
-#ifndef NET_DM_CMD_STOP
+#ifndef HAVE_NET_DM_CMD_STOP
 #define NET_DM_CMD_STOP				4
 #endif
-#ifndef NET_DM_CMD_PACKET_ALERT
+#ifndef HAVE_NET_DM_CMD_PACKET_ALERT
 #define NET_DM_CMD_PACKET_ALERT			5
 #endif
-#ifndef NET_DM_CMD_CONFIG_GET
+#ifndef HAVE_NET_DM_CMD_CONFIG_GET
 #define NET_DM_CMD_CONFIG_GET			6
 #endif
-#ifndef NET_DM_CMD_CONFIG_NEW
+#ifndef HAVE_NET_DM_CMD_CONFIG_NEW
 #define NET_DM_CMD_CONFIG_NEW			7
 #endif
-#ifndef NET_DM_CMD_STATS_GET
+#ifndef HAVE_NET_DM_CMD_STATS_GET
 #define NET_DM_CMD_STATS_GET			8
 #endif
-#ifndef NET_DM_CMD_STATS_NEW
+#ifndef HAVE_NET_DM_CMD_STATS_NEW
 #define NET_DM_CMD_STATS_NEW			9
 #endif
 
-#ifndef NET_DM_ATTR_ALERT_MODE
+#ifndef HAVE_NET_DM_ATTR_ALERT_MODE
 #define NET_DM_ATTR_ALERT_MODE			1
 #endif
-#ifndef NET_DM_ATTR_PC
+#ifndef HAVE_NET_DM_ATTR_PC
 #define NET_DM_ATTR_PC				2
 #endif
-#ifndef NET_DM_ATTR_SYMBOL
+#ifndef HAVE_NET_DM_ATTR_SYMBOL
 #define NET_DM_ATTR_SYMBOL			3
 #endif
-#ifndef NET_DM_ATTR_IN_PORT
+#ifndef HAVE_NET_DM_ATTR_IN_PORT
 #define NET_DM_ATTR_IN_PORT			4
 #endif
-#ifndef NET_DM_ATTR_TIMESTAMP
+#ifndef HAVE_NET_DM_ATTR_TIMESTAMP
 #define NET_DM_ATTR_TIMESTAMP			5
 #endif
-#ifndef NET_DM_ATTR_PROTO
+#ifndef HAVE_NET_DM_ATTR_PROTO
 #define NET_DM_ATTR_PROTO			6
 #endif
-#ifndef NET_DM_ATTR_PAYLOAD
+#ifndef HAVE_NET_DM_ATTR_PAYLOAD
 #define NET_DM_ATTR_PAYLOAD			7
 #endif
-#ifndef NET_DM_ATTR_PAD
+#ifndef HAVE_NET_DM_ATTR_PAD
 #define NET_DM_ATTR_PAD				8
 #endif
-#ifndef NET_DM_ATTR_TRUNC_LEN
+#ifndef HAVE_NET_DM_ATTR_TRUNC_LEN
 #define NET_DM_ATTR_TRUNC_LEN			9
 #endif
-#ifndef NET_DM_ATTR_ORIG_LEN
+#ifndef HAVE_NET_DM_ATTR_ORIG_LEN
 #define NET_DM_ATTR_ORIG_LEN			10
 #endif
-#ifndef NET_DM_ATTR_QUEUE_LEN
+#ifndef HAVE_NET_DM_ATTR_QUEUE_LEN
 #define NET_DM_ATTR_QUEUE_LEN			11
 #endif
-#ifndef NET_DM_ATTR_STATS
+#ifndef HAVE_NET_DM_ATTR_STATS
 #define NET_DM_ATTR_STATS			12
 #endif
-#ifndef NET_DM_ATTR_HW_STATS
+#ifndef HAVE_NET_DM_ATTR_HW_STATS
 #define NET_DM_ATTR_HW_STATS			13
 #endif
-#ifndef NET_DM_ATTR_ORIGIN
+#ifndef HAVE_NET_DM_ATTR_ORIGIN
 #define NET_DM_ATTR_ORIGIN			14
 #endif
-#ifndef NET_DM_ATTR_HW_TRAP_GROUP_NAME
+#ifndef HAVE_NET_DM_ATTR_HW_TRAP_GROUP_NAME
 #define NET_DM_ATTR_HW_TRAP_GROUP_NAME		15
 #endif
-#ifndef NET_DM_ATTR_HW_TRAP_NAME
+#ifndef HAVE_NET_DM_ATTR_HW_TRAP_NAME
 #define NET_DM_ATTR_HW_TRAP_NAME		16
 #endif
-#ifndef NET_DM_ATTR_HW_ENTRIES
+#ifndef HAVE_NET_DM_ATTR_HW_ENTRIES
 #define NET_DM_ATTR_HW_ENTRIES			17
 #endif
-#ifndef NET_DM_ATTR_HW_ENTRY
+#ifndef HAVE_NET_DM_ATTR_HW_ENTRY
 #define NET_DM_ATTR_HW_ENTRY			18
 #endif
-#ifndef NET_DM_ATTR_HW_TRAP_COUNT
+#ifndef HAVE_NET_DM_ATTR_HW_TRAP_COUNT
 #define NET_DM_ATTR_HW_TRAP_COUNT		19
 #endif
-#ifndef NET_DM_ATTR_SW_DROPS
+#ifndef HAVE_NET_DM_ATTR_SW_DROPS
 #define NET_DM_ATTR_SW_DROPS			20
 #endif
-#ifndef NET_DM_ATTR_HW_DROPS
+#ifndef HAVE_NET_DM_ATTR_HW_DROPS
 #define NET_DM_ATTR_HW_DROPS			21
 #endif
-#ifndef NET_DM_ATTR_FLOW_ACTION_COOKIE
+#ifndef HAVE_NET_DM_ATTR_FLOW_ACTION_COOKIE
 #define NET_DM_ATTR_FLOW_ACTION_COOKIE		22
 #endif
-#ifndef NET_DM_ATTR_REASON
+#ifndef HAVE_NET_DM_ATTR_REASON
 #define NET_DM_ATTR_REASON			23
 #endif

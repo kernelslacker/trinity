@@ -27,25 +27,25 @@
 #ifndef PSP_FAMILY_NAME
 #define PSP_FAMILY_NAME			"psp"
 #endif
-#ifndef PSP_CMD_DEV_GET
+#ifndef HAVE_PSP_CMD_DEV_GET
 #define PSP_CMD_DEV_GET			1
 #endif
-#ifndef PSP_CMD_KEY_ROTATE
+#ifndef HAVE_PSP_CMD_KEY_ROTATE
 #define PSP_CMD_KEY_ROTATE		6
 #endif
-#ifndef PSP_CMD_TX_ASSOC
+#ifndef HAVE_PSP_CMD_TX_ASSOC
 #define PSP_CMD_TX_ASSOC		9
 #endif
-#ifndef PSP_A_DEV_ID
+#ifndef HAVE_PSP_A_DEV_ID
 #define PSP_A_DEV_ID			1
 #endif
-#ifndef PSP_A_ASSOC_DEV_ID
+#ifndef HAVE_PSP_A_ASSOC_DEV_ID
 #define PSP_A_ASSOC_DEV_ID		1
 #endif
-#ifndef PSP_A_ASSOC_VERSION
+#ifndef HAVE_PSP_A_ASSOC_VERSION
 #define PSP_A_ASSOC_VERSION		2
 #endif
-#ifndef PSP_A_ASSOC_SOCK_FD
+#ifndef HAVE_PSP_A_ASSOC_SOCK_FD
 #define PSP_A_ASSOC_SOCK_FD		5
 #endif
 
@@ -59,67 +59,67 @@
 #ifndef PSP_FAMILY_VERSION
 #define PSP_FAMILY_VERSION		1
 #endif
-#ifndef PSP_CMD_DEV_SET
+#ifndef HAVE_PSP_CMD_DEV_SET
 #define PSP_CMD_DEV_SET			4
 #endif
-#ifndef PSP_CMD_RX_ASSOC
+#ifndef HAVE_PSP_CMD_RX_ASSOC
 #define PSP_CMD_RX_ASSOC		8
 #endif
-#ifndef PSP_CMD_GET_STATS
+#ifndef HAVE_PSP_CMD_GET_STATS
 #define PSP_CMD_GET_STATS		10
 #endif
-#ifndef PSP_A_DEV_IFINDEX
+#ifndef HAVE_PSP_A_DEV_IFINDEX
 #define PSP_A_DEV_IFINDEX		2
 #endif
-#ifndef PSP_A_DEV_PSP_VERSIONS_CAP
+#ifndef HAVE_PSP_A_DEV_PSP_VERSIONS_CAP
 #define PSP_A_DEV_PSP_VERSIONS_CAP	3
 #endif
-#ifndef PSP_A_DEV_PSP_VERSIONS_ENA
+#ifndef HAVE_PSP_A_DEV_PSP_VERSIONS_ENA
 #define PSP_A_DEV_PSP_VERSIONS_ENA	4
 #endif
-#ifndef PSP_A_ASSOC_RX_KEY
+#ifndef HAVE_PSP_A_ASSOC_RX_KEY
 #define PSP_A_ASSOC_RX_KEY		3
 #endif
-#ifndef PSP_A_ASSOC_TX_KEY
+#ifndef HAVE_PSP_A_ASSOC_TX_KEY
 #define PSP_A_ASSOC_TX_KEY		4
 #endif
-#ifndef PSP_A_KEYS_KEY
+#ifndef HAVE_PSP_A_KEYS_KEY
 #define PSP_A_KEYS_KEY			1
 #endif
-#ifndef PSP_A_KEYS_SPI
+#ifndef HAVE_PSP_A_KEYS_SPI
 #define PSP_A_KEYS_SPI			2
 #endif
-#ifndef PSP_A_STATS_DEV_ID
+#ifndef HAVE_PSP_A_STATS_DEV_ID
 #define PSP_A_STATS_DEV_ID		1
 #endif
-#ifndef PSP_A_STATS_KEY_ROTATIONS
+#ifndef HAVE_PSP_A_STATS_KEY_ROTATIONS
 #define PSP_A_STATS_KEY_ROTATIONS	2
 #endif
-#ifndef PSP_A_STATS_STALE_EVENTS
+#ifndef HAVE_PSP_A_STATS_STALE_EVENTS
 #define PSP_A_STATS_STALE_EVENTS	3
 #endif
-#ifndef PSP_A_STATS_RX_PACKETS
+#ifndef HAVE_PSP_A_STATS_RX_PACKETS
 #define PSP_A_STATS_RX_PACKETS		4
 #endif
-#ifndef PSP_A_STATS_RX_BYTES
+#ifndef HAVE_PSP_A_STATS_RX_BYTES
 #define PSP_A_STATS_RX_BYTES		5
 #endif
-#ifndef PSP_A_STATS_RX_AUTH_FAIL
+#ifndef HAVE_PSP_A_STATS_RX_AUTH_FAIL
 #define PSP_A_STATS_RX_AUTH_FAIL	6
 #endif
-#ifndef PSP_A_STATS_RX_ERROR
+#ifndef HAVE_PSP_A_STATS_RX_ERROR
 #define PSP_A_STATS_RX_ERROR		7
 #endif
-#ifndef PSP_A_STATS_RX_BAD
+#ifndef HAVE_PSP_A_STATS_RX_BAD
 #define PSP_A_STATS_RX_BAD		8
 #endif
-#ifndef PSP_A_STATS_TX_PACKETS
+#ifndef HAVE_PSP_A_STATS_TX_PACKETS
 #define PSP_A_STATS_TX_PACKETS		9
 #endif
-#ifndef PSP_A_STATS_TX_BYTES
+#ifndef HAVE_PSP_A_STATS_TX_BYTES
 #define PSP_A_STATS_TX_BYTES		10
 #endif
-#ifndef PSP_A_STATS_TX_ERROR
+#ifndef HAVE_PSP_A_STATS_TX_ERROR
 #define PSP_A_STATS_TX_ERROR		11
 #endif
 
@@ -127,10 +127,10 @@
  * new PSP association on a socket bound to a PSP-capable netdev, and
  * DEV_DISASSOC tears it back down.  Values continue the enum after
  * PSP_CMD_GET_STATS (=10) at the next available slots. */
-#ifndef PSP_CMD_DEV_ASSOC
+#ifndef HAVE_PSP_CMD_DEV_ASSOC
 #define PSP_CMD_DEV_ASSOC		11
 #endif
-#ifndef PSP_CMD_DEV_DISASSOC
+#ifndef HAVE_PSP_CMD_DEV_DISASSOC
 #define PSP_CMD_DEV_DISASSOC		12
 #endif
 

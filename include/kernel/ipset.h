@@ -22,22 +22,22 @@
  * BITMASK for the bitmask netmask work; INITVAL / BUCKETSIZE reused
  * the long-unused IPSET_ATTR_GC / IPSET_ATTR_PROBES slots.
  */
-#ifndef IPSET_ATTR_CADT_LINENO
+#ifndef HAVE_IPSET_ATTR_CADT_LINENO
 #define IPSET_ATTR_CADT_LINENO	9
 #endif
-#ifndef IPSET_ATTR_MARK
+#ifndef HAVE_IPSET_ATTR_MARK
 #define IPSET_ATTR_MARK		10
 #endif
-#ifndef IPSET_ATTR_MARKMASK
+#ifndef HAVE_IPSET_ATTR_MARKMASK
 #define IPSET_ATTR_MARKMASK	11
 #endif
-#ifndef IPSET_ATTR_BITMASK
+#ifndef HAVE_IPSET_ATTR_BITMASK
 #define IPSET_ATTR_BITMASK	12
 #endif
-#ifndef IPSET_ATTR_INITVAL
+#ifndef HAVE_IPSET_ATTR_INITVAL
 #define IPSET_ATTR_INITVAL	17
 #endif
-#ifndef IPSET_ATTR_BUCKETSIZE
+#ifndef HAVE_IPSET_ATTR_BUCKETSIZE
 #define IPSET_ATTR_BUCKETSIZE	21
 #endif
 
@@ -46,30 +46,30 @@
  * (ETHER=17 collides with INITVAL=17, NAME=18 with HASHSIZE=18, etc.)
  * because the kernel matches by policy per nest, not by global id.
  */
-#ifndef IPSET_ATTR_ETHER
+#ifndef HAVE_IPSET_ATTR_ETHER
 #define IPSET_ATTR_ETHER	17
 #endif
-#ifndef IPSET_ATTR_NAME
+#ifndef HAVE_IPSET_ATTR_NAME
 #define IPSET_ATTR_NAME		18
 #endif
-#ifndef IPSET_ATTR_NAMEREF
+#ifndef HAVE_IPSET_ATTR_NAMEREF
 #define IPSET_ATTR_NAMEREF	19
 #endif
-#ifndef IPSET_ATTR_IP2
+#ifndef HAVE_IPSET_ATTR_IP2
 #define IPSET_ATTR_IP2		20
 #endif
-#ifndef IPSET_ATTR_CIDR2
+#ifndef HAVE_IPSET_ATTR_CIDR2
 #define IPSET_ATTR_CIDR2	21
 #endif
-#ifndef IPSET_ATTR_IP2_TO
+#ifndef HAVE_IPSET_ATTR_IP2_TO
 #define IPSET_ATTR_IP2_TO	22
 #endif
-#ifndef IPSET_ATTR_IFACE
+#ifndef HAVE_IPSET_ATTR_IFACE
 #define IPSET_ATTR_IFACE	23
 #endif
 
 /* Inner IPSET_ATTR_IPADDR nested block. */
-#ifndef IPSET_ATTR_IPADDR_IPV6
+#ifndef HAVE_IPSET_ATTR_IPADDR_IPV6
 #define IPSET_ATTR_IPADDR_IPV6	2
 #endif
 
