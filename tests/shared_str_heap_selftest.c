@@ -6,6 +6,7 @@
  * Covers every bucket plus the provenance gates for non-LIVE pointers.
  */
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -278,6 +279,37 @@ static void bucket_roundtrip(void)
 	}
 }
 
+/*
+ * Huge sizes fail instead of wrapping: SIZE_MAX rounds down to nothing
+ * on a fresh heap, and a near-SIZE_MAX request against an exhausted heap
+ * wraps the bump cursor past the capacity check.  Either way the heap
+ * stays usable after, and later suites get a fresh heap.
+ */
+static void huge_sizes_fail_cleanly(void)
+{
+	void *p;
+
+	shared_str_heap_reset_for_test();
+	p = alloc_shared_str(SIZE_MAX);
+	if (p != NULL)
+		fail("SIZE_MAX alloc should fail", SIZE_MAX, NULL, p);
+	p = alloc_shared_str(SIZE_MAX - 7);
+	if (p != NULL)
+		fail("SIZE_MAX-7 alloc should fail", SIZE_MAX - 7, NULL, p);
+	p = alloc_shared_str(1);
+	if (p == NULL)
+		fail("heap unusable after huge-size rejects", 1, NULL, NULL);
+
+	while ((p = alloc_shared_str(1024)) != NULL)
+		;
+	p = alloc_shared_str(SIZE_MAX - 7);
+	if (p != NULL)
+		fail("huge alloc against an exhausted heap should fail",
+		     SIZE_MAX - 7, NULL, p);
+
+	shared_str_heap_reset_for_test();
+}
+
 void shared_str_heap_free_size_check(void);
 
 void shared_str_heap_free_size_check(void)
@@ -350,4 +382,6 @@ void shared_str_heap_free_size_check(void)
 
 	/* Case 4: round-trip across every bucket. */
 	bucket_roundtrip();
+
+	huge_sizes_fail_cleanly();
 }

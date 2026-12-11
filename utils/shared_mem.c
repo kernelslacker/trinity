@@ -406,7 +406,14 @@ void *alloc_shared_page_aligned(size_t inner_size, size_t *out_rounded_len)
 		exit(EXIT_FAILURE);
 	}
 
-	rounded = (inner_size + (size_t)page_size - 1) & (size_t)PAGE_MASK;
+	/* Fail a size that wraps the round-up: the caller treats the
+	 * mapping as inner_size bytes, not the rounded length. */
+	if (__builtin_add_overflow(inner_size, (size_t)page_size - 1, &rounded)) {
+		outputerr("alloc_shared_page_aligned: inner=%zu wraps the page round-up\n",
+			  inner_size);
+		exit(EXIT_FAILURE);
+	}
+	rounded &= (size_t)PAGE_MASK;
 
 	ret = mmap(NULL, rounded, PROT_READ | PROT_WRITE,
 		   MAP_ANON | MAP_SHARED, -1, 0);

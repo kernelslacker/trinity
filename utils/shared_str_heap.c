@@ -159,8 +159,11 @@ void * alloc_shared_str(size_t size)
 	/* Round up so each allocation starts pointer-aligned.  The
 	 * primitive is generic -- strings don't need it, but the
 	 * empty-buffer callers (perf_event_attr) do, and one rule keeps
-	 * the accounting simple. */
-	size = (size + sizeof(void *) - 1) & ~(sizeof(void *) - 1);
+	 * the accounting simple.  Fail a size that wraps the rounding:
+	 * the caller copies the size it passed, not the rounded one. */
+	if (__builtin_add_overflow(size, sizeof(void *) - 1, &size))
+		return NULL;
+	size &= ~(sizeof(void *) - 1);
 
 	/* Try the freelist before touching the bump cursor. */
 	bucket = shared_freelist_bucket(size);
@@ -194,8 +197,10 @@ void * alloc_shared_str(size_t size)
 	 * needed on the bump cursor. */
 	old_used = __atomic_load_n(&sss->heap_used, __ATOMIC_RELAXED);
 	do {
-		new_used = old_used + size;
-		if (new_used > shared_str_heap_capacity) {
+		/* Checked add: a wrapped sum would pass the capacity
+		 * comparison below and memset past the heap. */
+		if (__builtin_add_overflow(old_used, size, &new_used) ||
+		    new_used > shared_str_heap_capacity) {
 			outputerr("alloc_shared_str: heap exhausted "
 				  "(cap %zu, used %zu, req %zu)\n",
 				  shared_str_heap_capacity, old_used, size);

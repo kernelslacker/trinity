@@ -102,10 +102,10 @@ void *alloc_shared_page_aligned(size_t inner_size, size_t *out_rounded_len)
  * Checked size = a * b for allocation call sites with a variable
  * count multiplier (max_children, files_in_index, syscall table size).
  * Returns true and writes the product when it fits in size_t; returns
- * false on overflow without touching *out.  Callers are expected to
- * outputerr() and bail on a false return -- truncated size would let
- * a downstream alloc succeed with a buffer too small for the indexing
- * the caller is about to do.
+ * false on overflow, leaving the wrapped low bits in *out.  Callers are
+ * expected to outputerr() and bail on a false return -- truncated size
+ * would let a downstream alloc succeed with a buffer too small for the
+ * indexing the caller is about to do.
  */
 bool shared_size_mul(size_t a, size_t b, size_t *out);
 void * alloc_shared_str(size_t size) __must_check;
