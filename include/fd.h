@@ -207,6 +207,8 @@ static inline void for_each_fd_arg(const struct syscallentry *entry,
 	mask = entry->fd_arg_mask;
 	if (entry->argtype[0] == ARG_SOCKETINFO)
 		mask |= 0x01;
+	/* args[] has six slots: a stray bit 6 or 7 would index past it. */
+	mask &= 0x3f;
 
 	while (mask != 0) {
 		unsigned int slot = (unsigned int)__builtin_ctz(mask);

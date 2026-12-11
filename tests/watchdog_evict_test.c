@@ -3,7 +3,9 @@
  * (main/reap-watchdog.c): __do_syscall() stamps which fd arguments hold an
  * fd the child inherited from the pool, with no stale stamp while a call is
  * vetted, and the watchdog retires the parent's object for those alone, as
- * any other number is the child's own.
+ * any other number is the child's own.  The walk over a call's fd arguments
+ * those paths share keeps to the six argument slots, whatever bits an
+ * entry's mask carries.
  */
 
 #include <stdbool.h>
@@ -13,6 +15,7 @@
 
 #include "child.h"
 #include "debug.h"		/* BUG */
+#include "fd.h"			/* for_each_fd_arg */
 #include "main-internal.h"	/* check_children_progressing */
 #include "objects.h"		/* struct fd_hash_entry */
 #include "pids.h"
@@ -145,8 +148,35 @@ static void watchdog_evicts_inherited_fds_only(void)
 	fake_parent_reset();
 }
 
+static unsigned int walked_slots;
+
+static void note_walked_slot(int fd, unsigned int slot, void *ctx)
+{
+	(void)fd;
+	(void)ctx;
+	walked_slots |= 1U << slot;
+}
+
+/* A mask bit past the six argument slots names no slot.  The words after
+ * the six hold fds a walk of those bits would take. */
+static void fd_arg_walk_keeps_to_six_slots(void)
+{
+	static const struct syscallentry entry = {
+		.name = "probe", .num_args = 1,
+		.argtype = { [0] = ARG_FD }, .fd_arg_mask = 0xc1,
+	};
+	unsigned long args[8] = { 3, 3, 3, 3, 3, 3, 3, 3 };
+
+	fake_parent_reset();
+	walked_slots = 0;
+	for_each_fd_arg(&entry, args, note_walked_slot, NULL);
+	if (walked_slots != 0x01)
+		BUG("watchdog evict: the fd argument walk went past the six slots");
+}
+
 void watchdog_evict_self_check(void);
 void watchdog_evict_self_check(void)
 {
 	watchdog_evicts_inherited_fds_only();
+	fd_arg_walk_keeps_to_six_slots();
 }
