@@ -323,15 +323,6 @@ bool df_tracked_free_checked(void *ptr, enum tracked_free_site site)
 	}
 
 	switch (site) {
-	case TRACKED_FREE_SITE_RING_EVICT:
-		c = this_child();
-		if (c != NULL && c->stats_ring != NULL)
-			stats_ring_enqueue(c->stats_ring,
-					   STATS_FIELD_RING_EVICTION_CORRUPT,
-					   0, 1);
-		else
-			parent_stats.ring_eviction_corrupt++;
-		break;
 	case TRACKED_FREE_SITE_RING_DRAIN:
 	case TRACKED_FREE_SITE_GEN_RETIRE:
 		/* Both drains route consume-miss attribution through the

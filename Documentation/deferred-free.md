@@ -170,9 +170,9 @@ back to `free()`.  `df_alloc_track_consume()` scans the authoritative
 `df_alloc_track[]` array and clears the matching slot on a hit; only a true
 return is proof that `__zmalloc()` currently owns `@ptr`.  On a miss the
 caller is about to free something the heap does not own -- swallow the
-`free()` and bump the per-site corrupt/untracked counter so existing
-telemetry granularity (`ring_eviction_corrupt` vs `deferred_free_corrupt_ptr`
-vs `deferred_free_reject_untracked`) is preserved.
+`free()` and bump the per-site counter: `deferred_free_corrupt_ptr` for the
+ring drain and the arena retire, `deferred_free_reject_untracked` for the
+immediate frees.
 
 Why not gate on `alloc_track_lookup()`?  `lookup` is a value-keyed hash
 prefilter that can stay true after the backing `df_alloc_track[]` slot has been

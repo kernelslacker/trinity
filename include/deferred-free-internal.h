@@ -158,7 +158,6 @@ struct gen_arena_region {
  * is charged to the counter of the path that made it.
  */
 enum tracked_free_site {
-	TRACKED_FREE_SITE_RING_EVICT,	/* ring_evict_oldest_safe */
 	TRACKED_FREE_SITE_RING_DRAIN,	/* free_ring_entry */
 	TRACKED_FREE_SITE_IMMEDIATE,	/* tracked_free_now + enqueue immediate-free fallbacks */
 	TRACKED_FREE_SITE_GEN_RETIRE,	/* gen_arena_retire_one -- generation-arena drain */
