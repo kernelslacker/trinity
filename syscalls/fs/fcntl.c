@@ -417,6 +417,15 @@ static void sanitise_fcntl(struct syscallrecord *rec)
 		rec->flags |= REEXEC_OK;
 		break;
 
+	/* arg = fd, which the kernel compares with the call's own: hand it
+	 * that fd half the time, so the query can answer 1. */
+	case F_DUPFD_QUERY:
+		rec->a3 = RAND_BOOL() ? rec->a1 : (unsigned long) get_random_fd();
+		/* Scalar-only arm: a3 is a fd int.  See REEXEC_OK contract
+		 * in include/syscall.h. */
+		rec->flags |= REEXEC_OK;
+		break;
+
 	case F_SETLEASE:
 	case F_GETLEASE:
 		fcntl_lease(rec);
@@ -436,6 +445,7 @@ static void sanitise_fcntl(struct syscallrecord *rec)
 	case F_GETPIPE_SZ:
 	case F_GETOWNER_UIDS:
 	case F_GET_SEALS:
+	case F_CREATED_QUERY:
 		rec->flags |= REEXEC_OK;
 		break;
 
@@ -489,12 +499,6 @@ static void sanitise_fcntl(struct syscallrecord *rec)
 
 	case F_ADD_SEALS:
 		fcntl_seals(rec);
-		break;
-
-	/* arg = (int *) */
-	case F_DUPFD_QUERY:
-	case F_CREATED_QUERY:
-		avoid_shared_buffer_out(&rec->a3, sizeof(int));
 		break;
 
 	case F_NOTIFY:

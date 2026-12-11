@@ -7,7 +7,8 @@
  * and the packed struct compat_flock64 for the F_OFD_ cmds, whose l_start
  * and l_len sit at other offsets than the native struct's.  Also checks
  * every cmd the sanitiser has an arm for is drawn by the picker tiers, so
- * no arm is reachable only on a 2^-32 draw.
+ * no arm is reachable only on a 2^-32 draw, and that F_DUPFD_QUERY's
+ * argument is an fd.
  */
 
 #include <limits.h>
@@ -214,6 +215,41 @@ static void cmd_coverage(void)
 	}
 }
 
+/*
+ * F_DUPFD_QUERY's argument is an fd the kernel compares with the call's
+ * own: the sanitiser hands it the call's fd, so the query can answer 1,
+ * or a pool fd, and both turn up.  The two are told apart by number.
+ */
+static void dupfd_query_gets_an_fd(void)
+{
+	const unsigned long call_fd = 5, pool_fd = 4;
+	struct syscallrecord *rec = &child.syscall;
+	unsigned int i, own = 0, pool = 0;
+	int saved_fd = fake_random_fd;
+
+	fake_random_fd = (int) pool_fd;
+	fake_this_child = &child;
+
+	for (i = 0; i < ROUNDS; i++) {
+		memset(rec, 0, sizeof(*rec));
+		rec->a1 = call_fd;
+		syscall_fcntl.sanitise(rec);
+		if (rec->a2 != F_DUPFD_QUERY)
+			continue;
+		if (rec->a3 == call_fd)
+			own++;
+		else if (rec->a3 == pool_fd)
+			pool++;
+		else
+			BUG("fcntl: F_DUPFD_QUERY was handed something other than an fd");
+	}
+	fake_this_child = NULL;
+	fake_random_fd = saved_fd;
+
+	if (own == 0 || pool == 0)
+		BUG("fcntl: F_DUPFD_QUERY never got the call's fd, or never a pool fd");
+}
+
 void fcntl_lock_self_check(void);
 void fcntl_lock_self_check(void)
 {
@@ -228,6 +264,7 @@ void fcntl_lock_self_check(void)
 	lock_requests(true);
 #endif
 	cmd_coverage();
+	dupfd_query_gets_an_fd();
 
 	fake_pid_draws = false;
 	fake_random_fd = -1;
