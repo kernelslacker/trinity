@@ -363,8 +363,10 @@ static size_t build_one_nlmsg(unsigned char *msg, size_t offset, size_t buflen,
 	uint64_t once_used = 0;
 
 	/* Floor: nlmsghdr + genlmsghdr + a small per-family fixed header.
-	 * Real buffers are >=1280 bytes so this is just a sanity gate. */
-	if (offset + NLMSG_HDRLEN + 8 > buflen)
+	 * Real buffers are >=1280 bytes so this is just a sanity gate.
+	 * Subtraction form, offset >= buflen first: unlike the sum, it
+	 * cannot wrap, even for a garbage offset near SIZE_MAX. */
+	if (offset >= buflen || buflen - offset < NLMSG_HDRLEN + 8)
 		return offset;
 
 	/* One message in ten is chaos: its flags are a random word and, for
