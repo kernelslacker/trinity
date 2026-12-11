@@ -1,6 +1,7 @@
 #pragma once
 
 #include <sys/types.h>
+#include <time.h>
 
 #include "pre_crash_ring.h"	/* pre_crash_emit_fn */
 
@@ -39,10 +40,19 @@ enum kmsg_event_kind {
 #define KMSG_HOLD_MAX_RECORDS	8
 #define KMSG_HOLD_RECORD_LEN	1024
 
+/*
+ * Seconds between the pre-crash dumps of RCU stalls.  A stall that
+ * persists is reported again every 3 * rcu_cpu_stall_timeout + 3 jiffies
+ * (kernel/rcu/tree_stall.h), about 63 s at the default timeout of 21 s,
+ * so this spans several repeats.
+ */
+#define KMSG_RCU_DUMP_INTERVAL_S	300
+
 /* What the helper carries from one /dev/kmsg record to the next. */
 struct kmsg_follow {
 	unsigned int follow_remaining;	/* records left in the window a trigger opened */
 	unsigned int held;		/* records in hold[]; 0 when nothing is held */
+	time_t rcu_dumped_at;		/* CLOCK_MONOTONIC second of the last RCU stall's dump; 0 before the first */
 	char hold[KMSG_HOLD_MAX_RECORDS][KMSG_HOLD_RECORD_LEN];
 };
 

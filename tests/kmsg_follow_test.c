@@ -5,15 +5,20 @@
  * come out ahead of the banner, and a message the classifier knows must
  * decide the event's kind.  A "cut here" run that meets no trigger
  * within the hold's bound is dropped, and a record outside any report is
- * not emitted.
+ * not emitted.  An RCU stall that persists is reported again and again:
+ * the first report dumps the pre-crash rings, a repeat within
+ * KMSG_RCU_DUMP_INTERVAL_S does not, and no other kind waits on it.
  */
 
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "debug.h"		/* BUG */
 #include "kmsg-monitor.h"
+
+#include "fake_parent.h"	/* fake_clock_start, fake_parent_reset */
 
 #define CUT_HERE	"------------[ cut here ]------------"
 
@@ -84,6 +89,67 @@ static void check_warn(const char *message, enum kmsg_event_kind kind)
 	expect(message, want);
 }
 
+/*
+ * Five reports on a clock that sleep() steers.  An RCU stall dumps; its
+ * repeat 63 s on, the kernel's default cadence, does not, nor does one a
+ * second short of the interval; a WARN in between dumps whatever the
+ * stall's timer says; a stall at the end of the interval dumps again.
+ * Each keeps its banner.  The records between two reports, which close
+ * the window the first opened, are not fed.
+ */
+static void check_rcu_stalls(void)
+{
+	static const char stall[] =
+		"rcu: INFO: rcu_preempt self-detected stall on CPU";
+	static const char warn[] =
+		"WARNING: lib/x.c:28 at x+0x13e/0x210, CPU#2: trinity-c3/1234";
+	char want[1024];
+
+	fake_clock_start();
+
+	feed(stall);
+	if (dumps != 1)
+		BUG("kmsg follow: the first RCU stall did not dump the rings");
+
+	/* The kernel's repeat, at its default cadence. */
+	sleep(63);
+	st.follow_remaining = 0;
+	feed(stall);
+	if (dumps != 1)
+		BUG("kmsg follow: an RCU stall's repeat within the interval dumped");
+
+	st.follow_remaining = 0;
+	feed(warn);
+	if (dumps != 2)
+		BUG("kmsg follow: a WARN within an RCU stall's interval did not dump");
+
+	sleep(KMSG_RCU_DUMP_INTERVAL_S - 63 - 1);
+	st.follow_remaining = 0;
+	feed(stall);
+	if (dumps != 2)
+		BUG("kmsg follow: an RCU stall a second short of the interval dumped");
+
+	sleep(1);
+	st.follow_remaining = 0;
+	feed(stall);
+	if (dumps != 3)
+		BUG("kmsg follow: an RCU stall at the end of the interval did not dump");
+
+	snprintf(want, sizeof(want),
+		 "KMSG: {event:%d, banner:\"%s\"}\n"
+		 "KMSG: {event:%d, banner:\"%s\"}\n"
+		 "KMSG: {event:%d, banner:\"%s\"}\n"
+		 "KMSG: {event:%d, banner:\"%s\"}\n"
+		 "KMSG: {event:%d, banner:\"%s\"}\n",
+		 (int) KMSG_RCU, stall, (int) KMSG_RCU, stall,
+		 (int) KMSG_WARN, warn, (int) KMSG_RCU, stall,
+		 (int) KMSG_RCU, stall);
+	expect("RCU stalls and a WARN among them", want);
+
+	/* Stop the fake clock for later suites. */
+	fake_parent_reset();
+}
+
 void kmsg_follow_self_check(void);
 void kmsg_follow_self_check(void)
 {
@@ -107,4 +173,6 @@ void kmsg_follow_self_check(void)
 	/* Outside any report, a record is not emitted. */
 	feed("eth0: link up");
 	expect("a lone record", "");
+
+	check_rcu_stalls();
 }

@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "kcov.h"		/* kcov_shm */
@@ -233,6 +234,22 @@ static void kmsg_hold(struct kmsg_follow *st, const char *body)
 	st->held++;
 }
 
+/*
+ * Whether the dump an RCU stall calls for is due, that is, none was made
+ * in the last KMSG_RCU_DUMP_INTERVAL_S; a due one is counted as made.
+ */
+static bool rcu_dump_due(struct kmsg_follow *st)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	if (st->rcu_dumped_at != 0 &&
+	    now.tv_sec - st->rcu_dumped_at < KMSG_RCU_DUMP_INTERVAL_S)
+		return false;
+	st->rcu_dumped_at = now.tv_sec;
+	return true;
+}
+
 void kmsg_follow_record(struct kmsg_follow *st, const char *body,
 			pre_crash_emit_fn emit)
 {
@@ -292,8 +309,14 @@ void kmsg_follow_record(struct kmsg_follow *st, const char *body,
 		 * alongside the KMSG: banner above; outputerr would
 		 * split-stream them to raw stderr with no "[kmsg] "
 		 * prefix, defeating the helper's single-stream
-		 * self-identifying output. */
-		if (kind != KMSG_EVENT_UNKNOWN && kind != KMSG_RCU)
+		 * self-identifying output.
+		 *
+		 * An RCU stall that persists is reported again every minute
+		 * or so, and a dump per report would flood the log with
+		 * rings much like the last: dump the first report of it and
+		 * ration the repeats. */
+		if (kind != KMSG_EVENT_UNKNOWN &&
+		    (kind != KMSG_RCU || rcu_dump_due(st)))
 			pre_crash_ring_dump_all(emit);
 		st->follow_remaining = KMSG_FOLLOW_MAX_RECORDS;
 		return;
