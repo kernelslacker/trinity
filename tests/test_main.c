@@ -213,6 +213,7 @@ void devices_self_check(void);
 void mutate_self_check(void);
 void interesting_numbers_self_check(void);
 void arg_cleanup_self_check(void);
+void fcntl_lock_self_check(void);
 void valresult_self_check(void);
 void abi_byte_self_check(void);
 void syscall_alarm_self_check(void);
@@ -1245,6 +1246,11 @@ int main(int argc, char **argv)
 	printf("  arg_cleanup_self_check ... ");
 	fflush(stdout);
 	arg_cleanup_self_check();
+	printf("OK\n");
+
+	printf("  fcntl_lock_self_check ... ");
+	fflush(stdout);
+	fcntl_lock_self_check();
 	printf("OK\n");
 
 	printf("  valresult_self_check ... ");

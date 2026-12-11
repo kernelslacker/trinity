@@ -5,6 +5,7 @@
 
 #include <signal.h>
 #include <stdbool.h>
+#include <string.h>
 #include <fcntl.h>
 #include "fd.h"
 #include "random.h"
@@ -15,6 +16,7 @@
 #include "../syscalls.h"
 #include "trinity.h"
 
+#include "kernel/compat.h"
 #include "kernel/fcntl.h"
 #if F_GETLK64 != F_GETLK
 #define HAVE_LK64
@@ -142,18 +144,19 @@ static unsigned long pick_fcntl_cmd(void)
  * cmds (F_SETLK/W, F_OFD_SETLK/W) all consume this shape;
  * passing a raw uninitialised pointer EINVAL's before the kernel ever
  * reaches the per-fs flock code, so the SET paths were going unfuzzed.
- * l_pid is zeroed because F_OFD_SETLK requires it.
+ * The memset leaves l_pid 0, which F_OFD_SETLK requires, and keeps the
+ * padding the kernel copies in from holding the pool's leftovers.
  */
 static void build_flock(struct flock *fl)
 {
 	static const int lock_types[]  = { F_RDLCK, F_WRLCK, F_UNLCK };
 	static const int whence_vals[] = { SEEK_SET, SEEK_CUR, SEEK_END };
 
+	memset(fl, 0, sizeof(*fl));
 	fl->l_type   = lock_types[rnd_modulo_u32(ARRAY_SIZE(lock_types))];
 	fl->l_whence = whence_vals[rnd_modulo_u32(ARRAY_SIZE(whence_vals))];
 	fl->l_start  = RAND_RANGE(0LL, 1LL << 30);	/* [0, 1 GB] */
 	fl->l_len    = RAND_RANGE(0LL, 64LL << 20);	/* [0, 64 MB] */
-	fl->l_pid    = 0;
 }
 
 #ifdef HAVE_LK64
@@ -162,13 +165,39 @@ static void build_flock64(struct flock64 *fl)
 	static const int lock_types[]  = { F_RDLCK, F_WRLCK, F_UNLCK };
 	static const int whence_vals[] = { SEEK_SET, SEEK_CUR, SEEK_END };
 
+	memset(fl, 0, sizeof(*fl));
 	fl->l_type   = lock_types[rnd_modulo_u32(ARRAY_SIZE(lock_types))];
 	fl->l_whence = whence_vals[rnd_modulo_u32(ARRAY_SIZE(whence_vals))];
 	fl->l_start  = RAND_RANGE(0LL, 1LL << 30);
 	fl->l_len    = RAND_RANGE(0LL, 64LL << 20);
-	fl->l_pid    = 0;
 }
 #endif
+
+/*
+ * The request a compat call's kernel reads in place of a struct flock
+ * (do_compat_fcntl64()): struct compat_flock for F_SETLK and F_SETLKW,
+ * struct compat_flock64 for the F_OFD_ cmds, whose fields sit at other
+ * offsets than the native struct's.  It carries the request build_flock()
+ * draws, whose l_start and l_len fit 32 bits.
+ */
+static void build_compat_flock(void *buf, bool lk64)
+{
+	struct flock fl;
+
+	build_flock(&fl);
+	if (lk64)
+		*(struct compat_flock64 *) buf = (struct compat_flock64) {
+			.l_type = fl.l_type, .l_whence = fl.l_whence,
+			.l_start = fl.l_start, .l_len = fl.l_len,
+			.l_pid = fl.l_pid,
+		};
+	else
+		*(struct compat_flock *) buf = (struct compat_flock) {
+			.l_type = fl.l_type, .l_whence = fl.l_whence,
+			.l_start = fl.l_start, .l_len = fl.l_len,
+			.l_pid = fl.l_pid,
+		};
+}
 
 static void fcntl_lease(struct syscallrecord *rec)
 {
@@ -212,10 +241,20 @@ static void fcntl_lock(struct syscallrecord *rec)
 	case F_SETLKW:
 	case F_OFD_SETLK:
 	case F_OFD_SETLKW: {
-		struct flock *fl = get_writable_struct(sizeof(struct flock));
+		bool lk64 = rec->a2 == F_OFD_SETLK || rec->a2 == F_OFD_SETLKW;
+		size_t size = sizeof(struct flock);
+		void *fl;
 		int fd;
+
+		if (rec->do32bit)
+			size = lk64 ? sizeof(struct compat_flock64) :
+				      sizeof(struct compat_flock);
+		fl = get_writable_struct(size);
 		if (fl) {
-			build_flock(fl);
+			if (rec->do32bit)
+				build_compat_flock(fl, lk64);
+			else
+				build_flock(fl);
 			rec->a3 = (unsigned long) fl;
 		}
 		/*

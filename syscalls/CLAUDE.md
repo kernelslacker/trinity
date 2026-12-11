@@ -91,10 +91,13 @@ literals `tables/` copies into shared memory.
    sanitiser that builds or rewrites one (`timer/timer_settime.c`,
    `poll/select.c`); `struct timex` goes through `timex_for_abi()`
    (`clock/adjtimex.c`), and a post oracle widens its snapshot back
-   with `time_struct_from_abi()` (`timer/timer_gettime.c`).  A buffer a
-   sanitiser points a slot at comes from the call's pool, never a
-   static or per-thread variable, whose address a compat call, reading
-   the slot's low 32 bits, cannot reach (`concurrency/futex.c`).
+   with `time_struct_from_abi()` (`timer/timer_gettime.c`).  A lock
+   request follows the ABI as well (`fs/fcntl.c`): a compat F_SETLK reads
+   `struct compat_flock`, a compat F_OFD_ cmd the packed
+   `struct compat_flock64`.  A buffer a sanitiser points a slot at comes
+   from the call's pool, never a static or per-thread variable, whose
+   address a compat call, reading the slot's low 32 bits, cannot reach
+   (`concurrency/futex.c`).
 3. **`.post`/`.cleanup` split for allocation lifetime, not for logic.**
    `.post` runs for every record in `state == AFTER` — an errno'd failure and
    `--dry-run`'s synthesized `-1`/`ENOSYS` included; the dispatcher skips it

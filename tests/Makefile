@@ -1799,6 +1799,10 @@ FAKE_SRCS	+= interesting_numbers_test.c
 # slots a sanitiser has replaced, against args/argtype_table.c linked above.
 FAKE_SRCS	+= arg_cleanup_test.c
 
+# fcntl_lock_test.c runs the sanitiser of syscalls/fs/fcntl.c, linked above
+# for dup_pool_test.c, for the lock requests it builds.
+FAKE_SRCS	+= fcntl_lock_test.c
+
 # valresult_test.c holds valresult_alloc(), linked above for recvfrom's
 # sanitiser, to the capacities its shapes name and to allocating nothing but
 # the length slot.

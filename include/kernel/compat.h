@@ -3,13 +3,15 @@
 /*
  * 32-bit compat layouts the kernel reads for compat readv/writev, compat
  * recvmsg/sendmsg/recvmmsg/sendmmsg, compat pselect6, compat timer_create
- * and mq_notify, and the time32 calls, from include/net/compat.h,
- * include/linux/compat.h, fs/select.c, include/vdso/time32.h and
- * include/linux/time32.h, which no uapi header ships.  All fields are
- * 32-bit: a compat call reads the array header and every entry at 32-bit
- * width, so handing it the native 64-bit layouts misreads every second
- * field.
+ * and mq_notify, the compat fcntl locks and the time32 calls, from
+ * include/net/compat.h, include/linux/compat.h, fs/select.c,
+ * include/vdso/time32.h and include/linux/time32.h, which no uapi header
+ * ships.  All fields are 32-bit, but for the l_start and l_len of a
+ * compat flock64: a compat call reads the array header and every entry
+ * at 32-bit width, so handing it the native 64-bit layouts misreads
+ * every second field.
  */
+#include <stddef.h>
 #include <linux/types.h>
 
 struct compat_iovec {
@@ -63,6 +65,28 @@ struct compat_sigevent {
 		__s32 _tid;
 	} _sigev_un;
 };
+
+/* From include/linux/compat.h: the lock compat F_GETLK, F_SETLK and
+ * F_SETLKW read (get_compat_flock()).  With every field at most 32 bits,
+ * l_start sits at 4, where the native struct flock has padding. */
+struct compat_flock {
+	__s16 l_type;
+	__s16 l_whence;
+	__s32 l_start;
+	__s32 l_len;
+	__s32 l_pid;
+};
+
+/* The lock compat F_GETLK64, F_SETLK64, F_SETLKW64 and the F_OFD_ cmds
+ * read (get_compat_flock64()).  i386 packs it, so its 64-bit l_start and
+ * l_len sit at 4 and 12, not at the native struct's 8 and 16. */
+struct compat_flock64 {
+	__s16 l_type;
+	__s16 l_whence;
+	__s64 l_start;
+	__s64 l_len;
+	__s32 l_pid;
+} __attribute__((packed));
 
 /*
  * The y2038 calls sit at 403 (clock_gettime64) to 423 on every 32-bit
@@ -130,6 +154,11 @@ _Static_assert(sizeof(struct compat_sel_arg_struct) == 20,
 	       "compat_sel_arg_struct must be five 32-bit words");
 _Static_assert(sizeof(struct compat_sigevent) == 64,
 	       "compat_sigevent must be SIGEV_MAX_SIZE, 64 bytes");
+_Static_assert(sizeof(struct compat_flock) == 16,
+	       "compat_flock must be a pair of shorts and three 32-bit words");
+_Static_assert(sizeof(struct compat_flock64) == 24 &&
+	       offsetof(struct compat_flock64, l_len) == 12,
+	       "compat_flock64 must be packed, 24 bytes with l_len at 12");
 _Static_assert(sizeof(struct old_timespec32) == 8,
 	       "old_timespec32 must be two 32-bit words");
 _Static_assert(sizeof(struct old_itimerspec32) == 16,
