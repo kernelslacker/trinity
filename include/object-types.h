@@ -64,6 +64,21 @@ enum objecttype {
 	MAX_OBJECT_TYPES,
 };
 
+/*
+ * The fd-typed pool types are one run of the enum.  The pool walks that
+ * retire a closed fd's objects (objects/local.c) and add_object()'s fd
+ * check (objects/registry-lifecycle.c) take a type inside it for an fd's
+ * and one outside it for not, so a new OBJ_FD_* goes inside the run.  The
+ * asserts fail the build for a type that lands at either end of it.
+ */
+#define OBJ_FD_FIRST	OBJ_FD_PIPE
+#define OBJ_FD_LAST	OBJ_FD_SCRATCH_BLOCK
+
+_Static_assert(OBJ_FD_FIRST == OBJ_MMAP_TESTFILE + 1,
+	       "a type sits before OBJ_FD_FIRST: if it is an fd type, make it OBJ_FD_FIRST");
+_Static_assert(OBJ_FD_LAST + 1 == OBJ_AIO_CTX,
+	       "a type sits after OBJ_FD_LAST: if it is an fd type, make it OBJ_FD_LAST");
+
 enum obj_scope {
 	OBJ_LOCAL,
 	OBJ_GLOBAL,

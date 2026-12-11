@@ -38,6 +38,7 @@ void stop_file_self_check(void);
 void fd_protected_self_check(void);
 void owned_fd_ring_self_check(void);
 void fd_registry_self_check(void);
+void obj_fd_range_self_check(void);
 void fd_replenish_self_check(void);
 void epoch_reset_self_check(void);
 void run_limits_self_check(void);
@@ -369,6 +370,11 @@ int main(int argc, char **argv)
 	printf("  fd_registry_self_check ... ");
 	fflush(stdout);
 	fd_registry_self_check();
+	printf("OK\n");
+
+	printf("  obj_fd_range_self_check ... ");
+	fflush(stdout);
+	obj_fd_range_self_check();
 	printf("OK\n");
 
 	printf("  fd_replenish_self_check ... ");

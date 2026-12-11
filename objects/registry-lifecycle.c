@@ -41,7 +41,7 @@ static unsigned long obj_global_pruned;
 
 static bool is_fd_type(enum objecttype type)
 {
-	return type >= OBJ_FD_PIPE && type <= OBJ_FD_SCRATCH_BLOCK;
+	return type >= OBJ_FD_FIRST && type <= OBJ_FD_LAST;
 }
 
 /*

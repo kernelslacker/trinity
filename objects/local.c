@@ -266,8 +266,8 @@ struct object *find_local_object_by_fd(enum objecttype type, int fd)
 	return NULL;
 }
 
-/* fd_from_object() answers -1 outside the fd-typed range is_fd_type() in
- * registry-lifecycle.c names, so no other pool can hold @fd. */
+/* fd_from_object() answers -1 outside the fd-typed run, OBJ_FD_FIRST to
+ * OBJ_FD_LAST, so no other pool can hold @fd. */
 struct object *local_fd_find_by_fd(int fd)
 {
 	unsigned int type;
@@ -275,7 +275,7 @@ struct object *local_fd_find_by_fd(int fd)
 	if (fd < 0)
 		return NULL;
 
-	for (type = OBJ_FD_PIPE; type <= OBJ_FD_SCRATCH_BLOCK; type++) {
+	for (type = OBJ_FD_FIRST; type <= OBJ_FD_LAST; type++) {
 		struct object *obj;
 
 		obj = find_local_object_by_fd((enum objecttype)type, fd);
@@ -307,20 +307,20 @@ void remove_local_objects_by_fd(int fd)
 
 /*
  * The bounds come from a close_range() and are anything an unsigned int
- * holds, so this walks the pools, not the numbers: the fd-typed ones, the
- * range is_fd_type() in registry-lifecycle.c names.  A destroy moves the
- * last slot into the one it empties: walking down means that object was
- * already looked at.  A destroy that finds its slot inconsistent leaves
- * the object in place, and the index still falls.  @gone, when there is
- * one, is asked about each object in range before it goes, so a close
- * that took only part of the span retires exactly what it took.
+ * holds, so this walks the pools, not the numbers: the fd-typed ones,
+ * OBJ_FD_FIRST to OBJ_FD_LAST.  A destroy moves the last slot into the one
+ * it empties: walking down means that object was already looked at.  A
+ * destroy that finds its slot inconsistent leaves the object in place, and
+ * the index still falls.  @gone, when there is one, is asked about each
+ * object in range before it goes, so a close that took only part of the
+ * span retires exactly what it took.
  */
 void remove_local_objects_in_range(unsigned int lo, unsigned int hi,
 				   bool (*gone)(int fd))
 {
 	unsigned int type;
 
-	for (type = OBJ_FD_PIPE; type <= OBJ_FD_SCRATCH_BLOCK; type++) {
+	for (type = OBJ_FD_FIRST; type <= OBJ_FD_LAST; type++) {
 		struct objhead *head = get_objhead(OBJ_LOCAL, type);
 		unsigned int i;
 

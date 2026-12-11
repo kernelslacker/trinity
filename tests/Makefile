@@ -649,6 +649,7 @@ FAKE_SRCS	:= \
 	fake_objects.c \
 	fake_net.c \
 	fd_registry_test.c \
+	obj_fd_range_test.c \
 	fd_replenish_test.c \
 	drop_privs_test.c \
 	tmpdir_test.c \
