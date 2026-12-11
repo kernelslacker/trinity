@@ -59,13 +59,16 @@ bool starts_in_call_pools(unsigned long addr);
 /*
  * Output-only redirect: relocate *addr away from shared/heap if it
  * overlaps, without copying the original bytes. Use for buffers the
- * kernel writes (read, recv, getdents, getsockname, …).
+ * kernel writes (read, recv, getdents, getsockname, …).  A length no
+ * pool slot can hold zeroes *addr, so the call fails instead of writing
+ * through the protected pointer.
  */
 void avoid_shared_buffer_out(unsigned long *addr, unsigned long len);
 /*
  * Input or value-result redirect: relocate AND memcpy the original
  * bytes into the replacement before rewriting the pointer. Use for
- * buffers the kernel reads from (or both reads and writes).
+ * buffers the kernel reads from (or both reads and writes).  A length no
+ * pool slot can hold zeroes *addr, as above.
  */
 void avoid_shared_buffer_inout(unsigned long *addr, unsigned long len);
 void scrub_iovec_for_kernel_write(struct iovec *iov, unsigned long count);

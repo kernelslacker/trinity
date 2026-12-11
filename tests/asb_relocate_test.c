@@ -2,8 +2,8 @@
  * Self-check for the writable-pool exemption in asb_relocate(), reached
  * through avoid_shared_buffer_out(): a range that starts inside the pool
  * stays, any other flagged range moves into it (one whose end wraps the
- * address space included), and a length the pool cannot hold leaves the
- * pointer.
+ * address space included), and a length the pool cannot hold zeroes the
+ * pointer, so the call fails instead of writing through it.
  * get_writable_address() refuses such a size, a wrapping round-up included.
  * A pointer that starts in the low pool, a compat call's, stays too.
  * An array alloc_iovec() made lies in the iovec pool, which neither
@@ -103,19 +103,38 @@ static void pool_exemption(unsigned long base)
 		{ "no length, at the last byte of the pool", end - 1, 0, false },
 		{ "no length, outside the pool",
 		  (unsigned long) outside, 0, true },
-
-		/* A length the pool cannot hold has no slot to move the
-		 * pointer to.  One above ULONG_MAX - 15 rounds up to zero,
-		 * which is no reason to give it an empty one. */
-		{ "a length a byte longer than the pool",
-		  (unsigned long) outside, WRITABLE_POOL_BYTES + 1, false },
-		{ "a length whose round-up wraps to zero",
-		  (unsigned long) outside, ULONG_MAX - 14, false },
-		{ "an all-ones length",
-		  (unsigned long) outside, ULONG_MAX, false },
 	};
 
 	run_cases(cases, ARRAY_SIZE(cases));
+}
+
+/* A length the pool cannot hold zeroes the pointer: there is no slot to
+ * move it to, and leaving a protected pointer would hand the kernel the
+ * range to write through.  One above ULONG_MAX - 15 rounds up to zero,
+ * which is no reason to give it an empty one. */
+static void oversize_zeroes(void)
+{
+	static const struct {
+		const char *what;
+		unsigned long len;
+	} cases[] = {
+		{ "a length a byte longer than the pool",
+		  WRITABLE_POOL_BYTES + 1 },
+		{ "a length whose round-up wraps to zero", ULONG_MAX - 14 },
+		{ "an all-ones length", ULONG_MAX },
+	};
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(cases); i++) {
+		unsigned long addr = (unsigned long) outside;
+
+		avoid_shared_buffer_out(&addr, cases[i].len);
+		if (addr != 0) {
+			fprintf(stderr, "%s: left %#lx standing\n",
+				cases[i].what, addr);
+			BUG("asb_relocate: an oversize range was not zeroed");
+		}
+	}
 }
 
 /* A compat call's buffer comes from the low pool, and a writable pool
@@ -344,6 +363,7 @@ void asb_relocate_self_check(void)
 				  WRITABLE_POOL_BYTES + 2 * page_size);
 	fake_track_region((unsigned long) outside, sizeof(outside));
 	pool_exemption(base);
+	oversize_zeroes();
 	if (low != 0)
 		low_pool_exemption(low);
 	scrub_pool_exemption(base, low);

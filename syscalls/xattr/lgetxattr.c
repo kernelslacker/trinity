@@ -135,7 +135,9 @@ static void sanitise_lgetxattr_install_post_snapshot(struct syscallrecord *rec,
 	 *
 	 *   - If avoid_shared_buffer_out() redirected (pointer changed),
 	 *     the replacement came from get_writable_address(rec->a4) and
-	 *     is at least max(rec->a4, page_size) bytes.
+	 *     is at least max(rec->a4, page_size) bytes, or is 0 when no
+	 *     pool slot holds that many: the kernel then gets no buffer to
+	 *     write (EFAULT), and the post handler skips a zero one.
 	 *   - Otherwise rec->a3 is the original ARG_ADDRESS pool slot from
 	 *     get_address(), which reserves a page or more of the pool for
 	 *     it, so page_size is the conservative bound we can prove

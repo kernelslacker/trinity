@@ -335,8 +335,13 @@ static void asb_relocate(unsigned long *addr, unsigned long len,
 		return;
 
 	replacement = get_writable_address(len ? len : page_size);
-	if (replacement == NULL)
+	if (replacement == NULL) {
+		/* No slot big enough, or the pool is not up yet: fail the
+		 * call with EFAULT rather than leave the protected pointer
+		 * for the kernel to write through. */
+		*addr = 0;
 		return;
+	}
 
 	original = (void *) *addr;
 	/*
