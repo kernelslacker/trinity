@@ -147,7 +147,8 @@ static void scream_stuck_child(struct childdata *child, int childno,
 	snprintf(filename, sizeof(filename), "/proc/%d/stack", pid);
 	fd = open(filename, O_RDONLY | O_CLOEXEC);
 	if (fd >= 0) {
-		stack_n = read(fd, stackbuf, sizeof(stackbuf) - 1);
+		stack_n = TEMP_FAILURE_RETRY(read(fd, stackbuf,
+						  sizeof(stackbuf) - 1));
 		if (stack_n < 0) {
 			/* Latch read's errno before close(2), which can
 			 * clobber it on failure. */
