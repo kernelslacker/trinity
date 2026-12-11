@@ -269,15 +269,6 @@ bool cmp_shared_tier_try_serve_cold_miss(unsigned int nr, bool do32,
  * per-kind partition at the commit point and stash the hypothesis the
  * typed credit lands on.  Definition in cmp_hints/hyp-live.c.
  *
- * arg_idx is the caller's syscall argnum (1..6) threaded through from
- * cmp_hints_try_get_ex for the placement-proof observability contract
- * (typed_inject_fill_slot_hist[]).  Value-neutral inside this helper:
- * the counter is bumped by the caller at the accept-gated commit
- * point, not here, and the helper adds no rnd_*() draw / no derived
- * value change tied to arg_idx.  Preserving the full plumbing keeps
- * the fill-slot contract visible at the site the derived value is
- * produced.
- *
  * callsite is the argtype-handler classification threaded through from
  * cmp_hints_try_get_ex.  Value-neutral for the LIVE inject path (does
  * not gate the raw pool / typed hypothesis pick or derive output).
@@ -289,7 +280,6 @@ bool cmp_shared_tier_try_serve_cold_miss(unsigned int nr, bool do32,
  */
 bool cmp_hyp_try_live_inject(unsigned int nr, bool do32,
 			     unsigned long cmp_ip, unsigned int size,
-			     unsigned int arg_idx,
 			     enum cmp_hint_callsite callsite,
 			     unsigned long *out,
 			     struct cmp_hyp_ref *out_hyp,

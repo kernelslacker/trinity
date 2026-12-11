@@ -268,8 +268,7 @@ static bool cmp_try_get_durable_tier(unsigned int nr, bool do32,
 			unsigned long derived;
 
 			if (cmp_hyp_try_live_inject(nr, do32, picked_cmp_ip,
-						    picked_size, arg_idx,
-						    callsite,
+						    picked_size, callsite,
 						    &derived,
 						    &inject_hyp,
 						    &inject_gate_fired)) {

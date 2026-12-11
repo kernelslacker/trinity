@@ -101,7 +101,6 @@ _Static_assert(CMP_HYP_PER_SYSCALL <= 256,
  */
 bool cmp_hyp_try_live_inject(unsigned int nr, bool do32,
 			     unsigned long cmp_ip, unsigned int size,
-			     unsigned int arg_idx __attribute__((unused)),
 			     enum cmp_hint_callsite callsite,
 			     unsigned long *out,
 			     struct cmp_hyp_ref *out_hyp,
