@@ -6,6 +6,14 @@ Issues the picked syscall, records its outcome, and tracks pid liveness — the 
 
 | File | Role |
 |---|---|
+| syscall.c | Top-level dispatch coordinator: `do_syscall()` picks the in-child path vs the EXTRA_FORK throwaway-grandchild wrapper. |
+| syscall-exec.c | Raw execution: biarch dispatch, fault injection, the `__do_syscall` bracket, `do_extrafork()`. |
+| syscall-return.c | `handle_syscall_ret` coordinator: validate → dispatch → post phases. |
+| syscall-post.c | Generic close-fd hook, post-state/rettype bound validators, ENOSYS deactivation. |
+| syscall-retfd.c | fd return validation and registration. |
+| syscall-arena.c | Arena stale/liveness probes. |
+| results.c | Result-counter updates. |
+| extrafork-reap.c | Wait-then-kill reap of the throwaway grandchild (kill only on timeout). |
 | pids.c | Pid cache + liveness/kill/validity primitives (per-child cache set in `init_child()`). |
 
 ## Key invariants
