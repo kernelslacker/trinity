@@ -164,7 +164,7 @@ static unsigned long pick_io_uring_register_opcode(void)
  *
  * Every IORING_REGISTER_* opcode this generator emits feeds rec->a3
  * with a non-heap value -- get_writable_struct() / get_writable_address()
- * pool pointers, alloc_iovec()'s writable-pool slot (see
+ * pool pointers, alloc_iovec()'s iovec-pool slice (see
  * rand/random-address.c), or zero.  Trinity never owns the memory
  * backing rec->a3, so the post handler has no free to perform.  The
  * post handler dispatches the per-op STRONG-VAL retval check below off
@@ -401,9 +401,8 @@ static void sanitise_io_uring_register(struct syscallrecord *rec)
 	 * held to.  Snap allocation is hoisted above
 	 * avoid_shared_buffer_inout so the per-opcode arg_len can drive
 	 * the relocation length.  No original_alloc capture: every opcode
-	 * now feeds rec->a3 a pool-managed pointer (alloc_iovec migrated
-	 * to writable-pool in the preceding commit), so there is nothing
-	 * for the post handler to free.
+	 * feeds rec->a3 a pool-managed pointer, so there is nothing for the
+	 * post handler to free.
 	 */
 	snap = zmalloc_tracked(sizeof(*snap));
 	snap->magic = IO_URING_REGISTER_POST_STATE_MAGIC;
@@ -429,6 +428,20 @@ static void sanitise_io_uring_register(struct syscallrecord *rec)
 	 * would read past its end.  arg_len == 0 marks the no-arg opcodes
 	 * (UNREGISTER_*, ENABLE_RINGS, PERSONALITY, etc.); skip the
 	 * relocation entirely on those rather than relocate a NULL.
+	 *
+	 * For IORING_REGISTER_BUFFERS rec->a3 is the array alloc_iovec()
+	 * made, a slice of the iovec pool, which starts_in_call_pools() does
+	 * not cover, so this copies it into a fresh slot of the call's pool.
+	 * A compat call's is the low pool, which its 32-bit pointer slot
+	 * reaches; exempting the iovec pool would hand the kernel the high
+	 * address cut to its low 32 bits.  The copy is a native struct
+	 * iovec[] whatever the call's ABI.  The kernel reads struct iovec
+	 * or struct compat_iovec by the ring's compat flag, which
+	 * io_uring_setup() latched from its own ABI, not by this call's, so
+	 * a compat ring takes 8-byte entries out of those bytes.  BUFFERS2
+	 * and BUFFERS_UPDATE reach their array through the u64 data field
+	 * of a struct already in a call pool: nothing here moves it, and no
+	 * 32-bit slot has to hold its address.
 	 */
 	if (snap->arg_len > 0)
 		avoid_shared_buffer_inout(&rec->a3, snap->arg_len);
@@ -476,8 +489,8 @@ static void sanitise_io_uring_register(struct syscallrecord *rec)
 /*
  * Every IORING_REGISTER_* opcode this generator emits feeds rec->a3
  * with a pool-managed pointer (get_writable_address /
- * get_writable_struct, or the writable-pool result alloc_iovec now
- * returns).  Pool slots are never free()d by trinity, so the post
+ * get_writable_struct, or the iovec-pool slice alloc_iovec returns).
+ * Pool slots are never free()d by trinity, so the post
  * handler has no buffer cleanup to perform; it owns only the
  * post_state snapshot and the per-opcode STRONG-VAL retval check.
  */

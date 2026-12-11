@@ -6,6 +6,9 @@
  * pointer.
  * get_writable_address() refuses such a size, a wrapping round-up included.
  * A pointer that starts in the low pool, a compat call's, stays too.
+ * An array alloc_iovec() made lies in the iovec pool, which neither
+ * exemption covers, so avoid_shared_buffer_inout() moves it into the call's
+ * pool with its bytes.
  * The iovec scrub leaves the entries asb_relocate() would leave, where it
  * zeroes any other flagged one.  get_non_null_address() draws a buffer of
  * its own every time.
@@ -19,6 +22,7 @@
 #include "arch.h"		/* page_size */
 #include "child.h"		/* struct childdata */
 #include "debug.h"		/* BUG */
+#include "fake_objects.h"	/* fake_get_objhead, fake_no_objhead */
 #include "maps.h"		/* mapping_sizes */
 #include "sanitise.h"		/* writable and low pools, avoid_shared_buffer_out,
 				   the iovec scrubs, struct compat_iovec */
@@ -131,6 +135,50 @@ static void low_pool_exemption(unsigned long base)
 	};
 
 	run_cases(cases, ARRAY_SIZE(cases));
+}
+
+/*
+ * io_uring_register's IORING_REGISTER_BUFFERS array is alloc_iovec()'s, a
+ * slice of the iovec pool.  A compat call's kernel reads the slot holding
+ * its address as the low 32 bits, so the relocation has to put the array
+ * where they reach it: the low pool, where a native call's goes to the
+ * writable pool.
+ */
+static void iovec_array_moves_into_call_pool(unsigned long low)
+{
+	static struct childdata compat;
+	struct iovec want[2] = {
+		{ (void *) 0x1000, 7 },
+		{ (void *) 0x2000, 9 },
+	};
+	struct iovec *iov;
+	unsigned long addr;
+
+	fake_get_objhead = fake_no_objhead;
+	iov = alloc_iovec(2, IOV_KERNEL_WRITE);
+	fake_get_objhead = NULL;
+	if (iov == NULL)
+		BUG("asb_relocate: no iovec array to move");
+	memcpy(iov, want, sizeof(want));
+	fake_track_region((unsigned long) iov, UIO_MAXIOV * sizeof(*iov));
+
+	addr = (unsigned long) iov;
+	avoid_shared_buffer_inout(&addr, sizeof(want));
+	if (!range_in_writable_pool(addr, sizeof(want)) ||
+	    memcmp((void *) addr, want, sizeof(want)) != 0)
+		BUG("asb_relocate: a native call's iovec array did not move into the writable pool with its bytes");
+
+	if (low != 0) {
+		compat.syscall.do32bit = true;
+		fake_this_child = &compat;
+		addr = (unsigned long) iov;
+		avoid_shared_buffer_inout(&addr, sizeof(want));
+		fake_this_child = NULL;
+		if (addr < low || addr - low > WRITABLE_POOL_BYTES - sizeof(want) ||
+		    memcmp((void *) addr, want, sizeof(want)) != 0)
+			BUG("asb_relocate: a compat call's iovec array did not move into the low pool with its bytes");
+	}
+	fake_untrack_regions();
 }
 
 struct scrub_case {
@@ -301,6 +349,7 @@ void asb_relocate_self_check(void)
 	scrub_pool_exemption(base, low);
 	fake_untrack_regions();
 
+	iovec_array_moves_into_call_pool(low);
 	oversize_refused();
 	non_null_address_draws();
 }

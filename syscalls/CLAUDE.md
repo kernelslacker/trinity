@@ -78,7 +78,13 @@ literals `tables/` copies into shared memory.
    call reads 32-bit entries, so the generic iovec path and the socket
    sanitisers draw `struct compat_iovec` arrays from a MAP_32BIT pool
    twin, and `sendmsg`/`recvmsg` build a `struct compat_msghdr` in the
-   low pool instead of the native heap layout.  A scrub, walk,
+   low pool instead of the native heap layout.  `io_uring_register`'s
+   buffer arrays are the exception: the kernel reads them as the ring's
+   compat flag says, which its `io_uring_setup()` latched from its own
+   ABI, not as the call's, so they stay native `struct iovec` arrays,
+   and a compat `IORING_REGISTER_BUFFERS` gets its array into the low
+   pool from the relocation closing its sanitiser
+   (`io_uring/io_uring_register.c`).  A scrub, walk,
    collapse or extent-repair over an iovec array goes through the
    layout helpers in `include/sanitise.h`, keyed on the record's
    `do32bit`, unless it returns on a compat call first — a
