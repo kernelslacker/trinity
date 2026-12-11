@@ -86,17 +86,6 @@ void clone_global_objects_to_child(struct childdata *child)
 		dst->array_capacity = n;
 		dst->fd_hash = NULL;
 		dst->array = NULL;
-		/*
-		 * Carry the parent's next_slot_version into the child snapshot
-		 * so any captured (obj, version) pair stashed by a consumer
-		 * pre-fork continues to compare correctly against entries the
-		 * child sees post-fork.  The child never adds to OBJ_GLOBAL
-		 * (the mypid()!=mainpid early-return in add_object()) so the
-		 * snapshot value is read-only on the child side; copying it
-		 * just keeps the field self-consistent rather than starting
-		 * the child's mirror at zero.
-		 */
-		dst->next_slot_version = src->next_slot_version;
 
 		if (n == 0 || src->array == NULL)
 			continue;

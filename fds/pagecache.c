@@ -309,20 +309,8 @@ int get_rand_pagecache_fd(void)
 	 * distribution would yield.
 	 *
 	 * The setuid_indices[] shortcut bypasses get_random_object() and
-	 * indexes head->array directly, so the version-check pattern the
-	 * random-pick loop below relies on has to be reproduced by hand:
-	 * objpool_check() to filter wild / cross-pool / OBJ_NONE reads,
-	 * plus a slot_version snapshot and object_slot_alive() recheck to
-	 * catch the "same address, same type, recycled identity" case
-	 * objpool_check() cannot see (see include/objects.h:606-609).
-	 *
-	 * Snapshot num_entries / array_capacity / array together before the
-	 * bound check and the deref so a sibling value-result syscall whose
-	 * buffer aliases this child's objhead can't scribble those fields
-	 * between the bound check and the slot deref.  Same TOCTOU shape
-	 * the parent-side fixes close in add_object,
-	 * get_random_object_versioned, __destroy_object/destroy_objects,
-	 * the for_each_obj iterator and __prune_objects. */
+	 * indexes head->array directly, so it runs objpool_check() itself
+	 * to filter wild / cross-pool / OBJ_NONE reads. */
 	if (nr_setuid > 0 && (int)rnd_modulo_u32(100) < SETUID_BIAS_PCT) {
 		unsigned int slot = setuid_indices[rnd_modulo_u32(nr_setuid)];
 
@@ -330,27 +318,11 @@ int get_rand_pagecache_fd(void)
 		if (head != NULL && slot < head->num_entries &&
 		    head->array != NULL && head->array[slot] != NULL) {
 			struct object *obj = head->array[slot];
-			unsigned int captured;
 			int fd;
 
-			/* Layered defense mirroring get_rand_socketinfo() in
-			 * fds/sockets.c: objpool_check() filters wild VAs,
-			 * cross-pool pointers written by a sibling stomp,
-			 * and recycled chunks reading OBJ_NONE; the
-			 * slot_version snapshot below plus the
-			 * object_slot_alive() recheck just before return
-			 * catches the recycled-identity race where the
-			 * setuid slot is destroyed and re-added under a
-			 * fresh obj between the bound check and the
-			 * caller's later use of the returned fd.  Capture
-			 * the version before reading fileobj.fd so a
-			 * mid-deref destroy shows up as a version mismatch
-			 * and the possibly stale fd value is discarded. */
 			if (objpool_check(obj, OBJ_FD_PAGECACHE)) {
-				captured = obj->slot_version;
 				fd = obj->fileobj.fd;
-				if (fd >= 0 &&
-				    object_slot_alive(obj, captured))
+				if (fd >= 0)
 					return fd;
 			}
 			/* fall through to the unbiased random-pick loop
