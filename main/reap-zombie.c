@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -9,7 +10,9 @@
 #include "pids.h"
 #include "shm.h"
 #include "stats.h"
+#include "stats_ring.h"
 #include "syscall.h"
+#include "syscall_record.h"
 #include "sysv-msg.h"
 #include "sysv-sem.h"
 #include "sysv-shm.h"
@@ -128,17 +131,32 @@ void register_zombie_slot(int childno, pid_t pid, const char *reason)
 	{
 		struct syscallrecord *rec = &children[childno]->syscall;
 		struct syscallentry *entry;
-		unsigned int nr = rec->nr;
-		bool do32 = rec->do32bit;
-		const char *name;
+		unsigned int nr = 0;
+		bool do32 = false;
+		char nrstr[16] = "?";
+		const char *name = "?";
+		bool got;
 
-		entry = get_syscall_entry(nr, do32);
-		name = (entry != NULL) ? entry->name : "?";
+		/* The task is not released yet, and may have died or stopped
+		 * inside a publish, so read the pair as a snapshot and name
+		 * neither on a give-up. */
+		SREC_SNAPSHOT(rec, {
+			nr = rec->nr;
+			do32 = rec->do32bit;
+		}, got);
+		if (got) {
+			entry = get_syscall_entry(nr, do32);
+			if (entry != NULL)
+				name = entry->name;
+			snprintf(nrstr, sizeof(nrstr), "%u", nr);
+		} else {
+			parent_stats.srec_snapshot_giveups++;
+		}
 
-		output(0, "child %d (pid %u) %s in nr=%u (%s)%s, "
+		output(0, "child %d (pid %u) %s in nr=%s (%s)%s, "
 			"deferring slot reuse until the kernel releases "
 			"the task.\n",
-			childno, pid, reason, nr, name, do32 ? " (32bit)" : "");
+			childno, pid, reason, nrstr, name, do32 ? " (32bit)" : "");
 	}
 
 	/* /proc/$pid/stack and /proc/$pid/syscall reads can block for up

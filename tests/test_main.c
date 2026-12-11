@@ -46,6 +46,7 @@ void tmpdir_self_check(void);
 void inode_spewer_self_check(void);
 void persist_util_self_check(void);
 void reap_stop_self_check(void);
+void reap_zombie_self_check(void);
 void reap_dead_kids_self_check(void);
 void reap_fastdie_self_check(void);
 void extrafork_reap_self_check(void);
@@ -408,6 +409,11 @@ int main(int argc, char **argv)
 	printf("  reap_stop_self_check ... ");
 	fflush(stdout);
 	reap_stop_self_check();
+	printf("OK\n");
+
+	printf("  reap_zombie_self_check ... ");
+	fflush(stdout);
+	reap_zombie_self_check();
 	printf("OK\n");
 
 	printf("  reap_dead_kids_self_check ... ");

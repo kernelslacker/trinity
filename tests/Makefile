@@ -656,6 +656,7 @@ FAKE_SRCS	:= \
 	epoch_reset_test.c \
 	run_limits_test.c \
 	reap_stop_test.c \
+	reap_zombie_test.c \
 	reap_dead_kids_test.c \
 	extrafork_reap_test.c \
 	pidns_init_test.c \

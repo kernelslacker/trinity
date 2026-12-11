@@ -122,7 +122,7 @@ static void syscall_ret_validate_phase(struct syscallrecord *rec,
 					  " -- feed bad_addr to --writer-watch=0x%lx"
 					  " to NAME the wild writer (sweep observer != writer)\n",
 					  bad_addr, (unsigned long)bad_val,
-					  entry->name, rec->nr, getpid(), bad_addr);
+					  entry->name, entry->number, getpid(), bad_addr);
 			}
 		}
 	}
