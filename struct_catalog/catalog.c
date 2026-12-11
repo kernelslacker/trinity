@@ -27,9 +27,6 @@
 #ifdef USE_SCTP
 #include <linux/sctp.h>
 #endif
-#ifdef USE_TCP_REPAIR_OPT
-#include <linux/tcp.h>
-#endif
 
 #include "argtype-ops.h"
 #include "struct_catalog.h"
@@ -119,14 +116,6 @@ const struct struct_desc struct_catalog[] = {
 		.num_fields	= ARRAY_SIZE(f_owner_ex_fields),
 	},
 #include "catalog-setsockopt.inc"
-#ifdef USE_TCP_REPAIR_OPT
-	[SC_TCP_REPAIR_OPT] = {
-		.name		= "tcp_repair_opt",
-		.struct_size	= sizeof(struct tcp_repair_opt),
-		.fields		= tcp_repair_opt_fields,
-		.num_fields	= ARRAY_SIZE(tcp_repair_opt_fields),
-	},
-#endif
 #include "catalog-sctp.inc"
 	[SC_FILE_HANDLE] = {
 		.name		= "file_handle",

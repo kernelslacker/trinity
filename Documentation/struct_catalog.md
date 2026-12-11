@@ -52,8 +52,8 @@ replacement / per-fd pairing, and routes only the fill through the
 catalog when a row matches. Bespoke builders remain in code as the
 miss-fallback for the int / bool / string scalar `sockopt_table[]`
 entries (no struct shape, no row to register) and for the
-higher-leverage shapes (sctp / mptcp / tcp_repair / can_filter[]
-etc.) that follow this proof.
+higher-leverage shapes (sctp / mptcp / can_filter[] etc.) that follow
+this proof.
 
 `setsockopt(fd, SOL_SOCKET, SO_ATTACH_FILTER, ...)` stays bespoke: the
 BPF arm REPLACES the optval allocation wholesale rather than fills it

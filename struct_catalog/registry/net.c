@@ -13,9 +13,6 @@
 #ifdef USE_SCTP
 #include <linux/sctp.h>
 #endif
-#ifdef USE_TCP_REPAIR_OPT
-#include <linux/tcp.h>
-#endif
 
 #include "struct_catalog.h"
 
@@ -190,15 +187,6 @@ const struct syscall_struct_arg struct_catalog_registry_net[] = {
 		.discrim2_values	= setsockopt_mcast_source_optnames,
 		.num_discrim2_values	= ARRAY_SIZE(setsockopt_mcast_source_optnames),
 	},
-#ifdef USE_TCP_REPAIR_OPT
-	{
-		"setsockopt", 4, &struct_catalog[SC_TCP_REPAIR_OPT],
-		.discrim_arg_idx	= 2,
-		.discrim_value		= IPPROTO_TCP,
-		.discrim2_arg_idx	= 3,
-		.discrim2_value		= TCP_REPAIR_OPTIONS,
-	},
-#endif
 #ifdef USE_SCTP
 	{
 		"setsockopt", 4, &struct_catalog[SC_SCTP_INITMSG],

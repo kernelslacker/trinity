@@ -1280,7 +1280,6 @@ check_header linux/vm_sockets.h USE_VSOCK
 check_header linux/if_xdp.h USE_XDP
 check_header linux/mctp.h USE_MCTP
 check_header linux/sctp.h USE_SCTP
-check_header linux/tcp.h USE_TCP_REPAIR_OPT
 
 #############################################################################################
 # Optional: guard-page armour for alloc_shared() regions.  Off-by-default
