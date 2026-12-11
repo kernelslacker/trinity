@@ -148,10 +148,6 @@ struct childdata {
 	 * closes. */
 	unsigned int last_seen_freeze_gen;
 
-	/* Stall detection state: consecutive alarm timeouts without progress. */
-	unsigned int stall_count;
-	unsigned int stall_last;
-
 	unsigned char xcpu_count;
 
 	unsigned char kill_count;

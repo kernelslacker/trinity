@@ -84,11 +84,6 @@ extern bool (*const op_dispatch[NR_CHILD_OP_TYPES])(struct childdata *);
  * watchdog helper stays static in that TU (single caller). */
 void periodic_work(struct childdata *child, unsigned long op_nr);
 
-/* child-watchdog.c -- stall detection consulted from child_process()
- * every time SIGALRM is observed.  The per-op-type threshold table
- * (stall_threshold) stays static in that TU (single caller). */
-bool check_stall(struct childdata *child);
-
 /* child-dispatch-arm.c -- helpers the alt-op dispatch arm in
  * child_process() consults each iteration: the lowest-free-fd probe
  * that brackets each alt-op dispatch to detect fd leaks, and the

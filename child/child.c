@@ -271,9 +271,9 @@ static void refreeze_new_siblings(struct childdata *child, int childno)
  */
 static bool handle_watchdog_signals(struct childdata *child, int childno)
 {
-	/* SIGALRM: the blocking syscall returned EINTR.
-	 * Check for stalled-on-fd, detect stalls, and
-	 * count the timeout as an op. */
+	/* SIGALRM: the blocking syscall returned EINTR.  Count the
+	 * timeout against the op that armed it, and end a child that
+	 * missed a kill signal. */
 	if (sigalrm_pending) {
 		/* Per-op timeout_observed bump.  pick_op_type() runs
 		 * further down the iter, so child->op_type here still
@@ -292,8 +292,6 @@ static bool handle_watchdog_signals(struct childdata *child, int childno)
 				1, __ATOMIC_RELAXED);
 		sigalrm_pending = 0;
 		alarm(0);
-		if (check_stall(child))
-			return true;
 		if (__atomic_load_n(&child->kill_count, __ATOMIC_RELAXED) > 0) {
 			output(1, "[%d] Missed a kill signal, exiting\n", mypid());
 			return true;
