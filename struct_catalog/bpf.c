@@ -167,9 +167,17 @@ const struct struct_field bpf_attr_GET_ID_fields[] = {
 
 /*
  * Tagged-union variant table.  rec->a1 carries the bpf cmd at sanitise
- * and post time; the discriminator scan picks the matching variant.
- * Variants annotated incrementally as the catalog grows; cmds without
- * an entry fall through to the empty shared prefix.
+ * and post time; the discriminator scan picks the matching variant, and a
+ * cmd without an entry falls through to the empty shared prefix.
+ *
+ * Only sanitise_bpf_default() reads it today, for OBJ_PIN, PROG_QUERY,
+ * TASK_FD_QUERY, the four MAP_*_BATCH cmds, TOKEN_CREATE and
+ * PROG_STREAM_READ_BY_FD, and sanitise_bpf_link_create(), for the
+ * LINK_CREATE nested arm.  Every other cmd has a sanitiser of its own in
+ * syscalls/bpf.c, and its variant is kept correct for a schema-fill route
+ * all the same.  That includes effective_size, the size the call is made
+ * with: it stops at the end of the cmd's last field in
+ * kernel/bpf/syscall.c, since CHECK_ATTR() refuses a byte set past it.
  */
 const struct union_variant bpf_attr_variants[] = {
 	{
@@ -209,14 +217,16 @@ const struct union_variant bpf_attr_variants[] = {
 		.name		= "OBJ_PIN",
 		.fields		= bpf_attr_OBJ_fields,
 		.num_fields	= ARRAY_SIZE(bpf_attr_OBJ_fields),
-		.effective_size	= 32,
+		.effective_size	= offsetof(union bpf_attr, path_fd) +
+				  sizeof(((union bpf_attr *)NULL)->path_fd),
 	},
 	{
 		.discrim_value	= BPF_OBJ_GET,
 		.name		= "OBJ_GET",
 		.fields		= bpf_attr_OBJ_fields,
 		.num_fields	= ARRAY_SIZE(bpf_attr_OBJ_fields),
-		.effective_size	= 32,
+		.effective_size	= offsetof(union bpf_attr, path_fd) +
+				  sizeof(((union bpf_attr *)NULL)->path_fd),
 	},
 	{
 		.discrim_value	= BPF_MAP_LOOKUP_ELEM,
@@ -237,14 +247,16 @@ const struct union_variant bpf_attr_variants[] = {
 		.name		= "MAP_DELETE_ELEM",
 		.fields		= bpf_attr_MAP_ELEM_fields,
 		.num_fields	= ARRAY_SIZE(bpf_attr_MAP_ELEM_fields),
-		.effective_size	= 32,
+		.effective_size	= offsetof(union bpf_attr, key) +
+				  sizeof(((union bpf_attr *)NULL)->key),
 	},
 	{
 		.discrim_value	= BPF_MAP_GET_NEXT_KEY,
 		.name		= "MAP_GET_NEXT_KEY",
 		.fields		= bpf_attr_MAP_ELEM_fields,
 		.num_fields	= ARRAY_SIZE(bpf_attr_MAP_ELEM_fields),
-		.effective_size	= 32,
+		.effective_size	= offsetof(union bpf_attr, next_key) +
+				  sizeof(((union bpf_attr *)NULL)->next_key),
 	},
 	{
 		.discrim_value	= BPF_MAP_LOOKUP_AND_DELETE_ELEM,
@@ -258,7 +270,8 @@ const struct union_variant bpf_attr_variants[] = {
 		.name		= "MAP_FREEZE",
 		.fields		= bpf_attr_MAP_ELEM_fields,
 		.num_fields	= ARRAY_SIZE(bpf_attr_MAP_ELEM_fields),
-		.effective_size	= 32,
+		.effective_size	= offsetof(union bpf_attr, map_fd) +
+				  sizeof(((union bpf_attr *)NULL)->map_fd),
 	},
 	{
 		.discrim_value	= BPF_PROG_GET_NEXT_ID,
@@ -376,7 +389,8 @@ const struct union_variant bpf_attr_variants[] = {
 		.name		= "PROG_STREAM_READ_BY_FD",
 		.fields		= bpf_attr_PROG_STREAM_READ_fields,
 		.num_fields	= ARRAY_SIZE(bpf_attr_PROG_STREAM_READ_fields),
-		.effective_size	= sizeof(((union bpf_attr *)NULL)->prog_stream_read),
+		.effective_size	= offsetof(union bpf_attr, prog_stream_read.prog_fd) +
+				  sizeof(((union bpf_attr *)NULL)->prog_stream_read.prog_fd),
 	},
 #endif
 	{
@@ -439,7 +453,8 @@ const struct union_variant bpf_attr_variants[] = {
 		.name		= "TEST",
 		.fields		= bpf_attr_TEST_fields,
 		.num_fields	= ARRAY_SIZE(bpf_attr_TEST_fields),
-		.effective_size	= sizeof(((union bpf_attr *)NULL)->test),
+		.effective_size	= offsetof(union bpf_attr, test.batch_size) +
+				  sizeof(((union bpf_attr *)NULL)->test.batch_size),
 	},
 	{
 		.discrim_value	= BPF_OBJ_GET_INFO_BY_FD,

@@ -2053,6 +2053,125 @@ static void link_create_catalog_has_the_tracing_multi_tail(void)
 #endif /* USE_BPF_LINK_CREATE_TRACING_MULTI */
 
 /*
+ * CHECK_ATTR() in kernel/bpf/syscall.c refuses a call whose attr has a byte
+ * set past the end of its cmd's last field, and a catalog variant's
+ * effective_size is the size the call is made with, so none may run past
+ * that field.  last_end is the field's offset plus its size, from the cmd's
+ * *_LAST_FIELD there and union bpf_attr in include/uapi/linux/bpf.h.  A
+ * variant may stop short of it, as one sized to an older header's last
+ * field does.
+ */
+static const struct {
+	unsigned int cmd;
+	unsigned int last_end;
+} bpf_cmd_last_field_end[] = {
+	{ BPF_MAP_CREATE,			92 },	/* excl_prog_hash_size */
+	{ BPF_MAP_LOOKUP_ELEM,			32 },	/* flags */
+	{ BPF_MAP_UPDATE_ELEM,			32 },	/* flags */
+	{ BPF_MAP_DELETE_ELEM,			16 },	/* key */
+	{ BPF_MAP_GET_NEXT_KEY,			24 },	/* next_key */
+	{ BPF_PROG_LOAD,			168 },	/* keyring_id */
+	{ BPF_OBJ_PIN,				20 },	/* path_fd */
+	{ BPF_OBJ_GET,				20 },	/* path_fd */
+	{ BPF_PROG_ATTACH,			32 },	/* expected_revision */
+	{ BPF_PROG_DETACH,			32 },	/* expected_revision */
+	{ BPF_PROG_TEST_RUN,			76 },	/* test.batch_size */
+	{ BPF_PROG_GET_NEXT_ID,			8 },	/* next_id */
+	{ BPF_MAP_GET_NEXT_ID,			8 },	/* next_id */
+	{ BPF_PROG_GET_FD_BY_ID,		4 },	/* prog_id */
+	{ BPF_MAP_GET_FD_BY_ID,			12 },	/* open_flags */
+	{ BPF_OBJ_GET_INFO_BY_FD,		16 },	/* info.info */
+	{ BPF_PROG_QUERY,			64 },	/* query.revision */
+	{ BPF_RAW_TRACEPOINT_OPEN,		24 },	/* raw_tracepoint.cookie */
+	{ BPF_BTF_LOAD,				40 },	/* btf_token_fd */
+	{ BPF_BTF_GET_FD_BY_ID,			16 },	/* fd_by_id_token_fd */
+	{ BPF_TASK_FD_QUERY,			48 },	/* task_fd_query.probe_addr */
+	{ BPF_MAP_LOOKUP_AND_DELETE_ELEM,	32 },	/* flags */
+	{ BPF_MAP_FREEZE,			4 },	/* map_fd */
+	{ BPF_BTF_GET_NEXT_ID,			8 },	/* next_id */
+	{ BPF_MAP_LOOKUP_BATCH,			56 },	/* batch.flags */
+	{ BPF_MAP_LOOKUP_AND_DELETE_BATCH,	56 },	/* batch.flags */
+	{ BPF_MAP_UPDATE_BATCH,			56 },	/* batch.flags */
+	{ BPF_MAP_DELETE_BATCH,			56 },	/* batch.flags */
+	{ BPF_LINK_CREATE,			64 },	/* link_create.uprobe_multi.path_fd */
+	{ BPF_LINK_UPDATE,			16 },	/* link_update.old_prog_fd */
+	{ BPF_LINK_GET_FD_BY_ID,		4 },	/* link_id */
+	{ BPF_LINK_GET_NEXT_ID,			8 },	/* next_id */
+	{ BPF_ENABLE_STATS,			4 },	/* enable_stats.type */
+	{ BPF_ITER_CREATE,			8 },	/* iter_create.flags */
+	{ BPF_LINK_DETACH,			4 },	/* link_detach.link_fd */
+	{ BPF_PROG_BIND_MAP,			12 },	/* prog_bind_map.flags */
+	{ BPF_TOKEN_CREATE,			8 },	/* token_create.bpffs_fd */
+	{ BPF_PROG_STREAM_READ_BY_FD,		20 },	/* prog_stream_read.prog_fd */
+};
+
+static void catalog_variants_stop_at_their_cmds_last_field(void)
+{
+	unsigned int i, j, k;
+
+	for (i = 0; i < ARRAY_SIZE(bpf_attr_variants); i++) {
+		const struct union_variant *v = &bpf_attr_variants[i];
+		unsigned int last_end = 0;
+
+		for (j = 0; j < ARRAY_SIZE(bpf_cmd_last_field_end); j++) {
+			if (bpf_cmd_last_field_end[j].cmd == v->discrim_value)
+				last_end = bpf_cmd_last_field_end[j].last_end;
+		}
+		check("no last field is recorded for the cmd", v->name,
+		      last_end != 0);
+		if (last_end == 0)
+			continue;
+
+		/* 0 sizes the call to the whole union. */
+		check("the variant has no effective_size", v->name,
+		      v->effective_size != 0);
+		check("effective_size runs past the cmd's last field", v->name,
+		      v->effective_size <= last_end);
+
+		for (k = 0; k < v->num_nested_variants; k++) {
+			const struct union_variant *n = &v->nested_variants[k];
+
+			check("an arm runs past the cmd's last field", n->name,
+			      n->effective_size <= last_end);
+		}
+	}
+}
+
+/*
+ * map_create() takes BPF_F_TOKEN_FD whatever the map type, an arena's
+ * BPF_F_SEGV_ON_FAULT and BPF_F_NO_USER_CONV (arena_map_alloc()) and a ring
+ * buffer's BPF_F_RB_OVERWRITE (ringbuf_map_alloc()), so the catalog's
+ * MAP_CREATE mask has to hold them for a schema fill to draw them.
+ */
+static void map_create_catalog_mask_holds_the_flags_the_kernel_takes(void)
+{
+	static const struct {
+		const char *name;
+		unsigned long flag;
+	} flags[] = {
+		{ "BPF_F_TOKEN_FD", BPF_F_TOKEN_FD },
+		{ "BPF_F_SEGV_ON_FAULT", BPF_F_SEGV_ON_FAULT },
+		{ "BPF_F_NO_USER_CONV", BPF_F_NO_USER_CONV },
+		{ "BPF_F_RB_OVERWRITE", BPF_F_RB_OVERWRITE },
+	};
+	unsigned int i, j;
+
+	for (i = 0; i < ARRAY_SIZE(bpf_attr_MAP_CREATE_fields); i++) {
+		const struct struct_field *f = &bpf_attr_MAP_CREATE_fields[i];
+
+		if (f->offset != offsetof(union bpf_attr, map_flags))
+			continue;
+		check("map_flags is not a flags field", "map_create mask",
+		      f->tag == FT_FLAGS);
+		for (j = 0; j < ARRAY_SIZE(flags); j++)
+			check(flags[j].name, "the map_create mask lacks",
+			      (f->u.flags.mask & flags[j].flag) == flags[j].flag);
+		return;
+	}
+	check("the catalog has no map_flags field", "map_create mask", false);
+}
+
+/*
  * bpf_check_classic() (net/core/filter.c), short of check_load_and_stores():
  * an opcode chk_code_allowed() takes, a nonzero K divisor, a K shift under
  * 32, a scratch slot under BPF_MEMWORDS, jumps that land inside the
@@ -2496,6 +2615,8 @@ void bpf_gen_self_check(void)
 	map_elem_draws_reach_the_maps_code();
 	link_create_takes_its_arm_and_the_head_its_taker_wants();
 	link_create_draws_an_attach_type_its_program_takes();
+	catalog_variants_stop_at_their_cmds_last_field();
+	map_create_catalog_mask_holds_the_flags_the_kernel_takes();
 	socket_filters_pass_the_classic_checks();
 	seccomp_arch_checks_compare_the_arch();
 	seccomp_programs_refuse_only_calls_they_name();

@@ -87,10 +87,14 @@ lives in `args/struct_fill.c`, `args/struct_mutate.c`, `args/struct_validate.c`,
 - `args/gen_arg_struct_ptr.c` — the `ARG_STRUCT_PTR_IN/OUT/INOUT` arg
   generator: `struct_arg_lookup()` → `struct_field_fill_schema_aware()` →
   `struct_field_mutate_one()` per dispatch.
-- `syscalls/bpf.c` — `struct_catalog_lookup("bpf_attr")` +
-  `struct_desc_resolve_variant()` + `struct_field_fill_schema_aware()` in the
-  default per-cmd arm, letting most bpf(2) cmds fall through to schema fill
-  rather than a hand-rolled generator.  `sanitise_bpf_link_create()` draws the
+- `syscalls/bpf.c`, `syscalls/bpf-fallback.c` — `sanitise_bpf_default()`, the
+  default arm of `sanitise_bpf()`'s per-cmd switch, runs
+  `struct_catalog_lookup("bpf_attr")` + `struct_desc_resolve_variant()` +
+  `struct_field_fill_schema_aware()` for the few cmds that have no sanitiser
+  of their own (OBJ_PIN, PROG_QUERY, TASK_FD_QUERY, the four MAP_*_BATCH cmds,
+  TOKEN_CREATE, PROG_STREAM_READ_BY_FD) and makes the call with the variant's
+  `effective_size`.  Every other cmd has a hand-written arm, and its variant is
+  kept correct for a schema-fill route.  `sanitise_bpf_link_create()` draws the
   `BPF_LINK_CREATE` head itself, its attach type one its program pairs with,
   and takes only the nested arm that attach type names from the catalog,
   through `struct_variant_overlay_nested()`, public for that.

@@ -20,13 +20,17 @@
  * MAP_CREATE flag mask.  Some of these are enum members, not macros, so
  * #ifdef cannot tell whether the uapi header has one; include/kernel/bpf.h
  * gives every name a value, from the header or from its own fallback.
+ * BPF_F_SEGV_ON_FAULT and BPF_F_NO_USER_CONV are an arena's, taken beside
+ * its BPF_F_MMAPABLE by arena_map_alloc(), and BPF_F_RB_OVERWRITE a
+ * BPF_MAP_TYPE_RINGBUF's, taken by ringbuf_map_alloc().
  */
 #define MAP_CREATE_FLAGS_MASK ( \
 	BPF_F_NO_PREALLOC | BPF_F_NO_COMMON_LRU | BPF_F_NUMA_NODE | \
 	BPF_F_RDONLY | BPF_F_WRONLY | BPF_F_STACK_BUILD_ID | \
 	BPF_F_ZERO_SEED | BPF_F_RDONLY_PROG | BPF_F_WRONLY_PROG | \
 	BPF_F_CLONE | BPF_F_MMAPABLE | BPF_F_INNER_MAP | BPF_F_LINK | \
-	BPF_F_PRESERVE_ELEMS | BPF_F_VTYPE_BTF_OBJ_FD | BPF_F_TOKEN_FD)
+	BPF_F_PRESERVE_ELEMS | BPF_F_VTYPE_BTF_OBJ_FD | BPF_F_TOKEN_FD | \
+	BPF_F_SEGV_ON_FAULT | BPF_F_NO_USER_CONV | BPF_F_RB_OVERWRITE)
 
 /*
  * MAP_CREATE variant: every gate field that the kernel validates

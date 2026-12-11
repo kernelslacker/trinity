@@ -28,14 +28,17 @@
 	BPF_F_TEST_REG_INVARIANTS | BPF_F_TOKEN_FD)
 
 /*
- * PROG_LOAD variant.  Two pointer/length pairs land here:
+ * PROG_LOAD variant.  No sanitiser reads it today: sanitise_bpf_prog_load()
+ * draws the call by hand.  It is kept correct for a schema-fill route.  Two
+ * pointer/length pairs land here:
  *   - insns + insn_cnt as FT_BPF_PROGRAM/FT_LEN_COUNT.  Fill delegates
  *     to net/bpf/ebpf.c's three-tier generator (~50% valid, 25% boundary,
- *     25% chaos) via ebpf_gen_program_into(), so the schema-mutation
- *     path produces the same verifier-reachable instruction streams as
- *     the live BPF_PROG_LOAD sanitiser instead of a per-insn random
- *     splat that the verifier would reject on first sight.  insn_cnt
- *     reports the generator's actual emit count, not a pre-rolled cap.
+ *     25% chaos) via ebpf_gen_program_into(), the core under the
+ *     ebpf_gen_program() the BPF_PROG_LOAD sanitiser calls, so the
+ *     instruction streams are as verifier-reachable as that sanitiser's
+ *     instead of a per-insn random splat that the verifier would reject
+ *     on first sight.  insn_cnt reports the generator's actual emit
+ *     count, not a pre-rolled cap.
  *   - log_buf + log_size as FT_PTR_BYTES/FT_LEN_BYTES with the
  *     buffer optional (~80% present per the schema default) so the
  *     NULL-log path also gets reached.
@@ -96,10 +99,9 @@ const struct struct_field bpf_attr_PROG_LOAD_fields[BPF_ATTR_PROG_LOAD_FIELDS_N]
 
 /*
  * PROG_ATTACH attach_flags mask.  REPLACE/BEFORE/AFTER/ID/LINK predate
- * the trinity baseline header vintage; BPF_F_PREORDER was appended
- * later (absent before 6.13), so give it the same #ifdef contribute-0
- * arm the MAP_CREATE / PROG_LOAD masks use for their late-arrival
- * flags rather than referencing it unconditionally.
+ * the trinity baseline header vintage.  BPF_F_PREORDER, added in 6.13, is
+ * a macro include/kernel/bpf.h does not shim, so a header without it
+ * contributes 0.
  */
 #ifdef BPF_F_PREORDER
 # define PROG_ATTACH_FLAGS_PREORDER	BPF_F_PREORDER
