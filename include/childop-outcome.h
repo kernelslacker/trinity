@@ -26,7 +26,6 @@
 enum childop_latch_reason {
 	CHILDOP_LATCH_NONE = 0,
 	CHILDOP_LATCH_UNSUPPORTED,		/* kernel feature absent / built out */
-	CHILDOP_LATCH_NS_UNSUPPORTED,		/* namespace or capability scope refused */
 	CHILDOP_LATCH_INIT_FAILED,		/* one-shot setup/init step returned error */
 	CHILDOP_LATCH_RESOURCE_EXHAUSTED,	/* persistent ENOMEM/EMFILE/EAGAIN at setup */
 	CHILDOP_LATCH_OTHER,
@@ -37,7 +36,6 @@ static inline const char *childop_latch_reason_name(enum childop_latch_reason r)
 	switch (r) {
 	case CHILDOP_LATCH_NONE:		return "none";
 	case CHILDOP_LATCH_UNSUPPORTED:		return "unsupported";
-	case CHILDOP_LATCH_NS_UNSUPPORTED:	return "ns-unsupported";
 	case CHILDOP_LATCH_INIT_FAILED:		return "init-failed";
 	case CHILDOP_LATCH_RESOURCE_EXHAUSTED:	return "resource-exhausted";
 	case CHILDOP_LATCH_OTHER:		return "other";
