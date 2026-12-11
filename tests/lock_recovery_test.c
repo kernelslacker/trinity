@@ -22,6 +22,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "child.h"		/* reap_child */
 #include "cmp_hints.h"		/* cmp_hints_shm */
 #include "debug.h"		/* BUG */
 #include "exit.h"		/* EXIT_LOCKING_CATASTROPHE */
@@ -58,6 +59,9 @@ static const char *const holder_names[NR_HOLDERS] = {
 
 /* Where a holder takes its lock, where the test can see it. */
 static lock_t *scratch;
+
+/* The slot the sweep's reap is made in. */
+#define REAPED_SLOT	4
 
 static unsigned long long start_time_of(pid_t pid)
 {
@@ -431,7 +435,9 @@ static void scribbled_words(void)
  * The cmp-hint pools and the minicorpus rings are swept only while their
  * held_count says a lock is held, or on the first sweep after a reap: a
  * child that dies holding one leaks the count its acquire took, so that
- * sweep recounts held_count from the locks it finds still held.
+ * sweep recounts held_count from the locks it finds still held.  A reap is
+ * a slot retired by reap_child(), as a child that exited is, whether or not
+ * the zombie reaper's tally in shm moves with it.
  */
 static void held_count_gates_family_sweeps(void)
 {
@@ -465,8 +471,16 @@ static void held_count_gates_family_sweeps(void)
 
 		hold(dead, HOLDER_REAPED);
 		pid = hold(live, HOLDER_LIVE);
+		held_state = dead->state;
 		*held_count = 0;
+
+		/* The tally in shm is for display, and a child can write it. */
 		__atomic_fetch_add(&shm->stats.zombie_reaper.reaped, 1, __ATOMIC_RELAXED);
+		if (check_all_locks() || dead->state != held_state)
+			BUG("lock recovery: the sweep walked a family for a change in the zombie reaper's shm tally");
+
+		pids[REAPED_SLOT] = FAKE_FORK_PID(REAPED_SLOT);
+		reap_child(children[REAPED_SLOT], REAPED_SLOT, true);
 		if (!check_all_locks() || dead->state != 0 || live->state == 0 ||
 		    *held_count != 1)
 			BUG("lock recovery: the sweep after a reap did not walk the family and recount its held locks");

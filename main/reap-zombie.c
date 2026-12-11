@@ -7,6 +7,7 @@
 
 #include "child.h"
 #include "debug.h"
+#include "locks.h"
 #include "pids.h"
 #include "shm.h"
 #include "stats.h"
@@ -354,6 +355,10 @@ void process_zombie_pending(void)
 			__atomic_add_fetch(&shm->stats.zombie_reaper.reaped, 1,
 					   __ATOMIC_RELAXED);
 		}
+
+		/* The task is gone only now, and may have died holding a
+		 * pool lock: have check_all_locks() recount held_count. */
+		slots_reaped++;
 
 		zombie_pids[i] = EMPTY_PIDSLOT;
 		zombie_since[i] = 0;

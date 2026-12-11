@@ -16,6 +16,8 @@
 #include "trinity.h"
 #include "utils.h"
 
+unsigned long slots_reaped;
+
 /*
  * Periodic sanity walker.  Recovers the lock word in two failure
  * modes: a scribbled word whose reserved bits got smeared by a
@@ -126,13 +128,15 @@ bool check_all_locks(void)
 	 * a release.  A child that dies holding a pool/ring lock leaks
 	 * held_count by one (the acquire's increment was never paired), and
 	 * the family-skip gate then never fires for that family for the
-	 * rest of the run.  Track the shm-wide zombies_reaped counter as a
-	 * coarse "could a dead-holder leak have happened since last tick"
+	 * rest of the run.  Track the parent-private slots_reaped counter as
+	 * a coarse "could a dead-holder leak have happened since last tick"
 	 * indicator: whenever it advances, force a full family scan and
 	 * rebuild held_count from the observed LOCK_STATE of every lock.
 	 * After the recalibrate tick, held_count matches ground truth and
-	 * the gate resumes firing normally. */
-	reaps = __atomic_load_n(&shm->stats.zombie_reaper.reaped, __ATOMIC_RELAXED);
+	 * the gate resumes firing normally.  reap_child() bumps the counter
+	 * for every death, and it lives in parent memory, out of a child's
+	 * reach: a count in shm could be held still by a stray write. */
+	reaps = slots_reaped;
 	recalibrate = (reaps != last_seen_reaps);
 	last_seen_reaps = reaps;
 

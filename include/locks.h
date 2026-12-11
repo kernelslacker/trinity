@@ -62,6 +62,16 @@ bool trylock(lock_t *lk);
 void lock(lock_t *lk);
 void unlock(lock_t *lk);
 
+/*
+ * Parent-private count of the slots the parent has reaped: one for each
+ * slot reap_child() retires, and one for each parked slot the zombie
+ * reaper finally lets go.  check_all_locks() recounts the held_count
+ * gates on the first sweep after it moves, as a child that died holding a
+ * pool lock leaked the count its acquire took.  It lives in parent memory,
+ * so no child can move it or hold it still.
+ */
+extern unsigned long slots_reaped;
+
 bool check_all_locks(void);
 
 void force_bust_lock(lock_t *lk);

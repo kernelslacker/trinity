@@ -16,6 +16,7 @@
 #include "fd.h"
 #include "kcov.h"
 #include "kmsg-monitor.h"
+#include "locks.h"
 #include "objects.h"
 #include "pids.h"
 #include "pidstat-probe.h"
@@ -153,6 +154,10 @@ void reap_child(struct childdata *child, int childno, bool child_dead)
 		classify_child_buglog(child, pid);
 
 	__atomic_store_n(&pids[childno], EMPTY_PIDSLOT, __ATOMIC_RELEASE);
+
+	/* A child that died holding a pool lock leaked the held_count its
+	 * acquire took: have the next check_all_locks() sweep recount it. */
+	slots_reaped++;
 
 	/* Empty the per-child pre-crash ring.  The forensic dump above has
 	 * already consumed the ring contents; reset head to 0 so the slot's
