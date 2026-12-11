@@ -276,24 +276,12 @@ void frontier_record_new_edge(unsigned int nr, bool do32)
 			&shm->stats.pc_edge_source.rq_pcedge_wins[nr][do32],
 			1UL, __ATOMIC_RELAXED);
 
-	/* errno-gradient-save conversion counter.  Sibling of the
-	 * rq_sourced bump above for the errno-source provenance lane.
-	 * Bumped only when the call that produced this PC win was a
-	 * replay of a corpus entry whose errno_sourced flag was set --
-	 * i.e. a downstream PC-edge win from an errno-gradient save.
-	 * Observability only; cumulative-diagnostic semantics matches
-	 * the rest of the strategy.c accounting. */
-	if (cc != NULL && cc->replay_errno_sourced)
-		__atomic_fetch_add(
-			&shm->stats.pc_edge_source.errno_pcedge_wins[nr],
-			1UL, __ATOMIC_RELAXED);
-
 	/* SHADOW-ONLY topology-pair sample.  See topo_pair_record_shadow()
 	 * for the full design contract.  Sits at the tail of the function
-	 * so the live new-edge bookkeeping above (frontier ring, RedQueen /
-	 * errno-source attribution, silent-streak resets, max-weight
-	 * ratchet) is byte-identical to the pre-shadow path -- this single
-	 * tail call is the only behavioural addition. */
+	 * so the live new-edge bookkeeping above (frontier ring, RedQueen-
+	 * source attribution, silent-streak resets, max-weight ratchet) is
+	 * byte-identical to the pre-shadow path -- this single tail call is
+	 * the only behavioural addition. */
 	topo_pair_record_shadow(nr, TOPO_PAIR_REASON_PC);
 }
 

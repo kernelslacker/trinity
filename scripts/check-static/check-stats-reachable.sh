@@ -459,20 +459,6 @@ ALLOWLIST_PATTERNS=(
 	#   window-delta bookkeeping; not an externally reportable metric.
 	'transition_edge\.calls_at_window_start'
 	'transition_edge\.calls_by_strategy'
-
-	# --- explicit dead-counter escrow: newly visible after multiline-write fix ---
-	# pc_edge_source.errno_saves: per-syscall array written from
-	#   minicorpus_save_with_reason() (persist/minicorpus-save.c) for
-	#   errno-provenance-tagged corpus admissions.  Mirrors rq_saves[]
-	#   which is rendered in stats/periodic/top-syscalls.c; errno variant
-	#   has no render path yet.  Exposed as dead by the multiline-write
-	#   fix (was falsely reachable via continuation-line false read).
-	# pc_edge_source.errno_pcedge_wins: per-syscall array written from
-	#   frontier_record_new_edge() (strategy/strategy-frontier.c) for
-	#   errno-sourced PC-edge wins.  Mirrors rq_pcedge_wins[] (rendered
-	#   in top-syscalls.c); errno variant has no render path yet.
-	'pc_edge_source\.errno_saves'
-	'pc_edge_source\.errno_pcedge_wins'
 )
 
 allow_re="^($(IFS='|'; echo "${ALLOWLIST_PATTERNS[*]}"))\$"

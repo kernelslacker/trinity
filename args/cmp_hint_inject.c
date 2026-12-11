@@ -127,9 +127,8 @@ bool cmp_hint_baseline_should_inject(void)
  * call instead of three open-coded atomics.  Effects:
  *  - bumps the existing flat cmp_hints_injected counter so the legacy
  *    consumers (periodic dump, JSON dump) keep working unchanged;
- *  - bumps the per_syscall_cmp_injected[rec->nr][rec->do32bit] partition that
- *    pairs with per_syscall_cmp_attempts / _returned at the producer
- *    side;
+ *  - bumps the per_syscall_cmp_injected[rec->nr][rec->do32bit] partition,
+ *    the per-syscall count of committed injections;
  *  - bumps the per-callsite bucket counter so the "which argtype
  *    handler is responsible for the bulk of injections" question is
  *    answerable from the same dump;

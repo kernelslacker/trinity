@@ -124,11 +124,8 @@ bool minicorpus_replay(struct syscallrecord *rec)
 		{
 			struct childdata *cc = this_child();
 
-			if (cc != NULL) {
+			if (cc != NULL)
 				cc->replay_rq_sourced = snapshot.rq_sourced;
-				cc->replay_errno_sourced =
-					snapshot.errno_sourced;
-			}
 		}
 	} else {
 		/* Common path: uniform over count, lockless.  The writer
@@ -192,11 +189,8 @@ bool minicorpus_replay(struct syscallrecord *rec)
 		{
 			struct childdata *cc = this_child();
 
-			if (cc != NULL) {
+			if (cc != NULL)
 				cc->replay_rq_sourced = snapshot.rq_sourced;
-				cc->replay_errno_sourced =
-					snapshot.errno_sourced;
-			}
 		}
 	}
 

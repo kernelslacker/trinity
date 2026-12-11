@@ -77,8 +77,7 @@
  * tear is impossible.  Matches the satcool mode load in
  * frontier_satcool_spare() (strategy/strategy-frontier-cool.c)
  * exactly. */
-static void frseq_group_pin_shadow(unsigned int syscallnr,
-				   struct childdata *child)
+static void frseq_group_pin_shadow(struct childdata *child)
 {
 	enum frontier_group_antilock_mode antilock_mode =
 		__atomic_load_n(
@@ -131,24 +130,6 @@ static void frseq_group_pin_shadow(unsigned int syscallnr,
 			__atomic_fetch_add(
 				&shm->stats.frontier.discriminator.frseq_would_skip,
 				1UL, __ATOMIC_RELAXED);
-			/* Per-syscall bucket keys on the
-			 * candidate syscallnr being evaluated
-			 * at the gate -- under live COMBINED
-			 * the pin would release and the
-			 * group_bias if-block would be
-			 * skipped, so this syscall would be
-			 * accepted regardless of group
-			 * membership.  Dominated by the
-			 * pure-getter / no-op yield set when
-			 * the picker is in a junk-drawer pin
-			 * (those are the most-drawn members
-			 * because they are the only ones
-			 * that pass every gate cheaply). */
-			if (syscallnr < MAX_NR_SYSCALL) {
-				__atomic_fetch_add(
-					&shm->stats.frontier.discriminator.frseq_would_skip_per_syscall[syscallnr],
-					1UL, __ATOMIC_RELAXED);
-			}
 			/* Per-group bucket keys on
 			 * child->last_group (which pin is
 			 * being released).  Dominated by
@@ -200,7 +181,7 @@ static bool group_bias_retry(unsigned int syscallnr, bool do32,
 	if (group_bias && child->last_group != GROUP_NONE) {
 		unsigned int dice = rnd_modulo_u32(100);
 
-		frseq_group_pin_shadow(syscallnr, child);
+		frseq_group_pin_shadow(child);
 
 		if (dice < 70) {
 			/* Try to pick from same group */

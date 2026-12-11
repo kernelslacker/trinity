@@ -350,9 +350,9 @@ static bool cmp_try_get_durable_tier(unsigned int nr, bool do32,
 						1UL, __ATOMIC_RELAXED);
 			}
 
-			/* Mirror of the attempts ring path above: both the
-			 * scalar and per-nr returned counters drain into
-			 * parent_stats via the per-child stats_ring. */
+			/* Mirror of the attempts ring path above: the
+			 * returned counter drains into parent_stats via the
+			 * per-child stats_ring. */
 			{
 				struct childdata *return_child = this_child();
 
@@ -360,24 +360,15 @@ static bool cmp_try_get_durable_tier(unsigned int nr, bool do32,
 					(void) stats_ring_enqueue(return_child->stats_ring,
 								  STATS_FIELD_CMP_HINTS_TRY_GET_RETURNED,
 								  0, 1);
-					/* per-nr partition of the producer-side
-					 * pool-hit counter.  Same in-bounds guard
-					 * reasoning as the attempts bump above. */
-					(void) stats_ring_enqueue(return_child->stats_ring,
-								  STATS_FIELD_PER_SYSCALL_CMP_RETURNED,
-								  (uint16_t)nr, 1);
-					/* Typed-inject partition of the per-nr
-					 * pool-hit counter above: only bumped when
-					 * the raw pool value was replaced by a
-					 * typed hypothesis-store derive.  Same
+					/* Per-nr count of the pulls where the
+					 * raw pool value was replaced by a typed
+					 * hypothesis-store derive.  Same
 					 * accept-gated commit point as the scalar
 					 * cmp_hyp_live_injected bump; nr is already
 					 * pinned < MAX_NR_SYSCALL by
 					 * cmp_hints_try_get_ex_common.  Lets a
-					 * coverage consumer isolate raw vs typed
-					 * arm yield per syscall, which
-					 * per_syscall_cmp_returned (raw + typed
-					 * conflated) cannot answer. */
+					 * coverage consumer see which syscalls
+					 * typed inject lands on. */
 					if (hyp_injected)
 						(void) stats_ring_enqueue(return_child->stats_ring,
 									  do32 ? STATS_FIELD_PER_SYSCALL_CMP_HYP_LIVE_INJECTED_32
@@ -556,13 +547,6 @@ static bool cmp_hints_try_get_ex_common(unsigned int nr, bool do32,
 			(void) stats_ring_enqueue(attempt_child->stats_ring,
 						  STATS_FIELD_CMP_HINTS_TRY_GET_ATTEMPTS,
 						  0, 1);
-			/* per-nr partition of the consumer-demand counter,
-			 * drained into parent_stats.per_syscall_cmp_attempts[].
-			 * The shm/nr guard above already pinned nr <
-			 * MAX_NR_SYSCALL so aux is in-bounds at the drain. */
-			(void) stats_ring_enqueue(attempt_child->stats_ring,
-						  STATS_FIELD_PER_SYSCALL_CMP_ATTEMPTS,
-						  (uint16_t)nr, 1);
 		}
 	}
 

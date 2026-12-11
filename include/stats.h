@@ -522,8 +522,8 @@ struct stats_s {
 	 * See stats/subsys/cred_class.h. */
 	struct cred_class_stats cred_class;
 
-	/* Per-syscall provenance attribution for RedQueen-sourced and
-	 * errno-sourced corpus saves and their downstream PC-edge wins.
+	/* Per-syscall provenance attribution for RedQueen-sourced corpus
+	 * saves and their downstream PC-edge wins.
 	 * See stats/subsys/pc_edge_source.h. */
 	struct pc_edge_source_stats pc_edge_source __attribute__((aligned(64)));
 

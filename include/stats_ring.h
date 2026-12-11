@@ -201,28 +201,17 @@ enum stats_field {
 	 * across a multi-second window. */
 	STATS_FIELD_CMP_HINTS_TRY_GET_ATTEMPTS,
 	STATS_FIELD_CMP_HINTS_TRY_GET_RETURNED,
-	/* Per-syscall partition of the cmp_hints_try_get_ex() consumer-demand
-	 * and pool-hit counters.  Companion to the scalar
-	 * CMP_HINTS_TRY_GET_ATTEMPTS / _RETURNED above; aux carries the
-	 * calling syscall nr (already gated nr < MAX_NR_SYSCALL at the
-	 * cmp_hints_try_get_ex producer).  Both write-only-by-child --
-	 * no cross-child reader -- so moving them off kcov_shm purely
-	 * shrinks the wild-write attack surface for diagnostic counters
-	 * the dump path reads off parent_stats. */
-	STATS_FIELD_PER_SYSCALL_CMP_ATTEMPTS,	/* aux = syscall nr */
-	STATS_FIELD_PER_SYSCALL_CMP_RETURNED,	/* aux = syscall nr */
 	/* Per-syscall partition of the typed-inject (LIVE hypothesis-store)
-	 * denominator: a strict subset of PER_SYSCALL_CMP_RETURNED that only
-	 * counts pulls where the typed derive-and-inject arm replaced the raw
-	 * pool value.  cmp_hyp_live_injected is the scalar sibling in
-	 * kcov_shm; this partition lets a coverage consumer join
+	 * count: the pulls where the typed derive-and-inject arm replaced
+	 * the raw pool value.  cmp_hyp_live_injected is the scalar sibling
+	 * in kcov_shm; this partition lets a coverage consumer join
 	 * (typed inject count per nr) x local/remote_pc_edge_count[nr] to
-	 * see whether typed inject is aimed at the movers or away from them,
-	 * a signal PER_SYSCALL_CMP_RETURNED (raw + typed conflated) can't
-	 * answer.  Bumped from the same accept-gated commit point the scalar
-	 * bumps from, and gated on nr < MAX_NR_SYSCALL at the drain.  Split
-	 * 64/32 like RANGE_REJECTS_PER_SYSCALL_{64,32}: a biarch build's two
-	 * tables give one number to different syscalls. */
+	 * see whether typed inject is aimed at the movers or away from them.
+	 * aux carries the calling syscall nr.  Bumped from the same
+	 * accept-gated commit point the scalar bumps from, and gated on
+	 * nr < MAX_NR_SYSCALL at the drain.  Split 64/32 like
+	 * RANGE_REJECTS_PER_SYSCALL_{64,32}: a biarch build's two tables
+	 * give one number to different syscalls. */
 	STATS_FIELD_PER_SYSCALL_CMP_HYP_LIVE_INJECTED_64,	/* aux = syscall nr */
 	STATS_FIELD_PER_SYSCALL_CMP_HYP_LIVE_INJECTED_32,	/* aux = syscall nr */
 	/* log_mm_syscall_post_gate_heap_slip() observed an mm-syscall arg
@@ -415,22 +404,13 @@ struct stats_aggregate {
 	unsigned long cmp_hints_try_get_attempts;
 	unsigned long cmp_hints_try_get_returned;
 
-	/* Drained from STATS_FIELD_PER_SYSCALL_CMP_ATTEMPTS /
-	 * STATS_FIELD_PER_SYSCALL_CMP_RETURNED.  Per-syscall partition of
-	 * the cmp-hint consumer-demand / pool-hit counters above.  Same
-	 * write-only-by-child / no cross-child reader profile as the
-	 * scalars, so the move off kcov_shm shrinks the wild-write attack
-	 * surface for diagnostic counters without changing any reader. */
-	unsigned long per_syscall_cmp_attempts[MAX_NR_SYSCALL];
-	unsigned long per_syscall_cmp_returned[MAX_NR_SYSCALL];
-
 	/* Drained from STATS_FIELD_PER_SYSCALL_CMP_HYP_LIVE_INJECTED_{64,32}
 	 * into [nr][do32 ? 1 : 0].  Per-nr
 	 * partition of the scalar kcov_shm->cmp_hyp_lifecycle.cmp_hyp_live_injected: counts
-	 * only typed-inject (hypothesis-store) live injects, so
-	 * per_syscall_cmp_returned[nr] - per_syscall_cmp_hyp_live_injected[nr]
-	 * isolates the raw-pool arm's per-nr yield.  Same write-only-by-child
-	 * discipline as the two per_syscall_cmp_* siblings above. */
+	 * only typed-inject (hypothesis-store) live injects.  Written only
+	 * by the children, through the stats ring, and read only by the
+	 * dump path, so it lives in parent memory out of reach of a wild
+	 * kernel write. */
 	unsigned long per_syscall_cmp_hyp_live_injected[MAX_NR_SYSCALL][2];
 
 	/* Drained from STATS_FIELD_MM_GATE_POST_SLIP.  Per-run total of

@@ -726,9 +726,6 @@ struct frontier_discriminator_stats {
 	 * (the ~20-28k single-syscall lock-in), with the same
 	 * windowed-productivity discriminator (last_cov_at_streak
 	 * watermark) keyed on per-pin state instead of per-nr state.
-	 * Both rows feed the same per-syscall top-N attribution shape so
-	 * the operator can read which reclaim site is doing the work
-	 * from one stats dump.
 	 *
 	 *  frontier_frseq_candidates
 	 *      Cumulative: one bump per heuristic-arm group_bias gate
@@ -747,18 +744,6 @@ struct frontier_discriminator_stats {
 	 *      against frontier_frseq_candidates is the projected
 	 *      release rate; ratio against the heuristic-arm pick
 	 *      total is the projected reclaim share.
-	 *  frontier_frseq_would_skip_per_syscall[MAX_NR_SYSCALL]
-	 *      Cumulative per-nr: bumped at the gate keyed on the
-	 *      candidate syscall being evaluated at the would_skip
-	 *      event.  The headline SHADOW_ONLY diagnostic: a single
-	 *      run's top entries should be the pure-getter / no-op
-	 *      yield set (rseq_slice_yield / getpgrp / sched_yield /
-	 *      getppid / getegid / geteuid) with the stateful-sequence
-	 *      members (socket / sendto / openat / read / close)
-	 *      reading ~0; if socket / sendto / openat show a nonzero
-	 *      count the COV_WINDOW is too narrow / MIN_STREAK is too
-	 *      low / pin_warm spare is mis-detecting and COMBINED MUST
-	 *      NOT be promoted.
 	 *  frontier_frseq_would_skip_per_group[NR_GROUPS]
 	 *      Cumulative per-group: bumped at the gate keyed on the
 	 *      child->last_group value (which pin is being released)
@@ -781,7 +766,6 @@ struct frontier_discriminator_stats {
 	 * frontier_satcool_* counters above use. */
 	unsigned long frseq_candidates;
 	unsigned long frseq_would_skip;
-	unsigned long frseq_would_skip_per_syscall[MAX_NR_SYSCALL];
 	unsigned long frseq_would_skip_per_group[NR_GROUPS];
 };
 

@@ -271,10 +271,8 @@ void minicorpus_mut_attrib_commit(bool found_new)
 	{
 		struct childdata *cc = this_child();
 
-		if (cc != NULL) {
+		if (cc != NULL)
 			cc->replay_rq_sourced = false;
-			cc->replay_errno_sourced = false;
-		}
 	}
 
 	if (minicorpus_shm == NULL) {

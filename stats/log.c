@@ -297,7 +297,7 @@ static unsigned long stats_ts_prev_per_syscall_cmp_hint_pc_wins[MAX_NR_SYSCALL][
 /* Typed-inject partition of cmp_injected.  Sourced from parent_stats
  * (stats_ring drain target) rather than kcov_shm -- the counter lives
  * outside the wild-write attack surface, same discipline as
- * per_syscall_cmp_returned/_attempts.  Same [arch] dim as the sibling
+ * cmp_hints_try_get_attempts/_returned.  Same [arch] dim as the sibling
  * per-syscall prev arrays so biarch mode's two table walks each read a
  * fresh same-arch prev without a deferred commit. */
 static unsigned long stats_ts_prev_per_syscall_cmp_hyp_live_injected[MAX_NR_SYSCALL][2];

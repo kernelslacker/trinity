@@ -89,19 +89,6 @@ struct corpus_entry {
 	 * minicorpus_save_with_reason; warm-start loader leaves it at the
 	 * persisted value (no separate clear needed). */
 	bool rq_sourced;
-	/* Provenance tag: true iff the entry was admitted via
-	 * CORPUS_SAVE_REASON_ERRNO -- the errno-gradient-save trigger
-	 * that fires on the first non-EFAULT errno bucket per syscall per
-	 * run window.  Observability only -- propagates through
-	 * minicorpus_replay() into childdata::replay_errno_sourced so
-	 * frontier_record_new_edge() can credit downstream PC-edge wins to
-	 * errno_sourced_pcedge_wins_per_syscall[], the errno-source
-	 * counterpart of the rq_sourced wins array.  Zeroed by the memset
-	 * in minicorpus_save_with_reason; warm-start loader leaves it at
-	 * the persisted value (the on-disk format does not carry the
-	 * provenance tags, so a warm-started entry reads as PC-sourced,
-	 * matching rq_sourced). */
-	bool errno_sourced;
 	/* ABI of the saving call.  On biarch the 32- and 64-bit syscalls
 	 * at one nr share a ring but are unrelated (i386 3 is read, x86_64
 	 * 3 is close), so replay only takes entries whose do32bit matches

@@ -75,17 +75,6 @@ void minicorpus_save_with_reason(struct syscallrecord *rec,
 			tmp.rq_sourced = true;
 	}
 
-	/* Errno-gradient provenance tag: the reason argument is the
-	 * authoritative source.  Propagates through minicorpus_replay()
-	 * into childdata::replay_errno_sourced so frontier_record_new_edge()
-	 * can credit a downstream PC-edge win back to the errno-source
-	 * save.  Decoupled from rq_sourced above: a single entry can't be
-	 * both rq_sourced and errno_sourced (RedQueen captures happen on
-	 * the in_reexec path with the PC/CMP reasons; errno saves happen
-	 * from handle_syscall_ret with CORPUS_SAVE_REASON_ERRNO). */
-	if (reason == CORPUS_SAVE_REASON_ERRNO)
-		tmp.errno_sourced = true;
-
 	/* Saved fds and pointers are stale on replay; see
 	 * corpus_argtype_stale_on_replay(). */
 	for (i = 0; i < entry->num_args && i < 6; i++) {
@@ -135,15 +124,6 @@ void minicorpus_save_with_reason(struct syscallrecord *rec,
 	if (tmp.rq_sourced)
 		__atomic_fetch_add(
 			&shm->stats.pc_edge_source.rq_saves[nr][tmp.do32bit],
-			1UL, __ATOMIC_RELAXED);
-
-	/* Per-syscall errno-source save counter.  Mirror of the rq_sourced
-	 * bump above, paired with errno_sourced_pcedge_wins_per_syscall[]
-	 * that frontier_record_new_edge() bumps for later PC-edge wins
-	 * traced back to an errno-source save. */
-	if (tmp.errno_sourced)
-		__atomic_fetch_add(
-			&shm->stats.pc_edge_source.errno_saves[nr],
 			1UL, __ATOMIC_RELAXED);
 
 	/* Blob-content sibling: promote any pending blob stash from this

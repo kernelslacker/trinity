@@ -114,11 +114,9 @@ turn.
   predicate; bump `frontier_frseq_*` shadow counters.  Selection
   stays byte-identical.
 
-Validate the per-syscall would-skip distribution against
-`rseq_slice_yield` / `getpgrp` / `sched_yield` (expected high) and
-`socket` / `sendto` / `openat` (expected ~0), and the per-group
-distribution against `GROUP_PROCESS` (=5, expected high) vs
-`GROUP_NET` / the `GROUP_VFS_*` groups (expected ~0) under
-`shadow-only` before tuning `MIN_STREAK` / `COV_WINDOW` or wiring the
-`combined` release.  No-op unless `--group-bias` is also set; the
-F-RSEQ-5 caveat in the design note applies.
+Validate the per-group would-skip distribution against
+`GROUP_PROCESS` (=5, expected high) vs `GROUP_NET` / the
+`GROUP_VFS_*` groups (expected ~0) under `shadow-only` before tuning
+`MIN_STREAK` / `COV_WINDOW` or wiring the `combined` release.  No-op
+unless `--group-bias` is also set; the F-RSEQ-5 caveat in the design
+note applies.

@@ -353,9 +353,8 @@ No cross-process coherence needed; no shm, no atomics.
   shadow predicate evaluates at the `group_bias` gate, bumping the
   `frontier_frseq_*` shadow counters.  Selection stays byte-identical
   -- no goto-retry branch is gated on the predicate.  Read the
-  per-syscall and per-group would-skip arrays to confirm the demote
-  mass concentrates on `rseq_slice_yield` / `getpgrp` / `sched_yield`
-  and on `GROUP_PROCESS` before tuning `MIN_STREAK` / `COV_WINDOW` or
+  per-group would-skip array to confirm the demote mass concentrates
+  on `GROUP_PROCESS` before tuning `MIN_STREAK` / `COV_WINDOW` or
   promoting COMBINED.
 - **COMBINED** -- not implemented.  The enum has no COMBINED value and
   the parser rejects `combined`; the live pin release is a follow-up
@@ -380,7 +379,7 @@ rare trigger; that spare additionally lives in the `pin_warm`
 fd-liveness path); a `GROUP_PROCESS` pure-getter pin advances the
 watermark NEVER, so after `MIN_STREAK + COV_WINDOW` picks it goes
 stale regardless of how generous `COV_WINDOW` is.  Sweepable from the
-SHADOW_ONLY `frontier_frseq_would_skip_per_syscall[]` readout once
+SHADOW_ONLY `frontier_frseq_would_skip_per_group[]` readout once
 that runs.
 
 ## Cost-pool one-shot selector (cost_pool_selector_mode)
