@@ -19,6 +19,11 @@ Decides what value goes in each of a syscall's up to 6 argument slots, given the
 | argtype_table.c | `argtype_table[]` descriptor array mapping each `enum argtype` to {generate, cleanup, paired_length, can_use_success_fd_bias, default_address_scrub, replay}; `fill_arg()` dispatch + central address-family meta stamping; `compute_*_mask()` helpers cached once per syscallentry at table-init |
 | struct_mutate.c | Post-fill single-field neighbour mutation (`struct_field_mutate_one()`, 12% gate): per-tag primitives for FT_FLAGS/ENUM/VOCAB/RANGE/SRANGE/RAW, depth-3 candidate collection through FT_PTR_STRUCT children, weighted pick |
 | cmp_hint_inject.c | `cmp_hint_baseline_should_inject()` A/B-gated baseline rate (1-in-16 vs 1-in-12 arms) and `cmp_hint_inject_denom()` plateau-amplification (1-in-4 during CMP_RISING_PC_FLAT / RRC_CMP_DERIVED rescue); `credit_cmp_hint_injection()` centralises the per-injection stats bumps |
+| arg_coupling.c | Cross-arg validator and repair pass over final slot values (post-sanitise, post-substitution, post-pin) |
+| csfu.c | `copy_struct_from_user()` bucket-aware userspace struct builder |
+| output-poison.c | Poison/check helpers for ARG_STRUCT_PTR_OUT buffers (seed-derived pattern, post-handler re-read) |
+| arg-decoder.c | Syscallrecord-to-ascii rendering |
+| struct_mutate_selftest.c | Startup self-checks for struct_mutate primitives + collector invariants (also run by tests/) |
 
 ## Key design decisions
 
