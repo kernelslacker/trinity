@@ -1,5 +1,4 @@
 #include <stdbool.h>
-#include <errno.h>
 #include <limits.h>
 #include <stdint.h>
 #include <sys/mman.h>
@@ -150,8 +149,9 @@ static void register_shared_overflow(const char *who, unsigned long addr,
  * track_shared_region_tagged plumbs through a short string used by the
  * diagnostic audit (range_overlaps_shared_slow) and the in-handler
  * dumps to name the offending region.  @guarded records a
- * guard_pages_alloc() layout for free_shared() to invert; @who and
- * @caller name the registration if it lands in the overflow tail.
+ * guard_pages_alloc() layout for guard_pages_classify() to find the
+ * guard pages by; @who and @caller name the registration if it lands
+ * in the overflow tail.
  */
 static void track_shared_region_inner(unsigned long addr, unsigned long size,
 				      bool guarded, const char *origin,
@@ -223,8 +223,8 @@ static void fill_and_register(void *ret, size_t size, bool guarded,
  * Either path registers the INNER (ret, size) with shared_regions[] and
  * the bitmap; the guard pages are deliberately NOT tracked so the mm-
  * syscall sanitisers don't reject fuzzed calls against unrelated VA
- * that happens to share a 2 MiB bitmap chunk with a guard.  free_shared
- * inverts the layout via the guarded flag stored alongside.
+ * that happens to share a 2 MiB bitmap chunk with a guard.  The guarded
+ * flag stored alongside is what lets guard_pages_classify() find them.
  */
 void * __alloc_shared(size_t size, bool is_pool)
 {
@@ -260,47 +260,6 @@ void * alloc_shared(size_t size)
 void * alloc_shared_pool(size_t size)
 {
 	return __alloc_shared(size, true);
-}
-
-/*
- * Inverse of __alloc_shared().  Removes the matching shared_regions[]
- * slot, then munmaps either the full guarded span (PAGE + pages + PAGE
- * derived from the stored size+guarded flag) or the legacy (ret, size)
- * range.  No current alloc_shared caller has a destructor -- all pool
- * regions live for the parent's lifetime -- but the symmetry is the
- * spec contract for free-path correctness, and a future caller that
- * needs to release a pool region (test harness, lifecycle rework) must
- * route through here so the guard VMAs are not leaked behind.  Misses
- * silently to match untrack_shared_region()'s tolerance for callers
- * whose alloc was a no-op (size==0) or whose addr+size pair never
- * matched a registered slot exactly.
- */
-void free_shared(void *p, size_t size)
-{
-	const struct shared_region_entry *r;
-	void *base = p;
-	size_t span = size;
-	bool guarded = false;
-	unsigned int i;
-
-	if (p == NULL)
-		return;
-
-	for_each_shared_region(i, r) {
-		if (r->addr != (unsigned long)p || r->size != size)
-			continue;
-		guarded = r->guarded != 0;
-		break;
-	}
-
-	untrack_shared_region((unsigned long)p, size);
-
-	if (guarded)
-		guard_pages_derive_span(p, size, &base, &span);
-
-	if (munmap(base, span) != 0)
-		outputerr("free_shared: munmap(%p, %zu) failed: errno=%d\n",
-			  base, span, errno);
 }
 
 #else	/* !CONFIG_GUARD_SHARED */
@@ -433,8 +392,8 @@ bool untrack_shared_region(unsigned long addr, unsigned long size)
  * mprotect exactly the span the mapping covers -- passing raw
  * inner_size to mprotect works too (the kernel rounds up), but keeping
  * the two lengths locked together makes the "same span" contract
- * self-evident and lets range_in_tracked_shared / free_shared match
- * without arithmetic.
+ * self-evident and lets range_in_tracked_shared match without
+ * arithmetic.
  */
 void *alloc_shared_page_aligned(size_t inner_size, size_t *out_rounded_len)
 {

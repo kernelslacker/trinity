@@ -19,6 +19,4 @@ void tracked_size_unmark(unsigned long len);
 /* Guard-page debug mode (utils/shared_mem_guard.c). */
 void *guard_pages_alloc(size_t size);
 bool guard_scope_covers(bool is_pool);
-void guard_pages_derive_span(void *ret, size_t size,
-			     void **base_out, size_t *span_out);
 #endif

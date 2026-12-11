@@ -71,9 +71,7 @@ static struct name_pool *get_pool(void)
 	 * Lost the CAS race -- a concurrent writer published first.
 	 * The redundant region stays mapped for the process lifetime;
 	 * one extra entry in shared_regions[] is well inside the 4096
-	 * cap and free_shared is only available under CONFIG_GUARD_
-	 * SHARED, so a portable release path does not exist.  Use the
-	 * winner.
+	 * cap.  Use the winner.
 	 */
 	return expected;
 }

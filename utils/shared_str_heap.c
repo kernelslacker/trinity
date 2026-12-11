@@ -331,10 +331,7 @@ void shared_str_heap_reset_for_test(void)
 	 * header for the fork-safety reason.
 	 *
 	 * The previous mappings are deliberately leaked: the test
-	 * binary is single-shot and short-lived, and threading a
-	 * matching free_shared() through this hook would drag the full
-	 * shared-region unregister path (locks, bitmap, guard-page
-	 * layout) into the test binary's link graph. */
+	 * binary is single-shot and short-lived. */
 	shared_str_heap = NULL;
 	shared_str_heap_capacity = 0;
 	sss = NULL;

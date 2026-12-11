@@ -37,10 +37,9 @@
  *           subset.  Warns + suggests raising vm.max_map_count at the
  *           flag-parse site.
  *
- * Off → __alloc_shared() and free_shared() collapse to today's exact
- * mmap / unregister behaviour at runtime as well, so a build that
- * compiled CONFIG_GUARD_SHARED in stays production-safe until the
- * operator opts in.
+ * Off → __alloc_shared() collapses to today's exact mmap behaviour at
+ * runtime as well, so a build that compiled CONFIG_GUARD_SHARED in
+ * stays production-safe until the operator opts in.
  */
 enum guard_scope guard_shared_scope = GUARD_SCOPE_OFF;
 
@@ -57,43 +56,20 @@ static size_t guard_pages_round_up(size_t len)
 }
 
 /*
- * Recover (base, span) from the inner pointer + size of a guarded
- * region.  __alloc_shared() lays out a guarded mapping as
+ * Mmap a guarded region: one VA span = leading-guard + usable-pages +
+ * trailing-guard, with the inner buffer end-aligned against the
+ * trailing guard so a forward overflow (buf[size]) traps at byte
+ * granularity:
  *
  *   | leading guard (1 page) | unused fold | inner buffer | trailing guard (1 page) |
  *   ^base                     ^base+PAGE    ^ret           ^base+PAGE+pages
  *
- * with pages = round_up(size, page_size) and the inner buffer end-
- * aligned against the trailing guard so a forward overflow (buf[size])
- * traps at byte granularity.  Inverting:
- *
- *   pages = round_up(size, page_size)
- *   base  = ret - PAGE - (pages - size)
- *   span  = PAGE + pages + PAGE
- *
- * The size is stored in shared_regions[].size and the guarded bit is
- * stored alongside, so free_shared() needs no parallel side table to
- * unwind the layout.
- */
-void guard_pages_derive_span(void *ret, size_t size,
-				    void **base_out, size_t *span_out)
-{
-	size_t ps = (size_t)page_size;
-	size_t pages = guard_pages_round_up(size);
-	char *base = (char *)ret - ps - (pages - size);
-
-	*base_out = base;
-	*span_out = ps + pages + ps;
-}
-
-/*
- * Mmap a guarded region: one VA span = leading-guard + usable-pages +
- * trailing-guard, with the inner buffer end-aligned against the
- * trailing guard.  Returns the inner pointer (the address callers see
- * and store in shared_regions[]), or MAP_FAILED on failure.  On
- * failure logs a single outputerr() line and leaves no VMA behind:
- * the leading-guard mprotect is reverted by munmap before return so
- * the caller can fall back to a non-guarded mmap without leaking VA.
+ * with pages = round_up(size, page_size).  Returns the inner pointer
+ * (the address callers see and store in shared_regions[]), or
+ * MAP_FAILED on failure.  On failure logs a single outputerr() line
+ * and leaves no VMA behind: the leading-guard mprotect is reverted by
+ * munmap before return so the caller can fall back to a non-guarded
+ * mmap without leaking VA.
  */
 void *guard_pages_alloc(size_t size)
 {
