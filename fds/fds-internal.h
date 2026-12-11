@@ -51,10 +51,13 @@ extern unsigned int num_fd_providers_initialized;
  * Flat array of enabled+initialized providers, built once at the tail of
  * open_fds() from the registered fd_providers list, for O(1) random
  * selection by the picker.  num_active_providers is 0 before open_fds()
- * runs.
+ * runs.  active_providers_cap is the number of entries allocated for the
+ * array, which the picker's walk is held to in case a stray write has
+ * grown num_active_providers past it.
  */
 extern struct fd_provider **active_providers;
 extern unsigned int num_active_providers;
+extern unsigned int active_providers_cap;
 
 /*
  * Dispatcher cap: the maximum number of providers touched per replenish

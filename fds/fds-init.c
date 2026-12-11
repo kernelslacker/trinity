@@ -18,6 +18,7 @@ unsigned int num_fd_providers_initialized = 0;	// num we called ->init on
 /* Array of enabled+initialized providers for O(1) random selection. */
 struct fd_provider **active_providers = NULL;
 unsigned int num_active_providers = 0;
+unsigned int active_providers_cap = 0;
 
 /*
  * One lap over the providers, each skipped with even odds when @do_rand,
@@ -105,7 +106,9 @@ bool open_fds(void)
 	__open_fds(false);
 
 	/* Build array of active providers for O(1) random selection. */
-	active_providers = zmalloc((num_fd_providers_enabled > 0 ? num_fd_providers_enabled : 1) *
+	active_providers_cap = num_fd_providers_enabled > 0 ?
+			       num_fd_providers_enabled : 1;
+	active_providers = zmalloc(active_providers_cap *
 				   sizeof(struct fd_provider *));
 	num_active_providers = 0;
 	list_for_each(node, &fd_providers->list) {

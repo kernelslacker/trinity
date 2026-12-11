@@ -22,6 +22,7 @@ int get_new_random_fd(void)
 	struct fd_provider *populated[MAX_OBJECT_TYPES];
 	unsigned int npop = 0;
 	unsigned int retries = 0;
+	unsigned int nactive;
 	unsigned int i;
 	int fd;
 
@@ -53,10 +54,12 @@ int get_new_random_fd(void)
 	 * whose .get also draws the child's own pool (local_pool) counts
 	 * that pool too: memfd's and userfaultfd's global ones stay empty.
 	 * open_fds() holds the provider count to populated[]'s size; the fill
-	 * stops there too, against a num_active_providers a stray write grew.
+	 * stops there too, and the walk stops at the entries allocated for
+	 * active_providers[], against a num_active_providers a stray write
+	 * grew.
 	 */
-	for (i = 0; i < num_active_providers && npop < ARRAY_SIZE(populated);
-	     i++) {
+	nactive = min(num_active_providers, active_providers_cap);
+	for (i = 0; i < nactive && npop < ARRAY_SIZE(populated); i++) {
 		provider = active_providers[i];
 		if (provider == NULL || provider->get == NULL) {
 			__atomic_add_fetch(&shm->stats.fd.provider_invalid, 1,
