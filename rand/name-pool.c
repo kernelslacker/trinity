@@ -39,18 +39,17 @@ static struct name_pool *g_pool;
 
 /*
  * Allocated lazily on a child's first use: g_pool is process-private, so each
- * child gets its own region and children do not share a pool.  That keeps the
- * allocation after parse_args() (so --guard-shared=pools wraps it) and
- * sidesteps pre-main constructor ordering, at the cost of one shared_regions[]
- * slot per child.  The intra-child stateful arm is the point: the same
- * child's syscall stream is what plants and references a name.
+ * child gets its own region and children do not share a pool, and a child is
+ * single-threaded, so the first-use check and store need no atomics.  That
+ * keeps the allocation after parse_args() (so --guard-shared=pools wraps it)
+ * and sidesteps pre-main constructor ordering, at the cost of one
+ * shared_regions[] slot per child.  The intra-child stateful arm is the point:
+ * the same child's syscall stream is what plants and references a name.
  */
 static struct name_pool *get_pool(void)
 {
-	struct name_pool *p;
-	struct name_pool *expected = NULL;
+	struct name_pool *p = g_pool;
 
-	p = __atomic_load_n(&g_pool, __ATOMIC_ACQUIRE);
 	if (p != NULL)
 		return p;
 
@@ -63,17 +62,8 @@ static struct name_pool *get_pool(void)
 	 * have never actually recorded a name.  Zero before publish. */
 	memset(p, 0, sizeof(*p));
 
-	if (__atomic_compare_exchange_n(&g_pool, &expected, p, false,
-					__ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
-		return p;
-
-	/*
-	 * Lost the CAS race -- a concurrent writer published first.
-	 * The redundant region stays mapped for the process lifetime;
-	 * one extra entry in shared_regions[] is well inside the 4096
-	 * cap.  Use the winner.
-	 */
-	return expected;
+	g_pool = p;
+	return p;
 }
 
 void name_pool_record(enum name_kind kind, const char *name, size_t len)
@@ -269,7 +259,7 @@ size_t name_pool_draw_mutated(enum name_kind kind, char *out, size_t out_cap)
 	if (out == NULL)
 		return 0;
 
-	pool = __atomic_load_n(&g_pool, __ATOMIC_ACQUIRE);
+	pool = g_pool;
 	if (pool == NULL)
 		return 0;
 	/* Reject a scribbled (non-page-aligned) g_pool -- see name_pool_record. */
