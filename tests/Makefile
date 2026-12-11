@@ -1962,5 +1962,7 @@ $(BUILDDIR)/%.o: %.c | check-config
 
 -include $(TEST_OBJS:.o=.d)
 
+# test-bin-* covers a binary linked under another name (make
+# TEST_BIN=test-bin-<tag>) as well as the asan and ndebug flavors'.
 clean:
-	@rm -rf build build-asan build-ndebug test-bin test-bin-asan test-bin-ndebug
+	@rm -rf build build-asan build-ndebug test-bin test-bin-*
