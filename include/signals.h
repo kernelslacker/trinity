@@ -211,6 +211,21 @@ static inline void chain_saved_fault_handler(int sig, siginfo_t *info,
 }
 
 /*
+ * Restore the default disposition through sigaction(), the form a signal
+ * handler may call (signal() is not async-signal-safe).  Callers re-raise
+ * next, so the process dies of the signal itself.
+ */
+static inline void restore_default_disposition(int sig)
+{
+	struct sigaction sa;
+
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags = 0;
+	sa.sa_handler = SIG_DFL;
+	(void)sigaction(sig, &sa, NULL);
+}
+
+/*
  * Whether a SIGIO that F_SETSIG routes to @sig leaves the parent alone,
  * for the F_SETSIG sanitiser and for validate_arg_coupling(), which asks
  * again at dispatch.  A child can make the parent the owner, so @sig has

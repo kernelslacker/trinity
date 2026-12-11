@@ -53,7 +53,7 @@ void sighandler(int sig)
 	 * WIFSIGNALED(sig).  The kernel-fault signals take
 	 * child_fault_handler() instead, which outside debug mode ends the
 	 * child with a clean exit status; see mask_signals_child(). */
-	(void)signal(sig, SIG_DFL);
+	restore_default_disposition(sig);
 	raise(sig);
 }
 

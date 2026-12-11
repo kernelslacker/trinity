@@ -245,6 +245,28 @@ static void sigio_routing_check(void)
 		BUG("sigio routing: wrong verdict");
 }
 
+/* restore_default_disposition() installs SIG_DFL through sigaction(),
+ * the async-signal-safe form a fault handler may call.  Leaves the
+ * probe signal's disposition as it found it. */
+static void restore_default_check(void)
+{
+	struct sigaction cur, ign, saved;
+
+	if (sigaction(SIGXFSZ, NULL, &saved) != 0)
+		BUG("default disposition: cannot read the probe disposition");
+	ign.sa_handler = SIG_IGN;
+	sigemptyset(&ign.sa_mask);
+	ign.sa_flags = 0;
+	if (sigaction(SIGXFSZ, &ign, NULL) != 0)
+		BUG("default disposition: cannot install the probe handler");
+	restore_default_disposition(SIGXFSZ);
+	if (sigaction(SIGXFSZ, NULL, &cur) != 0 ||
+	    cur.sa_handler != SIG_DFL)
+		BUG("default disposition: SIG_DFL was not restored");
+	if (sigaction(SIGXFSZ, &saved, NULL) != 0)
+		BUG("default disposition: cannot restore the probe disposition");
+}
+
 void parent_stop_self_check(void);
 void parent_stop_self_check(void)
 {
@@ -275,4 +297,5 @@ void parent_stop_self_check(void)
 	fault_signal_check();
 	sigio_routing_check();
 	child_sigint_check();
+	restore_default_check();
 }

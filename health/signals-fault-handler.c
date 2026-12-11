@@ -369,7 +369,7 @@ static __attribute__((no_sanitize("address")))
 void escalate_fault(int sig)
 {
 	if (shm->debug == true) {
-		(void)signal(sig, SIG_DFL);
+		restore_default_disposition(sig);
 		raise(sig);
 	} else {
 		_exit(EXIT_SUCCESS);
@@ -392,9 +392,9 @@ void escalate_fault(int sig)
  *         in the log even when the core is unwindable (fault from
  *         stack-corruption disturbs the unwind chain — gdb on the
  *         core often gets nothing)
- *       * in debug mode: signal(SIG_DFL) + raise(sig) so the kernel
- *         dumps a core (RLIMIT_CORE was bumped to unlimited in
- *         child.c::disable_coredumps for -D)
+ *       * in debug mode: restore_default_disposition() + raise(sig)
+ *         so the kernel dumps a core (RLIMIT_CORE was bumped to
+ *         unlimited in child.c::disable_coredumps for -D)
  *       * in non-debug: _exit(EXIT_SUCCESS) — matches the legacy
  *         sighandler so the parent's reaper sees a normal exit and
  *         respawns without crash-loop noise
@@ -670,7 +670,7 @@ void main_fault_handler(int sig, siginfo_t *info, __unused__ void *ctx)
 		write_backtrace_raw_pcs("trinity main");
 #endif
 		write_siginfo_safely(sig, info, "trinity main");
-		signal(sig, SIG_DFL);
+		restore_default_disposition(sig);
 		raise(sig);
 	}
 	/* Sent by a child process — ignore */
