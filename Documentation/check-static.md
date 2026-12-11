@@ -180,6 +180,15 @@ update this section to match `ls scripts/check-static/*.sh`.)
   battery is the project's change detector; a check nobody can find in the
   docs is a check nobody knows they lost.
 
+- `clean-ipc-selftest`: runs `scripts/clean-ipc.sh`, the cleanup
+  `Documentation/Known-bugs.txt` points at, on stub `ipcs` and `ipcrm` and
+  asserts that it removes the invoker's shared memory segments, message
+  queues and semaphore sets by id, so that an `IPC_PRIVATE` object, which
+  only its id names, goes with the keyed ones, that no other user's object
+  goes, and that a run with nothing of the invoker's makes no `ipcrm` call.
+  The script sees only the stubs and the few tools it runs, so no real
+  `ipcrm` is reachable.  Without it, every private queue and every
+  semaphore set of a crashed run can go on being left behind unnoticed.
 - `ioctl-groups-fit`: the `REG_IOCTL_GROUP()` lines in the
   comment-stripped sources number no more than `IOCTL_GROUPS_MAX`
   (`include/ioctls.h`).  `register_ioctl_group()` drops a group past the
