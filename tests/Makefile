@@ -1910,6 +1910,10 @@ FAKE_SRCS	+= corrupt_ptr_shape_test.c
 # untouched, and that a valid ring round-trips.
 FAKE_SRCS	+= spsc_ring_test.c
 
+# netlink_fallback_test.c builds requests for the netlink protocols with
+# no dedicated suite and holds each to bounded output.
+FAKE_SRCS	+= netlink_fallback_test.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.
