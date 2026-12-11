@@ -50,7 +50,6 @@ struct oracle_stats {
 	unsigned long sched_get_priority_max_oracle_anomalies;
 	unsigned long sched_get_priority_min_oracle_anomalies;
 	unsigned long sched_yield_oracle_anomalies;
-	unsigned long getpagesize_oracle_anomalies;
 	unsigned long time_oracle_anomalies;
 	unsigned long gettimeofday_oracle_anomalies;
 	unsigned long newuname_oracle_anomalies;

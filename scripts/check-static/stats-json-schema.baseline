@@ -81,7 +81,6 @@ stats	object
     stats.oracle.sched_get_priority_max_anomalies	u64
     stats.oracle.sched_get_priority_min_anomalies	u64
     stats.oracle.sched_yield_anomalies	u64
-    stats.oracle.getpagesize_anomalies	u64
     stats.oracle.time_anomalies	u64
     stats.oracle.gettimeofday_anomalies	u64
     stats.oracle.newuname_anomalies	u64

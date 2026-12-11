@@ -56,7 +56,6 @@ static const struct oracle_anomaly_row oracle_anomaly_rows[] = {
 	ORACLE_ANOMALY_ROW("oracle",  oracle.sched_get_priority_max_oracle_anomalies, "sched_get_priority_max_anomalies"),
 	ORACLE_ANOMALY_ROW("oracle",  oracle.sched_get_priority_min_oracle_anomalies, "sched_get_priority_min_anomalies"),
 	ORACLE_ANOMALY_ROW("oracle",  oracle.sched_yield_oracle_anomalies,            "sched_yield_anomalies"),
-	ORACLE_ANOMALY_ROW("oracle",  oracle.getpagesize_oracle_anomalies,            "getpagesize_anomalies"),
 	ORACLE_ANOMALY_ROW("oracle",  oracle.time_oracle_anomalies,                   "time_anomalies"),
 	ORACLE_ANOMALY_ROW("oracle",  oracle.gettimeofday_oracle_anomalies,           "gettimeofday_anomalies"),
 	ORACLE_ANOMALY_ROW("oracle",  oracle.newuname_oracle_anomalies,               "newuname_anomalies"),

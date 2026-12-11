@@ -41,7 +41,6 @@ static const struct stat_field oracle_fields[] = {
 	STAT_FIELD_JSON_SUB(oracle, sched_get_priority_max_oracle_anomalies, "sched_get_priority_max_anomalies"),
 	STAT_FIELD_JSON_SUB(oracle, sched_get_priority_min_oracle_anomalies, "sched_get_priority_min_anomalies"),
 	STAT_FIELD_JSON_SUB(oracle, sched_yield_oracle_anomalies,            "sched_yield_anomalies"),
-	STAT_FIELD_JSON_SUB(oracle, getpagesize_oracle_anomalies,            "getpagesize_anomalies"),
 	STAT_FIELD_JSON_SUB(oracle, time_oracle_anomalies,                   "time_anomalies"),
 	STAT_FIELD_JSON_SUB(oracle, gettimeofday_oracle_anomalies,           "gettimeofday_anomalies"),
 	STAT_FIELD_JSON_SUB(oracle, newuname_oracle_anomalies,               "newuname_anomalies"),
