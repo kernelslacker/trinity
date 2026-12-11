@@ -45,18 +45,6 @@ void dirty_random_mapping(void)
 		return;
 
 	/*
-	 * Cheap defense-in-depth NULL re-check right before the deref-
-	 * heavy dirty_mapping path (it reads map->prot to dispatch and
-	 * then map->ptr / map->size inside random_map_writefn /
-	 * random_map_readfn).  Pools are per-child private heap, so there
-	 * is no concurrent destroyer to race with; this only guards
-	 * against the handle being clobbered across the call gap above.
-	 * It is a plain NULL check -- no counters are bumped here.
-	 */
-	if (!validate_map_handle(&h))
-		return;
-
-	/*
 	 * The mmap_fd post-mmap fstat clamp pins obj->map.size to the file's
 	 * backed extent at allocation time, but a sibling syscall can
 	 * ftruncate() the underlying fd down between then and now.  Walking

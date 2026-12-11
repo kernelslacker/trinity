@@ -118,14 +118,7 @@ void setup_initial_mappings(void);
 struct map * get_map(void) __must_check;
 struct map * get_map_with_prot(int required_prot) __must_check;
 
-/*
- * Lightweight handle for an entry in the OBJ_MMAP_* pools.  Post-
- * Stage-5 every pool lives in private heap so there is no concurrent
- * destroyer to coordinate with; validate_map_handle() collapses to a
- * NULL check.  Kept as a thin wrapper rather than inlining so callers
- * that already pass a handle around (multi-frame arg-gen paths,
- * iovec builders) don't need to change shape.
- */
+/* An entry of the OBJ_MMAP_* pools, with the type and scope of its pool. */
 struct map_handle {
 	struct map *map;
 	enum objecttype type;
@@ -133,7 +126,6 @@ struct map_handle {
 };
 
 bool get_map_handle(struct map_handle *h) __must_check;
-bool validate_map_handle(struct map_handle *h) __must_check;
 
 /*
  * Map an OBJ_MMAP_* pool type to its bit position in

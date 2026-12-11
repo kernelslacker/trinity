@@ -378,10 +378,7 @@ static void maybe_refill_local_anon_pool(struct childdata *child,
 /*
  * Populate a handle for a randomly-picked entry in the
  * OBJ_MMAP_ANON / OBJ_MMAP_FILE / OBJ_MMAP_TESTFILE pools.  Same
- * pick-and-deref flow as get_map() (heap-range guard, size guard);
- * post-Stage-5 the pools live in private heap so there is no
- * concurrent destroyer racing the consumer's deref of map->ptr /
- * map->size / map->prot.
+ * pick-and-deref flow as get_map() (heap-range guard, size guard).
  *
  * A compat call's kernel reads an address slot as its low 32 bits, so
  * this_child()'s record being compat, the call is handed a mapping that
@@ -503,17 +500,6 @@ bool get_map_handle(struct map_handle *h)
 
 	__atomic_add_fetch(&shm->stats.maps.pool_draw_exhausted, 1, __ATOMIC_RELAXED);
 	return false;
-}
-
-/*
- * Post-Stage-5 every pool is private-heap; the handle stays valid for
- * the consumer's lifetime.  The check collapses to a NULL guard so
- * callers that always re-validate before dereferencing still have a
- * cheap canonical entry point and don't need to special-case scope.
- */
-bool validate_map_handle(struct map_handle *h)
-{
-	return h != NULL && h->map != NULL;
 }
 
 /*
