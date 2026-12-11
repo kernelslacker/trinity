@@ -61,6 +61,7 @@
 #include "utils-macros.h"	/* ARRAY_SIZE */
 
 extern bool fake_zmalloc_tracks;	/* fake_stubs.c */
+extern bool fake_sockaddr_alloc;	/* arg_coupling_test.c */
 
 static unsigned int bumps;
 static unsigned int failed;
@@ -1273,6 +1274,95 @@ static void mmsg_count(void)
 	fake_socket_fd_none = false;
 }
 
+#define MSG_NAMES_MAX	8
+
+/* The tracked buffers a message call's sanitiser made for the kernel to
+ * name its peer in: the msghdr at a2's msg_name, or each msg_name of the
+ * a3 mmsghdr entries. */
+static unsigned int msg_names(const struct syscallrecord *rec, bool mmsg,
+			      void *names[MSG_NAMES_MAX])
+{
+	unsigned int count = mmsg ? (unsigned int) rec->a3 : 1;
+	unsigned int i, n = 0;
+
+	for (i = 0; i < count && i < MSG_NAMES_MAX; i++) {
+		const struct msghdr *hdr = mmsg ?
+			&((const struct mmsghdr *) rec->a2)[i].msg_hdr :
+			(const struct msghdr *) rec->a2;
+
+		if (hdr->msg_name != NULL && alloc_track_lookup(hdr->msg_name))
+			names[n++] = hdr->msg_name;
+	}
+	return n;
+}
+
+/* A return past what the call can have sent or received is reported, and the
+ * name buffers its sanitiser allocated are freed all the same: the post
+ * handler holds the only reference, the record's snapshot of them. */
+static void msg_names_freed_on_bad_count(void)
+{
+	static const struct {
+		struct syscallentry *entry;
+		bool mmsg;
+	} calls[] = {
+		{ &syscall_sendmsg, false }, { &syscall_sendmmsg, true },
+		{ &syscall_recvmsg, false }, { &syscall_recvmmsg, true },
+	};
+	static struct socketinfo si = {
+		.fd = 3,
+		.triplet = { .family = AF_INET, .type = SOCK_DGRAM },
+	};
+	static struct syscallrecord rec;
+	unsigned int c, i, n, tries;
+
+	fake_zmalloc_tracks = true;
+	fake_socketinfo_fds = true;
+	fake_sockaddr_alloc = true;
+	for (c = 0; c < ARRAY_SIZE(calls); c++) {
+		struct syscallentry *entry = calls[c].entry;
+		void *names[MSG_NAMES_MAX];
+		char what[128];
+
+		for (tries = 0; tries < 4096; tries++) {
+			memset(&rec, 0, sizeof(rec));
+			rec.a1 = (unsigned long) &si;
+			entry->sanitise(&rec);
+			n = msg_names(&rec, calls[c].mmsg, names);
+			if (n != 0)
+				break;
+			rec.retval = (unsigned long) -1L;
+			entry->post(&rec);
+			while (rec.owned_count > 0)
+				tracked_free_now(rec.owned[--rec.owned_count]);
+		}
+		if (tries == 4096)
+			BUG("a message sanitiser never named a peer");
+
+		rec.arg_snapshot_mask = entry->arg_snapshot_mask;
+		rec.arg_shadow[2] = rec.a3;
+		rec.retval = ULONG_MAX - 1;
+		bumps = 0;
+		entry->post(&rec);
+		while (rec.owned_count > 0)
+			tracked_free_now(rec.owned[--rec.owned_count]);
+
+		snprintf(what, sizeof(what), "%s, a return past the bound",
+			 entry->name);
+		expect(what, bumps, 1);
+		for (i = 0; i < n; i++) {
+			if (!alloc_track_lookup(names[i]))
+				continue;
+			fprintf(stderr, "%s: a name buffer was never freed\n",
+				what);
+			failed++;
+			tracked_free_now(names[i]);
+		}
+	}
+	fake_sockaddr_alloc = false;
+	fake_socketinfo_fds = false;
+	fake_zmalloc_tracks = false;
+}
+
 /* A grouplist still holding the poison getgroups' sanitiser stamped over
  * the 4 gids it drew, after a return of gids copied, is a buffer the
  * kernel never wrote; but a gidsetsize rewritten to 0 asks for the count
@@ -2090,6 +2180,7 @@ void post_oracle_self_check(void)
 	sigpending_cases();
 	count_rewritten();
 	mmsg_count();
+	msg_names_freed_on_bad_count();
 #ifdef ARCH_IS_BIARCH
 	vmsplice_compat_iovec();
 #endif

@@ -704,8 +704,6 @@ static void post_recvmsg(struct syscallrecord *rec)
 		outputerr("post_recvmsg: rejecting retval %lu > bound %lu\n",
 			  retval, bound);
 		post_handler_corrupt_ptr_bump(rec, NULL);
-		rec->a2 = 0;
-		goto out_free;
 	}
 skip_bound:
 

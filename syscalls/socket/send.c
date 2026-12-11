@@ -608,6 +608,9 @@ static void post_sendmsg(struct syscallrecord *rec)
 		outputerr("post_sendmsg: rejecting retval %lu > iov_len_sum %lu\n",
 			  retval, snap->iov_len_sum);
 		post_handler_corrupt_ptr_bump(rec, NULL);
+		/* Not a fall-through to the free below: the post-send hook
+		 * sits between, and would act on this retval. */
+		tracked_free_now(snap->name);
 		rec->a2 = 0;
 		goto out_free;
 	}
@@ -1024,7 +1027,6 @@ static void post_sendmmsg(struct syscallrecord *rec)
 		outputerr("post_sendmmsg: rejected retval=0x%lx > vlen=%u\n",
 			  retval, kernel_vlen);
 		post_handler_corrupt_ptr_bump(rec, NULL);
-		goto out_free;
 	}
 
 	/*
