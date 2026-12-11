@@ -21,11 +21,12 @@
  * resolves these lists against rec->a2 to pick the right descriptor.
  *
  * fcntl_flock_cmds: every cmd where the kernel reads a struct flock
- * at a3 -- POSIX (F_GETLK / F_SETLK / F_SETLKW), OFD (F_OFD_*) and
- * F_CANCELLK.  The LK64 variants are folded in via the
- * F_GETLK64 != F_GETLK preprocessor gate so 64-bit-clean toolchains
- * (where the LK64 cmd values collapse onto their non-LK64 siblings)
- * don't waste a duplicate-match slot.
+ * at a3 -- POSIX (F_GETLK / F_SETLK / F_SETLKW) and OFD (F_OFD_*).
+ * F_CANCELLK is not one: it is the cmd vfs_cancel_lock() hands to a
+ * filesystem's ->lock(), and do_fcntl() has no case for it.  The LK64
+ * variants are folded in via the F_GETLK64 != F_GETLK preprocessor gate
+ * so 64-bit-clean toolchains (where the LK64 cmd values collapse onto
+ * their non-LK64 siblings) don't waste a duplicate-match slot.
  *
  * fcntl_f_owner_ex_cmds: the two cmds where a3 is a struct
  * f_owner_ex pointer.
@@ -33,7 +34,6 @@
 static const unsigned long fcntl_flock_cmds[] = {
 	F_GETLK, F_SETLK, F_SETLKW,
 	F_OFD_GETLK, F_OFD_SETLK, F_OFD_SETLKW,
-	F_CANCELLK,
 #if F_GETLK64 != F_GETLK
 	F_GETLK64, F_SETLK64, F_SETLKW64,
 #endif

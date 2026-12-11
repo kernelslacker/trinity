@@ -342,8 +342,8 @@ extern const struct union_variant perf_event_attr_variants[PERF_EVENT_ATTR_VARIA
 
 /*
  * fcntl-family leaf tables defined in struct_catalog/fcntl.c.
- * Covers struct flock (fcntl F_*LK / F_OFD_*LK / F_CANCELLK), struct
- * f_owner_ex (fcntl F_GETOWN_EX / F_SETOWN_EX), and struct file_handle
+ * Covers struct flock (fcntl F_*LK / F_OFD_*LK), struct f_owner_ex
+ * (fcntl F_GETOWN_EX / F_SETOWN_EX), and struct file_handle
  * (open_by_handle_at).  Each _N constant gives the extern decl a
  * complete array type so the spine's ARRAY_SIZE() at the reference
  * site folds to a constant.

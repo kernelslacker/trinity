@@ -11,8 +11,8 @@ inline; the essays below explain the mechanisms those entries lean on.
 mechanism. Two variants, each filled by `gen_arg_struct_ptr_inout`:
 
 - `struct flock` for `F_GETLK` / `F_SETLK` / `F_SETLKW`, the
-  `F_OFD_*` variants, `F_CANCELLK` (and the LK64 variants on archs
-  where `F_GETLK64 != F_GETLK`). The get cmds keep the generated
+  `F_OFD_*` variants (and the LK64 variants on archs where
+  `F_GETLK64 != F_GETLK`). The get cmds keep the generated
   buffer; for the set cmds `build_flock()` picks an
   `l_type` / `l_whence` vocab member, a bounded `l_start` and
   `l_len`, and zeroes `l_pid`.

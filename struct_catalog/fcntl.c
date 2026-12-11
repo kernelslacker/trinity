@@ -31,11 +31,10 @@
  * posix_lock_inode) and l_whence (a 3-valued vocab the kernel uses to
  * resolve the start offset) from their legal sets.
  *
- * Resolution to this descriptor is gated on the F_*LK / F_OFD_*LK /
- * F_CANCELLK cmds via the discriminator-aware syscall_struct_args[]
- * entry; for non-lock cmds the kernel doesn't read a struct flock at
- * a3 (it reads an fd or an integer flag word that sanitise_fcntl
- * writes through rec->a3).
+ * Resolution to this descriptor is gated on the F_*LK / F_OFD_*LK cmds
+ * via the discriminator-aware syscall_struct_args[] entry; for non-lock
+ * cmds the kernel doesn't read a struct flock at a3 (it reads an fd or
+ * an integer flag word that sanitise_fcntl writes through rec->a3).
  */
 const unsigned long flock_l_type_values[FLOCK_L_TYPE_VALUES_N] = {
 	F_RDLCK, F_WRLCK, F_UNLCK,

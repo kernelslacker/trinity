@@ -139,7 +139,7 @@ static unsigned long pick_fcntl_cmd(void)
 
 /*
  * Fill a struct flock with a plausible lock request.  The SET-side
- * cmds (F_SETLK/W, F_OFD_SETLK/W, F_CANCELLK) all consume this shape;
+ * cmds (F_SETLK/W, F_OFD_SETLK/W) all consume this shape;
  * passing a raw uninitialised pointer EINVAL's before the kernel ever
  * reaches the per-fs flock code, so the SET paths were going unfuzzed.
  * l_pid is zeroed because F_OFD_SETLK requires it.
@@ -211,8 +211,7 @@ static void fcntl_lock(struct syscallrecord *rec)
 	case F_SETLK:
 	case F_SETLKW:
 	case F_OFD_SETLK:
-	case F_OFD_SETLKW:
-	case F_CANCELLK: {
+	case F_OFD_SETLKW: {
 		struct flock *fl = get_writable_struct(sizeof(struct flock));
 		int fd;
 		if (fl) {
@@ -411,7 +410,6 @@ static void sanitise_fcntl(struct syscallrecord *rec)
 	case F_SETLKW:
 	case F_OFD_SETLK:
 	case F_OFD_SETLKW:
-	case F_CANCELLK:
 #ifdef HAVE_LK64
 	case F_GETLK64:
 	case F_SETLK64:
@@ -509,7 +507,6 @@ static void sanitise_fcntl(struct syscallrecord *rec)
 	case F_ADD_SEALS:
 	case F_SET_RW_HINT:
 	case F_SET_FILE_RW_HINT:
-	case F_CANCELLK:
 	case F_SETDELEG:
 	/* F_GET* ops below return 0 on success and write their result into
 	 * the user buffer at *arg, so the kernel-side rettype IS zero-success. */
@@ -542,7 +539,7 @@ static unsigned long fcntl_flags[] = {
 	F_GETLK64, F_SETLK64, F_SETLKW64,
 #endif
 	F_OFD_GETLK, F_OFD_SETLK, F_OFD_SETLKW,
-	F_DUPFD_QUERY, F_CREATED_QUERY, F_CANCELLK,
+	F_DUPFD_QUERY, F_CREATED_QUERY,
 	F_ADD_SEALS, F_GET_SEALS,
 	F_GET_RW_HINT, F_SET_RW_HINT, F_GET_FILE_RW_HINT, F_SET_FILE_RW_HINT,
 	F_GETDELEG, F_SETDELEG,
@@ -605,9 +602,9 @@ static void post_fcntl_setlk(unsigned long a1, unsigned long a3)
 {
 	/*
 	 * Record so a sibling SETLK can target this fd's fl_list.
-	 * F_UNLCK and F_CANCELLK remove the lock state that sibling
-	 * SETLK calls would otherwise target, so do not register them
-	 * as interesting lock holders.
+	 * F_UNLCK removes the lock state that sibling SETLK calls would
+	 * otherwise target, so do not register it as an interesting lock
+	 * holder.
 	 */
 	struct flock *fl = (struct flock *) a3;
 	if (fl && fl->l_type != F_UNLCK)
