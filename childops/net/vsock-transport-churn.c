@@ -69,10 +69,14 @@ static void mark_ns_unsupported_vsock_transport_churn(void)
  * child's life, and the plain iteration, which needs no user namespace,
  * takes the variant's place; a refusal that is the host's (an LSM, a
  * distro's unprivileged_userns_clone=0) costs each child one failed fork.
- * user.max_user_namespaces=0 is ENOSPC, which comes back as -EAGAIN and is
- * retried.
+ * user.max_user_namespaces=0 is ENOSPC, which comes back as -EAGAIN, as
+ * does any other failure to set the grandchild up, a fork the pid limit
+ * refused among them.  A lone one may not recur, so it is retried; the
+ * VS_USERNS_FAIL_RUN-th in a row, with no success between, is the host's,
+ * and ends the variant as -EPERM does.
  */
 static bool userns_refused;
+static unsigned int userns_fail_run;
 
 #define VS_OUTER_BASE			4U
 #define VS_OUTER_CAP			16U
@@ -87,6 +91,11 @@ static bool userns_refused;
 #define VS_CONNECT_TIMEO_US		(50ULL * 1000ULL)
 #define VS_DRAIN_CAP			8U
 #define VS_UNSHARE_VARIANT_PCT		25U
+/* The variant is drawn on a quarter of the iterations, so eight failures in
+ * a row take a few runs of the op: a burst of transient ones seldom lasts
+ * that long, and a host that refuses every time stops being asked after a
+ * few dozen iterations. */
+#define VS_USERNS_FAIL_RUN		8U
 #define VS_SEQ_EOM_GATE			8U
 #define VS_SEQ_EOM_BURST_MIN		4U
 #define VS_SEQ_EOM_BURST_RANGE		5U	/* 4..8 inclusive */
@@ -452,12 +461,20 @@ static void iter_one_in_fresh_netns(struct childdata *child,
 	int rc;
 
 	rc = userns_run_in_ns(CLONE_NEWNET, iter_one_in_fresh_netns_fn, &ctx);
-	if (rc == -EPERM)
+	if (rc == 0) {
+		userns_fail_run = 0;
+		return;
+	}
+	if (rc == -EPERM) {
 		userns_refused = true;
-	/* rc < 0 (other): transient grandchild setup failure -- fork,
-	 * id-map write, or secondary CLONE_NEWNET unshare refused.  Skip
-	 * this iteration without latching; the failure is not policy and
-	 * may not recur. */
+		return;
+	}
+	/* rc < 0 (other): fork, user namespace, id-map write or secondary
+	 * CLONE_NEWNET unshare refused, or the grandchild signalled.  Skip
+	 * this iteration: one such failure is not policy and may not recur,
+	 * a run of them with no success between is. */
+	if (++userns_fail_run >= VS_USERNS_FAIL_RUN)
+		userns_refused = true;
 }
 
 /* Sub-mode: drive the VIRTIO_VSOCK_SEQ_EOM unbounded-queue path with a

@@ -321,7 +321,10 @@ whose filter may be what rejected.  A refused user namespace for the
 fresh-netns variant (`userns_run_in_ns()` returning `-EPERM`) does not
 set it: a chroot, a filter or an LSM can refuse one child alone, so it
 ends that child's variant through a process-local static and the op goes
-on with the plain iteration.
+on with the plain iteration.  So does a run of `VS_USERNS_FAIL_RUN`
+failures that come back as `-EAGAIN` with no success between, which is
+what `user.max_user_namespaces=0` makes of every attempt; a lone one is
+retried.
 
 ## Multi-strategy syscall picker
 
