@@ -32,6 +32,13 @@
  * shared_region_entry in include/utils-internal.h so the range_overlap
  * cluster can read the same layout without duplicating the definition.
  * The definition lives here as the authoritative registry.
+ *
+ * The registry is process-private (each child inherits a copy at fork),
+ * and every process that touches it is single-threaded: nothing calls
+ * pthread_create, the thread-creating syscalls are AVOID in all modes,
+ * and no signal handler tracks or untracks.  Track and untrack are
+ * therefore a single-writer stream that needs no lock; the fault
+ * handler's range_in_tracked_shared() gates only ever read.
  */
 struct shared_region_entry shared_regions[MAX_SHARED_ALLOCS];
 unsigned int nr_shared_regions;
