@@ -11,13 +11,18 @@
  */
 
 #include <limits.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/timex.h>
+#include <sys/wait.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "args-internal.h"	/* gen_arg_timespec */
 #include "blob_mutator.h"	/* blob_mutator_mode */
@@ -31,6 +36,7 @@
 #include "syscall.h"		/* struct syscallrecord */
 #include "syscalls/syscalls.h"	/* syscall_timer_settime, ... */
 #include "utils-macros.h"	/* ARRAY_SIZE */
+#include "utils.h"		/* waitpid_eintr */
 
 /* gen_arg_buf_sized(), which shares gen_arg_time.c, reaches these; no
  * case here draws it. */
@@ -247,6 +253,69 @@ static bool compat_argpack_sized(const void *buf)
 	return pack->p != 0 && pack->size == 8;
 }
 
+typedef void (*converter)(const struct syscallrecord *rec, void *buf,
+			  unsigned int pairs);
+
+/*
+ * Ask @conv for @pairs pairs in a child of its own, as a call numbered
+ * @nr on @do32bit's ABI, and say whether that child ended on the abort
+ * BUG() makes.  The buffer is longer than any count tried reads, so a
+ * converter that does not refuse one overruns nothing but its scratch.
+ */
+static bool pairs_abort(converter conv, bool do32bit, unsigned int nr,
+			unsigned int pairs)
+{
+	struct syscallrecord rec;
+	char buf[8 * sizeof(struct timespec)];
+	int status;
+	pid_t pid;
+
+	memset(&rec, 0, sizeof(rec));
+	rec.do32bit = do32bit;
+	rec.nr = nr;
+	memset(buf, 0, sizeof(buf));
+
+	fflush(stdout);
+	pid = fork();
+	if (pid < 0)
+		BUG("gen_arg_time: fork failed");
+	if (pid == 0) {
+		/* The refusal is a BUG(): no core file, and its line stays
+		 * out of the run's output. */
+		prctl(PR_SET_DUMPABLE, 0);
+		if (freopen("/dev/null", "w", stderr) == NULL)
+			_exit(2);
+		conv(&rec, buf, pairs);
+		_exit(0);
+	}
+	if (waitpid_eintr(pid, &status, 0) != pid)
+		BUG("gen_arg_time: cannot wait for the converter's child");
+	return WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
+}
+
+/*
+ * The converters widen and narrow through scratch arrays of two pairs: a
+ * count past that is refused, for a native call as for a compat one, which
+ * would be the one to overrun them.  The counts the callers pass, one and
+ * two, go through.
+ */
+static void pair_count_is_held_to_the_scratch(void)
+{
+	static const converter convs[] = {
+		time_struct_for_abi, time_struct_from_abi,
+	};
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(convs); i++) {
+		if (!pairs_abort(convs[i], false, __NR_clock_nanosleep, 3) ||
+		    !pairs_abort(convs[i], true, NR_CLOCK_NANOSLEEP_TIME32, 3))
+			BUG("gen_arg_time: a converter took more pairs than its scratch holds");
+		if (pairs_abort(convs[i], true, NR_CLOCK_NANOSLEEP_TIME32, 2) ||
+		    pairs_abort(convs[i], true, NR_CLOCK_NANOSLEEP_TIME32, 1))
+			BUG("gen_arg_time: a converter refused a count its scratch holds");
+	}
+}
+
 void gen_arg_time_self_check(void);
 void gen_arg_time_self_check(void)
 {
@@ -329,4 +398,6 @@ void gen_arg_time_self_check(void)
 		       compat_tick_set))
 		BUG("gen_arg_time: clock_adjtime's tick never reached a time32 call");
 	fake_pid_draws = false;
+
+	pair_count_is_held_to_the_scratch();
 }

@@ -9,11 +9,21 @@
 
 #include "args-internal.h"
 #include "blob_mutator.h"
+#include "debug.h"
 #include "random.h"
 #include "rnd.h"
 #include "sanitise.h"
 #include "shm.h"
 #include "syscall.h"
+
+/*
+ * The most (seconds, sub-second) pairs the two converters below take.  The
+ * longest struct they convert, an itimerval or an itimerspec, has two, and
+ * so do their scratch arrays.  A larger count is a caller bug whatever the
+ * ABI, so each converter checks it ahead of the ABI gate, not only for the
+ * compat calls that would smash the stack.
+ */
+#define TIME_PAIRS_MAX	2
 
 /*
  * A compat call numbered below NR_COMPAT_TIME64_FIRST reads its time
@@ -25,9 +35,11 @@
 void time_struct_for_abi(const struct syscallrecord *rec, void *buf,
 			 unsigned int pairs)
 {
-	int64_t wide[4];
-	int32_t narrow[4];
+	int64_t wide[TIME_PAIRS_MAX * 2];
+	int32_t narrow[TIME_PAIRS_MAX * 2];
 	unsigned int i;
+
+	BUG_ON(pairs > TIME_PAIRS_MAX);
 
 	if (!rec->do32bit || rec->nr >= NR_COMPAT_TIME64_FIRST)
 		return;
@@ -53,9 +65,11 @@ void time_struct_for_abi(const struct syscallrecord *rec, void *buf,
 void time_struct_from_abi(const struct syscallrecord *rec, void *buf,
 			  unsigned int pairs)
 {
-	int32_t narrow[4];
-	int64_t wide[4];
+	int32_t narrow[TIME_PAIRS_MAX * 2];
+	int64_t wide[TIME_PAIRS_MAX * 2];
 	unsigned int i;
+
+	BUG_ON(pairs > TIME_PAIRS_MAX);
 
 	if (!rec->do32bit || rec->nr >= NR_COMPAT_TIME64_FIRST)
 		return;
