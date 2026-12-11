@@ -22,9 +22,13 @@
 
 #include "kernel/falloc.h"
 /*
- * A plain mprotect() leaves every page's protection key alone, so pages
- * pkey_mprotect() gave a key keep it, and the prot cached for a keyed
- * mapping stays dropped (see struct map's keyed).
+ * The pool entry's cached prot is deliberately left as it was.  The walks
+ * run on a copy of the entry whose extent is clamped to what a file still
+ * backs, so this mprotect can cover less than the VMA, and a write-back
+ * would misdescribe the tail.  The stale cache can only omit PROT_READ (a
+ * write-only entry) or still claim PROT_EXEC (a W|X one), and neither
+ * misleads a reader: get_map_with_prot() is asked for PROT_READ, which an
+ * omission only skips, and nothing asks for PROT_EXEC.
  */
 static bool mark_map_rw(struct map *map)
 {
@@ -38,8 +42,6 @@ static bool mark_map_rw(struct map *map)
 		return false;
 	}
 
-	if (!map->keyed)
-		map->prot = prot;
 	return true;
 }
 
