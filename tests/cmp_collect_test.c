@@ -2,7 +2,9 @@
  * Self-check for cmp_hints_collect(): every KCOV_CMP_CONST record it
  * keeps must reach the hint pool, in trace order, and count against the
  * calling ABI's syscall alone; and the RedQueen field scan pins a
- * timespec field only for a call that reads the native layout.
+ * timespec field only for a call that reads the native layout, judging
+ * the call by its number and ABI and its entry by the descriptor table,
+ * whatever the record in shared memory holds.
  */
 
 #include <stdint.h>
@@ -16,7 +18,9 @@
 #include "debug.h"		/* BUG */
 #include "kcov.h"
 #include "syscall.h"
+#include "tables.h"		/* syscalls, max_nr_syscalls */
 #include "utils-mem.h"		/* range_readable_user */
+#include "utils-macros.h"	/* ARRAY_SIZE */
 
 /* Owned by cmp_hints.c and kcov/ in production. */
 struct cmp_hints_shared *cmp_hints_shm;
@@ -161,12 +165,31 @@ static struct syscallentry field_entry = {
 	.argtype = { [0] = ARG_TIMESPEC },
 };
 
+/* What a stray write leaves in rec->entry: a real entry, but not the call's,
+ * and one with no argument to scan. */
+static struct syscallentry repointed_entry = {
+	.name = "repointed",
+};
+
+/* The stray writes field_pins() can apply to the record: rec->entry repointed
+ * at repointed_entry, rec->do32bit cleared. */
+#define STOMP_ENTRY	0x1
+#define STOMP_ABI	0x2
+
+/* Both numbers name field_entry, in every table get_syscall_entry() reads. */
+static const struct syscalltable field_table[FIELD_NR_TIME32 + 1] = {
+	[FIELD_NR_NATIVE] = { .entry = &field_entry },
+	[FIELD_NR_TIME32] = { .entry = &field_entry },
+};
+
 static struct timespec field_ts = { .tv_sec = 0, .tv_nsec = 999999999 };
 
 /* The field pins one cmp_hints_collect() call stages for a call whose
  * slot 1 holds field_ts, over one record comparing its tv_nsec with
- * NSEC_PER_SEC. */
-static unsigned int field_pins(bool do32bit, unsigned int nr)
+ * NSEC_PER_SEC, with the record in shared memory stomped as @stomps
+ * says. */
+static unsigned int field_pins(bool do32bit, unsigned int nr,
+			       unsigned int stomps)
 {
 	struct childdata *child;
 	unsigned int pins;
@@ -177,9 +200,14 @@ static unsigned int field_pins(bool do32bit, unsigned int nr)
 	if (kcov_shm == NULL || cmp_hints_shm == NULL || child == NULL)
 		BUG("cmp collect: calloc failed");
 
+	syscalls = syscalls_32bit = syscalls_64bit = field_table;
+	max_nr_syscalls = max_nr_32bit_syscalls = max_nr_64bit_syscalls =
+		ARRAY_SIZE(field_table);
+
 	child->redqueen_enabled = true;
-	child->syscall.entry = &field_entry;
-	child->syscall.do32bit = do32bit;
+	child->syscall.entry = (stomps & STOMP_ENTRY) ? &repointed_entry :
+							&field_entry;
+	child->syscall.do32bit = (stomps & STOMP_ABI) ? false : do32bit;
 	child->syscall.nr = nr;
 	child->syscall.dispatch_args[0] = (unsigned long) &field_ts;
 	child->syscall.dispatch_args_valid = true;
@@ -196,6 +224,8 @@ static unsigned int field_pins(bool do32bit, unsigned int nr)
 	cmp_hints_collect(trace_buf, nr, do32bit);
 
 	fake_this_child = NULL;
+	syscalls = syscalls_32bit = syscalls_64bit = NULL;
+	max_nr_syscalls = max_nr_32bit_syscalls = max_nr_64bit_syscalls = 0;
 	pins = child->reexec_pending_count;
 	free(child);
 	free_shm();
@@ -212,10 +242,17 @@ void cmp_collect_self_check(void)
 	check_flushed(true);
 	free_shm();
 
-	if (field_pins(false, FIELD_NR_NATIVE) != 1)
+	if (field_pins(false, FIELD_NR_NATIVE, 0) != 1)
 		BUG("cmp collect: a native call's tv_nsec compare staged no field pin");
 	/* A time32 call reads the buffer as 32-bit fields, which the scan's
 	 * native read and the pin's native write would both misplace. */
-	if (field_pins(true, FIELD_NR_TIME32) != 0)
+	if (field_pins(true, FIELD_NR_TIME32, 0) != 0)
 		BUG("cmp collect: a time32 call's timespec took a native field pin");
+
+	/* The scan takes the call's entry off the descriptor table, not from
+	 * rec->entry, and its ABI from the call, not from rec->do32bit. */
+	if (field_pins(false, FIELD_NR_NATIVE, STOMP_ENTRY) != 1)
+		BUG("cmp collect: a repointed rec->entry hid a native call's timespec from the scan");
+	if (field_pins(true, FIELD_NR_TIME32, STOMP_ABI) != 0)
+		BUG("cmp collect: rec->do32bit, not the call's ABI, chose the field pin");
 }

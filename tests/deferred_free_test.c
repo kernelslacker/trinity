@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 #include "deferred-free.h"	/* public deferred-free API */
 #include "deferred-free-internal.h"	/* ALLOC_TRACK_SIZE &c. */
@@ -22,6 +23,7 @@
 #include "shm.h"		/* extern struct shm_s *shm */
 #include "stats_ring.h"		/* extern struct stats_aggregate parent_stats */
 #include "syscall.h"		/* struct syscallrecord */
+#include "tables.h"		/* syscalls, max_nr_syscalls */
 
 /* ------------------------------------------------------------------ */
 /* mprotect failure-injection wrapper (fixtures 7 and 8)              */
@@ -1298,6 +1300,60 @@ static void fixture_owned_count_bounded(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* Fixture 19: A full owned[] names the call from the table           */
+/*                                                                     */
+/* rec_own() on a record whose owned[] is full logs the call it is    */
+/* for, then falls back to the ring.  rec->entry sits in shm, where a */
+/* stray write can repoint it, so the name comes off the descriptor    */
+/* table by the record's number and ABI.  The line goes to stderr.     */
+/* ------------------------------------------------------------------ */
+
+static void fixture_owned_overflow_names_table_entry(void)
+{
+	static struct syscallrecord rec;
+	static struct syscallentry table_entry = { .name = "table_call" };
+	static struct syscallentry repointed = { .name = "repointed_call" };
+	const struct syscalltable table = { .entry = &table_entry };
+	FILE *capture = tmpfile();
+	int saved_stderr = dup(STDERR_FILENO);
+	char log[512];
+	void *ptr;
+	size_t n;
+
+	DF_ASSERT(capture != NULL && saved_stderr >= 0);
+	ptr = malloc(16);
+	DF_ASSERT(ptr != NULL);
+	deferred_alloc_track(ptr, 16);
+
+	memset(&rec, 0, sizeof(rec));
+	rec.entry = &repointed;
+	rec.owned_count = REC_OWNED_MAX;
+
+	syscalls = syscalls_32bit = syscalls_64bit = &table;
+	max_nr_syscalls = max_nr_32bit_syscalls = max_nr_64bit_syscalls = 1;
+
+	fflush(stderr);
+	DF_ASSERT(dup2(fileno(capture), STDERR_FILENO) == STDERR_FILENO);
+	rec_own(&rec, ptr);
+	fflush(stderr);
+	dup2(saved_stderr, STDERR_FILENO);
+	close(saved_stderr);
+
+	syscalls = syscalls_32bit = syscalls_64bit = NULL;
+	max_nr_syscalls = max_nr_32bit_syscalls = max_nr_64bit_syscalls = 0;
+
+	rewind(capture);
+	n = fread(log, 1, sizeof(log) - 1, capture);
+	log[n] = '\0';
+	fclose(capture);
+
+	DF_ASSERT(strstr(log, "for table_call;") != NULL);
+
+	/* The fallback took the buffer; the ring frees it. */
+	deferred_free_flush();
+}
+
+/* ------------------------------------------------------------------ */
 /* Suite entry point                                                   */
 /* ------------------------------------------------------------------ */
 
@@ -1414,5 +1470,10 @@ void deferred_free_ownership_self_check(void)
 	printf("    fixture 18 (owned_count_bounded) ... ");
 	fflush(stdout);
 	fixture_owned_count_bounded();
+	printf("OK\n");
+
+	printf("    fixture 19 (owned_overflow_names_table_entry) ... ");
+	fflush(stdout);
+	fixture_owned_overflow_names_table_entry();
 	printf("OK\n");
 }

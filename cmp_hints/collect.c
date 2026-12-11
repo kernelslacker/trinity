@@ -143,9 +143,12 @@ cmp_field_match_timespec(const struct timespec *ts, unsigned long arg2,
  * dispatching syscall's dispatch-time args, their argtypes and the
  * field-scan gate.  Runs once per call, before the per-record loop, and only
  * a redqueen_enabled child that is not mid-re-exec stages anything; the
- * outputs keep the caller's defaults otherwise.
+ * outputs keep the caller's defaults otherwise.  The call is named by @nr and
+ * @do32 and its entry read off the descriptor table: rec->entry sits in
+ * shared memory, where a stray write can repoint it.
  */
 static void cmp_attribution_prestage(struct childdata *child,
+				     unsigned int nr, bool do32,
 				     bool *attribute_enabled,
 				     unsigned long rec_args[6],
 				     unsigned int *rec_num_args,
@@ -176,14 +179,13 @@ static void cmp_attribution_prestage(struct childdata *child,
 	if (child->redqueen_enabled && !child->in_reexec &&
 	    child->reexec_pending_count < MAX_REEXEC_PENDING) {
 		struct syscallrecord *rec = &child->syscall;
-		struct syscallentry *entry = rec->entry;
+		struct syscallentry *entry = get_syscall_entry(nr, do32);
 
 		if (entry != NULL && entry->num_args > 0 &&
 		    rec->dispatch_args_valid) {
 			unsigned int n = entry->num_args;
 			unsigned int k;
-			bool native_time = !rec->do32bit ||
-					   rec->nr >= NR_COMPAT_TIME64_FIRST;
+			bool native_time = !do32 || nr >= NR_COMPAT_TIME64_FIRST;
 
 			if (n > 6)
 				n = 6;
@@ -375,8 +377,8 @@ void cmp_hints_collect(unsigned long *trace_buf, unsigned int nr, bool do32)
 			bloom->records = 0;
 		}
 
-		cmp_attribution_prestage(child, &attribute_enabled, rec_args,
-					 &rec_num_args, rec_argtype,
+		cmp_attribution_prestage(child, nr, do32, &attribute_enabled,
+					 rec_args, &rec_num_args, rec_argtype,
 					 &field_scan_enabled);
 	}
 

@@ -11,6 +11,7 @@
 #include "child.h"
 #include "deferred-free.h"
 #include "shm.h"
+#include "tables.h"
 #include "trinity.h"
 #include "utils.h"
 
@@ -101,11 +102,16 @@ void rec_own(struct syscallrecord *rec, void *ptr)
 	 * is unreachable.
 	 */
 	if (n >= REC_OWNED_MAX) {
+		/* Named off the descriptor table: rec->entry is in shm, where
+		 * a stray write can repoint it. */
+		struct syscallentry *entry = get_syscall_entry(rec->nr,
+							       rec->do32bit);
+
 		__atomic_add_fetch(&shm->stats.deferred_free.rec_owned_overflow_to_ring, 1,
 				   __ATOMIC_RELAXED);
 		outputerr("rec_own: rec->owned[] saturated at %u entries for %s; falling back to deferred_free_enqueue_or_leak\n",
 			  REC_OWNED_MAX,
-			  rec->entry != NULL ? rec->entry->name : "(unknown)");
+			  entry != NULL ? entry->name : "(unknown)");
 		/*
 		 * Leak-on-pressure variant: rec_own holds buffers the kernel or
 		 * post handler may still consume, so a synchronous free under
