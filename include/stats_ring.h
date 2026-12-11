@@ -26,6 +26,8 @@
  */
 
 #define STATS_RING_SIZE 1024	/* power of 2; 16 KiB at 16 B/slot */
+_Static_assert((STATS_RING_SIZE & (STATS_RING_SIZE - 1)) == 0,
+	       "STATS_RING_SIZE must be a power of 2");
 
 /*
  * One enum value per stats counter that has moved from shm into the

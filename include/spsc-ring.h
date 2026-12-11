@@ -71,8 +71,9 @@ void spsc_ring_init(struct spsc_ring *r);
 /*
  * Enqueue from producer context.  Copies slot_size bytes from payload
  * into slots[head] and publishes the slot with a release-store of head.
- * Returns false on full ring; overflow bumped.  nslots must be a power
- * of two.
+ * Returns false on full ring; overflow bumped.  nslots must be a
+ * non-zero power of two; any other count fails the same way, with the
+ * ring untouched and overflow unbumped.
  */
 bool spsc_ring_try_enqueue(struct spsc_ring *r,
 			   void *slots, uint32_t nslots, size_t slot_size,
@@ -88,7 +89,9 @@ bool spsc_ring_try_enqueue(struct spsc_ring *r,
  *
  * The accumulated overflow counter is exchanged to zero atomically
  * and returned via *overflow_out (NULL is permitted -- the count is
- * still reset).  Returns the number of slots processed.
+ * still reset).  Returns the number of slots processed.  nslots must be
+ * a non-zero power of two; any other count drains nothing and reports
+ * zero overflow.
  */
 uint32_t spsc_ring_drain(struct spsc_ring *r,
 			 const void *slots, uint32_t nslots, size_t slot_size,
@@ -106,7 +109,8 @@ uint32_t spsc_ring_drain(struct spsc_ring *r,
  * acquire-load head and walk back min(head, nslots) slots to recover the
  * most recent history.  Use when the "consumer" is a snapshot reader
  * rather than a draining consumer; tail stays at zero for the lifetime
- * of the ring.  nslots must be a power of two.
+ * of the ring.  nslots must be a non-zero power of two; any other count
+ * is a no-op.
  */
 void spsc_ring_overwrite_enqueue(struct spsc_ring *r,
 				 void *slots, uint32_t nslots, size_t slot_size,

@@ -224,6 +224,7 @@ void lock_recovery_self_check(void);
 void heap_bounds_self_check(void);
 void corrupt_ptr_shape_self_check(void);
 void corrupt_ptr_attr_self_check(void);
+void spsc_ring_self_check(void);
 
 #define DEFAULT_TEST_SEED	0xa17e57ULL
 
@@ -1301,6 +1302,11 @@ int main(int argc, char **argv)
 	printf("  corrupt_ptr_attr_self_check ... ");
 	fflush(stdout);
 	corrupt_ptr_attr_self_check();
+	printf("OK\n");
+
+	printf("  spsc_ring_self_check ... ");
+	fflush(stdout);
+	spsc_ring_self_check();
 	printf("OK\n");
 
 	return 0;

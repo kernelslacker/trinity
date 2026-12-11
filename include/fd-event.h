@@ -18,6 +18,8 @@ struct childdata;
  */
 
 #define FD_EVENT_RING_SIZE 1024	/* must be power of 2 */
+_Static_assert((FD_EVENT_RING_SIZE & (FD_EVENT_RING_SIZE - 1)) == 0,
+	       "FD_EVENT_RING_SIZE must be a power of 2");
 
 enum fd_event_type {
 	FD_EVENT_CLOSE,		/* child closed this fd */

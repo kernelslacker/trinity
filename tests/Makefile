@@ -1905,6 +1905,11 @@ LDFLAGS		+= -Wl,--wrap=looks_like_corrupted_ptr \
 # and to the values a kernel write leaves over one.
 FAKE_SRCS	+= corrupt_ptr_shape_test.c
 
+# spsc_ring_test.c checks the spsc-ring primitive rejects a zero or
+# non-power-of-two slot count gracefully, with the ring and slots
+# untouched, and that a valid ring round-trips.
+FAKE_SRCS	+= spsc_ring_test.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

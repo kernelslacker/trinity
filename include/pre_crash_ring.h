@@ -27,6 +27,8 @@ struct syscallrecord;
  * SIZE must be a power of two so the head index reduction is a single AND.
  */
 #define PRE_CRASH_RING_SIZE	64
+_Static_assert((PRE_CRASH_RING_SIZE & (PRE_CRASH_RING_SIZE - 1)) == 0,
+	       "PRE_CRASH_RING_SIZE must be a power of 2");
 
 /*
  * Three event kinds share the ring so the post-mortem reader sees a single
