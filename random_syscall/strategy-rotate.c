@@ -291,7 +291,11 @@ void maybe_rotate_strategy(void)
 					 __ATOMIC_RELAXED, __ATOMIC_RELAXED))
 		return;
 
-	prev = __atomic_load_n(&shm->current_strategy, __ATOMIC_RELAXED);
+	/* ACQUIRE pairs with the RELEASE store of current_strategy that ends
+	 * the previous rotation, which may have been another child's: the
+	 * bandit state and window-start snapshots it published are in view
+	 * for the window counters and the learner update below. */
+	prev = __atomic_load_n(&shm->current_strategy, __ATOMIC_ACQUIRE);
 	if (prev < 0 || prev >= NR_STRATEGIES)
 		prev = STRATEGY_HEURISTIC;
 
