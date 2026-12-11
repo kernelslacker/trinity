@@ -39,7 +39,7 @@ static void post_getsockname(struct syscallrecord *rec)
 struct syscallentry syscall_getsockname = {
 	.name = "getsockname",
 	.num_args = 3,
-	.argtype = { [0] = ARG_SOCKETINFO, [1] = ARG_SOCKADDR, [2] = ARG_SOCKADDRLEN },
+	.argtype = { [0] = ARG_SOCKETINFO, [1] = ARG_SOCKADDR, [2] = ARG_ADDRESS },
 	.argname = { [0] = "fd", [1] = "usockaddr", [2] = "usockaddr_len" },
 	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
 	.group = GROUP_NET,

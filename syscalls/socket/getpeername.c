@@ -44,7 +44,7 @@ static void post_getpeername(struct syscallrecord *rec)
 struct syscallentry syscall_getpeername = {
 	.name = "getpeername",
 	.num_args = 3,
-	.argtype = { [0] = ARG_SOCKETINFO, [1] = ARG_SOCKADDR, [2] = ARG_SOCKADDRLEN },
+	.argtype = { [0] = ARG_SOCKETINFO, [1] = ARG_SOCKADDR, [2] = ARG_ADDRESS },
 	.argname = { [0] = "fd", [1] = "usockaddr", [2] = "usockaddr_len" },
 	.rettype = RET_ZERO_SUCCESS,
 	.flags = NEED_ALARM | REEXEC_SANITISE_OK,

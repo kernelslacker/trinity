@@ -4897,10 +4897,9 @@ static void recv_compat_slots_truncated(struct syscallentry *entry)
  * the int at addr_len allows, and the address's length back to addr_len
  * (move_addr_to_user()), so a call with a non-NULL addr has to name the
  * address buffer and the length slot the sanitiser built, both where the
- * call reaches them.  A rewritten addr or addr_len, a substituted number
- * in the length slot, whose argtype takes one, among them, is refused; a
- * NULL addr takes no write and passes whatever addr_len holds, and a
- * compat call is judged on the slots' low halves. */
+ * call reaches them.  A rewritten addr or addr_len, a RedQueen pin's, is
+ * refused; a NULL addr takes no write and passes whatever addr_len holds,
+ * and a compat call is judged on the slots' low halves. */
 static void recvfrom_address_slots_held(void)
 {
 	struct syscallentry *entry = &syscall_recvfrom;
@@ -4926,7 +4925,7 @@ static void recvfrom_address_slots_held(void)
 			BUG("recvfrom: a call the sanitiser built was refused");
 		mrec->a6 = 12345;
 		if (validate_arg_coupling(mrec, entry) != -1)
-			BUG("recvfrom: a number substituted for the length slot was kept");
+			BUG("recvfrom: a number put in the length slot was kept");
 		mrec->a6 = addr_len;
 		mrec->a5 = addr + 16;
 		if (validate_arg_coupling(mrec, entry) != -1)

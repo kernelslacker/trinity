@@ -167,13 +167,16 @@ static void post_accept(struct syscallrecord *rec)
 struct syscallentry syscall_accept = {
 	.name = "accept",
 	.num_args = 3,
-	.argtype = { [0] = ARG_SOCKETINFO, [1] = ARG_SOCKADDR, [2] = ARG_SOCKADDRLEN },
+	.argtype = { [0] = ARG_SOCKETINFO, [1] = ARG_SOCKADDR, [2] = ARG_ADDRESS },
 	.argname = { [0] = "fd", [1] = "upeer_sockaddr", [2] = "upeer_addrlen" },
 	.rettype = RET_FD,
 	.ret_objtype = OBJ_FD_SOCKET,
 	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
 	.group = GROUP_NET,
 	.sanitise = sanitise_accept,
+	/* upeer_addrlen (a3): sanitise_accept_addrlen() points it at the
+	 * value-result int in the pool, or NULL, on every path. */
+	.sanitiser_owned_mask = (1u << 2),
 	.post = post_accept,
 };
 
@@ -239,7 +242,7 @@ static void sanitise_accept4(struct syscallrecord *rec)
 struct syscallentry syscall_accept4 = {
 	.name = "accept4",
 	.num_args = 4,
-	.argtype = { [0] = ARG_SOCKETINFO, [1] = ARG_SOCKADDR, [2] = ARG_SOCKADDRLEN, [3] = ARG_LIST },
+	.argtype = { [0] = ARG_SOCKETINFO, [1] = ARG_SOCKADDR, [2] = ARG_ADDRESS, [3] = ARG_LIST },
 	.argname = { [0] = "fd", [1] = "upeer_sockaddr", [2] = "upeer_addrlen", [3] = "flags" },
 	.arg_params[3].list = ARGLIST(accept4_flags),
 	.rettype = RET_FD,
@@ -247,5 +250,7 @@ struct syscallentry syscall_accept4 = {
 	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
 	.group = GROUP_NET,
 	.sanitise = sanitise_accept4,
+	/* upeer_addrlen (a3), as for accept. */
+	.sanitiser_owned_mask = (1u << 2),
 	.post = post_accept,
 };

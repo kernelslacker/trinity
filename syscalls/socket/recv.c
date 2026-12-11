@@ -56,9 +56,9 @@ struct recv_post_state {
  * recvfrom's kernel also writes the source address through a non-NULL
  * addr, as far as the int at addr_len allows, and its length back to
  * addr_len (move_addr_to_user()), so such a call has to name the address
- * buffer and length slot the sanitiser built: addr_len's argtype takes a
- * substituted number.  Shape, then ownership, then magic, as
- * post_state_claim_owned() orders them.
+ * buffer and length slot the sanitiser built: a RedQueen pin can rewrite
+ * either.  Shape, then ownership, then magic, as post_state_claim_owned()
+ * orders them.
  */
 static int vet_final_recv(struct syscallrecord *rec,
 			  const struct syscallentry *entry)
@@ -170,12 +170,12 @@ static void post_recv(struct syscallrecord *rec)
 
 /*
  * recvfrom shares the ubuf handling with recv but additionally writes
- * the peer's sockaddr into a5 and its length into a6.  ARG_SOCKADDRLEN
- * published a scalar into the a6 slot, which the kernel reads as a
- * __user pointer and EFAULTs the call every time -- recvfrom never
- * actually surfaced a peer address.  Allocate a fresh sockaddr_storage-
- * sized addr buffer at a5 so the kernel has room for any family it
- * surfaces, and route a6 (the value-result addrlen slot) through
+ * the peer's sockaddr into a5 and its length into a6.  The kernel reads a6
+ * as a __user pointer, so a number there EFAULTs the call and no peer
+ * address surfaces: the slot is ARG_ADDRESS, which takes no substituted
+ * number, and the sanitiser builds it on every path.  Allocate a fresh
+ * sockaddr_storage-sized addr buffer at a5 so the kernel has room for any
+ * family it surfaces, and route a6 (the value-result addrlen slot) through
  * valresult_alloc() so the shape catalogue (EXACT / UNDER /
  * EXACT_PLUS_ONE / HUGE / ZERO) mutates *lenp around the natural
  * sockaddr_storage capacity.  The kernel reads *lenp as max_addrlen
@@ -324,7 +324,7 @@ struct syscallentry syscall_recv = {
 struct syscallentry syscall_recvfrom = {
 	.name = "recvfrom",
 	.num_args = 6,
-	.argtype = { [0] = ARG_SOCKETINFO, [1] = ARG_MMAP, [2] = ARG_LEN, [3] = ARG_LIST, [4] = ARG_SOCKADDR, [5] = ARG_SOCKADDRLEN },
+	.argtype = { [0] = ARG_SOCKETINFO, [1] = ARG_MMAP, [2] = ARG_LEN, [3] = ARG_LIST, [4] = ARG_SOCKADDR, [5] = ARG_ADDRESS },
 	.argname = { [0] = "fd", [1] = "ubuf", [2] = "size", [3] = "flags", [4] = "addr", [5] = "addr_len" },
 	.arg_params[3].list = ARGLIST(recv_flags),
 	.flags = NEED_ALARM | REEXEC_SANITISE_OK,

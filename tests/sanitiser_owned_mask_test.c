@@ -34,6 +34,7 @@
 extern bool fake_socket_fd_none;	/* post_oracle_test.c */
 extern bool fake_pid_draws;	/* dup_pool_test.c */
 extern bool fake_no_random_socket;	/* dup_pool_test.c */
+extern bool fake_accept_unblocker_fires;	/* dup_pool_test.c */
 
 /* Bit (argnum - 1) is set for each slot generic_sanitise() generated. */
 static unsigned int filled;
@@ -221,13 +222,14 @@ static struct syscallentry *const owner_entry[] = {
 	&syscall_personality, &syscall_mseal, &syscall_sched_getaffinity,
 	&syscall_sysfs, &syscall_sendto, &syscall_getsockname,
 	&syscall_getpeername, &syscall_recvfrom, &syscall_socketcall,
+	&syscall_accept, &syscall_accept4,
 #ifdef X86
 	&syscall_modify_ldt,
 #endif
 };
 static const uint8_t owner_slots[] = {
 	1u << 0, 1u << 0, 0x07, 0x0f, 0x0a, 1u << 0, 1u << 0, 1u << 0, 0x07,
-	1u << 2, 1u << 2, 0x30, 0x06, 0x06, 0x30, 0x03,
+	1u << 2, 1u << 2, 0x30, 0x06, 0x06, 0x30, 0x03, 1u << 2, 1u << 2,
 #ifdef X86
 	1u << 1,
 #endif
@@ -246,12 +248,14 @@ static void real_entries_own_what_they_write(void)
 
 	/* No pools, so a sanitiser that draws from one takes its empty-pool
 	 * arm, no socket, so one that asks for a socket's fd gets -1 and
-	 * socketcall's draw of a random socket comes up empty, and a pid one
-	 * draws (prctl's PR_SET_PTRACER) is the test's own. */
+	 * socketcall's draw of a random socket comes up empty, a pid one
+	 * draws (prctl's PR_SET_PTRACER) is the test's own, and accept's
+	 * connect, fired ahead of the call, goes nowhere. */
 	fake_get_objhead = fake_no_objhead;
 	fake_socket_fd_none = true;
 	fake_pid_draws = true;
 	fake_no_random_socket = true;
+	fake_accept_unblocker_fires = true;
 
 	for (e = 0; e < ARRAY_SIZE(owner_entry); e++) {
 		struct syscallentry *entry = owner_entry[e];
@@ -300,6 +304,7 @@ static void real_entries_own_what_they_write(void)
 		}
 	}
 
+	fake_accept_unblocker_fires = false;
 	fake_no_random_socket = false;
 	fake_pid_draws = false;
 	fake_socket_fd_none = false;

@@ -361,13 +361,18 @@ unsigned int get_pid(void)
 
 /* The accept and socketcall sanitisers reach these two; the cases run the
  * post handlers.  scrub_inputs_test.c runs socketcall's sanitiser, setting
- * fake_no_random_socket to have the pool come up empty. */
+ * fake_no_random_socket to have the pool come up empty, and
+ * sanitiser_owned_mask_test.c accept's, setting fake_accept_unblocker_fires
+ * to have its connect go nowhere. */
+bool fake_accept_unblocker_fires;
+
 void __wrap_accept_unblocker_fire(int fd, const struct socketinfo *si);
 void __wrap_accept_unblocker_fire(int fd, const struct socketinfo *si)
 {
 	(void) fd;
 	(void) si;
-	BUG("fd pool: a handler fired the accept unblocker");
+	if (!fake_accept_unblocker_fires)
+		BUG("fd pool: a handler fired the accept unblocker");
 }
 
 bool fake_no_random_socket;

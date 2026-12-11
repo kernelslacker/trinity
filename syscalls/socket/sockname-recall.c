@@ -82,11 +82,11 @@ void sockname_recall_sanitise(struct syscallrecord *rec)
 		rec->a2 = 0;
 
 	/*
-	 * usockaddr_len is a value-result socklen_t pointer. ARG_SOCKADDRLEN
-	 * published a scalar into the slot, which the kernel reads as a
-	 * __user pointer and EFAULTs every call -- the post oracle below
-	 * was effectively never reachable. Route the addrlen slot through
-	 * valresult_alloc() so the shape catalogue (EXACT / UNDER /
+	 * usockaddr_len is a value-result socklen_t pointer: a number in the
+	 * slot EFAULTs every call, and the post oracle below is never
+	 * reached.  The slot is ARG_ADDRESS, which takes no substituted
+	 * number, and is built here on every path.  Route the addrlen slot
+	 * through valresult_alloc() so the shape catalogue (EXACT / UNDER /
 	 * EXACT_PLUS_ONE / HUGE / ZERO) mutates *lenp around the natural
 	 * sockaddr_storage capacity. Mirrors recv.c and getsockopt.c.
 	 * EXACT (~88%) preserves the stable-equality oracle for the happy

@@ -22,7 +22,7 @@
 #include "random-syscall-internal.h"	/* redqueen_pin_field */
 #include "sanitise.h"			/* writable pool */
 #include "syscall.h"			/* struct syscallrecord */
-#include "syscalls/syscalls.h"		/* syscall_sched_getaffinity, syscall_sysfs */
+#include "syscalls/syscalls.h"		/* syscall_sched_getaffinity, syscall_accept, ... */
 #include "utils.h"			/* ARRAY_SIZE, is_corrupt_ptr_shape */
 
 #define PIN_VALUE	0x0123456789abcdefUL
@@ -414,10 +414,11 @@ static void substitution_withdraws_rettype(void)
 
 /* sched_getaffinity's mask and sysfs's buf, in a3, and modify_ldt's ptr,
  * in a2, are buffers their sanitisers build in a slot the kernel writes
- * through: chain substitution may not put the previous call's return
- * there, a small integer the kernel faults on or a fresh mapping it would
- * write into.  The mask copy_syscall_table() stamps is computed here, on
- * the entry itself. */
+ * through, and so are the value-result ints of accept, accept4, getsockname
+ * and getpeername, in a3, and recvfrom's, in a6: chain substitution may
+ * not put the previous call's return there, a small integer the kernel
+ * faults on or a fresh mapping it would write into.  The mask
+ * copy_syscall_table() stamps is computed here, on the entry itself. */
 static void sanitiser_buffers_take_no_substitute(void)
 {
 	static const struct {
@@ -426,6 +427,11 @@ static void sanitiser_buffers_take_no_substitute(void)
 	} owners[] = {
 		{ &syscall_sched_getaffinity, 3 },
 		{ &syscall_sysfs, 3 },
+		{ &syscall_accept, 3 },
+		{ &syscall_accept4, 3 },
+		{ &syscall_getsockname, 3 },
+		{ &syscall_getpeername, 3 },
+		{ &syscall_recvfrom, 6 },
 #ifdef X86
 		{ &syscall_modify_ldt, 2 },
 #endif
