@@ -1,10 +1,13 @@
 /*
- * Self-check for the lock request fcntl's sanitiser builds for the F_OFD_
- * SET cmds it draws.  A native call's struct flock carries its five fields
+ * Self-check for the lock requests fcntl's sanitiser builds for the SET
+ * cmds it draws.  A native call's struct flock carries its five fields
  * and nothing else, its padding zero instead of the pool's leftovers; a
- * compat call's is the struct compat_flock64 its kernel reads, whose
- * l_start and l_len sit at other offsets than the native struct's, in the
- * low pool.
+ * compat call's is the struct its kernel reads, in the low pool: struct
+ * compat_flock, with 32-bit l_start and l_len, for F_SETLK and F_SETLKW,
+ * and the packed struct compat_flock64 for the F_OFD_ cmds, whose l_start
+ * and l_len sit at other offsets than the native struct's.  Also checks
+ * every cmd the sanitiser has an arm for is drawn by the picker tiers, so
+ * no arm is reachable only on a 2^-32 draw.
  */
 
 #include <limits.h>
@@ -19,6 +22,7 @@
 #include "sanitise.h"		/* WRITABLE_POOL_BYTES, get_writable_address */
 #include "syscall.h"		/* struct syscallrecord */
 #include "syscalls/syscalls.h"	/* syscall_fcntl */
+#include "utils-macros.h"	/* ARRAY_SIZE */
 
 #include "kernel/compat.h"
 #include "kernel/fcntl.h"
@@ -27,11 +31,38 @@ extern struct childdata *fake_this_child;	/* fake_shm.c */
 extern bool fake_pid_draws;			/* dup_pool_test.c */
 extern int fake_random_fd;			/* fake_stubs.c */
 
-/* The cmds are drawn at random: about one call in 20 is a SET-side F_OFD_
- * cmd. */
+/* The cmds are drawn at random: about one call in 50 is a classic SET-side
+ * lock cmd, and as many again an F_OFD_ one. */
 #define ROUNDS		20000
 #define MIN_REQUESTS	100
 #define POISON		0xa5
+
+/* Mirror of the cmds sanitise_fcntl() has an arm for: every one must be
+ * drawn by the picker tiers (common or rare).  Update both when adding an
+ * arm.  F_SETDELEG has no arm (default case plus the rettype publication)
+ * but is a rare-tier member, so it is covered too. */
+static const unsigned long armed_cmds[] = {
+	F_GETFD, F_SETFD, F_DUPFD, F_GETFL, F_SETFL,
+	F_SETLEASE, F_GETLEASE,
+	F_GETOWN_EX, F_SETOWN_EX,
+	F_OFD_GETLK, F_OFD_SETLK, F_OFD_SETLKW,
+	F_NOTIFY,
+	F_ADD_SEALS, F_GET_SEALS,
+	F_SETSIG, F_GETSIG,
+	F_SETPIPE_SZ,
+	F_GETLK, F_SETLK, F_SETLKW,
+#if F_GETLK64 != F_GETLK
+	F_GETLK64, F_SETLK64, F_SETLKW64,
+#endif
+	F_DUPFD_CLOEXEC,
+	F_GETOWN, F_SETOWN,
+	F_GETOWNER_UIDS,
+	F_GETPIPE_SZ,
+	F_DUPFD_QUERY, F_CREATED_QUERY,
+	F_GET_RW_HINT, F_SET_RW_HINT,
+	F_GET_FILE_RW_HINT, F_SET_FILE_RW_HINT,
+	F_SETDELEG,
+};
 
 static struct childdata child;
 
@@ -72,15 +103,27 @@ static void check_compat(const struct compat_flock64 *fl)
 		BUG("fcntl: a compat F_OFD_ lock request is not one the sanitiser draws, as struct compat_flock64 holds it");
 }
 
+static void check_compat_flock(const struct compat_flock *fl)
+{
+	if ((unsigned long) fl > UINT_MAX)
+		BUG("fcntl: a compat lock request is out of its slot's reach");
+	if (!request_ok(fl->l_type, fl->l_whence, fl->l_start, fl->l_len,
+			fl->l_pid))
+		BUG("fcntl: a compat F_SETLK request is not one the sanitiser draws, as struct compat_flock holds it");
+}
+
 /*
  * ROUNDS sanitised fcntl calls, native or compat, over a pool of poison,
  * so a byte the sanitiser leaves alone shows.  Every SET-side lock request
- * among them is checked as the kernel reads it.
+ * among them is checked as the kernel reads it, and the classic and the
+ * F_OFD_ requests are each counted on their own, since a compat call
+ * builds them in different structs.
  */
 static void lock_requests(bool compat)
 {
 	struct syscallrecord *rec = &child.syscall;
-	unsigned int i, requests = 0, started = 0, sized = 0;
+	unsigned int requests[2] = { 0 }, started[2] = { 0 }, sized[2] = { 0 };
+	unsigned int i;
 
 	fake_this_child = &child;
 	rec->do32bit = compat;
@@ -88,37 +131,87 @@ static void lock_requests(bool compat)
 	       WRITABLE_POOL_BYTES);
 
 	for (i = 0; i < ROUNDS; i++) {
+		bool ofd;
+
 		memset(rec, 0, sizeof(*rec));
 		rec->do32bit = compat;
 		syscall_fcntl.sanitise(rec);
 
-		if (rec->a2 != F_OFD_SETLK && rec->a2 != F_OFD_SETLKW)
+		ofd = rec->a2 == F_OFD_SETLK || rec->a2 == F_OFD_SETLKW;
+		if (!ofd && rec->a2 != F_SETLK && rec->a2 != F_SETLKW)
 			continue;
 		if (rec->a3 == 0)
 			BUG("fcntl: a SET-side lock cmd was given no request");
 
-		if (compat) {
+		if (compat && ofd) {
 			const struct compat_flock64 *fl =
 				(const struct compat_flock64 *) rec->a3;
 
 			check_compat(fl);
-			started += fl->l_start != 0;
-			sized += fl->l_len != 0;
+			started[ofd] += fl->l_start != 0;
+			sized[ofd] += fl->l_len != 0;
+		} else if (compat) {
+			const struct compat_flock *fl =
+				(const struct compat_flock *) rec->a3;
+
+			check_compat_flock(fl);
+			started[ofd] += fl->l_start != 0;
+			sized[ofd] += fl->l_len != 0;
 		} else {
 			const struct flock *fl = (const struct flock *) rec->a3;
 
 			check_native(fl);
-			started += fl->l_start != 0;
-			sized += fl->l_len != 0;
+			started[ofd] += fl->l_start != 0;
+			sized[ofd] += fl->l_len != 0;
 		}
-		requests++;
+		requests[ofd]++;
 	}
 
-	if (requests < MIN_REQUESTS)
-		BUG("fcntl: too few lock requests were built to judge");
-	if (started == 0 || sized == 0)
-		BUG("fcntl: a drawn l_start or l_len never reached the request");
+	for (i = 0; i < 2; i++) {
+		if (requests[i] < MIN_REQUESTS)
+			BUG("fcntl: too few lock requests were built to judge");
+		if (started[i] == 0 || sized[i] == 0)
+			BUG("fcntl: a drawn l_start or l_len never reached the request");
+	}
 	fake_this_child = NULL;
+}
+
+/*
+ * ROUNDS sanitised calls, recording every cmd the picker draws.  Each tier
+ * member comes up about 1 in 100 (rare) or 12 in 100 (common), so 20000
+ * rounds leave no tier member undrawn short of a picker bug.
+ */
+static void cmd_coverage(void)
+{
+	struct syscallrecord *rec = &child.syscall;
+	bool seen[ARRAY_SIZE(armed_cmds)];
+	unsigned int i, j;
+
+	memset(seen, 0, sizeof(seen));
+	fake_this_child = &child;
+
+	for (i = 0; i < ROUNDS; i++) {
+		memset(rec, 0, sizeof(*rec));
+		syscall_fcntl.sanitise(rec);
+		for (j = 0; j < ARRAY_SIZE(armed_cmds); j++) {
+			if (rec->a2 == armed_cmds[j]) {
+				seen[j] = true;
+				break;
+			}
+		}
+	}
+	fake_this_child = NULL;
+
+	for (j = 0; j < ARRAY_SIZE(armed_cmds); j++) {
+		if (!seen[j]) {
+			char msg[80];
+
+			snprintf(msg, sizeof(msg),
+				 "fcntl: cmd %lu with a sanitiser arm was never drawn",
+				 armed_cmds[j]);
+			BUG(msg);
+		}
+	}
 }
 
 void fcntl_lock_self_check(void);
@@ -134,6 +227,7 @@ void fcntl_lock_self_check(void)
 #ifdef ARCH_IS_BIARCH
 	lock_requests(true);
 #endif
+	cmd_coverage();
 
 	fake_pid_draws = false;
 	fake_random_fd = -1;

@@ -107,12 +107,14 @@ unsigned int random_fcntl_setfl_flags(void)
 }
 
 /*
- * Stratified cmd picker.  Uniform sampling across the full cmd list under-
- * exercises the rarer kernel paths (lease/OFD-lock/owner_ex/seals/notify),
- * because most of the cmds in fcntl_flags[] route into a small set of common
- * file_struct accessors.  Bias the picker so the rare paths get hit ~30% of
- * the time, and also drop in a fully random cmd ~10% of the time to cover
- * out-of-table values that exercise the kernel's input validation.
+ * Stratified cmd picker.  The five common cmds are cheap file_struct
+ * accessors and take 60% of the draws.  The rare tier takes 30% and holds
+ * every other cmd sanitise_fcntl() treats specially, with an arm or a
+ * rettype publication (F_SETDELEG has only the latter), so no arm is
+ * reachable only on a 2^-32 draw of the fully random cmd that fills the
+ * last 10% to exercise the kernel's input validation.  The armed-cmd
+ * list in tests/fcntl_lock_test.c mirrors the two tiers: update both when
+ * adding an arm.
  */
 static const unsigned long fcntl_cmds_common[] = {
 	F_GETFD, F_SETFD, F_DUPFD, F_GETFL, F_SETFL,
@@ -126,6 +128,18 @@ static const unsigned long fcntl_cmds_rare[] = {
 	F_ADD_SEALS, F_GET_SEALS,
 	F_SETSIG, F_GETSIG,
 	F_SETPIPE_SZ,
+	F_GETLK, F_SETLK, F_SETLKW,
+#ifdef HAVE_LK64
+	F_GETLK64, F_SETLK64, F_SETLKW64,
+#endif
+	F_DUPFD_CLOEXEC,
+	F_GETOWN, F_SETOWN,
+	F_GETOWNER_UIDS,
+	F_GETPIPE_SZ,
+	F_DUPFD_QUERY, F_CREATED_QUERY,
+	F_GET_RW_HINT, F_SET_RW_HINT,
+	F_GET_FILE_RW_HINT, F_SET_FILE_RW_HINT,
+	F_SETDELEG,
 };
 
 static unsigned long pick_fcntl_cmd(void)
