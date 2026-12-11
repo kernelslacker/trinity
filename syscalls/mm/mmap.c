@@ -641,9 +641,14 @@ static void post_mmap(struct syscallrecord *rec)
 		add_object(new, OBJ_LOCAL, OBJ_MMAP_FILE);
 	}
 
-	post_mmap_dirty(new);
-
+	/*
+	 * Oracle before the dirty walk: the walk mprotects what it touches
+	 * to PROT_READ|PROT_WRITE, so a W, W|X or R|W|X mapping it covered
+	 * would fail the oracle's exact prot match with a false anomaly.
+	 */
 	post_mmap_oracle_proc_maps(p, rec);
+
+	post_mmap_dirty(new);
 }
 
 static char * decode_mmap(struct syscallrecord *rec, unsigned int argnum)

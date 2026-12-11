@@ -133,6 +133,11 @@ static unsigned int maps_checks;
 static unsigned long invalidated_addr, invalidated_len;
 static unsigned int invalidations;
 
+/* Call-order tracking for the post_mmap() oracle-vs-dirty order check in
+ * maps_name_test.c: both stubs below stamp a sequence number from one
+ * tick, so a round where both ran shows which ran first. */
+unsigned int fake_post_tick, fake_dirty_seq, fake_maps_seq;
+
 int get_random_pkey_id(void)
 {
 	return pkey_drawn;
@@ -161,6 +166,7 @@ bool proc_maps_check(unsigned long addr, unsigned long len,
 	maps_checked_addr = addr;
 	maps_checked_len = len;
 	maps_checks++;
+	fake_maps_seq = ++fake_post_tick;
 	return true;
 }
 
@@ -5482,10 +5488,12 @@ static void syslog_buffer_held_to_mapping(void)
 }
 
 /* post_mmap() dirties half the mappings it records, and maps_name_test.c
- * has it record some; what the walk writes is no part of a test. */
+ * has it record some; what the walk writes is no part of a test, but when
+ * it runs against the proc_maps oracle is. */
 void dirty_mapping(struct map *map)
 {
 	(void) map;
+	fake_dirty_seq = ++fake_post_tick;
 }
 
 /* No huge page sizes are known: the kernel's default. */

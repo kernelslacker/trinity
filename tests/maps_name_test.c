@@ -8,7 +8,9 @@
  * holed entry is kept out of: a refill's clones, and its destructor's
  * munmap; and that a hugetlb VMA, which runs on to a huge page boundary,
  * goes whole when either destructor, or mmap_fd() dropping its mapping,
- * unmaps it.  Entry point: maps_name_self_check().
+ * unmaps it.  It also checks the proc_maps oracle runs before the dirty
+ * walk, so a W-only mapping the walk re-protects never counts as an
+ * oracle anomaly.  Entry point: maps_name_self_check().
  */
 
 #include <stdint.h>
@@ -35,6 +37,9 @@
 /* fake_shm.c's record of untrack_shared_region(). */
 extern unsigned int fake_untracks;
 extern unsigned long fake_untracked_addr, fake_untracked_size;
+
+/* Call-order stamps both post_mmap() stubs keep (arg_coupling_test.c). */
+extern unsigned int fake_post_tick, fake_dirty_seq, fake_maps_seq;
 
 /* The modifier draw of get_rand_mmap_flags(), and its draw of the mapping
  * type from mmap_excl_flags[]. */
@@ -507,6 +512,52 @@ static void destructors_leave_a_scribbled_huge_size_alone(void)
 		BUG("map name: a destructor went ahead over a huge page size past 4 GiB");
 }
 
+/*
+ * The proc_maps oracle observes the mapping before the dirty walk: a
+ * W-only mapping the walk mprotects to R|W must not count as an oracle
+ * anomaly.  Both are stubs in this binary, stamping one shared tick, so
+ * each round where both ran shows which ran first; thousands of rounds,
+ * so the 1-in-100 oracle overlaps the 1-in-2 walk plenty.
+ */
+#define ORACLE_ROUNDS	3000
+#define MIN_OVERLAPS	1
+
+static void oracle_runs_before_the_dirty_walk(void)
+{
+	struct objhead *head = pool_head(OBJ_LOCAL, OBJ_MMAP_ANON);
+	unsigned int i, overlaps = 0;
+
+	for (i = 0; i < ORACLE_ROUNDS; i++) {
+		struct syscallrecord rec;
+		struct object *obj;
+		void *p = mmap(NULL, page_size, PROT_WRITE,
+			       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+		if (p == MAP_FAILED)
+			BUG("map name: no mapping for the oracle-order check");
+		memset(&rec, 0, sizeof(rec));
+		rec.retval = (unsigned long) p;
+		rec.a2 = page_size;
+		rec.a3 = PROT_WRITE;
+		rec.a4 = MAP_PRIVATE | MAP_ANONYMOUS;
+		fake_post_tick = fake_dirty_seq = fake_maps_seq = 0;
+		syscall_mmap.post(&rec);
+		if (fake_dirty_seq != 0 && fake_maps_seq != 0) {
+			overlaps++;
+			if (fake_maps_seq > fake_dirty_seq)
+				BUG("map name: the proc_maps oracle ran after the dirty walk");
+		}
+
+		obj = head->array[head->num_entries - 1];
+		map_destructor(obj);
+		free(obj);
+		head->array[head->num_entries - 1] = NULL;
+		head->num_entries--;
+	}
+	if (overlaps < MIN_OVERLAPS)
+		BUG("map name: too few oracle/dirty overlaps to judge the order");
+}
+
 void maps_name_self_check(void);
 void maps_name_self_check(void)
 {
@@ -517,6 +568,7 @@ void maps_name_self_check(void)
 	clones_borrow_the_global_name();
 	destroying_a_clone_leaves_the_name_alone();
 	runtime_mappings_borrow_a_static_name();
+	oracle_runs_before_the_dirty_walk();
 	refill_skips_a_holed_global();
 	destructor_leaves_a_holed_mapping_alone();
 	destructor_unmaps_a_hugetlb_vma_whole();
