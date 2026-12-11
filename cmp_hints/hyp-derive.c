@@ -544,7 +544,7 @@ static void derive_exact(const struct cmp_hypothesis *picked,
 }
 
 /*
- * CMP_HYP_BOUNDARY arm of cmp_hyp_derive_value(); false means no value.
+ * CMP_HYP_BOUNDARY arm of cmp_hyp_derive_value().
  *
  * Neighbourhood ladder around the exemplar N: the strict-
  * inequality boundary EXACT cannot pass (the passing value
@@ -570,7 +570,7 @@ static void derive_exact(const struct cmp_hypothesis *picked,
  * cleanly and counted under
  * CMP_HYP_LIVE_INJECT_REASON_ACCEPT_REJECT.
  */
-static bool derive_boundary(const struct cmp_hypothesis *picked,
+static void derive_boundary(const struct cmp_hypothesis *picked,
 			    unsigned long *out,
 			    enum cmp_hyp_probe_class *cls)
 {
@@ -630,7 +630,6 @@ static bool derive_boundary(const struct cmp_hypothesis *picked,
 		break;
 	}
 	*out = (unsigned long)(cand & width_mask);
-	return true;
 }
 
 /*
@@ -730,8 +729,7 @@ bool cmp_hyp_derive_value(const struct cmp_hypothesis *picked,
 			goto out_bump;
 		}
 	case CMP_HYP_BOUNDARY:
-		if (!derive_boundary(picked, out, &cls))
-			return false;
+		derive_boundary(picked, out, &cls);
 		goto out_bump;
 	default:
 		return false;
