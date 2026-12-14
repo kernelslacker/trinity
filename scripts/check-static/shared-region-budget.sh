@@ -50,7 +50,7 @@ files=$(list_c_sources) || { echo "FAIL: $NAME: cannot list the sources"; exit 1
 sites=$(printf '%s\n' "$files" \
 	| grep -E '\.c$' \
 	| grep -vE '^(tests/|utils/shared_mem\.c$)' \
-	| xargs -r grep -HEn '\b(alloc_shared(_pool)?|track_shared_region)[[:space:]]*\(' 2>/dev/null \
+	| xargs -r grep -HEn '\b(alloc_shared(_pool)?|track_shared_region(_vma|_image)?)[[:space:]]*\(' 2>/dev/null \
 	| grep -vE '^[^:]+:[0-9]+:[[:space:]]*(\*|/\*|//)' \
 	| wc -l)
 

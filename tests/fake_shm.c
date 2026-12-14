@@ -57,6 +57,20 @@ void __wrap_track_shared_region(unsigned long addr, unsigned long size)
 	(void)addr; (void)size;
 }
 
+void __wrap_track_shared_region_vma(unsigned long addr, unsigned long size,
+				    unsigned long unmap_len);
+void __wrap_track_shared_region_vma(unsigned long addr, unsigned long size,
+				    unsigned long unmap_len)
+{
+	(void)addr; (void)size; (void)unmap_len;
+}
+
+void __wrap_track_shared_region_image(unsigned long addr, unsigned long size);
+void __wrap_track_shared_region_image(unsigned long addr, unsigned long size)
+{
+	(void)addr; (void)size;
+}
+
 unsigned int fake_untracks;
 unsigned long fake_untracked_addr, fake_untracked_size;
 

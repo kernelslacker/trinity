@@ -128,6 +128,17 @@ void retire_holed_map(struct map *map, enum objecttype type,
 	unsigned long vma_len = map_vma_len(extent, map->huge_size);
 	struct page_span hole;
 	unsigned int i;
+	/* The registry entry is holed only where the extent may hold
+	 * anything by the time a grandchild containment walks it: a
+	 * call that took pages (or, a shmat the snapshot cannot
+	 * measure, may have), or an owner's successful unmap of a
+	 * kept VMA, whose VA the kernel may then recycle.  A kept
+	 * VMA still mapped -- a borrowed clone's global source after
+	 * a DONTUNMAP move or a zero-length duplicate, an owner's
+	 * past the band or the cap, a refused munmap -- is intact,
+	 * and marking it would leave a live MAP_SHARED writable in
+	 * every grandchild for nothing. */
+	bool registry_holed = !kept;
 
 	map->holed = true;
 	map->prot = 0;
@@ -138,7 +149,7 @@ void retire_holed_map(struct map *map, enum objecttype type,
 		unsigned long end = base + vma_len;
 
 		if (kept) {
-			munmap(map->ptr, end - base);
+			registry_holed = munmap(map->ptr, end - base) == 0;
 		} else if (map_range_pages(addr, len, false, false, &hole) &&
 			   page_span_inside(&hole, base, extent)) {
 			hole.end = base + map_vma_len(hole.end - base,
@@ -149,6 +160,10 @@ void retire_holed_map(struct map *map, enum objecttype type,
 				munmap((void *) hole.end, end - hole.end);
 		}
 	}
+	if (registry_holed)
+		mark_shared_region_holed(base,
+					 map->tracked_size ? map->tracked_size
+							   : map->size);
 
 	if (!map->owns_vma) {
 		for (i = 0; i < ARRAY_SIZE(pools); i++) {
@@ -642,7 +657,8 @@ retry_mmap:
 	 * obj->map.tracked_size.
 	 */
 	obj->map.tracked_size = len;
-	track_shared_region((unsigned long)obj->map.ptr, len);
+	track_shared_region_vma((unsigned long)obj->map.ptr, len,
+				map_vma_len(len, obj->map.huge_size));
 
 	head = get_objhead(OBJ_GLOBAL, type);
 	if (head != NULL) {

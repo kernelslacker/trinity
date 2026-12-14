@@ -37,6 +37,7 @@ static struct {
 	unsigned long end;
 } image_segments[MAX_IMAGE_SEGMENTS];
 static unsigned int nr_image_segments;
+static bool image_table_dropped;
 
 static const char *image_display_name(const char *dlpi_name)
 {
@@ -74,6 +75,7 @@ static int phdr_callback(struct dl_phdr_info *info, size_t size, void *data)
 			nr_image_segments++;
 		} else {
 			st->segments_dropped++;
+			image_table_dropped = true;
 		}
 
 		/* Only the writable ones go to shared_regions[] (see
@@ -84,7 +86,7 @@ static int phdr_callback(struct dl_phdr_info *info, size_t size, void *data)
 		if ((ph->p_flags & PF_W) == 0)
 			continue;
 
-		track_shared_region(base, len);
+		track_shared_region_image(base, len);
 		st->regions_registered++;
 		writable_in_object++;
 	}
@@ -108,12 +110,16 @@ static int phdr_callback(struct dl_phdr_info *info, size_t size, void *data)
  */
 bool range_overlaps_image(unsigned long addr, unsigned long len)
 {
+	/* Clamped: the count is BSS a wild write can reach, and a
+	 * containment walk must not read past the table on it. */
+	unsigned int n = nr_image_segments < MAX_IMAGE_SEGMENTS
+		? nr_image_segments : MAX_IMAGE_SEGMENTS;
 	unsigned int i;
 
 	if (len != 0 && addr > ULONG_MAX - len)
 		return true;
 
-	for (i = 0; i < nr_image_segments; i++) {
+	for (i = 0; i < n; i++) {
 		unsigned long start = image_segments[i].start;
 		unsigned long end = image_segments[i].end;
 
@@ -124,11 +130,25 @@ bool range_overlaps_image(unsigned long addr, unsigned long len)
 	return false;
 }
 
+bool image_segments_complete(void)
+{
+	return nr_image_segments != 0 && !image_table_dropped;
+}
+
 /* Covers the objects loaded at the call; one dlopen()ed later is not tracked. */
 void register_loaded_image_segments(void)
 {
 	struct phdr_walk_state st = { 0, 0, 0 };
 	unsigned int after;
+
+	/* Once, for the test binary: production has the one caller
+	 * before fork_children(), and its suites each want the table
+	 * up, where a second walk would track every writable segment
+	 * again and could drop ones the first held.  The price is in
+	 * the line above -- an object dlopen()ed later is not tracked,
+	 * and this guard would refuse a re-registration that tried. */
+	if (nr_image_segments != 0)
+		return;
 
 	dl_iterate_phdr(phdr_callback, &st);
 

@@ -32,9 +32,19 @@
 #define SHARED_BITMAP_BITS_PER_WORD	(8UL * sizeof(unsigned long))
 #define SHARED_BITMAP_NWORDS		(SHARED_BITMAP_NBITS / SHARED_BITMAP_BITS_PER_WORD)
 
+/* 32 bytes, twice the addr/size pair it was: unmap_len, holed and
+ * image are what a grandchild containment needs to tell a region it
+ * may unmap from one it must not, and they double the stride of
+ * every linear scan here (range_in_tracked_shared()'s included).
+ * Unmeasured; the bitmap still answers the hot question. */
 struct shared_region_entry {
 	unsigned long addr;
 	unsigned long size;
+	unsigned long unmap_len;	/* VMA extent, hugetlb rounding in */
+	bool holed;			/* a syscall took part of it; the
+					 * extent may hold anything now */
+	bool image;			/* a writable PT_LOAD, tagged at
+					 * registration, never inferred */
 #ifdef CONFIG_GUARD_SHARED
 	uint8_t guarded;
 	const char *origin;

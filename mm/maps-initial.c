@@ -6,11 +6,12 @@
  * private copies, and then perform operations upon them.
  */
 #include <errno.h>
-#include <sys/mman.h>
-#include <sys/resource.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
+
 #include "arch.h"
 #include "deferred-free.h"
 #include "maps.h"
@@ -74,7 +75,8 @@ static bool try_alloc_zero_map(unsigned long size, int prot, int flags, const ch
 		errno = err;
 		return false;
 	}
-	track_shared_region((unsigned long)new->map.ptr, size);
+	track_shared_region_vma((unsigned long)new->map.ptr, size,
+				map_vma_len(size, new->map.huge_size));
 
 	new->map.name = alloc_shared_str(80);
 	if (new->map.name == NULL) {

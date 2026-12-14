@@ -100,7 +100,7 @@ unsigned int nr_shared_regions_overflow;
  *     release.  Two layers of bounded storage is enough; a third would
  *     just be a slower path to the same silent-under-protection bug.
  */
-static void register_shared_overflow(const char *who, unsigned long addr,
+static struct shared_region_entry *register_shared_overflow(const char *who, unsigned long addr,
 				     unsigned long size,
 #ifdef CONFIG_GUARD_SHARED
 				     bool guarded,
@@ -133,20 +133,29 @@ static void register_shared_overflow(const char *who, unsigned long addr,
 		BUG("shared_regions overflow tail exhausted");
 	}
 
-	shared_regions_overflow[nr_shared_regions_overflow].addr = addr;
-	shared_regions_overflow[nr_shared_regions_overflow].size = size;
-#ifdef CONFIG_GUARD_SHARED
-	shared_regions_overflow[nr_shared_regions_overflow].guarded =
-		guarded ? 1 : 0;
-	shared_regions_overflow[nr_shared_regions_overflow].origin = origin;
-#endif
-	shared_bitmap_mark(addr, size);
-	tracked_size_mark(size);
-	nr_shared_regions_overflow++;
+	{
+		struct shared_region_entry *r =
+			&shared_regions_overflow[nr_shared_regions_overflow];
 
-	if (shm != NULL)
-		__atomic_add_fetch(&shm->stats.diag.shared_region_overflow, 1,
-				   __ATOMIC_RELAXED);
+		r->addr = addr;
+		r->size = size;
+		r->unmap_len = size;
+		r->holed = false;
+		r->image = false;
+#ifdef CONFIG_GUARD_SHARED
+		r->guarded = guarded ? 1 : 0;
+		r->origin = origin;
+#endif
+		shared_bitmap_mark(addr, size);
+		tracked_size_mark(size);
+		nr_shared_regions_overflow++;
+
+		if (shm != NULL)
+			__atomic_add_fetch(
+				&shm->stats.diag.shared_region_overflow, 1,
+				__ATOMIC_RELAXED);
+		return r;
+	}
 #endif
 }
 
@@ -158,32 +167,41 @@ static void register_shared_overflow(const char *who, unsigned long addr,
  * dumps to name the offending region.  @guarded records a
  * guard_pages_alloc() layout for guard_pages_classify() to find the
  * guard pages by; @who and @caller name the registration if it lands
- * in the overflow tail.
+ * in the overflow tail.  Answers the entry just written, so a caller
+ * stamping more on it never searches for an exact pair an earlier
+ * duplicate would win.
  */
-static void track_shared_region_inner(unsigned long addr, unsigned long size,
-				      bool guarded, const char *origin,
-				      const char *who, void *caller)
+static struct shared_region_entry *
+track_shared_region_inner(unsigned long addr, unsigned long size,
+			  bool guarded, const char *origin,
+			  const char *who, void *caller)
 {
-	if (nr_shared_regions < MAX_SHARED_ALLOCS) {
-		shared_regions[nr_shared_regions].addr = addr;
-		shared_regions[nr_shared_regions].size = size;
+	struct shared_region_entry *r;
+
+	if (nr_shared_regions >= MAX_SHARED_ALLOCS) {
+		return register_shared_overflow(who, addr, size,
 #ifdef CONFIG_GUARD_SHARED
-		shared_regions[nr_shared_regions].guarded = guarded ? 1 : 0;
-		shared_regions[nr_shared_regions].origin = origin;
-#else
-		(void) guarded;
-		(void) origin;
+						guarded, origin,
 #endif
-		shared_bitmap_mark(addr, size);
-		tracked_size_mark(size);
-		nr_shared_regions++;
-	} else {
-		register_shared_overflow(who, addr, size,
-#ifdef CONFIG_GUARD_SHARED
-					 guarded, origin,
-#endif
-					 caller);
+						caller);
 	}
+	r = &shared_regions[nr_shared_regions];
+	r->addr = addr;
+	r->size = size;
+	r->unmap_len = size;
+	r->holed = false;
+	r->image = false;
+#ifdef CONFIG_GUARD_SHARED
+	r->guarded = guarded ? 1 : 0;
+	r->origin = origin;
+#else
+	(void) guarded;
+	(void) origin;
+#endif
+	shared_bitmap_mark(addr, size);
+	tracked_size_mark(size);
+	nr_shared_regions++;
+	return r;
 }
 
 /*
@@ -304,6 +322,47 @@ void track_shared_region(unsigned long addr, unsigned long size)
 	track_shared_region_inner(addr, size, false, NULL,
 				  "track_shared_region",
 				  __builtin_return_address(0));
+}
+
+static struct shared_region_entry *find_shared_region(unsigned long addr,
+						      unsigned long size)
+{
+	unsigned int i;
+	struct shared_region_entry *r;
+
+	for_each_shared_region(i, r) {
+		if (r->addr == addr && r->size == size)
+			return r;
+	}
+	return NULL;
+}
+
+void track_shared_region_vma(unsigned long addr, unsigned long size,
+			     unsigned long unmap_len)
+{
+	struct shared_region_entry *r = track_shared_region_inner(
+		addr, size, false, NULL, "track_shared_region_vma",
+		__builtin_return_address(0));
+
+	if (unmap_len > size)
+		r->unmap_len = unmap_len;
+}
+
+void track_shared_region_image(unsigned long addr, unsigned long size)
+{
+	struct shared_region_entry *r = track_shared_region_inner(
+		addr, size, false, NULL, "track_shared_region_image",
+		__builtin_return_address(0));
+
+	r->image = true;
+}
+
+void mark_shared_region_holed(unsigned long addr, unsigned long size)
+{
+	struct shared_region_entry *r = find_shared_region(addr, size);
+
+	if (r != NULL)
+		r->holed = true;
 }
 
 #ifdef CONFIG_GUARD_SHARED
@@ -442,3 +501,4 @@ bool shared_size_mul(size_t a, size_t b, size_t *out)
 {
 	return !__builtin_mul_overflow(a, b, out);
 }
+

@@ -1867,7 +1867,7 @@ PARENT_SRCS	+= $(TOP)/utils/shared_mem.c \
 		   $(TOP)/utils/shared_mem_bitmap.c \
 		   $(TOP)/utils/range_overlap.c
 FAKE_SRCS	+= shared_region_test.c
-LDFLAGS		+= -Wl,--wrap=track_shared_region \
+LDFLAGS		+= -Wl,--wrap=track_shared_region -Wl,--wrap=track_shared_region_vma -Wl,--wrap=track_shared_region_image \
 		   -Wl,--wrap=untrack_shared_region -Wl,--wrap=alloc_shared
 
 # utils/locks.c brings trylock(), lock() and unlock() and the recovery of a

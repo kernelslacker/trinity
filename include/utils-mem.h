@@ -139,6 +139,20 @@ bool range_in_tracked_shared(unsigned long addr, unsigned long len);
  */
 unsigned long shared_region_size_for(unsigned long addr);
 void track_shared_region(unsigned long addr, unsigned long size);
+/* A VMA that runs past @size, as a hugetlb one does to its huge page
+ * boundary: containment unmaps @unmap_len, since munmap refuses to
+ * split a hugetlb VMA anywhere else. */
+void track_shared_region_vma(unsigned long addr, unsigned long size,
+			     unsigned long unmap_len);
+/* A syscall took part of the region.  It stays tracked, so arg
+ * generation still avoids the extent, but nothing may unmap it: the
+ * hole may hold a heap arena by now. */
+void mark_shared_region_holed(unsigned long addr, unsigned long size);
+/* A writable PT_LOAD segment of the loaded image, tagged as it is
+ * registered: containment keeps what the tag names and refuses a
+ * non-image region that touches the image, rather than inferring
+ * either from an overlap a scribbled extent could manufacture. */
+void track_shared_region_image(unsigned long addr, unsigned long size);
 #ifdef CONFIG_GUARD_SHARED
 /*
  * Tagged variant: registers a shared region together with a short
@@ -257,6 +271,13 @@ void register_loaded_image_segments(void);
  * only the writable ones of.  See mm/image-segments.c.
  */
 bool range_overlaps_image(unsigned long addr, unsigned long len);
+/*
+ * Whether the image table holds every PT_LOAD segment.  Containment
+ * checks a non-image region against that table, so a dropped
+ * segment is a page it cannot prove is not image; a caller must
+ * refuse when this is false rather than run on the partial proof.
+ */
+bool image_segments_complete(void);
 void log_load_bases(void);
 
 /*
