@@ -395,6 +395,7 @@ static struct iou_ctx *fake_ctx(uint32_t flags, unsigned int entries,
 	ctx->generation = 0x1234;
 	ctx->batch_budget = IOU_MAX_BATCHES;
 	ctx->sqe_budget = IOU_MAX_SQES;
+	ctx->helper = -1;
 	ctx->nr_rings = 1;
 	iou_ledger_init(&ctx->ledger);
 	ring = &ctx->rings[0];

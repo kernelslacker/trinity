@@ -7,7 +7,7 @@
  * wall_ns, not edges: a warm bitmap and a local bracket that misses
  * io-wq and SQPOLL price its coverage far below its work.  Published
  * is the SQ tail moving, submitted the kernel's head passing the
- * entry. */
+ * entry; the WAITID helper's private ring is in neither. */
 struct io_uring_churn_stats {
 	unsigned long runs;
 	unsigned long setup_failed;	/* no ring, or no objects to drive */
@@ -43,6 +43,9 @@ struct io_uring_churn_stats {
 	unsigned long msg_ring_ok;
 	unsigned long patterns_checked;
 	unsigned long cqe_oracles_checked; /* NOP inject-result, CQE32 extras */
+	unsigned long helpers_forked;
+	unsigned long helpers_reaped;
+	unsigned long helpers_unreaped;	/* SIGKILL did not reap in the grace */
 	/* Indexed by enum iou_scenario / iou_shape / iou_teardown and by
 	 * opcode, in include/io-uring-churn-policy.h order.  A teardown
 	 * counts only an arm that was built and, for overflow, seen. */

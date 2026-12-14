@@ -304,6 +304,7 @@ enum child_op_type pick_op_type(void)
 {
 	unsigned int threshold = 95;
 	unsigned int r;
+	enum child_op_type op;
 
 	/* Phase 2 plateau intervention: when the classifier has the
 	 * fleet in the childop_dominant regime (alt-op-driven edges
@@ -345,6 +346,11 @@ enum child_op_type pick_op_type(void)
 	if (r < threshold || enabled_altop_count == 0)
 		return CHILD_OP_SYSCALL;
 
-	return enabled_altops[rnd_modulo_u32(enabled_altop_count)];
+	op = enabled_altops[rnd_modulo_u32(enabled_altop_count)];
+	/* A picker-eligible pid-heavy op -- dormant-0, or promoted --
+	 * forks at the normal rate unless the drain this child forked
+	 * with says otherwise; the canary picker alone gates new
+	 * windows only.  Dedicated canary slots never reach here. */
+	return fork_pressure_should_suppress(op) ? CHILD_OP_SYSCALL : op;
 }
 

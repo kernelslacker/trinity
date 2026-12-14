@@ -33,6 +33,9 @@ static const struct stat_field io_uring_churn_fields[] = {
 	STAT_FIELD_SUB(io_uring_churn, msg_ring_ok),
 	STAT_FIELD_SUB(io_uring_churn, patterns_checked),
 	STAT_FIELD_SUB(io_uring_churn, cqe_oracles_checked),
+	STAT_FIELD_SUB(io_uring_churn, helpers_forked),
+	STAT_FIELD_SUB(io_uring_churn, helpers_reaped),
+	STAT_FIELD_SUB(io_uring_churn, helpers_unreaped),
 };
 
 const struct stat_category io_uring_churn_category =

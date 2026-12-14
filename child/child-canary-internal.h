@@ -21,6 +21,7 @@
 #include <time.h>
 
 #include "child-api.h"
+#include "child-internal.h"
 #include "params.h"
 
 /* --------------------------------------------------------------------
@@ -175,7 +176,6 @@ void leave_canarying_demote_wedged(enum child_op_type op, time_t window_age_sec)
 void close_window_and_decide(enum child_op_type op);
 
 /* Policy TU (child-canary-policy.c): eligibility + setup-reason helpers. */
-bool fork_pressure_should_suppress(enum child_op_type op);
 const char *canary_setup_fail_reason_name(enum canary_setup_fail_reason r);
 enum canary_setup_fail_reason canary_setup_fail_reason_for_op(enum child_op_type op);
 const char *canary_blocked_reason_name(enum canary_blocked_reason r);

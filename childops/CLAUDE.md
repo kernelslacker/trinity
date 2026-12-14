@@ -4,8 +4,8 @@ Trinity's default fuzzing loop (`random_syscall/`) picks one syscall in
 isolation per iteration. Some kernel bug classes (UAF/refcount races,
 teardown-vs-lookup races, multi-step object lifecycles) only surface when a
 specific *sequence* of syscalls runs with real state threaded through it.
-childops/ is where those scripted sequences live: each file implements one
-"childop" — a self-contained C function, dispatched instead of a random
+childops/ is where those scripted sequences live: each "childop" is
+a self-contained C function, dispatched instead of a random
 syscall for the current fork'd child, that drives a fixed or semi-fixed
 sequence against one kernel subsystem/feature/race window.
 
@@ -19,13 +19,13 @@ evidence that it reaches something the random-syscall path does not.
 
 ### Structural pattern
 
-Each dispatched op is one `.c` file exporting a single
-`bool <op>(struct childdata *)` entry point. Registration is by extern
-symbol through the X-macro registry in `include/childop.def`, which expands
-into the enum, the dispatch table, the name lookup, the outer-KCOV-bracket
-eligibility switch, and the picker's slot/dormant-gate arrays. There is no
-path coupling: the Makefile needs a glob line per directory, and a new op
-needs a `childop.def` row.
+Each dispatched op exports a single `bool <op>(struct childdata *)`
+entry point, in one `.c` file or a small cluster behind it. Registration
+is by extern symbol through the X-macro registry in `include/childop.def`,
+which expands into the enum, the dispatch table, the name lookup, the
+outer-KCOV-bracket eligibility switch, and the picker's
+slot/dormant-gate arrays. There is no path coupling: the Makefile needs a
+glob line per directory, and a new op needs a `childop.def` row.
 
 ## Notes
 
@@ -34,7 +34,19 @@ needs a `childop.def` row.
   200 ms wall-clock budget, both well inside the `alarm(1)` that
   `child/child.c` arms around every alt-op, so a wedged kernel path still
   trips the stall detector.
-- `vsock_transport_churn` forks (through `userns_run_in_ns()`). It is the
-  membership of the canary picker's pid-heavy suppression set
+- `vsock_transport_churn` forks (through `userns_run_in_ns()`) and
+  `io_uring_churn`'s WAITID scenario forks a helper. They are the
+  membership of the pid-heavy suppression set
   (`child/child-canary-policy.c`); anything else that grows an inner fork
-  belongs there too.
+  belongs there too. The canary picker defers new windows for them during
+  a fork-pressure drain, and the normal picker drops a suppressed
+  dormant-0 or promoted pick to a syscall, on the deadline the child
+  forked with; an active window runs on a dedicated slot and is not
+  interrupted.
+- `io_uring_churn` (`childops/misc/io-uring-churn*.c`) is dormant 0 and
+  outer-bracketed, and bounds itself harder than the
+  looping ops: no drive batch past 30 ms, every ring wait clamped to a
+  45 ms invocation deadline (plus 5 ms to reap a killed helper), 8
+  batches and 128 SQEs with the teardown's reserve held back. Private
+  rings and sacrificial objects only; an fd epoch still live at close
+  recycles the child by a FAIL return.

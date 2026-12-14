@@ -32,13 +32,14 @@ const enum child_op_type canary_config_blocked[] = {
 const unsigned int canary_config_blocked_count = ARRAY_SIZE(canary_config_blocked);
 
 
-/* Ops that fork a helper worker of their own, so a canary window for
- * one of them adds pid pressure on top of whatever made the parent's
- * fork loop start failing.  vsock_transport_churn reaches fork()
- * through userns_run_in_ns(), which forks a transient grandchild to
- * enter a fresh netns. */
+/* Ops that fork a worker of their own, so running one adds pid
+ * pressure on top of whatever made the parent's fork loop start
+ * failing.  vsock_transport_churn reaches fork() through
+ * userns_run_in_ns(), which forks a transient grandchild to enter a
+ * fresh netns; io_uring_churn's WAITID scenario forks a helper. */
 static const enum child_op_type canary_pid_heavy_ops[] = {
 	CHILD_OP_VSOCK_TRANSPORT_CHURN,
+	CHILD_OP_IO_URING_CHURN,
 };
 
 const enum child_op_type canary_risky_defer[] = {
@@ -63,19 +64,25 @@ static bool op_is_in_table(enum child_op_type op,
 	return false;
 }
 
-/* Drain-mode predicate: skip pid-heavy ops in the canary picker while
- * the parent fork loop is in its post-threshold recovery window.  The
- * arming side lives in main/loop.c (fork_children); here we just consult
- * the published deadline.  Three short-circuits keep the hot path
- * cheap on the default (--fork-pressure-drain off) run: the flag
- * check, the deadline-is-zero check, and the small-array membership
- * walk only runs once the first two say yes.
+/* Drain-mode predicate: skip pid-heavy ops while the parent fork
+ * loop is in its post-threshold recovery window.  The arming side
+ * lives in main/spawn.c (fork_children); here we just consult the
+ * deadline.  That deadline is parent-private, so the normal picker
+ * in a child sees the copy it forked with, as it does the dormant
+ * gate: a child spawned in the window is suppressed to the deadline
+ * it inherited, and one already running keeps its fork-time mix.
+ * Three short-circuits keep the hot path cheap on the default
+ * (--fork-pressure-drain off) run: the flag check, the
+ * deadline-is-zero check, and the small-array membership walk only
+ * runs once the first two say yes.
  *
- * Active CANARYING is not interrupted -- this only filters NEW picks
- * from pick_next_canary().  Letting the in-flight window close
- * naturally avoids polluting the op's window counters with a forced
- * mid-window kill, and the slot's contribution to pid pressure is
- * already bounded by the existing window-iter budget. */
+ * Active CANARYING is not interrupted -- the canary picker filters
+ * NEW picks only, and the dedicated slot a window runs on skips the
+ * normal picker, so a window cannot be starved by a drain that arms
+ * mid-window.  Letting the in-flight window close naturally avoids
+ * polluting the op's window counters with a forced mid-window kill,
+ * and the slot's contribution to pid pressure is already bounded by
+ * the existing window budget. */
 bool fork_pressure_should_suppress(enum child_op_type op)
 {
 	unsigned long until;

@@ -154,6 +154,8 @@ static bool objects_ready(struct iou_ctx *ctx)
 {
 	if (ctx->park_fds[0] < 0 || ctx->park_fds[1] < 0)
 		return false;
+	if (ctx->plan.scenario == IOU_SCEN_WAITID)
+		return ctx->helper > 0;
 	if (ctx->dirfd < 0 || ctx->file < 0 || ctx->memfd < 0 ||
 	    ctx->eventfd < 0 || ctx->pipe_fds[0] < 0 ||
 	    ctx->pipe_fds[1] < 0 || ctx->pipe2_fds[0] < 0 ||
@@ -199,6 +201,8 @@ static bool make_objects(struct iou_ctx *ctx)
 		hold(ctx, &ctx->park_fds[1], fds[1]);
 	}
 	ctx->direct_calls += 3;
+	if (scenario == IOU_SCEN_WAITID)
+		return objects_ready(ctx);
 	if (!scratch_dir(ctx))
 		return false;
 	snprintf(name, sizeof(name), "%sf", ctx->prefix);
@@ -319,6 +323,7 @@ static bool teardown_arm(struct iou_ctx *ctx)
 			return false;
 		head = iou_add_poll(ctx, ring, IOSQE_IO_LINK, ctx->park_fds[0],
 				    POLLIN, false);
+		/* WAITID has no memfd; the NOP is the link tail there. */
 		iou_add_write(ctx, ring, IOSQE_IO_LINK, ctx->memfd, 24576, 64,
 			      0x66);
 		tail = iou_add_nop(ctx, ring, 0);
@@ -439,6 +444,7 @@ void iou_teardown(struct iou_ctx *ctx)
 			close(ctx->rings[ring_nr].fd);
 			ctx->rings[ring_nr].fd = -1;
 		}
+	iou_helper_reap(ctx);
 
 	/* A closer still unresolved may or may not have run, and its
 	 * number may have been reused: leave it to the child's exit. */
@@ -468,15 +474,17 @@ static enum iou_scenario pick_scenario(void)
 {
 	unsigned int draw = rnd_modulo_u32(100);
 
-	if (draw < 22)
+	if (draw < 20)
 		return IOU_SCEN_CORE;
-	if (draw < 44)
+	if (draw < 40)
 		return IOU_SCEN_FS;
-	if (draw < 67)
+	if (draw < 60)
 		return IOU_SCEN_NET;
-	if (draw < 83)
+	if (draw < 75)
 		return IOU_SCEN_REG;
-	return IOU_SCEN_ODD;
+	if (draw < 90)
+		return IOU_SCEN_ODD;
+	return IOU_SCEN_WAITID;
 }
 
 /* -x on any of the three leaves a ring that can be made but not
@@ -519,6 +527,7 @@ bool io_uring_churn(struct childdata *child)
 	ctx->variant = rnd_u32();
 	ctx->generation = (uint16_t)(++iou_counter * 2654435761U >> 16);
 	iou_drive_budgets(&ctx->plan, &ctx->batch_budget, &ctx->sqe_budget);
+	ctx->helper = -1;
 	ctx->rings[0].fd = ctx->rings[1].fd = -1;
 	ctx->dirfd = ctx->file = ctx->tmpfile = ctx->memfd = -1;
 	ctx->direct = ctx->unix_listener = ctx->unix_client = -1;
@@ -545,6 +554,9 @@ bool io_uring_churn(struct childdata *child)
 		IOU_BUMP(setup_failed, 1);
 		goto out_free;
 	}
+	/* First, so it inherits no ring and no object. */
+	if (ctx->plan.scenario == IOU_SCEN_WAITID)
+		iou_helper_fork(ctx);
 	if (!make_objects(ctx)) {
 		IOU_BUMP(setup_failed, 1);
 		iou_teardown(ctx);
@@ -603,6 +615,7 @@ bool io_uring_churn(struct childdata *child)
 	case IOU_SCEN_NET:	iou_scenario_net(ctx); break;
 	case IOU_SCEN_REG:	iou_scenario_reg(ctx); break;
 	case IOU_SCEN_ODD:	iou_scenario_odd(ctx); break;
+	case IOU_SCEN_WAITID:	iou_scenario_waitid(ctx); break;
 	default:		break;
 	}
 	iou_teardown(ctx);

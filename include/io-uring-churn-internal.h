@@ -19,7 +19,8 @@
 /* At dormant_default 0 this is a measurable share of fleet
  * iterations, so the waits are the budget: no drive batch starts
  * past 30 ms, and every ring wait or sleep ends by 45 ms from the
- * invocation's start, however many of them a scenario asks for.
+ * invocation's start, however many of them a scenario asks for
+ * (the killed helper then gets 5 ms more to be reaped).
  * What is left unbounded is kernel time inside a syscall -- a ring
  * close waiting on io-wq, a rare fsync -- which alarm(1) prices. */
 #define IOU_DRIVE_NS		30000000L
@@ -192,13 +193,16 @@ struct iou_ctx {
 	unsigned long direct_calls;
 	bool data_path;
 	bool teardown;		/* the budget no longer gates batches */
-	bool recycle_child;	/* an fd this child cannot contain */
+	bool quiet;		/* the WAITID helper: not the op's counters */
+	bool recycle_child;	/* an fd or helper this child cannot contain */
 	char prefix[64];
 	char scratch[PATH_MAX + 32];	/* absolute: SETXATTR knows no dirfd */
 	struct sockaddr_storage tcp_addr;
 	socklen_t tcp_addrlen;
 	struct sockaddr_storage unix_addr;
 	socklen_t unix_addrlen;
+	pid_t helper;
+	bool helper_reaped;
 	/* The scenario's subset, -1 for what it did not make.  All are
 	 * in fds[] too, which is what closes them. */
 	int dirfd, file, tmpfile, memfd, direct;
@@ -209,13 +213,15 @@ struct iou_ctx {
 	int eventfd, timerfd, epoll;
 };
 
-/* ctx is in scope at every site, NULL only before one is made. */
+/* ctx in scope at every site, NULL only before one is made.  The
+ * helper's private ring is quiet: its CQEs are never read, so its
+ * rings and SQEs in the totals would price work nobody judged. */
 #define IOU_BUMP(field, n)						\
 	do {								\
-		(void)ctx;						\
-		__atomic_add_fetch(					\
-			&shm->stats.io_uring_churn.field, (n),	\
-			__ATOMIC_RELAXED);				\
+		if (!(ctx && ctx->quiet))				\
+			__atomic_add_fetch(				\
+				&shm->stats.io_uring_churn.field, (n),	\
+				__ATOMIC_RELAXED);			\
 	} while (0)
 
 /* io-uring-churn-ring.c: rings, batches, CQEs and the scratch hooks. */
@@ -299,3 +305,6 @@ void iou_scenario_fs(struct iou_ctx *ctx);
 void iou_scenario_net(struct iou_ctx *ctx);
 void iou_scenario_reg(struct iou_ctx *ctx);
 void iou_scenario_odd(struct iou_ctx *ctx);
+void iou_scenario_waitid(struct iou_ctx *ctx);
+bool iou_helper_fork(struct iou_ctx *ctx);
+void iou_helper_reap(struct iou_ctx *ctx);

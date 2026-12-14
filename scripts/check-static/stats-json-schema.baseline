@@ -400,6 +400,9 @@ stats	object
     stats.io_uring_churn.msg_ring_ok	u64
     stats.io_uring_churn.patterns_checked	u64
     stats.io_uring_churn.cqe_oracles_checked	u64
+    stats.io_uring_churn.helpers_forked	u64
+    stats.io_uring_churn.helpers_reaped	u64
+    stats.io_uring_churn.helpers_unreaped	u64
   stats.io_uring_churn_arrays	object
     stats.io_uring_churn_arrays.runs_by_scenario	array
     stats.io_uring_churn_arrays.rings_by_shape	array

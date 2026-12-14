@@ -20,6 +20,10 @@
  * map that sequences the sibling child-init-* phase files. */
 void init_child(struct childdata *child, int childno);
 
+/* child-canary-policy.c -- the pid-heavy set behind the fork-pressure
+ * drain, consulted by the canary picker and the normal alt-op picker. */
+bool fork_pressure_should_suppress(enum child_op_type op);
+
 /* child-init-clean.c -- the per-iter sibling-childdata refreeze in
  * child.c calls freeze_sibling_childdata across the TU boundary;
  * the coredump toggles bracket the child_process() debug loop; the
