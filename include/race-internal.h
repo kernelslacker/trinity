@@ -14,6 +14,7 @@ extern const struct race_customer_ops race_userfaultfd_ops;
 extern const struct race_customer_ops race_seccomp_ops;
 extern const struct race_customer_ops race_epoll_ops;
 extern const struct race_customer_ops race_futex_ops;
+extern const struct race_customer_ops race_lifecycle_ops;
 
 struct race_range {
 	uintptr_t lo;

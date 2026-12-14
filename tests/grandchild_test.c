@@ -506,20 +506,21 @@ static enum race_body_result body_roles(struct race_ctx *ctx)
 TEST_OPS(ops_roles, body_roles);
 
 /*
- * Which setup errnos are a host refusing a customer.  Common:
- * ENOMEM and ENOSPC (memory, shmem), EAGAIN (pids.max,
+ * Which setup errnos are a host refusing a customer, per customer.
+ * Common: ENOMEM and ENOSPC (memory, shmem), EAGAIN (pids.max,
  * RLIMIT_NPROC, vm.max_map_count), EMFILE and ENFILE (a hard NOFILE
  * under a customer's fd floor, the system table), EPERM and EACCES
  * (a container seccomp, an LSM, Yama).  ENOSYS is a syscall or a
  * config the kernel has not got, where a customer has one to miss;
  * userfaultfd's EOPNOTSUPP is a probed feature mask without the
  * events it requires, epoll's EAFNOSUPPORT a kernel without
- * AF_UNIX.  EINVAL is deliberately no skip: a
+ * AF_UNIX.  EINVAL is deliberately no skip, on any customer: a
  * wrong ioctl, a bad filter, a feature asked for unprobed are the
  * bugs this suite exists to fail, and an old kernel refusing a
  * feature with it fails here rather than hiding them.  ETIMEDOUT
  * likewise: a prologue that cannot finish in its budget is broken
- * or wedged, not refused.
+ * or wedged, not refused.  ESRCH and EIO from a tracee that died
+ * unmeasured are the customer's too.
  */
 static bool refusal_allowed(enum race_customer_id id, int err)
 {
@@ -539,6 +540,7 @@ static bool refusal_allowed(enum race_customer_id id, int err)
 	case RACE_CUSTOMER_MM:
 	case RACE_CUSTOMER_SECCOMP:
 	case RACE_CUSTOMER_FUTEX:
+	case RACE_CUSTOMER_LIFECYCLE:
 		return err == ENOSYS;
 	case RACE_CUSTOMER_USERFAULTFD:
 		return err == ENOSYS || err == EOPNOTSUPP;
@@ -580,6 +582,7 @@ static bool prologue(const struct race_customer_ops *ops,
 static void check_prologues(void)
 {
 	struct grandchild_result result;
+	int fd;
 
 	if (prologue(&race_mm_ops, &result)) {
 		GC_CHECK(result.report.counters[RC_MM_FAULTS] >= 1);
@@ -606,6 +609,22 @@ static void check_prologues(void)
 		GC_CHECK(result.report.counters[RC_FUTEX_OWNER_DIED] >= 1);
 		GC_CHECK(result.report.counters[RC_FUTEX_REQUEUED] >= 1);
 		GC_CHECK(result.report.counters[RC_FUTEX_WAITV_WOKEN] >= 1);
+	}
+	if (prologue(&race_lifecycle_ops, &result)) {
+		GC_CHECK(result.report.counters[RC_LIFE_SEIZES] >= 1);
+		GC_CHECK(result.report.counters[RC_LIFE_STOPS] >= 1);
+		GC_CHECK(result.report.counters[RC_LIFE_CLONES] >= 1);
+		/* pidfd_getfd only where a pidfd exists to get it from:
+		 * the customer's prologue verifies it then, and passes
+		 * without one where pidfd_open is refused. */
+		fd = test_pidfd(getpid());
+		if (fd >= 0) {
+			close(fd);
+#ifdef __NR_pidfd_getfd
+			GC_CHECK(result.report.counters[
+					 RC_LIFE_PIDFD_GETFD] >= 1);
+#endif
+		}
 	}
 }
 

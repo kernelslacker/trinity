@@ -57,6 +57,13 @@ static const size_t counter_offsets[RC_NR_COUNTERS] = {
 	[RC_FUTEX_REQUEUED] = offsetof(struct race_grandchild_stats, futex_requeued),
 	[RC_FUTEX_WAITV_WOKEN] = offsetof(struct race_grandchild_stats, futex_waitv_woken),
 	[RC_FUTEX_OPS] = offsetof(struct race_grandchild_stats, futex_ops),
+	[RC_LIFE_STOPS] = offsetof(struct race_grandchild_stats, lifecycle_stops),
+	[RC_LIFE_KILLS_MID_STOP] = offsetof(struct race_grandchild_stats, lifecycle_kills_mid_stop),
+	[RC_LIFE_PIDFD_GETFD] = offsetof(struct race_grandchild_stats, lifecycle_pidfd_getfd),
+	[RC_LIFE_EXECS] = offsetof(struct race_grandchild_stats, lifecycle_execs),
+	[RC_LIFE_CLONES] = offsetof(struct race_grandchild_stats, lifecycle_clones),
+	[RC_LIFE_SEIZES] = offsetof(struct race_grandchild_stats, lifecycle_seizes),
+	[RC_LIFE_EXEC_SKIPPED] = offsetof(struct race_grandchild_stats, lifecycle_exec_skipped),
 };
 
 static unsigned long *customer_runs(enum race_customer_id id)
@@ -69,6 +76,7 @@ static unsigned long *customer_runs(enum race_customer_id id)
 	case RACE_CUSTOMER_SECCOMP:	return &s->seccomp_runs;
 	case RACE_CUSTOMER_EPOLL:	return &s->epoll_runs;
 	case RACE_CUSTOMER_FUTEX:	return &s->futex_runs;
+	case RACE_CUSTOMER_LIFECYCLE:	return &s->lifecycle_runs;
 	default:			return &s->runs;
 	}
 }
@@ -99,6 +107,8 @@ static void fold_result(struct grandchild_result *result)
 		  result->report.regions_unmapped },
 		{ offsetof(struct race_grandchild_stats, affinity_failed),
 		  result->report.affinity_failed },
+		{ offsetof(struct race_grandchild_stats, tracees_unreapable),
+		  result->report.unreapable_tracees },
 	};
 	unsigned int i;
 
@@ -142,7 +152,7 @@ static void fold_result(struct grandchild_result *result)
  * cooled down without a slot scan, and still paying the dispatcher's
  * fd probe and taint read.  A weighted share would need the coverage
  * number no counter here can show; the cap at least bounds what runs.
- * That bound is tasks (four threads per grandchild, one
+ * That bound is tasks (four threads and a tracee per grandchild, one
  * per eight CPUs and a quarter of the fleet) and the debit, not
  * memory: simultaneous forks of a ~2 GB child take their page-table
  * peak before any unmap, toward the cgroup's memory.high, and

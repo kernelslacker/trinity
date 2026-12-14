@@ -9,7 +9,7 @@
  * page's counters clamped by the child before they are believed:
  * causal events another thread had to produce, then activity.
  * unreapable_debit is a gauge, the shm debit as the last run left
- * it.
+ * it, and tracees_unreapable the tracee half of what incurred it.
  */
 struct race_grandchild_stats {
 	unsigned long runs;
@@ -27,6 +27,7 @@ struct race_grandchild_stats {
 	unsigned long bad_exit;
 	unsigned long timed_out;
 	unsigned long unreapable;
+	unsigned long tracees_unreapable;
 	unsigned long unreapable_debit;
 	unsigned long affinity_failed;
 	unsigned long setup_ns;
@@ -68,6 +69,14 @@ struct race_grandchild_stats {
 	unsigned long futex_requeued;
 	unsigned long futex_waitv_woken;
 	unsigned long futex_ops;
+	unsigned long lifecycle_runs;
+	unsigned long lifecycle_stops;
+	unsigned long lifecycle_kills_mid_stop;
+	unsigned long lifecycle_execs;
+	unsigned long lifecycle_clones;
+	unsigned long lifecycle_seizes;
+	unsigned long lifecycle_pidfd_getfd;
+	unsigned long lifecycle_exec_skipped;
 };
 
 #endif /* _TRINITY_STATS_SUBSYS_RACE_GRANDCHILD_H */

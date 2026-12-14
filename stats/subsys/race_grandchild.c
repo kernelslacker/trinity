@@ -18,6 +18,7 @@ static const struct stat_field race_grandchild_fields[] = {
 	STAT_FIELD_SUB(race_grandchild, bad_exit),
 	STAT_FIELD_SUB(race_grandchild, timed_out),
 	STAT_FIELD_SUB(race_grandchild, unreapable),
+	STAT_FIELD_SUB(race_grandchild, tracees_unreapable),
 	STAT_FIELD_SUB(race_grandchild, unreapable_debit),
 	STAT_FIELD_SUB(race_grandchild, affinity_failed),
 	STAT_FIELD_SUB(race_grandchild, setup_ns),
@@ -59,6 +60,14 @@ static const struct stat_field race_grandchild_fields[] = {
 	STAT_FIELD_SUB(race_grandchild, futex_requeued),
 	STAT_FIELD_SUB(race_grandchild, futex_waitv_woken),
 	STAT_FIELD_SUB(race_grandchild, futex_ops),
+	STAT_FIELD_SUB(race_grandchild, lifecycle_runs),
+	STAT_FIELD_SUB(race_grandchild, lifecycle_stops),
+	STAT_FIELD_SUB(race_grandchild, lifecycle_kills_mid_stop),
+	STAT_FIELD_SUB(race_grandchild, lifecycle_execs),
+	STAT_FIELD_SUB(race_grandchild, lifecycle_clones),
+	STAT_FIELD_SUB(race_grandchild, lifecycle_seizes),
+	STAT_FIELD_SUB(race_grandchild, lifecycle_pidfd_getfd),
+	STAT_FIELD_SUB(race_grandchild, lifecycle_exec_skipped),
 };
 
 const struct stat_category race_grandchild_category =

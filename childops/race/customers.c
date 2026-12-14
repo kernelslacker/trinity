@@ -9,6 +9,7 @@ const struct race_customer_ops *const race_customers[] = {
 	&race_seccomp_ops,
 	&race_epoll_ops,
 	&race_futex_ops,
+	&race_lifecycle_ops,
 };
 
 const unsigned int nr_race_customers = ARRAY_SIZE(race_customers);

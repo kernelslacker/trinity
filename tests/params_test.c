@@ -601,8 +601,10 @@ static void check_line_shape(void)
 			     "-r needs to be before any -x options"));
 
 	/* The race customer is forced by name, and only by a name. */
-	PARAMS_CHECK(parses(ARGS("--race-customer=mm")) &&
-		     out->race_customer == RACE_CUSTOMER_MM);
+	PARAMS_CHECK(parses(ARGS("--race-customer=futex")) &&
+		     out->race_customer == RACE_CUSTOMER_FUTEX);
+	PARAMS_CHECK(parses(ARGS("--race-customer=lifecycle")) &&
+		     out->race_customer == RACE_CUSTOMER_LIFECYCLE);
 	PARAMS_CHECK(parses(ARGS("--race-customer=random")) &&
 		     out->race_customer == RACE_CUSTOMER_RANDOM);
 	PARAMS_CHECK(refuses(ARGS("--race-customer=io-uring"),
@@ -612,8 +614,8 @@ static void check_line_shape(void)
 	 * abbreviation, and one more letter either way still works. */
 	PARAMS_CHECK(refuses(ARGS("--ra=5"), "ambiguous"));
 	PARAMS_CHECK(parses(ARGS("--ran=5")));
-	PARAMS_CHECK(parses(ARGS("--rac=mm")) &&
-		     out->race_customer == RACE_CUSTOMER_MM);
+	PARAMS_CHECK(parses(ARGS("--rac=futex")) &&
+		     out->race_customer == RACE_CUSTOMER_FUTEX);
 }
 
 /* ---------- Derived defaults ------------------------------------------ */

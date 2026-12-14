@@ -30,6 +30,7 @@ enum race_customer_id {
 	RACE_CUSTOMER_SECCOMP,
 	RACE_CUSTOMER_EPOLL,
 	RACE_CUSTOMER_FUTEX,
+	RACE_CUSTOMER_LIFECYCLE,
 	NR_RACE_CUSTOMERS,
 };
 
@@ -72,6 +73,13 @@ enum race_counter {
 	RC_FUTEX_REQUEUED,	/* causal */
 	RC_FUTEX_WAITV_WOKEN,	/* causal */
 	RC_FUTEX_OPS,
+	RC_LIFE_STOPS,
+	RC_LIFE_KILLS_MID_STOP,	/* causal: helper-caused, tracer collected */
+	RC_LIFE_PIDFD_GETFD,	/* causal in bursts: only the helper does it */
+	RC_LIFE_EXECS,
+	RC_LIFE_CLONES,
+	RC_LIFE_SEIZES,
+	RC_LIFE_EXEC_SKIPPED,	/* no ELF for the arch, or exec refused */
 	RC_NR_COUNTERS,
 };
 

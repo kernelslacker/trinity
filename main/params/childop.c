@@ -160,6 +160,8 @@ bool parse_child_options(int opt, const char *name, char *arg)
 			customer = RACE_CUSTOMER_EPOLL;
 		else if (strcmp(arg, "futex") == 0)
 			customer = RACE_CUSTOMER_FUTEX;
+		else if (strcmp(arg, "lifecycle") == 0)
+			customer = RACE_CUSTOMER_LIFECYCLE;
 		else {
 			outputerr("--race-customer: unknown customer '%s'\n",
 				  arg);

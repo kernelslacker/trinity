@@ -425,6 +425,7 @@ stats	object
     stats.race_grandchild.bad_exit	u64
     stats.race_grandchild.timed_out	u64
     stats.race_grandchild.unreapable	u64
+    stats.race_grandchild.tracees_unreapable	u64
     stats.race_grandchild.unreapable_debit	u64
     stats.race_grandchild.affinity_failed	u64
     stats.race_grandchild.setup_ns	u64
@@ -466,6 +467,14 @@ stats	object
     stats.race_grandchild.futex_requeued	u64
     stats.race_grandchild.futex_waitv_woken	u64
     stats.race_grandchild.futex_ops	u64
+    stats.race_grandchild.lifecycle_runs	u64
+    stats.race_grandchild.lifecycle_stops	u64
+    stats.race_grandchild.lifecycle_kills_mid_stop	u64
+    stats.race_grandchild.lifecycle_execs	u64
+    stats.race_grandchild.lifecycle_clones	u64
+    stats.race_grandchild.lifecycle_seizes	u64
+    stats.race_grandchild.lifecycle_pidfd_getfd	u64
+    stats.race_grandchild.lifecycle_exec_skipped	u64
   stats.rxrpc_key_install	object
     stats.rxrpc_key_install.runs	u64
     stats.rxrpc_key_install.calls	u64
