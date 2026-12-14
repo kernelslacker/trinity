@@ -1,22 +1,24 @@
-#include <stdbool.h>
+#include <errno.h>
 #include <limits.h>
+#include <stdbool.h>
 #include <stdint.h>
-#include <sys/mman.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
+
 #include "debug.h"
 #include "locks.h"
 #include "params.h"
 #include "pc_format.h"
 #include "pids.h"
+#include "shared_mem-internal.h"
 #include "shm.h"
 #include "stats.h"
 #include "trinity.h"
 #include "utils.h"
 #include "utils-internal.h"
-#include "shared_mem-internal.h"
 
 /*
  * Use this allocator if you have an object a child writes to that you want
@@ -34,10 +36,12 @@
  * The definition lives here as the authoritative registry.
  *
  * The registry is process-private (each child inherits a copy at fork),
- * and every process that touches it is single-threaded: nothing calls
- * pthread_create, the thread-creating syscalls are AVOID in all modes,
- * and no signal handler tracks or untracks.  Track and untrack are
- * therefore a single-writer stream that needs no lock; the fault
+ * and every process that touches it is single-threaded when it does:
+ * the only threads in the program are the race grandchild's, created
+ * after unmap_tracked_shared_regions() has walked its copy and never
+ * tracking anything, the thread-creating syscalls are AVOID in all
+ * modes, and no signal handler tracks or untracks.  Track and untrack
+ * are therefore a single-writer stream that needs no lock; the fault
  * handler's range_in_tracked_shared() gates only ever read.
  */
 struct shared_region_entry shared_regions[MAX_SHARED_ALLOCS];
@@ -502,3 +506,148 @@ bool shared_size_mul(size_t a, size_t b, size_t *out)
 	return !__builtin_mul_overflow(a, b, out);
 }
 
+struct unmap_bounds {
+	unsigned long keep_addr;
+	unsigned long keep_len;
+	unsigned long stack_lo;
+	unsigned long stack_hi;
+};
+
+enum region_verdict {
+	REGION_SKIP,
+	REGION_UNMAP,
+	REGION_INVALID,
+};
+
+/*
+ * The final page-rounded range of one entry, or why there is none.
+ * The registry is scribbleable BSS and an entry can be stale, so
+ * the range that would be unmapped -- hugetlb rounding and page
+ * rounding in, not the size that was tracked -- is what is proved:
+ * user VA, no wrap, at most 16 GiB (a 1 GiB mapping on an
+ * 8 GiB huge page, the largest mm/hugepages.c probes, and room
+ * past it), an unmap_len that is the size or a hugetlb rounding
+ * of it (under that huge page
+ * past it, on a page boundary), and no touch of the image, the
+ * heap, the current stack or the kept page.  A touch is EINVAL,
+ * never a silent skip: a scribbled shm extent reaching the image
+ * must refuse the run, not leave shm mapped.  What this cannot
+ * tell is a stale VA recycled to an untracked mapping of the
+ * child's own; unmapping that here is process-local and no
+ * customer object exists yet.  A scribbled holed flag likewise
+ * leaves its region, which is the holed residual.
+ */
+static enum region_verdict region_unmap_range(
+		const struct shared_region_entry *r,
+		const struct unmap_bounds *bounds,
+		unsigned long *start, unsigned long *end)
+{
+	if (r->size == 0 || r->holed)
+		return REGION_SKIP;
+	if (r->image) {
+		/* The tag, checked against the table: a tag a wild
+		 * write set on shm names no segment, and a wrapping
+		 * extent would be claimed by the overlap test. */
+		if (r->addr < 0x10000UL || r->addr > ULONG_MAX - r->size ||
+		    (uint64_t)(r->addr + r->size) > 0x800000000000ULL)
+			return REGION_INVALID;
+		return range_overlaps_image(r->addr, r->size)
+			? REGION_SKIP : REGION_INVALID;
+	}
+	if (r->unmap_len < r->size ||
+	    (uint64_t)(r->unmap_len - r->size) >= (8ULL << 30) ||
+	    (r->unmap_len > r->size && (r->unmap_len & (page_size - 1))) ||
+	    r->addr > ULONG_MAX - r->unmap_len ||
+	    r->addr + r->unmap_len > ULONG_MAX - (page_size - 1))
+		return REGION_INVALID;
+	/* Guarded regions track an end-aligned inner buffer and
+	 * sizes are often unrounded, so unmap the pages. */
+	*start = r->addr & PAGE_MASK;
+	*end = (r->addr + r->unmap_len + page_size - 1) & PAGE_MASK;
+	if (*end <= *start || (uint64_t)(*end - *start) > (16ULL << 30) ||
+	    *start < 0x10000UL || (uint64_t)*end > 0x800000000000ULL)
+		return REGION_INVALID;
+	if (range_overlaps_image(*start, *end - *start) ||
+	    range_overlaps_heap_snapshot(*start, *end - *start) ||
+	    (*start < bounds->stack_hi && bounds->stack_lo < *end) ||
+	    (bounds->keep_len != 0 &&
+	     *start < bounds->keep_addr + bounds->keep_len &&
+	     bounds->keep_addr < *end))
+		return REGION_INVALID;
+	return REGION_UNMAP;
+}
+
+/*
+ * The registry is private BSS, so the grandchild can walk it before
+ * and after shm goes, and no copy is needed.  Counts are still
+ * clamped: BSS is a wild-write target like any other.  Every range
+ * is proved and collected before the first unmap: the heap snapshot
+ * is read whole,
+ * and a refusal halfway would have unmapped for nothing.  What
+ * remains mapped is the image, heap, stacks, vDSO, guard pages,
+ * the rest of a holed mapping and every untracked map -- a runtime
+ * MAP_SHARED or shmat is routine, not an edge.
+ */
+int unmap_tracked_shared_regions(unsigned long keep_addr,
+				 unsigned long keep_len,
+				 unsigned int *unmapped)
+{
+	unsigned int n = nr_shared_regions;
+	unsigned int tail = nr_shared_regions_overflow;
+	struct unmap_bounds bounds;
+	unsigned long sp = (unsigned long)&bounds;
+	unsigned int i;
+
+	*unmapped = 0;
+	if (page_size == 0)
+		return EINVAL;
+	if (n > MAX_SHARED_ALLOCS)
+		n = MAX_SHARED_ALLOCS;
+	if (tail > SHARED_REGIONS_OVERFLOW_TAIL)
+		tail = SHARED_REGIONS_OVERFLOW_TAIL;
+	/* The current stack band: the frames a customer will use
+	 * below this one, argv and env above it.  The mmap base
+	 * leaves the stack rlimit's gap below the stack, so no
+	 * legitimate tracked region is this close. */
+	bounds.keep_addr = keep_addr;
+	bounds.keep_len = keep_len;
+	bounds.stack_lo = (sp - (512UL << 10)) & PAGE_MASK;
+	bounds.stack_hi = (sp + (256UL << 10) + page_size - 1) & PAGE_MASK;
+
+	{
+		/* BSS, not a stack array of the registry's whole
+		 * capacity, and private to the fork. */
+		static struct {
+			unsigned long start;
+			unsigned long end;
+		} ranges[MAX_SHARED_ALLOCS + SHARED_REGIONS_OVERFLOW_TAIL];
+		unsigned int nr = 0;
+
+		for (i = 0; i < n + tail; i++) {
+			const struct shared_region_entry *r = i < n
+				? &shared_regions[i]
+				: &shared_regions_overflow[i - n];
+			unsigned long start, end;
+			enum region_verdict verdict =
+				region_unmap_range(r, &bounds, &start, &end);
+
+			if (verdict == REGION_INVALID)
+				return EINVAL;
+			if (verdict == REGION_UNMAP) {
+				ranges[nr].start = start;
+				ranges[nr++].end = end;
+			}
+		}
+		for (i = 0; i < nr; i++) {
+			/* A stale or already-unmapped range succeeds;
+			 * a sealed one fails, and containment that
+			 * cannot prove itself is a setup failure,
+			 * never permission to run. */
+			if (munmap((void *)ranges[i].start,
+				   ranges[i].end - ranges[i].start) != 0)
+				return errno;
+			(*unmapped)++;
+		}
+	}
+	return 0;
+}

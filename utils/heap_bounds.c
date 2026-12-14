@@ -364,7 +364,8 @@ bool is_in_glibc_heap(const void *p)
  * layout (no [heap] line and no captured allocator regions) is treated
  * as no-overlap so we don't redirect every legitimate write.
  */
-bool range_overlaps_libc_heap(unsigned long addr, unsigned long len)
+static bool range_overlaps_libc_heap_inner(unsigned long addr,
+					   unsigned long len, bool observe)
 {
 	unsigned long end, hend, cur;
 	unsigned int i;
@@ -436,7 +437,8 @@ bool range_overlaps_libc_heap(unsigned long addr, unsigned long len)
 	 * counter resets, capping the refresh cost at one
 	 * /proc/self/maps walk per THRESHOLD misses.
 	 */
-	if (extra_heap_regions_bbox_end > extra_heap_regions_bbox_start &&
+	if (observe &&
+	    extra_heap_regions_bbox_end > extra_heap_regions_bbox_start &&
 	    addr < extra_heap_regions_bbox_end &&
 	    end > extra_heap_regions_bbox_start) {
 		static unsigned int outside_cache_since_refresh;
@@ -476,6 +478,20 @@ bool range_overlaps_libc_heap(unsigned long addr, unsigned long len)
 	}
 
 	return false;
+}
+
+bool range_overlaps_libc_heap(unsigned long addr, unsigned long len)
+{
+	return range_overlaps_libc_heap_inner(addr, len, true);
+}
+
+/* The snapshot alone, no miss counter and no /proc re-parse: the race
+ * grandchild validates every tracked range against the heap before
+ * unmapping, where the detector would fill a stats ring it is about
+ * to unmap and pay dozens of maps parses in containment. */
+bool range_overlaps_heap_snapshot(unsigned long addr, unsigned long len)
+{
+	return range_overlaps_libc_heap_inner(addr, len, false);
 }
 
 /*

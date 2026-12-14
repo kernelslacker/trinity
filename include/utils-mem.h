@@ -278,6 +278,18 @@ bool range_overlaps_image(unsigned long addr, unsigned long len);
  * refuse when this is false rather than run on the partial proof.
  */
 bool image_segments_complete(void);
+/*
+ * Unmap every tracked shared region that is neither image nor
+ * holed, in this process alone, refusing (EINVAL) if a final
+ * page-rounded range is implausible or touches the image, the heap,
+ * the current stack or the kept range.  Returns 0 or the first
+ * errno.  The race grandchild's containment, and only the tracked
+ * half of it: an untracked runtime MAP_SHARED or shmat and the rest
+ * of a holed mapping stay, routinely.
+ */
+int unmap_tracked_shared_regions(unsigned long keep_addr,
+				 unsigned long keep_len,
+				 unsigned int *unmapped);
 void log_load_bases(void);
 
 /*
@@ -330,6 +342,8 @@ bool is_in_glibc_heap(const void *p);
  * on a misconfigured init.
  */
 bool range_overlaps_libc_heap(unsigned long addr, unsigned long len);
+/* Same snapshot, without the miss detector's stats ring and re-parse. */
+bool range_overlaps_heap_snapshot(unsigned long addr, unsigned long len);
 
 /*
  * Conservative source-readability check for the asb_relocate() memcpy
