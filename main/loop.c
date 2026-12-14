@@ -846,6 +846,16 @@ bool reset_epoch_state(void)
 		spawn_times[i] = 0;
 	}
 
+	/* Race leases do not outlive the epoch that claimed them: a slot
+	 * child killed mid-run would otherwise deny the next epoch's
+	 * first window until the lease expired, and a lease is only
+	 * concurrency, expiring in seconds anyway.  The unreapable
+	 * debit stays -- nothing at a boundary proves a D-state task
+	 * was reaped, and clearing it would re-admit the accumulation
+	 * it bounds. */
+	for (i = 0; i < RACE_INFLIGHT_MAX; i++)
+		__atomic_store_n(&shm->race_inflight[i], 0, __ATOMIC_RELEASE);
+
 	/* Recount the gauge from zombie_pids[], the state it summarises,
 	 * rather than trust its shm copy, which a stray child write can
 	 * move and the stats report. */

@@ -57,6 +57,9 @@ CFLAGS		+= -Wlogical-op -Wstrict-aliasing=3
 endif
 CFLAGS		+= -fno-pie
 LDFLAGS		+= -no-pie
+# Binary-wide, as the top-level Makefile has it: the grandchild
+# harness tests create the threads production does.
+CFLAGS		+= -pthread
 ifneq ($(SYSROOT),)
 CFLAGS		+= --sysroot=$(SYSROOT)
 endif
@@ -1509,10 +1512,14 @@ FAKE_SRCS	+= rxrpc_key_install_test.c
 PARENT_SRCS	+= $(TOP)/childops/net/sockmap-fin.c
 FAKE_SRCS	+= sockmap_fin_test.c
 
-# lib/grandchild.c brings the affinity capture child init takes
-# before its CPU pin, which bind_cpu_test.c runs against the faked
-# affinity calls.
-PARENT_SRCS	+= $(TOP)/lib/grandchild.c
+# lib/grandchild*.c bring the contained race grandchild, whose
+# containment, kill and slots grandchild_test.c runs on real forks.
+# bind_cpu_test.c runs the affinity capture in lib/grandchild.c
+# against the faked affinity calls.
+PARENT_SRCS	+= $(TOP)/lib/grandchild.c \
+		   $(TOP)/lib/grandchild-containment.c \
+		   $(TOP)/lib/grandchild-threads.c
+FAKE_SRCS	+= grandchild_test.c
 
 # childops/fs/procfs-writer.c brings the procfs_writer childop, whose
 # discovery walk procfs_writer_test.c runs through an access() stand-in.

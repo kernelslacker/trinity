@@ -293,6 +293,24 @@ negative and permanently disabling the cap.
 `fetch_and(~NEWNET_INFLIGHT_TICKET)` clears only bit 0 and leaves the
 pointer intact for the post handler's downstream `deferred_freeptr()`.
 
+## Race grandchild in-flight slots
+
+`race_inflight[]` caps how many children have a threaded grandchild
+out at once.  A ticket counter like the newnet one would leak for the
+run when its holder is killed, so each slot is one packed word --
+deadline and pid -- claimed and released by CAS and stealable once
+its lease expires or reads implausibly far out.  Deadlines are host
+monotonic milliseconds: a time namespace only ever moves a task's
+forks, so every claiming child shares the clock its grandchild may
+not.  Epoch reset clears the leases, which expire in seconds anyway.
+The grandchild itself unmaps shm and never sees the slots.
+
+Leases bound concurrency, not wedged tasks, so `race_unreapable_debit`
+is the second half: a non-expiring count of grandchildren and tracees
+nobody could reap, decremented only on a proved reap and refusing new
+race runs at eight.  Epoch reset leaves it, and a dead child leaking a
+debit is the fail-safe direction.
+
 ## Per-childop feature-absent latches
 
 A childop that builds a kernel object inside a transient

@@ -325,6 +325,21 @@ struct shm_s {
 	 * Documentation/shm-state.md (CLONE_NEWNET throttle). */
 	int newnet_in_flight;
 
+	/* Race grandchild in-flight slots, one packed word each so a
+	 * stealer cannot observe a torn pid/deadline pair: 0, or
+	 * deadline_ms << 24 | pid.  Expiring and CAS-claimed rather
+	 * than a ticket, which a killed child would leak for the run.
+	 * See lib/grandchild.c. */
+#define RACE_INFLIGHT_MAX	64
+	uint64_t race_inflight[RACE_INFLIGHT_MAX] __attribute__((aligned(64)));
+
+	/* Unreapable race tasks, grandchildren and tracees: a
+	 * non-expiring debit, decremented only on a proved reap, so
+	 * the expiring leases above cannot accumulate D-state tasks
+	 * for the run.  Epoch reset leaves it; a dead child leaking
+	 * a debit is the fail-safe direction. */
+	uint32_t race_unreapable_debit;
+
 	/* vsock-transport-churn per-grandchild unsupported latch
 	 * (childops/net/vsock-transport-churn.c).  The write site is
 	 * vsock_transport_iter_setup() (AF_VSOCK socket()/bind() reject)

@@ -1,0 +1,533 @@
+/*
+ * The race grandchild harness on real forks: containment proved by a
+ * tracked page that faults and an inherited fd that is gone, signal
+ * state repaired after a fuzzed parent, the kill and the group
+ * cleanup, the abandoned slot, and the cap and the debit.  The
+ * bodies here are test bodies only; nothing bursts against the
+ * kernel.
+ */
+
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <sched.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "debug.h"
+#include "fake_parent.h"
+#include "grandchild.h"
+#include "shm.h"
+#include "utils.h"
+
+void fake_track_region(unsigned long addr, unsigned long size);
+void fake_untrack_regions(void);
+
+#define GC_CHECK(cond) \
+	do { \
+		if (!(cond)) { \
+			fprintf(stderr, "grandchild: line %u: %s\n", \
+				__LINE__, #cond); \
+			BUG("grandchild: a harness case failed, see above"); \
+		} \
+	} while (0)
+
+static const enum race_counter test_causal[] = { RC_MM_FAULTS };
+
+#define TEST_OPS(ops, fn) \
+	static const struct race_customer_ops ops = { \
+		.id = RACE_CUSTOMER_MM, .name = #ops, .run = fn, \
+		.causal = test_causal, .nr_causal = 1, \
+	}
+
+static enum grandchild_outcome run_body(const struct race_customer_ops *ops,
+					void *arg, unsigned int kill_ms,
+					struct grandchild_result *result)
+{
+	struct grandchild_options opts = {
+		.burst_ms = 0, .kill_ms = kill_ms, .reap_ms = 500,
+		.claim_cap = false, .arg = arg,
+	};
+
+	return grandchild_run(NULL, ops, 0x5eed, &opts, result);
+}
+
+/* A pidfd opened while the task lives, so its exit is this task's
+ * and not a reused pid's: kill(pid, 0) on a busy host can name a
+ * stranger.  -1 where the kernel has no pidfd_open. */
+static int test_pidfd(pid_t pid)
+{
+#ifdef __NR_pidfd_open
+	return (int)syscall(__NR_pidfd_open, pid, 0);
+#else
+	(void)pid;
+	return -1;
+#endif
+}
+
+static bool pidfd_exited(int fd, int ms)
+{
+	struct pollfd pfd = { .fd = fd, .events = POLLIN };
+
+	return poll(&pfd, 1, ms) > 0 && (pfd.revents & POLLIN);
+}
+
+static enum race_body_result body_clean(struct race_ctx *ctx)
+{
+	ctx->report->ready = 1;
+	return RACE_BODY_OK;
+}
+TEST_OPS(ops_clean, body_clean);
+
+static __attribute__((no_sanitize("address")))
+unsigned char load_byte(volatile unsigned char *addr)
+{
+	return *addr;
+}
+
+static enum race_body_result body_touch_arg(struct race_ctx *ctx)
+{
+	ctx->report->ready = 1;
+	(void)load_byte(ctx->arg);
+	return RACE_BODY_OK;
+}
+TEST_OPS(ops_touch, body_touch_arg);
+
+static enum race_body_result body_fd_gone(struct race_ctx *ctx)
+{
+	int fd = (int)(intptr_t)ctx->arg;
+
+	ctx->report->ready = 1;
+	if (fcntl(fd, F_GETFD) != -1 || errno != EBADF)
+		return RACE_BODY_PROLOGUE_FAILED;
+	if (fcntl(0, F_GETFD) < 0 || fcntl(1, F_GETFD) < 0 ||
+	    fcntl(2, F_GETFD) < 0)
+		return RACE_BODY_PROLOGUE_FAILED;
+	return RACE_BODY_OK;
+}
+TEST_OPS(ops_fd, body_fd_gone);
+
+static void check_containment(void)
+{
+	struct grandchild_result result;
+	unsigned char *page;
+	int fd;
+
+	register_loaded_image_segments();
+	GC_CHECK(image_segments_complete());
+
+	/* A tracked shared page is unmapped, so touching it is the
+	 * SIGSEGV containment exists to produce. */
+	page = mmap(NULL, page_size, PROT_READ | PROT_WRITE,
+		    MAP_ANON | MAP_SHARED, -1, 0);
+	GC_CHECK(page != MAP_FAILED);
+	page[0] = 1;
+	fake_track_region((unsigned long)page, page_size);
+	GC_CHECK(run_body(&ops_touch, page, 2000, &result) ==
+		 GRANDCHILD_SIGNALLED);
+	GC_CHECK(result.signo == SIGSEGV);
+	GC_CHECK(result.report.regions_unmapped >= 1);
+	GC_CHECK(page[0] == 1);
+	fake_untrack_regions();
+
+	/* A holed extent may hold anything by now, so containment
+	 * leaves it: the same touch is clean. */
+	fake_track_region((unsigned long)page, page_size);
+	mark_shared_region_holed((unsigned long)page, page_size);
+	GC_CHECK(run_body(&ops_touch, page, 2000, &result) ==
+		 GRANDCHILD_CLEAN);
+	fake_untrack_regions();
+	(void)munmap(page, page_size);
+
+	/* Every inherited fd past stdio is closed. */
+	fd = memfd_create("grandchild-test", MFD_CLOEXEC);
+	GC_CHECK(fd >= 3);
+	GC_CHECK(run_body(&ops_fd, (void *)(intptr_t)fd, 2000, &result) ==
+		 GRANDCHILD_CLEAN);
+	GC_CHECK(fcntl(fd, F_GETFD) >= 0);
+	close(fd);
+}
+
+static bool disposition_is(int signo, void (*handler)(int))
+{
+	struct sigaction sa;
+
+	return sigaction(signo, NULL, &sa) == 0 && sa.sa_handler == handler;
+}
+
+static enum race_body_result body_signal_state(struct race_ctx *ctx)
+{
+	sigset_t mask;
+	stack_t altstack;
+	int pdeathsig = 0;
+
+	ctx->report->ready = 1;
+	if (!disposition_is(SIGSEGV, SIG_DFL) ||
+	    !disposition_is(SIGBUS, SIG_DFL) ||
+	    !disposition_is(SIGCHLD, SIG_DFL) ||
+	    !disposition_is(SIGALRM, SIG_DFL) ||
+	    !disposition_is(SIGUSR1, SIG_IGN) ||
+	    !disposition_is(SIGPIPE, SIG_IGN) ||
+	    !disposition_is(SIGRTMIN, SIG_IGN))
+		return RACE_BODY_PROLOGUE_FAILED;
+	if (sigprocmask(SIG_BLOCK, NULL, &mask) != 0 || !sigisemptyset(&mask))
+		return RACE_BODY_PROLOGUE_FAILED;
+	if (sigaltstack(NULL, &altstack) != 0 ||
+	    !(altstack.ss_flags & SS_DISABLE))
+		return RACE_BODY_PROLOGUE_FAILED;
+	if (getpgid(0) != getpid())
+		return RACE_BODY_PROLOGUE_FAILED;
+	if (prctl(PR_GET_PDEATHSIG, &pdeathsig) != 0 || pdeathsig != SIGKILL)
+		return RACE_BODY_PROLOGUE_FAILED;
+	/* Dumpable off, the coredump gate, and the pipe core's special
+	 * limit of 1 behind it where the hard limit allows one. */
+	if (prctl(PR_GET_DUMPABLE) != 0)
+		return RACE_BODY_PROLOGUE_FAILED;
+	{
+		struct rlimit core;
+
+		if (getrlimit(RLIMIT_CORE, &core) != 0 ||
+		    (core.rlim_max >= 1 && core.rlim_cur != 1))
+			return RACE_BODY_PROLOGUE_FAILED;
+	}
+	return RACE_BODY_OK;
+}
+TEST_OPS(ops_signals, body_signal_state);
+
+static void dummy_handler(int signo)
+{
+	(void)signo;
+}
+
+/* Run @fn in a fork of its own, so fuzzed process state cannot
+ * pollute the test binary, and answer its exit code. */
+static int in_intermediate(int (*fn)(void *), void *arg)
+{
+	int status;
+	pid_t pid = fork();
+
+	GC_CHECK(pid >= 0);
+	if (pid == 0)
+		_exit(fn(arg));
+	GC_CHECK(waitpid_eintr(pid, &status, 0) == pid);
+	return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static int fuzzed_parent(void *arg)
+{
+	struct grandchild_result result;
+	static unsigned char stack_mem[65536];
+	struct sigaction sa;
+	stack_t altstack;
+	sigset_t set;
+
+	(void)arg;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = dummy_handler;
+	sigemptyset(&sa.sa_mask);
+	(void)sigaction(SIGSEGV, &sa, NULL);
+	(void)sigaction(SIGBUS, &sa, NULL);
+	(void)sigaction(SIGUSR1, &sa, NULL);
+	(void)sigaction(SIGALRM, &sa, NULL);
+	(void)signal(SIGCHLD, SIG_IGN);
+	(void)signal(SIGPIPE, SIG_DFL);
+	altstack.ss_sp = stack_mem;
+	altstack.ss_size = sizeof(stack_mem);
+	altstack.ss_flags = 0;
+	(void)sigaltstack(&altstack, NULL);
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR2);
+	sigaddset(&set, SIGWINCH);
+	(void)sigprocmask(SIG_BLOCK, &set, NULL);
+	(void)prctl(PR_SET_DUMPABLE, 1);
+
+	/* SIGCHLD ignored here, which would autoreap the status away
+	 * if the harness did not repair it before the fork. */
+	return run_body(&ops_signals, NULL, 2000, &result) ==
+		GRANDCHILD_CLEAN ? 0 : 1;
+}
+
+static enum race_body_result body_pause(struct race_ctx *ctx)
+{
+	ctx->report->ready = 1;
+	for (;;)
+		pause();
+	return RACE_BODY_OK;
+}
+TEST_OPS(ops_pause, body_pause);
+
+static enum race_body_result body_abort(struct race_ctx *ctx)
+{
+	ctx->report->ready = 1;
+	race_count(ctx, RC_MM_FAULTS, 7);
+	abort();
+}
+TEST_OPS(ops_abort, body_abort);
+
+static void check_kill_and_counters(void)
+{
+	struct grandchild_result result;
+	unsigned int group_kills = fake_group_kills;
+
+	GC_CHECK(in_intermediate(fuzzed_parent, NULL) == 0);
+
+	/* A pausing body is killed at the bound and reaped, its group
+	 * kill real through the seam this suite sets. */
+	GC_CHECK(run_body(&ops_pause, NULL, 150, &result) ==
+		 GRANDCHILD_TIMED_OUT);
+	GC_CHECK(result.signo == SIGKILL);
+	GC_CHECK(fake_group_kills > group_kills);
+	GC_CHECK(result.wall_ns < 2000000000ULL);
+
+	/* The page survives a crash, which a pipe would not. */
+	GC_CHECK(run_body(&ops_abort, NULL, 2000, &result) ==
+		 GRANDCHILD_SIGNALLED);
+	GC_CHECK(result.signo == SIGABRT);
+	GC_CHECK(result.report.counters[RC_MM_FAULTS] == 7);
+	GC_CHECK(result.report.ready);
+}
+
+struct group_stamp {
+	pid_t helper;
+	uint32_t ack;
+};
+
+/* Fork a pausing helper in the grandchild's group, name it, and
+ * exit clean once the test holds its pidfd: only the harness's
+ * group kill on a clean terminal path can end the helper.  No
+ * PDEATHSIG, which fork clears and the helper never arms. */
+static enum race_body_result body_group(struct race_ctx *ctx)
+{
+	struct group_stamp *stamp = ctx->arg;
+	uint64_t deadline = mono_ns() + 2000000000ULL;
+	pid_t helper = fork();
+
+	if (helper < 0)
+		return RACE_BODY_PROLOGUE_FAILED;
+	if (helper == 0) {
+		for (;;)
+			pause();
+	}
+	__atomic_store_n(&stamp->helper, helper, __ATOMIC_RELEASE);
+	ctx->report->ready = 1;
+	while (!__atomic_load_n(&stamp->ack, __ATOMIC_ACQUIRE)) {
+		if (mono_ns() >= deadline)
+			return RACE_BODY_PROLOGUE_FAILED;
+		race_sleep_ms(1);
+	}
+	return RACE_BODY_OK;
+}
+TEST_OPS(ops_group, body_group);
+
+static void check_group_cleanup(void)
+{
+	struct group_stamp *stamp = mmap(NULL, page_size,
+					 PROT_READ | PROT_WRITE,
+					 MAP_ANON | MAP_SHARED, -1, 0);
+	pid_t intermediate, helper = 0;
+	unsigned int i;
+	int status, fd;
+
+	GC_CHECK(stamp != MAP_FAILED);
+	intermediate = fork();
+	GC_CHECK(intermediate >= 0);
+	if (intermediate == 0) {
+		struct grandchild_result result;
+
+		_exit(run_body(&ops_group, stamp, 3000, &result) ==
+		      GRANDCHILD_CLEAN ? 0 : 1);
+	}
+	for (i = 0; i < 500 && helper == 0; i++) {
+		helper = __atomic_load_n(&stamp->helper, __ATOMIC_ACQUIRE);
+		if (helper == 0)
+			race_sleep_ms(10);
+	}
+	GC_CHECK(helper > 0);
+	fd = test_pidfd(helper);
+	__atomic_store_n(&stamp->ack, 1, __ATOMIC_RELEASE);
+	GC_CHECK(waitpid_eintr(intermediate, &status, 0) == intermediate);
+	GC_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	if (fd < 0) {
+		printf("grandchild: group cleanup skipped, no pidfd\n");
+	} else {
+		GC_CHECK(pidfd_exited(fd, 2000));
+		close(fd);
+	}
+	(void)munmap(stamp, page_size);
+}
+
+static enum race_body_result body_stamp_and_pause(struct race_ctx *ctx)
+{
+	pid_t *stamp = ctx->arg;
+
+	__atomic_store_n(stamp, getpid(), __ATOMIC_RELEASE);
+	ctx->report->ready = 1;
+	for (;;)
+		pause();
+	return RACE_BODY_OK;
+}
+TEST_OPS(ops_stamp, body_stamp_and_pause);
+
+/* PDEATHSIG: killing the intermediate parent takes the grandchild
+ * with it, rather than leaving it reparented and pausing.  Proved
+ * by a pidfd opened while it lived, never a bare pid probe. */
+static void check_dead_parent(void)
+{
+	pid_t *stamp = mmap(NULL, page_size, PROT_READ | PROT_WRITE,
+			    MAP_ANON | MAP_SHARED, -1, 0);
+	pid_t intermediate, grandchild = 0;
+	unsigned int i;
+	int status, fd;
+
+	GC_CHECK(stamp != MAP_FAILED);
+	intermediate = fork();
+	GC_CHECK(intermediate >= 0);
+	if (intermediate == 0) {
+		struct grandchild_result result;
+
+		(void)run_body(&ops_stamp, stamp, 5000, &result);
+		_exit(1);
+	}
+	for (i = 0; i < 500 && grandchild == 0; i++) {
+		grandchild = __atomic_load_n(stamp, __ATOMIC_ACQUIRE);
+		if (grandchild == 0)
+			race_sleep_ms(10);
+	}
+	GC_CHECK(grandchild > 0);
+	fd = test_pidfd(grandchild);
+	GC_CHECK(kill(intermediate, SIGKILL) == 0);
+	GC_CHECK(waitpid_eintr(intermediate, &status, 0) == intermediate);
+	if (fd < 0) {
+		printf("grandchild: dead parent skipped, no pidfd\n");
+	} else {
+		GC_CHECK(pidfd_exited(fd, 2000));
+		close(fd);
+	}
+	(void)munmap(stamp, page_size);
+}
+
+static void check_abandoned_and_cap(void)
+{
+	struct grandchild_result result;
+	struct grandchild_options opts = {
+		.burst_ms = 0, .kill_ms = 2000, .reap_ms = 500,
+		.claim_cap = true,
+	};
+	uint64_t now_ms = mono_ns() / 1000000ULL;
+	pid_t held = fake_hold_task(0);
+	unsigned int i;
+
+	/* No D-state fixture exists and SIGKILL takes a stopped task,
+	 * so a live pid stands in for the unreapable one: the slot
+	 * refuses a run, then the retry reaps it once it dies.  A
+	 * planted pid incurred no debit, so its reap repays none. */
+	grandchild_plant_abandoned_for_test(held, -1);
+	grandchild_retry_abandoned();	/* live: one observation, no wait */
+	GC_CHECK(run_body(&ops_clean, NULL, 2000, &result) ==
+		 GRANDCHILD_ABANDONED);
+	GC_CHECK(kill(held, SIGKILL) == 0);
+	GC_CHECK(run_body(&ops_clean, NULL, 2000, &result) ==
+		 GRANDCHILD_CLEAN);
+	GC_CHECK(shm->race_unreapable_debit == 0);
+
+	/* One grandchild per eight CPUs, never zero, a quarter of
+	 * the fleet, and the slots there are.  No canary floor. */
+	max_children = 4096;
+	GC_CHECK(grandchild_inflight_cap(1) == 1);
+	GC_CHECK(grandchild_inflight_cap(7) == 1);
+	GC_CHECK(grandchild_inflight_cap(8) == 1);
+	GC_CHECK(grandchild_inflight_cap(16) == 2);
+	GC_CHECK(grandchild_inflight_cap(128) == 16);
+	GC_CHECK(grandchild_inflight_cap(100000) == RACE_INFLIGHT_MAX);
+	max_children = 16;
+	GC_CHECK(grandchild_inflight_cap(128) == 4);
+	max_children = 1;
+	GC_CHECK(grandchild_inflight_cap(128) == 1);
+	max_children = FAKE_NR_CHILDREN;
+
+	/* Every slot leased: denied, and a random child's cooldown
+	 * re-answers it without a scan even once a lease has expired.
+	 * Past the cooldown the expired lease is stolen and released
+	 * again after the run. */
+	for (i = 0; i < RACE_INFLIGHT_MAX; i++)
+		shm->race_inflight[i] = ((now_ms + 3000) << 24) | 12345;
+	GC_CHECK(grandchild_run(NULL, &ops_clean, 1, &opts, &result) ==
+		 GRANDCHILD_CAP_DENIED);
+	shm->race_inflight[0] = ((now_ms - 1) << 24) | 12345;
+	GC_CHECK(grandchild_run(NULL, &ops_clean, 1, &opts, &result) ==
+		 GRANDCHILD_CAP_DENIED);
+	race_sleep_ms(100);
+	GC_CHECK(grandchild_run(NULL, &ops_clean, 1, &opts, &result) ==
+		 GRANDCHILD_CLEAN);
+	memset(shm->race_inflight, 0, sizeof(shm->race_inflight));
+
+	/* The non-expiring debit at its bound refuses a run the cap
+	 * would admit, and names the debit it refused on. */
+	shm->race_unreapable_debit = GRANDCHILD_DEBIT_MAX;
+	GC_CHECK(run_body(&ops_clean, NULL, 2000, &result) ==
+		 GRANDCHILD_DEBIT_DENIED);
+	GC_CHECK(result.unreapable_debit == GRANDCHILD_DEBIT_MAX);
+	shm->race_unreapable_debit = 0;
+}
+
+static void role_count(struct race_thread *t, unsigned int round)
+{
+	(void)round;
+	race_count(t->ctx, RC_MM_FAULTS, 1);
+}
+
+static enum race_body_result body_roles(struct race_ctx *ctx)
+{
+	static const struct race_role roles[] = {
+		{ role_count, true }, { role_count, true },
+		{ role_count, true }, { role_count, true },
+	};
+
+	ctx->report->ready = 1;
+	ctx->burst_ms = 2000;
+	ctx->pin_roles = true;
+	return race_run_roles(ctx, roles, 4, NULL, 5) == 0
+		? RACE_BODY_OK : RACE_BODY_PROLOGUE_FAILED;
+}
+TEST_OPS(ops_roles, body_roles);
+
+void grandchild_self_check(void);
+void grandchild_self_check(void)
+{
+	struct grandchild_result result;
+
+	fake_parent_reset();
+	/* This suite alone: its grandchildren lead groups of their
+	 * own, and the group cleanup is under test. */
+	fake_allow_group_kills = true;
+	memset(shm->race_inflight, 0, sizeof(shm->race_inflight));
+	shm->race_unreapable_debit = 0;
+	grandchild_capture_affinity();
+	check_containment();
+	check_kill_and_counters();
+	check_group_cleanup();
+	check_dead_parent();
+	check_abandoned_and_cap();
+
+	/* Four roles, five rounds, every role at both barriers. */
+	GC_CHECK(run_body(&ops_roles, NULL, 2000, &result) ==
+		 GRANDCHILD_CLEAN);
+	GC_CHECK(result.report.rounds == 5);
+	GC_CHECK(result.report.threads == 3);
+	GC_CHECK(result.report.counters[RC_MM_FAULTS] == 20);
+	GC_CHECK(result.causal_moved == (result.report.rounds_proved > 0));
+
+	fake_parent_reset();
+}

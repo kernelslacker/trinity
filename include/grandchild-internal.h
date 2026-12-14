@@ -1,0 +1,49 @@
+#pragma once
+
+/* Shared by lib/grandchild*.c alone: the fork state and the
+ * constants both sides of the fork answer to.  No bookkeeping
+ * header, since its threads run contained. */
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <sys/resource.h>
+#include <sys/types.h>
+
+#include "grandchild.h"
+
+/* Exit codes the child reads back; anything else is a bad exit.
+ * Timed out is the grandchild's own hard deadline ending a join a
+ * wedged thread would otherwise hang, classified with the kill. */
+#define GC_EXIT_SETUP_FAILED	3
+#define GC_EXIT_PROLOGUE_FAILED	4
+#define GC_EXIT_TIMED_OUT	5
+
+/* The report page's budget_ms before the child stamps it after the
+ * fork, and the teardown the stamp already takes out of the time to
+ * the kill.  A join may run half of that past the hard deadline. */
+#define GC_BUDGET_UNSTAMPED	UINT32_MAX
+#define GC_TEARDOWN_MS		100U
+#define GC_JOIN_GRACE_MS	50ULL
+#define GC_BUDGET_WAIT_MS	500ULL
+
+struct gc_fork_state {
+	const struct race_customer_ops *customer;
+	struct grandchild_report *report;
+	struct grandchild_options opts;
+	uint64_t seed;
+	unsigned int cpu_offset;
+	pid_t parent_pid;
+	int parent_pidfd;
+	bool close_range_excluded;
+};
+
+struct gc_saved_rlimits {
+	struct rlimit saved[4];
+	bool ok[4];
+};
+
+/* grandchild-containment.c */
+int gc_body(struct gc_fork_state *st);
+void gc_set_disposition(int signo, void (*handler)(int));
+void gc_lift_for_fork(struct gc_saved_rlimits *saved);
+void gc_restore_rlimits(const struct gc_saved_rlimits *saved);

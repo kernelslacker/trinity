@@ -65,8 +65,14 @@ extern unsigned int fake_kill_probes;
 
 /* kill() of a pid of 0 or below with a signal is never sent: it would
  * reach a process group, or every process, on the host.  This counts
- * them.  fake_parent_reset() clears it. */
+ * them.  fake_parent_reset() clears it.  The one seam is
+ * fake_allow_group_kills, set only by the grandchild suite, whose
+ * grandchildren lead groups of their own and whose group cleanup is
+ * the thing under test: a kill of a group below -1 is then real,
+ * while 0 and -1, this group and every process, never are.
+ * fake_parent_reset() clears the seam too. */
 extern unsigned int fake_group_kills;
+extern bool fake_allow_group_kills;
 
 /* Everything output() was asked to print since the last reset. */
 extern char fake_output_log[];

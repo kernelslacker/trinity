@@ -9,6 +9,7 @@
 #include "child.h"
 #include "child-internal.h"
 #include "fd.h"
+#include "grandchild.h"
 #include "maps.h"
 #include "params.h"
 #include "pids.h"
@@ -82,6 +83,11 @@ out:
 void periodic_work(struct childdata *child, unsigned long op_nr)
 {
 	check_parent_pid();
+
+	/* Non-blocking, and no-op without one: a demoted race op must
+	 * not leave its abandoned grandchild a zombie for this child's
+	 * lifetime just because no later invocation retries it. */
+	grandchild_retry_abandoned();
 
 	divergence_sentinel_tick(child);
 

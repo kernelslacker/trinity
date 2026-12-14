@@ -73,6 +73,13 @@ LDLIBS += -ldl
 # strategy.c uses sqrt()/log() for the UCB1 bandit picker
 LDLIBS += -lm
 
+# Only lib/grandchild-threads.c creates a thread, and only in a
+# contained grandchild, but the flag is binary-wide: glibc before
+# 2.34 keeps libpthread separate, and a per-object flag would leave
+# the link and the other objects' fork and malloc on the
+# single-thread path.
+CFLAGS += -pthread
+
 # gcc only.
 ifeq ($(shell $(CC) -v 2>&1 | grep -c "clang"), 0)
 CFLAGS += -Wlogical-op

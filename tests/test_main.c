@@ -207,6 +207,7 @@ void params_self_check(void);
 void canary_window_self_check(void);
 void fd_enable_self_check(void);
 void bind_cpu_self_check(void);
+void grandchild_self_check(void);
 void stats_ring_self_check(void);
 void rotation_event_self_check(void);
 void post_mortem_self_check(void);
@@ -1219,6 +1220,11 @@ int main(int argc, char **argv)
 	printf("  bind_cpu_self_check ... ");
 	fflush(stdout);
 	bind_cpu_self_check();
+	printf("OK\n");
+
+	printf("  grandchild_self_check ... ");
+	fflush(stdout);
+	grandchild_self_check();
 	printf("OK\n");
 
 	printf("  stats_ring_self_check ... ");

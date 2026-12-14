@@ -2,8 +2,9 @@
 
 Small grab-bag of standalone helpers with no dependency on each other. Each was
 extracted to kill copy-pasted logic that had drifted across several call sites
-(cmsg builders, id-map writers, ring buffers). No shared header, no shared
-state — this is a directory of convenience, not a subsystem.
+(cmsg builders, id-map writers, ring buffers). Bar the grandchild trio's
+`include/grandchild-internal.h`, no shared header and no shared state —
+this is a directory of convenience, not a subsystem.
 
 ## Key design decisions
 
@@ -22,6 +23,21 @@ state — this is a directory of convenience, not a subsystem.
 ## Integration points
 
 - **cmsg_build.c**: `syscalls/socket/send.c` calls `pick_cmsg_kind()` + `cmsg_build()` to attach ancillary data to sendmsg/sendmmsg; `main/params/coverage.c` exposes the `cmsg_richness_mode` toggle; declared in `include/cmsg_build.h`, `include/cmsg-richness.h`.
+- **grandchild.c / grandchild-containment.c / grandchild-threads.c**
+  (fork state in `include/grandchild-internal.h`): the calling child's
+  harness, containment and alignment for a threaded grandchild --
+  grandchild-threads.c the only thread creator in the tree, in a fork
+  that closed every fd, unmapped the tracked shared regions it can
+  prove (neither image nor holed, the final range validated), and
+  repaired its signal state.
+  Tracked only: an untracked runtime MAP_SHARED or shmat and the rest
+  of a holed mapping stay mapped, routinely, and no customer is given
+  an address but its own -- that is the residual, not enforcement.
+  The in-flight cap (one per eight CPUs, a quarter of the fleet)
+  bounds concurrency, with a non-expiring unreapable debit bounding
+  D-state tasks; simultaneous forks take their page-table peak
+  before any unmap.  One total deadline, a post-fork budget stamp,
+  and a group kill observed with WNOWAIT on every terminal path.
 - **userns-bootstrap.c**: `userns_run_in_ns()` has one caller, `childops/net/vsock-transport-churn.c`, which wraps its fresh-netns variant in a transient grandchild. Counters live in `shm->stats.userns_bootstrap` (`stats/subsys/userns_bootstrap.h`).
 - **publish_resource.c**: called from `fds/fds-dup.c`, `fds/fds-pool.c` (whose `pool_typed_fd()` the mount, fs_ctx, epoll, io_uring, pidfd, perf and landlock producers go through), `dispatch/pids.c`, `random_syscall/chain-subst.c`, and directly from ~20 syscall post-handlers (`syscalls/poll/eventfd.c`, `memfd_create.c`, `timerfd_create.c`, `signalfd.c`, `socket/accept.c`, `socket/socket.c`, `socket/socketcall.c`, `socket/socketpair.c`, `userfaultfd.c`, `fanotify_init.c`, `inotify_init.c`, `io_setup.c`, `bpf.c`, `keyctl.c`, `timer_create.c`, `pkey.c`, `msgget.c`, `semget.c`, `fsconfig.c`).
 - **spsc-ring.c**: embedded as the header of two typed rings — `fd-event.c`'s fd-event ring and `stats/stats-ring.c`'s stats ring (both use init/try_enqueue/drain), and `pre_crash_ring.c` uses `spsc_ring_overwrite_enqueue()` for its rolling-history snapshot buffer. Declared in `include/spsc-ring.h`, `include/pre_crash_ring.h`, `include/stats.h`.

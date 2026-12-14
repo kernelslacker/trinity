@@ -217,6 +217,16 @@ update this section to match `ls scripts/check-static/*.sh`.)
   kernel refuses an empty `NLA_STRING` or `NLA_NUL_STRING` payload, strict
   parse or liberal, so a row without one wastes a draw in `max_len + 1` on
   a refused request.  Rows spanning several lines are read whole.
+- `grandchild-containment`: only `lib/grandchild-threads.c` may call
+  `pthread_create()` or `thrd_create()`, tests included, and a race
+  customer may not name `CLONE_THREAD`, the process-global RNG,
+  `alloc_shared` or `shm->`.  What `childops/race/`,
+  `include/race-internal.h` and `include/grandchild.h` may include is
+  an allowlist -- system headers bar the thread ones, `kernel/`
+  mirrors, `arch.h`, `utils-macros.h` and the race headers -- with a
+  planted self-test a detector.  The report page is a customer's whole
+  interface, and the mappings the bookkeeping headers name are
+  unmapped before it runs.
 - `no-bare-waitpid`: reject bare `waitpid()` callsites outside the
   `waitpid_eintr()` wrapper (`include/utils.h`) and the wait-family
   syscall definitions (`syscalls/process/wait4.c`, `waitpid.c`,
