@@ -40,7 +40,7 @@
  */
 static int dormant_op_disabled[] = {
 #define CHILDOP_SENTINEL(enum_name, name_string)	/* skip -- picker has no slot for CHILD_OP_SYSCALL */
-#define CHILDOP(enum_name, name_string, dispatch_fn, uses_outer_bracket, dormant_default) \
+#define CHILDOP(enum_name, name_string, dispatch_fn, uses_outer_bracket, dormant_default, judge) \
 	dormant_default,
 #include "childop.def"
 #undef CHILDOP
@@ -147,7 +147,7 @@ void log_alt_op_config(void)
  */
 static const enum child_op_type pick_op_type_table[] = {
 #define CHILDOP_SENTINEL(enum_name, name_string)	/* skip -- picker has no slot for CHILD_OP_SYSCALL */
-#define CHILDOP(enum_name, name_string, dispatch_fn, uses_outer_bracket, dormant_default) \
+#define CHILDOP(enum_name, name_string, dispatch_fn, uses_outer_bracket, dormant_default, judge) \
 	enum_name,
 #include "childop.def"
 #undef CHILDOP

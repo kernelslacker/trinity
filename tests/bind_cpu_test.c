@@ -73,6 +73,20 @@ int __wrap_sched_setaffinity(pid_t pid, size_t size, const cpu_set_t *mask)
 	return 0;
 }
 
+/* The same wrap for canary_window_test.c's single-CPU entry: report
+ * @mask, or the host's own again for NULL. */
+void fake_sched_affinity(const cpu_set_t *mask);
+void fake_sched_affinity(const cpu_set_t *mask)
+{
+	if (mask == NULL) {
+		armed = false;
+		return;
+	}
+	reported = *mask;
+	report_errno = 0;
+	armed = true;
+}
+
 /* Run bind_child_to_cpu() for child @childno, whose task reports the
  * CPUs of @allowed, a bit for each of CPUs 0 to 63, or fails with @err.
  * Returns the CPU it pinned the child to, or -1 if it pinned nothing. */

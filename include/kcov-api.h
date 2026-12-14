@@ -123,13 +123,15 @@ void childop_cmp_collect(struct kcov_child *kc, unsigned int nr);
  *          read the clean signal (adapt_budget, canary queue) see
  *          zero edges per call in this mode and behave as they would
  *          on a build without KCOV: budget multipliers stay at unity
- *          and canary windows always demote on "zero_edges".  Use
- *          only when the bracket path itself is the suspect.
+ *          and edge-judged canary windows always demote on
+ *          "zero_edges".  A counter-judged window reads no bracket.
+ *          Use only when the bracket path itself is the suspect.
  *   DUAL - default.  Bracket every eligible childop and publish the
  *          per-call delta to childop_edges_clean[].  The existing
  *          global edges_found before/after delta path keeps writing
  *          childop_edges_discovered[] / childop_calls_with_edges[]
- *          as a diagnostic comparator -- operators can watch the
+ *          for bracket-eligible ops alone, as a diagnostic
+ *          comparator -- operators can watch the
  *          discovered/clean ratio per op to validate the bracket
  *          coverage before remaining consumers (plateau snapshot)
  *          follow.

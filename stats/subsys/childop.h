@@ -447,6 +447,24 @@ struct childop_stats {
 	 * iouring_flood, iouring_recipes, madvise_cycler.  RELAXED add-
 	 * fetch: a coarse anomaly indicator, not an event log. */
 	unsigned long pool_race_aborted[NR_CHILD_OP_TYPES];
+
+	/* Judged runs that ended badly, indexed by enum child_op_type:
+	 * the fork failed, a prologue failed, a fatal signal, the
+	 * harness's own timeout kill, an unreapable task, or an exit
+	 * code no result names.  A setup refusal is none of those: the
+	 * host said no, which is not the customer broken.  The counter
+	 * judge's ceiling over judged_runs[], since window_crashes
+	 * counts only the child dying and a grandchild's signal never
+	 * reaches it.  Edge-judged ops leave it zero.  RELAXED
+	 * add-fetch, at most one a judged run. */
+	unsigned long bad_exits[NR_CHILD_OP_TYPES];
+
+	/* Claimed runs of a counter-judged op, indexed by enum
+	 * child_op_type: the fork was attempted past every instant
+	 * refusal (cap, debit, seccomp, excluded customer), so this
+	 * and not invocations[] is the canary window's clock.  Edge
+	 * ops leave it zero.  RELAXED add-fetch. */
+	unsigned long judged_runs[NR_CHILD_OP_TYPES];
 };
 
 #endif	/* _TRINITY_STATS_SUBSYS_CHILDOP_H */

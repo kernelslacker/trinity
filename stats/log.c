@@ -335,6 +335,8 @@ static unsigned long stats_ts_prev_childop_calls_with_edges[NR_CHILD_OP_TYPES];
 static unsigned long stats_ts_prev_childop_invocations[NR_CHILD_OP_TYPES];
 static unsigned long stats_ts_prev_childop_would_promote[NR_CHILD_OP_TYPES];
 static unsigned long stats_ts_prev_childop_would_demote[NR_CHILD_OP_TYPES];
+static unsigned long stats_ts_prev_childop_judged_runs[NR_CHILD_OP_TYPES];
+static unsigned long stats_ts_prev_childop_bad_exits[NR_CHILD_OP_TYPES];
 
 /* Walk one syscall table and emit
  * {"nr":N,"arch":"64","name":"read","edges":E,"edges_gained":G,
@@ -851,7 +853,9 @@ static void stats_ts_emit_by_strategy(FILE *fp)
  * canary queue and adapt_budget() consume), childop_calls_with_
  * edges (the "at least one new edge" call-count sibling of
  * bandit_pool_edges_discovered on the syscall path), and
- * childop_invocations (the dispatch count parallel to op_count).
+ * childop_invocations (the dispatch count parallel to op_count),
+ * and a counter-judged op's judged_runs and bad_exits, whose delta
+ * against invocations is the instant refusals no bracket can show.
  * Plus the shadow canary recommendation deltas (childop_would_
  * promote / childop_would_demote) so a jump ties to a childop AND
  * its disposition: a nonzero would_promote_delta this window means
@@ -880,12 +884,16 @@ static void stats_ts_emit_by_childop(FILE *fp)
 		unsigned long invocations = 0;
 		unsigned long would_promote = 0;
 		unsigned long would_demote = 0;
+		unsigned long judged_runs = 0;
+		unsigned long bad_exits = 0;
 		unsigned long edges_discovered_delta;
 		unsigned long edges_clean_delta;
 		unsigned long calls_with_edges_delta;
 		unsigned long invocations_delta;
 		unsigned long would_promote_delta;
 		unsigned long would_demote_delta;
+		unsigned long judged_runs_delta;
+		unsigned long bad_exits_delta;
 		/* Per-op KCOV bracket attribution.  Cumulative only -- these
 		 * are diagnostic per-op mirrors of the aggregate childop_kcov_*
 		 * counters and let a JSONL reader distinguish
@@ -921,6 +929,12 @@ static void stats_ts_emit_by_childop(FILE *fp)
 				__ATOMIC_RELAXED);
 			would_demote = __atomic_load_n(
 				&shm->stats.childop.would_demote[op],
+				__ATOMIC_RELAXED);
+			judged_runs = __atomic_load_n(
+				&shm->stats.childop.judged_runs[op],
+				__ATOMIC_RELAXED);
+			bad_exits = __atomic_load_n(
+				&shm->stats.childop.bad_exits[op],
 				__ATOMIC_RELAXED);
 		}
 		if (kcov_shm != NULL && op < KCOV_CHILDOP_NR_MAX) {
@@ -962,10 +976,17 @@ static void stats_ts_emit_by_childop(FILE *fp)
 		would_demote_delta = stats_ts_window_delta(
 			would_demote,
 			&stats_ts_prev_childop_would_demote[op]);
+		judged_runs_delta = stats_ts_window_delta(
+			judged_runs,
+			&stats_ts_prev_childop_judged_runs[op]);
+		bad_exits_delta = stats_ts_window_delta(
+			bad_exits,
+			&stats_ts_prev_childop_bad_exits[op]);
 
 		if (edges_discovered == 0 && edges_clean == 0 &&
 		    calls_with_edges == 0 && invocations == 0 &&
 		    would_promote == 0 && would_demote == 0 &&
+		    judged_runs == 0 && bad_exits == 0 &&
 		    kcov_op_attempts == 0 &&
 		    !canary_active && !canary_promoted)
 			continue;
@@ -978,6 +999,8 @@ static void stats_ts_emit_by_childop(FILE *fp)
 			",\"invocations\":%lu,\"invocations_delta\":%lu"
 			",\"would_promote\":%lu,\"would_promote_delta\":%lu"
 			",\"would_demote\":%lu,\"would_demote_delta\":%lu"
+			",\"judged_runs\":%lu,\"judged_runs_delta\":%lu"
+			",\"bad_exits\":%lu,\"bad_exits_delta\":%lu"
 			",\"kcov_op_attempts\":%lu"
 			",\"kcov_op_bracketed\":%lu"
 			",\"kcov_op_skipped_cmp\":%lu"
@@ -992,6 +1015,8 @@ static void stats_ts_emit_by_childop(FILE *fp)
 			invocations, invocations_delta,
 			would_promote, would_promote_delta,
 			would_demote, would_demote_delta,
+			judged_runs, judged_runs_delta,
+			bad_exits, bad_exits_delta,
 			kcov_op_attempts,
 			kcov_op_bracketed,
 			kcov_op_skipped_cmp,

@@ -232,9 +232,10 @@ static void dump_stats_render_childop_data_path(void)
  * (0..1000) integer to avoid float in the stats path.  A
  * low ratio means many invocations bailed before clearing
  * setup -- those ops want environment / capability / probe
- * attention.  Skip-zero is implicit via the
- * childop_invocations[op] > 0 filter, which also guards
- * the divide.  CHILD_OP_SYSCALL is skipped for the same
+ * attention.  A counter-judged op divides by judged runs
+ * instead: instant refusals are not setup bailing.  Skip-zero
+ * is implicit via the denominator > 0 filter, which also
+ * guards the divide.  CHILD_OP_SYSCALL is skipped for the same
  * reason as the sibling tables. */
 static void dump_stats_render_childop_setup_bound_permille(void)
 {
@@ -246,7 +247,10 @@ static void dump_stats_render_childop_setup_bound_permille(void)
 	for (op = CHILD_OP_SYSCALL + 1;
 	     op < NR_CHILD_OP_TYPES; op++) {
 		unsigned long inv =
-			shm->stats.childop.invocations[op];
+			op_canary_judge((enum child_op_type)op) ==
+				CHILDOP_JUDGE_COUNTERS
+			? shm->stats.childop.judged_runs[op]
+			: shm->stats.childop.invocations[op];
 		unsigned long acc;
 
 		if (inv == 0)
@@ -295,7 +299,9 @@ static void dump_stats_render_childop_setup_bound_permille(void)
  * demotion.  Skip-zero is implicit via the
  * childop_data_path[op] > 0 filter, which also guards the
  * divide.  CHILD_OP_SYSCALL is skipped for the same
- * reason as the sibling tables. */
+ * reason as the sibling tables, and a counter-judged op
+ * because no bracket credits it an edge: its ratio would
+ * read cold however much causal work it did. */
 static void dump_stats_render_childop_data_path_cold_permille(void)
 {
 	struct { unsigned int op; unsigned long ratio; }
@@ -309,7 +315,9 @@ static void dump_stats_render_childop_data_path_cold_permille(void)
 			shm->stats.childop.data_path[op];
 		unsigned long ce;
 
-		if (dp == 0)
+		if (dp == 0 ||
+		    op_canary_judge((enum child_op_type)op) ==
+			    CHILDOP_JUDGE_COUNTERS)
 			continue;
 		ce = shm->stats.childop.calls_with_edges[op];
 		ranked[nranked].op = op;
@@ -361,6 +369,37 @@ static void dump_stats_render_childop_pool_race_aborted(void)
 			 alt_op_name((enum child_op_type)op));
 		stat_row("pool_race_aborted", metric,
 			 shm->stats.childop.pool_race_aborted[op]);
+	}
+}
+
+/* The counter judge's clock and ceiling, per op: judged runs
+ * past every instant refusal, and the fork, prologue, signal,
+ * timeout, unreapable and bad-exit runs among them.  Without
+ * both rows a demote's numbers exist only in its log line, and
+ * invocations alone cannot say how much work was refused.
+ * Skip-zero, CHILD_OP_SYSCALL-skipped, as the siblings. */
+static void dump_stats_render_childop_counter_runs(void)
+{
+	const struct {
+		const char *group;
+		const unsigned long *values;
+	} tables[] = {
+		{ "childop_judged_runs", shm->stats.childop.judged_runs },
+		{ "childop_bad_exits", shm->stats.childop.bad_exits },
+	};
+	unsigned int t, op;
+	char metric[40];
+
+	for (t = 0; t < sizeof(tables) / sizeof(tables[0]); t++) {
+		for (op = CHILD_OP_SYSCALL + 1;
+		     op < NR_CHILD_OP_TYPES; op++) {
+			if (tables[t].values[op] == 0)
+				continue;
+			snprintf(metric, sizeof(metric), "%s",
+				 alt_op_name((enum child_op_type)op));
+			stat_row(tables[t].group, metric,
+				 tables[t].values[op]);
+		}
 	}
 }
 
@@ -474,6 +513,7 @@ void dump_stats_childop_ranked_tables(void)
 	dump_stats_render_childop_data_path();
 	dump_stats_render_childop_setup_bound_permille();
 	dump_stats_render_childop_data_path_cold_permille();
+	dump_stats_render_childop_counter_runs();
 	dump_stats_render_childop_missing_producer();
 	dump_stats_render_childop_latch_reason();
 	dump_stats_render_childop_would_demote();

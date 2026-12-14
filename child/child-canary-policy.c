@@ -78,11 +78,11 @@ static bool op_is_in_table(enum child_op_type op,
  *
  * Active CANARYING is not interrupted -- the canary picker filters
  * NEW picks only, and the dedicated slot a window runs on skips the
- * normal picker, so a window cannot be starved by a drain that arms
- * mid-window.  Letting the in-flight window close naturally avoids
- * polluting the op's window counters with a forced mid-window kill,
- * and the slot's contribution to pid pressure is already bounded by
- * the existing window budget. */
+ * normal picker, so a counter window's judged runs cannot be
+ * starved by a drain that arms mid-window.  Letting the in-flight
+ * window close naturally avoids polluting the op's window counters
+ * with a forced mid-window kill, and the slot's contribution to pid
+ * pressure is already bounded by the existing window budget. */
 bool fork_pressure_should_suppress(enum child_op_type op)
 {
 	unsigned long until;

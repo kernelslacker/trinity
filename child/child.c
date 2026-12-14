@@ -868,17 +868,14 @@ void child_process(struct childdata *child, int childno)
 		if (watch_taint)
 			tainted_before = child->last_tainted;
 
-		/* Per-childop KCOV bracket.  Wraps op_fn (and the
-		 * run_sequence_chain fallthrough, which is itself ruled
-		 * out by op_uses_outer_bracket for CHILD_OP_SYSCALL) so
-		 * the post-call collect attributes only this dispatch's
-		 * new edges to childop_edges_clean[].  The is_alt_op
-		 * pre-check is implicit: op_uses_outer_bracket gates
-		 * out CHILD_OP_SYSCALL, whose per-syscall brackets
-		 * would drain the trace buffer before the outer collect
-		 * sees it.  Default --childop-kcov-attribution=off
-		 * short-circuits the whole block before
-		 * kcov_bracket_begin is called. */
+		/* Per-childop KCOV bracket.  Wraps op_fn so the
+		 * post-call collect attributes only this dispatch's new
+		 * edges to childop_edges_clean[].  The is_alt_op
+		 * pre-check is implicit: op_uses_outer_bracket gates out
+		 * CHILD_OP_SYSCALL, whose per-syscall brackets would drain
+		 * the trace buffer first, and the bracketless race op.
+		 * --childop-kcov-attribution=off short-circuits the whole
+		 * block before kcov_bracket_begin is called. */
 		bool bracketed = false;
 		bool cmp_bracketed = false;
 		unsigned long edges_this_call = 0;
@@ -1070,15 +1067,20 @@ void child_process(struct childdata *child, int childno)
 		 * a diagnostic so the operator can compare the noisy
 		 * discovered counter against the clean counter per op while
 		 * the bracket coverage soaks; remaining consumers (plateau
-		 * snapshot) still read childop_edges_discovered[].  Skipped
-		 * when KCOV is unavailable -- both signals require a live
-		 * kcov_shm to be meaningful. */
+		 * snapshot) still read childop_edges_discovered[].  Only
+		 * for a bracket-eligible op, though: the plateau classifier
+		 * sums calls_with_edges[], and a bracketless op with a fixed
+		 * 200 ms floor at cap-wide concurrency would let every
+		 * concurrent run claim one sibling's edge and sustain the
+		 * higher alt-op share on noise alone.  Skipped when KCOV is
+		 * unavailable -- both signals require a live kcov_shm to be
+		 * meaningful. */
 		if (have_kcov) {
 			unsigned long edges_after = __atomic_load_n(
 				&kcov_shm->coverage.edges_found, __ATOMIC_RELAXED);
 			if (bracketed && valid_op)
 				adapt_budget(op, edges_this_call);
-			if (is_alt_op) {
+			if (is_alt_op && op_uses_outer_bracket(op)) {
 				unsigned long delta = (edges_after >= edges_before)
 					? (edges_after - edges_before) : 0;
 				__atomic_fetch_add(

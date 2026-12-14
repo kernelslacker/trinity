@@ -4,8 +4,8 @@
  * One CHILDOP() row per op; consumers #define CHILDOP before
  * #include-ing this file to expand the rows into an enum, the
  * dispatch table, the string-name lookup, the outer-KCOV-bracket
- * eligibility switch, and the picker slot-table / dormant-gate
- * arrays in child-altop-pick.c.
+ * eligibility and canary-judge switches, and the picker
+ * slot-table / dormant-gate arrays in child-altop-pick.c.
  *
  * Fields:
  *   enum_name           -- fully qualified enum tag (CHILD_OP_*)
@@ -20,13 +20,18 @@
  *                          the per-call outer KCOV bracket that
  *                          publishes childop_edges_clean[op].  false
  *                          for CHILD_OP_SYSCALL (per-syscall internal
- *                          bracket).
+ *                          bracket) and for a counter-judged op, whose
+ *                          work a per-task bracket cannot see.
  *   dormant_default     -- initial value stored in the picker's
  *                          dormant_op_disabled[] slot for this op:
  *                          1 means "gated off until the canary queue
  *                          promotes it", 0 means "picker-eligible
  *                          from startup".  See dormant_op_set() /
  *                          canary_queue_tick() for the runtime flips.
+ *   judge               -- enum childop_judge: what a canary window
+ *                          promotes on.  Counters implies no outer
+ *                          bracket today; edges without one is the
+ *                          canary-ineligible path, not a verdict.
  *
  * The row order is load-bearing: it defines the numeric value of
  * every CHILD_OP_* constant AND the slot ordering of the picker
@@ -49,21 +54,21 @@
 
 #ifndef CHILDOP_SENTINEL
 #define CHILDOP_SENTINEL(enum_name, name_string) \
-	CHILDOP(enum_name, name_string, NULL, false, 0)
+	CHILDOP(enum_name, name_string, NULL, false, 0, CHILDOP_JUDGE_EDGES)
 #define _CHILDOP_SENTINEL_DEFAULT
 #endif
 
 CHILDOP_SENTINEL(CHILD_OP_SYSCALL, "syscall")
-CHILDOP(CHILD_OP_INODE_SPEWER             , "inode_spewer"               , inode_spewer               , true, 0)
-CHILDOP(CHILD_OP_PROCFS_WRITER            , "procfs_writer"              , procfs_writer              , true, 0)
-CHILDOP(CHILD_OP_XATTR_THRASH             , "xattr_thrash"               , xattr_thrash               , true, 1)
-CHILDOP(CHILD_OP_EPOLL_VOLATILITY         , "epoll_volatility"           , epoll_volatility           , true, 1)
-CHILDOP(CHILD_OP_VSOCK_TRANSPORT_CHURN    , "vsock_transport_churn"      , vsock_transport_churn      , true, 1)
-CHILDOP(CHILD_OP_RXRPC_KEY_INSTALL        , "rxrpc_key_install"          , rxrpc_key_install          , true, 1)
-CHILDOP(CHILD_OP_PAGECACHE_CANARY_CHECK   , "pagecache_canary_check"     , pagecache_canary_check     , true, 0)
-CHILDOP(CHILD_OP_PAGEMAP_WP_SCAN          , "pagemap_wp_scan"            , pagemap_wp_scan            , true, 1)
-CHILDOP(CHILD_OP_SOCKMAP_FIN              , "sockmap_fin"                , sockmap_fin                , true, 1)
-CHILDOP(CHILD_OP_IO_URING_CHURN           , "io_uring_churn"             , io_uring_churn             , true, 0)
+CHILDOP(CHILD_OP_INODE_SPEWER             , "inode_spewer"               , inode_spewer               , true, 0, CHILDOP_JUDGE_EDGES)
+CHILDOP(CHILD_OP_PROCFS_WRITER            , "procfs_writer"              , procfs_writer              , true, 0, CHILDOP_JUDGE_EDGES)
+CHILDOP(CHILD_OP_XATTR_THRASH             , "xattr_thrash"               , xattr_thrash               , true, 1, CHILDOP_JUDGE_EDGES)
+CHILDOP(CHILD_OP_EPOLL_VOLATILITY         , "epoll_volatility"           , epoll_volatility           , true, 1, CHILDOP_JUDGE_EDGES)
+CHILDOP(CHILD_OP_VSOCK_TRANSPORT_CHURN    , "vsock_transport_churn"      , vsock_transport_churn      , true, 1, CHILDOP_JUDGE_EDGES)
+CHILDOP(CHILD_OP_RXRPC_KEY_INSTALL        , "rxrpc_key_install"          , rxrpc_key_install          , true, 1, CHILDOP_JUDGE_EDGES)
+CHILDOP(CHILD_OP_PAGECACHE_CANARY_CHECK   , "pagecache_canary_check"     , pagecache_canary_check     , true, 0, CHILDOP_JUDGE_EDGES)
+CHILDOP(CHILD_OP_PAGEMAP_WP_SCAN          , "pagemap_wp_scan"            , pagemap_wp_scan            , true, 1, CHILDOP_JUDGE_EDGES)
+CHILDOP(CHILD_OP_SOCKMAP_FIN              , "sockmap_fin"                , sockmap_fin                , true, 1, CHILDOP_JUDGE_EDGES)
+CHILDOP(CHILD_OP_IO_URING_CHURN           , "io_uring_churn"             , io_uring_churn             , true, 0, CHILDOP_JUDGE_EDGES)
 
 #ifdef _CHILDOP_SENTINEL_DEFAULT
 #undef CHILDOP_SENTINEL

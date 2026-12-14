@@ -161,8 +161,10 @@ extern const unsigned int canary_risky_defer_count;
 /* Stats TU (child-canary-stats.c): shared counter-read helpers. */
 time_t monotonic_seconds(void);
 unsigned int window_iters_resolved(void);
+unsigned int window_iters_for_op(enum child_op_type op);
 unsigned long edges_for_op(enum child_op_type op);
 unsigned long invocations_for_op(enum child_op_type op);
+unsigned long judged_runs_for_op(enum child_op_type op);
 
 /* Liveness TU (child-canary-liveness.c): pid-liveness probes + teardown. */
 void kill_canary_slot_children(void);

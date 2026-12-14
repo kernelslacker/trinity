@@ -309,7 +309,11 @@ Leases bound concurrency, not wedged tasks, so `race_unreapable_debit`
 is the second half: a non-expiring count of grandchildren and tracees
 nobody could reap, decremented only on a proved reap and refusing new
 race runs at eight.  Epoch reset leaves it, and a dead child leaking a
-debit is the fail-safe direction.
+debit is the fail-safe direction.  The canary clock beside them is
+`stats.childop.judged_runs[]`, bumped only for a fork attempted past
+the cap, the debit and every other instant refusal; `bad_exits[]`
+counts the fork, prologue, signal, timeout, unreapable and bad-exit
+runs among those, never a host setup refusal.
 
 ## Per-childop feature-absent latches
 

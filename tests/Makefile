@@ -1757,11 +1757,14 @@ LDFLAGS		+= -Wl,--wrap=exit
 PARENT_SRCS	+= $(TOP)/utils/self_cgroup_paths.c
 
 # child/child-canary-state.c brings close_window_and_decide() and the
-# exits it takes, and child/child-canary-stats.c the per-op counters
-# they read; canary_window_test.c closes windows on them, faking the
-# alt-op table's bracket answer and the slot-child kill.
+# exits it takes, child/child-canary-stats.c the per-op counters they
+# read, and the picker and policy the tick that decides when a window
+# closes; canary_window_test.c closes windows on them, faking the
+# alt-op table's bracket and judge answers and the slot-child kill.
 PARENT_SRCS	+= $(TOP)/child/child-canary-state.c \
-		   $(TOP)/child/child-canary-stats.c
+		   $(TOP)/child/child-canary-stats.c \
+		   $(TOP)/child/child-canary-picker.c \
+		   $(TOP)/child/child-canary-policy.c
 FAKE_SRCS	+= canary_window_test.c
 
 # child/child-init-freeze.c brings bind_child_to_cpu(), the CPU pin a child

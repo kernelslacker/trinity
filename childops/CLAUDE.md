@@ -23,7 +23,7 @@ Each dispatched op exports a single `bool <op>(struct childdata *)`
 entry point, in one `.c` file or a small cluster behind it. Registration
 is by extern symbol through the X-macro registry in `include/childop.def`,
 which expands into the enum, the dispatch table, the name lookup, the
-outer-KCOV-bracket eligibility switch, and the picker's
+outer-KCOV-bracket eligibility switch, the canary judge, and the picker's
 slot/dormant-gate arrays. There is no path coupling: the Makefile needs a
 glob line per directory, and a new op needs a `childop.def` row.
 
@@ -43,8 +43,8 @@ glob line per directory, and a new op needs a `childop.def` row.
   dormant-0 or promoted pick to a syscall, on the deadline the child
   forked with; an active window runs on a dedicated slot and is not
   interrupted.
-- `io_uring_churn` (`childops/misc/io-uring-churn*.c`) is dormant 0 and
-  outer-bracketed, and bounds itself harder than the
+- `io_uring_churn` (`childops/misc/io-uring-churn*.c`) is dormant 0,
+  outer-bracketed and edge-judged, and bounds itself harder than the
   looping ops: no drive batch past 30 ms, every ring wait clamped to a
   45 ms invocation deadline (plus 5 ms to reap a killed helper), 8
   batches and 128 SQEs with the teardown's reserve held back. Private

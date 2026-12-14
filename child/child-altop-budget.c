@@ -39,9 +39,10 @@
  *     kcov_bracket_begin succeeded).  Calls that did not bracket
  *     leave the multiplier untouched -- a quiet "no signal this
  *     iteration" rather than a ratchet driven by sibling noise.
- *     The op permanently excluded from the bracket (CHILD_OP_SYSCALL
- *     -- see op_uses_outer_bracket) therefore stays at the unity
- *     multiplier, matching the no-KCOV degradation path.
+ *     The ops permanently excluded from the bracket (CHILD_OP_SYSCALL
+ *     and the counter-judged op -- see op_uses_outer_bracket) therefore
+ *     stay at the unity multiplier, matching the no-KCOV degradation
+ *     path, so a bracketless op sizes its own fixed budget.
  *     CHILD_OP_SYSCALL has its own cold-syscall heuristics inside
  *     kcov.c that this loop must not fight for control of the
  *     dominant ~95% path; the bracket exclusion already enforces that.

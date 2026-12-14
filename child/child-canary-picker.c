@@ -39,6 +39,15 @@
  * not misclassified as wedged. */
 #define CANARY_WEDGE_STALL_SEC	(20u * REAP_STALL_THRESHOLD_S)
 
+/* The same ceiling bounds an incomplete counter window.  Even one
+ * slot taking a full second a judged run finishes 256 in well under
+ * half of it, so what is still short at 600 s is being refused --
+ * cap, debit, an excluded customer -- not merely slow.  Half a
+ * window or more is judged on what ran; less demotes counter_stalled
+ * in close_counter_window(), and only a window with no op_fn return
+ * at all is wedged. */
+#define CANARY_COUNTER_WALL_SEC	CANARY_WEDGE_STALL_SEC
+
 /* Picker cursors.  canary_priority_cursor is the next index into
  * canary_priority_list (the per-run random shuffle, or the operator-
  * supplied override).  fifo_cursor is the last enum value picked from
@@ -255,7 +264,7 @@ static void log_plateau_edge(void)
 				__ATOMIC_ACQUIRE));
 	if (now_plateau == canary_last_plateau)
 		return;
-	output(0, "canary queue: plateau %s; effective window now %u iters\n",
+	output(0, "canary queue: plateau %s; effective edge window now %u iters (counter windows unchanged)\n",
 		now_plateau
 			? "entered, halving canary window"
 			: "lifted, restoring canary window",
@@ -267,9 +276,10 @@ void canary_queue_tick(void)
 {
 	enum child_op_type op;
 	unsigned long iters;
+	unsigned long invocation_delta;
 	unsigned long now_invocations;
-	unsigned long now_edges;
 	unsigned int budget;
+	bool counter;
 
 	if (!canary_queue_live)
 		return;
@@ -288,16 +298,36 @@ void canary_queue_tick(void)
 	if (canary_ops[op].state != CANARY_STATE_CANARYING)
 		return;
 
+	counter = op_canary_judge(op) == CHILDOP_JUDGE_COUNTERS;
 	now_invocations = invocations_for_op(op);
-	now_edges = edges_for_op(op);
-	iters = (now_invocations >= canary_ops[op].window_start_invocations)
+	invocation_delta =
+		(now_invocations >= canary_ops[op].window_start_invocations)
 		? (now_invocations - canary_ops[op].window_start_invocations) : 0;
-	budget = window_iters_resolved();
+	if (counter) {
+		unsigned long now_judged = judged_runs_for_op(op);
+
+		iters = (now_judged >= canary_ops[op].window_start_judged_runs)
+			? (now_judged - canary_ops[op].window_start_judged_runs) : 0;
+	} else {
+		iters = invocation_delta;
+	}
+	budget = window_iters_for_op(op);
 
 	/* Per-window progress line.  Emitted at -v on every tick while
 	 * CANARYING; the noise floor is bounded by the 1-s tick cadence
 	 * times canary_slots (with 1 slot -> ~1 line/sec). */
-	{
+	if (counter) {
+		unsigned long now_data = __atomic_load_n(
+			&shm->stats.childop.data_path[op], __ATOMIC_RELAXED);
+		unsigned long data =
+			(now_data >= canary_ops[op].window_start_data_path)
+			? (now_data - canary_ops[op].window_start_data_path) : 0;
+
+		output(1, "canary: %s in window %lu/%u judged runs (data_path=%lu crashes=%u)\n",
+			canary_ops[op].name, iters, budget,
+			data, canary_ops[op].window_crashes);
+	} else {
+		unsigned long now_edges = edges_for_op(op);
 		unsigned long edges = (now_edges >= canary_ops[op].window_start_edges)
 			? (now_edges - canary_ops[op].window_start_edges) : 0;
 		output(1, "canary: %s in window %lu/%u iters (edges=%lu crashes=%u)\n",
@@ -317,8 +347,14 @@ void canary_queue_tick(void)
 	 *
 	 * The deltas are read from the same shm counters
 	 * close_window_and_decide()'s shadow path uses, so the two
-	 * sites stay consistent on the broken-vs-barren distinction. */
-	{
+	 * sites stay consistent on the broken-vs-barren distinction.
+	 *
+	 * Edge ops alone: a counter-judged op's setup failure is counted
+	 * and never latched, since a host refusing one customer today
+	 * may allow it tomorrow, and its invocation-minus-setup delta
+	 * would count instant refusals as setup failures.  Its
+	 * zero-setup window demotes at the close instead. */
+	if (!counter) {
 		unsigned long now_setup_accepted = __atomic_load_n(
 			&shm->stats.childop.setup_accepted[op], __ATOMIC_RELAXED);
 		unsigned long setup_ok_delta =
@@ -339,25 +375,38 @@ void canary_queue_tick(void)
 		}
 	}
 
+	if (iters >= (unsigned long)budget) {
+		close_window_or_park(op);
+		return;
+	}
+
 	/* Wedge-stall bail-out.  invocations bumps at op_fn's return, so
 	 * a childop whose every call wedges long enough for the parent
 	 * watchdog to kill it before op_fn returns leaves iters at 0
 	 * indefinitely -- the SETUP_BROKEN branch above cannot fire
-	 * (setup_fail_delta is also 0), and the iters >= budget branch
-	 * below never reaches the threshold.  Bound the window on wall
-	 * time instead so the canary slot is not pinned on the hung op
-	 * forever and every subsequent dormant op gets its window. */
-	if (iters == 0) {
+	 * (setup_fail_delta is also 0), and the budget branch above
+	 * never reaches the threshold.  Bound the window on wall time
+	 * instead so the canary slot is not pinned on the hung op
+	 * forever and every subsequent dormant op gets its window.  An
+	 * incomplete counter window takes the same bound, but returns
+	 * with no judged runs are refusals, not a wedge, and runs that
+	 * happened are the close's to judge or call stalled. */
+	if (!counter && iters != 0)
+		return;
+	{
 		time_t now = monotonic_seconds();
 		time_t window_age = (now >= canary_ops[op].last_canary_window_start)
 			? (now - canary_ops[op].last_canary_window_start) : 0;
-		if (window_age >= (time_t)CANARY_WEDGE_STALL_SEC) {
+		time_t bound = counter ? (time_t)CANARY_COUNTER_WALL_SEC
+				       : (time_t)CANARY_WEDGE_STALL_SEC;
+
+		if (window_age < bound)
+			return;
+		if (invocation_delta == 0) {
 			leave_canarying_demote_wedged(op, window_age);
 			stage_next_or_park();
-			return;
+		} else {
+			close_window_or_park(op);
 		}
 	}
-
-	if (iters >= (unsigned long)budget)
-		close_window_or_park(op);
 }

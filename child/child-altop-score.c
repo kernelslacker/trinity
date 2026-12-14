@@ -34,7 +34,7 @@
 void childop_outcome_snapshot(enum child_op_type op,
 			      struct childop_outcome *out)
 {
-	unsigned long invocations, setup_accepted, discovered, clean;
+	unsigned long attempts, setup_accepted, discovered, clean;
 
 	memset(out, 0, sizeof(*out));
 	out->op = op;
@@ -42,8 +42,14 @@ void childop_outcome_snapshot(enum child_op_type op,
 	if (op >= NR_CHILD_OP_TYPES)
 		return;
 
-	invocations = __atomic_load_n(&shm->stats.childop.invocations[op],
-				      __ATOMIC_RELAXED);
+	/* A counter-judged op's setup denominator is judged runs: a
+	 * cap or debit denial returned before setup was attempted, and
+	 * counting it here would rank contention as broken setup. */
+	attempts = __atomic_load_n(
+		op_canary_judge(op) == CHILDOP_JUDGE_COUNTERS
+			? &shm->stats.childop.judged_runs[op]
+			: &shm->stats.childop.invocations[op],
+		__ATOMIC_RELAXED);
 	setup_accepted = __atomic_load_n(&shm->stats.childop.setup_accepted[op],
 					 __ATOMIC_RELAXED);
 	discovered = __atomic_load_n(&shm->stats.childop.edges_discovered[op],
@@ -66,8 +72,8 @@ void childop_outcome_snapshot(enum child_op_type op,
 			&shm->stats.childop.timeout_observed[op], __ATOMIC_RELAXED);
 	out->timeout_missed = (uint32_t)__atomic_load_n(
 			&shm->stats.childop.timeout_missed[op], __ATOMIC_RELAXED);
-	out->setup_failures = (invocations > setup_accepted)
-		? (uint32_t)(invocations - setup_accepted) : 0;
+	out->setup_failures = (attempts > setup_accepted)
+		? (uint32_t)(attempts - setup_accepted) : 0;
 	out->taint_transition = __atomic_load_n(
 			&shm->stats.childop.taint_transitions[op], __ATOMIC_RELAXED) > 0;
 }
@@ -297,6 +303,7 @@ static bool score_row_compute(enum child_op_type op, struct score_row *r)
 {
 	struct childop_outcome rec;
 	unsigned long invocations;
+	bool counter = op_canary_judge(op) == CHILDOP_JUDGE_COUNTERS;
 
 	invocations = __atomic_load_n(
 			&shm->stats.childop.invocations[op],
@@ -327,13 +334,16 @@ static bool score_row_compute(enum child_op_type op, struct score_row *r)
 	 * ratio is undefined, so surface the raw wall_ns instead --
 	 * a "spent N ns, produced no edges at all" signal is the
 	 * worst-case utility outcome and should sort to the top
-	 * rather than being silently zeroed. */
-	r->wall_per_clean_edge = rec.clean_edges ?
-		(rec.wall_ns / rec.clean_edges) : rec.wall_ns;
+	 * rather than being silently zeroed.  A counter-judged op
+	 * is neither: no bracket credits it an edge, so zero keeps
+	 * it out of the utility table and its would-demote. */
+	r->wall_per_clean_edge = counter ? 0 :
+		rec.clean_edges ? (rec.wall_ns / rec.clean_edges)
+				: rec.wall_ns;
 	r->wedge_wall_us = __atomic_load_n(
 			&shm->stats.childop.wedge_total_us[op],
 			__ATOMIC_RELAXED);
-	r->would_demote_utility =
+	r->would_demote_utility = !counter &&
 		(r->clean_score < CHILDOP_UTIL_FLOOR) &&
 		(rec.wall_ns >= CHILDOP_UTIL_WALL_MIN);
 	r->wedges = rec.wedges;
@@ -344,7 +354,7 @@ static bool score_row_compute(enum child_op_type op, struct score_row *r)
 
 #ifdef __SANITIZE_ADDRESS__
 	{
-		unsigned long wedge_w = (rec.clean_edges == 0)
+		unsigned long wedge_w = (!counter && rec.clean_edges == 0)
 			? CHILDOP_ASAN_W_WEDGE_NOEDGE : 1UL;
 		r->asan_bad_score =
 			(unsigned long)rec.wedges * wedge_w +

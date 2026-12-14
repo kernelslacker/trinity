@@ -5,6 +5,7 @@
  * (design: Documentation/childop-canary-queue.md).  Invariant: state lives
  * entirely in parent-private static memory; runtime flips are parent-only.
  */
+#include <sched.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -33,6 +34,21 @@
  * the cause of the crash and demote it.  1 is plausibly noise; 2 in
  * a 10k-iter window is a real correlation. */
 #define CANARY_CRASH_THRESHOLD		2U
+
+/* The counter judge, cross-multiplied at the close so no subtraction
+ * of separately loaded counters can wrap.  No setup fraction of the
+ * window: five host-refused customers of six leave one perfect
+ * customer about 43 setups in 256 judged runs, so 16 absolute stops
+ * a few lucky runs without making that host unpromotable.  Two thirds
+ * of accepted setups must move causal counters, allowing overlap
+ * missed under load.  Bad exits -- prologue failures included, and
+ * pre-ready signals in the judged denominator too -- are capped at
+ * one in sixteen judged runs: one systematically broken customer of
+ * six is about 43 against a ceiling of 16, however good the rest. */
+#define CANARY_COUNTER_SETUP_MIN	16UL
+#define CANARY_COUNTER_DATA_NUMERATOR	2UL
+#define CANARY_COUNTER_DATA_DIVISOR	3UL
+#define CANARY_COUNTER_BAD_DIVISOR	16UL
 
 /* CANARY_BACKOFF_TIME lives in child-canary-internal.h -- shared with
  * the picker's DEMOTED-state backoff check. */
@@ -161,6 +177,27 @@ static const char *op_kcov_skip_reason(enum child_op_type op)
  * State transitions.
  * -------------------------------------------------------------------- */
 
+/* A counter window on one CPU can never prove two roles overlapped,
+ * so it would demote at every retry saying nothing about why.  The
+ * parent's mask is the one its children capture before any pin; say
+ * so once a run, not once a window.  An unreadable mask says nothing:
+ * the window itself is still the evidence. */
+static void note_counter_affinity(const char *name)
+{
+	static bool noted;
+	cpu_set_t mask;
+	int cpus;
+
+	if (noted || sched_getaffinity(0, sizeof(mask), &mask) != 0)
+		return;
+	cpus = CPU_COUNT(&mask);
+	if (cpus >= 2)
+		return;
+	noted = true;
+	output(0, "canary: %s cannot prove overlap: parent affinity has %d CPU(s), counter windows will demote\n",
+	       name, cpus);
+}
+
 void enter_canarying(enum child_op_type op)
 {
 	struct canary_op_state *s;
@@ -227,6 +264,13 @@ void enter_canarying(enum child_op_type op)
 		s->window_start_wall_ns = __atomic_load_n(
 			&shm->stats.childop.wall_ns[op],
 			__ATOMIC_RELAXED);
+		s->window_start_judged_runs = judged_runs_for_op(op);
+		s->window_start_data_path = __atomic_load_n(
+			&shm->stats.childop.data_path[op],
+			__ATOMIC_RELAXED);
+		s->window_start_bad_exits = __atomic_load_n(
+			&shm->stats.childop.bad_exits[op],
+			__ATOMIC_RELAXED);
 	}
 
 	/* Snapshots for the PC-trial retry gate in close_window_and_decide().
@@ -272,16 +316,27 @@ void enter_canarying(enum child_op_type op)
 	s->canary_iterations++;
 
 	/* Flip the gate so the random alt-op picker (and the dedicated-
-	 * canary-slot stamping path) starts including this op. */
-	dormant_op_set(op, false);
+	 * canary-slot stamping path) starts including this op.  Not for
+	 * a counter-judged op: dedicated stamping bypasses the gate, so
+	 * the flip would only admit it to newly forked random children,
+	 * whose judged runs would contend for its cap and whose fuzzed
+	 * state is not what the window measures.  Promotion sets the
+	 * gate active. */
+	if (op_canary_judge(op) == CHILDOP_JUDGE_EDGES)
+		dormant_op_set(op, false);
+	else
+		note_counter_affinity(s->name);
 
 	/* Per-window entry announcement.  s->canary_iterations is the
 	 * lifetime count of canary windows opened for this op (just
 	 * bumped above), so #1 is the very first canary, #2 a re-canary
 	 * after a demoted backoff, etc.  The 1/<budget> reflects in-
-	 * window iter progress, which is 1 at entry. */
-	output(0, "canary: %s entering window 1/%u iters (canary iteration #%u)\n",
-		s->name, window_iters_resolved(), s->canary_iterations);
+	 * window progress, which is 1 at entry. */
+	output(0, "canary: %s entering window 1/%u %s (canary iteration #%u)\n",
+		s->name, window_iters_for_op(op),
+		op_canary_judge(op) == CHILDOP_JUDGE_COUNTERS
+			? "judged runs" : "iters",
+		s->canary_iterations);
 
 	/* Stage the new op as the pending canary; the next respawn of a
 	 * canary slot commits it as the active op.  Force a respawn now
@@ -348,9 +403,26 @@ static const char *canary_health_verdict(const struct canary_op_state *s,
 	return "clean";
 }
 
+/* The edge demote signal.  Noisy edges are the window's accrual of
+ * sibling-attributed edges, so a reader can tell a "ran and produced
+ * nothing" close from a "ran and only saw sibling interference" one;
+ * reason-agnostic, so crash_threshold surfaces the value too. */
+static void format_edge_demote_signal(char *buf, size_t buflen,
+				      enum child_op_type op,
+				      unsigned long iters,
+				      unsigned long edges,
+				      unsigned long noisy_delta)
+{
+	snprintf(buf, buflen,
+		 "edges=%lu noisy_edges_seen=%lu crashes=%u in %lu iters",
+		 edges, noisy_delta, canary_ops[op].window_crashes, iters);
+}
+
+/* @signal is the judge's own account of the window, formatted by the
+ * caller so the transition is shared and the log names what was
+ * actually judged. */
 static void leave_canarying_promote(enum child_op_type op,
-				    unsigned long window_iters,
-				    unsigned long window_edges)
+				    const char *signal)
 {
 	struct canary_op_state *s = &canary_ops[op];
 	unsigned long corrupt_delta = 0;
@@ -370,7 +442,8 @@ static void leave_canarying_promote(enum child_op_type op,
 	s->consecutive_no_pc_bracket = 0;
 	push_promotion(op);
 
-	/* Gate stays at 0 (active).  The random picker keeps the op. */
+	/* The gate goes active: for an edge op it already was, for a
+	 * counter-judged one this is where the random picker gets it. */
 	dormant_op_set(op, false);
 
 	verdict = canary_health_verdict(s, &corrupt_delta, &deferred_delta,
@@ -382,8 +455,8 @@ static void leave_canarying_promote(enum child_op_type op,
 	 * fleet-wide (see comment on canary_op_state snapshot fields and
 	 * canary_health_verdict above), so the tag flags a window for
 	 * inspection -- it does not gate scheduling. */
-	output(0, "canary: %s promoted (window edges=%lu crashes=%u in %lu iters; health=%s corrupt_ptr_delta=%lu deferred_free_delta=%lu kcov_first_ebadf_in_window=%d; deltas are fleet-wide, not per-op attributed; effective for new children at next respawn)\n",
-		s->name, window_edges, s->window_crashes, window_iters,
+	output(0, "canary: %s promoted (%s; health=%s corrupt_ptr_delta=%lu deferred_free_delta=%lu kcov_first_ebadf_in_window=%d; deltas are fleet-wide, not per-op attributed; effective for new children at next respawn)\n",
+		s->name, signal,
 		verdict, corrupt_delta, deferred_delta,
 		ebadf_in_window ? 1 : 0);
 
@@ -401,21 +474,9 @@ static void leave_canarying_promote(enum child_op_type op,
 	}
 }
 
-/* noisy_edges_delta is the window's accrual of sibling-attributed /
- * unattributable edges (childop_edges_discovered[op] -
- * childop_edges_clean[op] delta over the window).  Surfaced in the
- * demote log so a reader can tell a "ran and produced nothing"
- * zero_edges close (clean=0, noisy=0) apart from a "ran and only saw
- * sibling interference" close (clean=0, noisy>0) -- the latter is the
- * shadow-policy PROMOTED_INTERFERENCE shape that the live decision
- * still demotes under "zero_edges".  The two outcomes warrant different
- * triage but the legacy log line collapsed them.  Reason-agnostic so
- * the crash_threshold path also surfaces the value for context. */
 static void leave_canarying_demote(enum child_op_type op,
 				   const char *reason,
-				   unsigned long window_iters,
-				   unsigned long window_edges,
-				   unsigned long noisy_edges_delta)
+				   const char *signal)
 {
 	struct canary_op_state *s = &canary_ops[op];
 
@@ -433,9 +494,8 @@ static void leave_canarying_demote(enum child_op_type op,
 	 * including this op. */
 	dormant_op_set(op, true);
 
-	output(0, "canary: %s demoted (reason: %s; edges=%lu noisy_edges_seen=%lu crashes=%u in %lu iters; backoff=%us; effective for new children at next respawn)\n",
-		s->name, reason, window_edges, noisy_edges_delta,
-		s->window_crashes, window_iters,
+	output(0, "canary: %s demoted (reason: %s; %s; backoff=%us; effective for new children at next respawn)\n",
+		s->name, reason, signal,
 		(unsigned int)CANARY_BACKOFF_TIME);
 
 	/* Same crash-signature breakdown attached to leave_canarying_promote:
@@ -850,18 +910,95 @@ static void retry_or_demote_dry_window(enum child_op_type op,
 		if (skip != NULL)
 			demote_reason = skip;
 	}
-	leave_canarying_demote(op, demote_reason, iters, edges,
-			       noisy_delta);
+	{
+		char signal[160];
+
+		format_edge_demote_signal(signal, sizeof(signal), op, iters,
+					  edges, noisy_delta);
+		leave_canarying_demote(op, demote_reason, signal);
+	}
+}
+
+/* A window delta of a shm counter a wild store can scribble, clamped
+ * so the judge's cross-multiplications cannot wrap. */
+static unsigned long counter_delta(unsigned long now, unsigned long start)
+{
+	unsigned long delta = now > start ? now - start : 0;
+
+	return delta > 100000000UL ? 100000000UL : delta;
+}
+
+/*
+ * A counter-judged window: data path against accepted setups, under
+ * a bad-exit ceiling, on the actual deltas rather than the budget,
+ * since the tick closes at the first pass past it or at its wall
+ * bound.  The wall bound may salvage half a window, never less: 128
+ * judged runs still separates one perfect customer of six from a few
+ * lucky runs, where 20 perfect runs and then a debit stall does not.
+ * No shadow tally: the bracketless recommendation would bump
+ * would_demote every window for a signal this op never claimed.  The
+ * op bumps the counters itself and the judge trusts it; causal
+ * movement clamped on read is the whole of the enforcement.
+ */
+static void close_counter_window(enum child_op_type op)
+{
+	struct canary_op_state *s = &canary_ops[op];
+	unsigned long claimed = counter_delta(judged_runs_for_op(op),
+					      s->window_start_judged_runs);
+	unsigned long setup = counter_delta(__atomic_load_n(
+		&shm->stats.childop.setup_accepted[op], __ATOMIC_RELAXED),
+		s->window_start_setup_accepted);
+	unsigned long data = counter_delta(__atomic_load_n(
+		&shm->stats.childop.data_path[op], __ATOMIC_RELAXED),
+		s->window_start_data_path);
+	unsigned long bad = counter_delta(__atomic_load_n(
+		&shm->stats.childop.bad_exits[op], __ATOMIC_RELAXED),
+		s->window_start_bad_exits);
+	char signal[160];
+
+	snprintf(signal, sizeof(signal),
+		 "window data_path=%lu setup_ok=%lu bad_exits=%lu crashes=%u in %lu judged runs",
+		 data, setup, bad, s->window_crashes, claimed);
+
+	if (s->window_crashes >= CANARY_CRASH_THRESHOLD) {
+		leave_canarying_demote(op, "crash_threshold", signal);
+		return;
+	}
+	if (claimed < window_iters_for_op(op) / 2) {
+		leave_canarying_demote(op, "counter_stalled", signal);
+		return;
+	}
+	if (setup < CANARY_COUNTER_SETUP_MIN) {
+		leave_canarying_demote(op, "counter_setup", signal);
+		return;
+	}
+	if (bad * CANARY_COUNTER_BAD_DIVISOR > claimed) {
+		leave_canarying_demote(op, "bad_exits", signal);
+		return;
+	}
+	if (data * CANARY_COUNTER_DATA_DIVISOR <
+	    setup * CANARY_COUNTER_DATA_NUMERATOR) {
+		leave_canarying_demote(op, "counter_yield", signal);
+		return;
+	}
+	leave_canarying_promote(op, signal);
 }
 
 void close_window_and_decide(enum child_op_type op)
 {
 	struct canary_op_state *s = &canary_ops[op];
-	unsigned long now_invocations = invocations_for_op(op);
-	unsigned long now_edges = edges_for_op(op);
-	unsigned long iters = (now_invocations >= s->window_start_invocations)
+	unsigned long now_invocations, now_edges, iters, edges;
+
+	if (op_canary_judge(op) == CHILDOP_JUDGE_COUNTERS) {
+		close_counter_window(op);
+		return;
+	}
+
+	now_invocations = invocations_for_op(op);
+	now_edges = edges_for_op(op);
+	iters = (now_invocations >= s->window_start_invocations)
 		? (now_invocations - s->window_start_invocations) : 0;
-	unsigned long edges = (now_edges >= s->window_start_edges)
+	edges = (now_edges >= s->window_start_edges)
 		? (now_edges - s->window_start_edges) : 0;
 
 	/* SHADOW per-window deltas for the score-driven recommended-state
@@ -921,23 +1058,31 @@ void close_window_and_decide(enum child_op_type op)
 		childop_recommended_state_name(rec));
 
 	if (s->window_crashes >= CANARY_CRASH_THRESHOLD) {
-		leave_canarying_demote(op, "crash_threshold", iters, edges,
-				       noisy_delta);
+		char signal[160];
+
+		format_edge_demote_signal(signal, sizeof(signal), op, iters,
+					  edges, noisy_delta);
+		leave_canarying_demote(op, "crash_threshold", signal);
 		return;
 	}
 
 	if (edges >= CANARY_EDGE_THRESHOLD) {
-		leave_canarying_promote(op, iters, edges);
+		char signal[160];
+
+		snprintf(signal, sizeof(signal),
+			 "window edges=%lu crashes=%u in %lu iters",
+			 edges, s->window_crashes, iters);
+		leave_canarying_promote(op, signal);
 		return;
 	}
 
 	/* Invariant: an op cannot be demoted on childop_edges_clean[]
 	 * unless it is eligible to populate it.  Ops whose dispatch
-	 * shape carries no outer KCOV bracket (CHILD_OP_SYSCALL, the
-	 * only one today, is already filtered upstream by the picker)
-	 * have a permanently zero clean-edge slot, so the zero_edges
-	 * comparison above would unconditionally false-demote them
-	 * regardless of their actual usefulness.  Route them through
+	 * shape carries no outer KCOV bracket (CHILD_OP_SYSCALL is
+	 * filtered upstream by the picker, and a counter-judged op
+	 * closed above) have a permanently zero clean-edge slot, so the
+	 * zero_edges comparison above would unconditionally false-demote
+	 * them regardless of their actual usefulness.  Route them through
 	 * the canary-ineligible exit instead. */
 	if (!op_uses_outer_bracket(op)) {
 		leave_canarying_ineligible(op, iters, edges);

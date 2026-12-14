@@ -7,6 +7,7 @@
  * the dry window -- and the shadow tally it keeps alongside.
  */
 
+#include <sched.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,11 +18,14 @@
 #include "debug.h"		/* BUG */
 #include "fake_parent.h"	/* fake_output_log */
 #include "kcov.h"		/* kcov_shm */
+#include "params.h"		/* canary_window_iters */
 #include "shm.h"
 
 /* ---------- What the state machine reaches outside its own TUs -------- */
 
-/* child/child-altop-table.c's answer for the op under test. */
+/* child/child-altop-table.c's answers, faked for the op under test
+ * alone: every other op keeps the table's shape, so a picker walk in
+ * a counter case cannot find a fleet of counter ops. */
 static bool fake_outer_bracket = true;
 static unsigned int slot_kills;
 static unsigned int promotions_pushed;
@@ -30,9 +34,24 @@ static int dormant_seen;
 
 bool op_uses_outer_bracket(enum child_op_type op)
 {
-	(void)op;
-	return fake_outer_bracket;
+	if (op == CHILD_OP_INODE_SPEWER)
+		return fake_outer_bracket;
+	return op != CHILD_OP_SYSCALL;
 }
+
+/* The same table's judge field.  Edges unless a case says otherwise,
+ * so every case that predates the counter judge is its regression
+ * proof. */
+static enum childop_judge fake_judge = CHILDOP_JUDGE_EDGES;
+
+enum childop_judge op_canary_judge(enum child_op_type op)
+{
+	return op == CHILD_OP_INODE_SPEWER ? fake_judge
+					   : CHILDOP_JUDGE_EDGES;
+}
+
+/* bind_cpu_test.c's sched_getaffinity() wrap. */
+void fake_sched_affinity(const cpu_set_t *mask);
 
 void dormant_op_set(enum child_op_type op, bool dormant)
 {
@@ -78,10 +97,12 @@ struct window {
 	unsigned long kcov_base;
 	unsigned long attempts, skipped_cmp, skipped_nested, skipped_sample;
 	unsigned long skipped_inactive;
+	unsigned long judged, data_path, bad_exits;
 	bool no_outer_bracket;
+	bool counter_judged;
 };
 
-static void close_window(const struct window *w)
+static void stage_window(const struct window *w)
 {
 	struct canary_op_state *s = &canary_ops[OP];
 	struct childop_stats *c = &shm->stats.childop;
@@ -92,6 +113,7 @@ static void close_window(const struct window *w)
 	s->name = "op";
 	s->state = CANARY_STATE_CANARYING;
 	s->window_crashes = w->crashes;
+	s->last_canary_window_start = monotonic_seconds();
 	s->total_demotions = w->prior_demotions;
 	s->consecutive_no_pc_bracket = w->retries;
 	s->window_start_invocations = BASE;
@@ -100,6 +122,12 @@ static void close_window(const struct window *w)
 	s->window_start_wedges = BASE;
 	s->window_start_setup_accepted = BASE;
 	s->window_start_wall_ns = BASE;
+	s->window_start_judged_runs = BASE;
+	s->window_start_data_path = BASE;
+	s->window_start_bad_exits = BASE;
+	/* Derived at the open as enter_canarying() derives it, so the
+	 * tick's setup-broken delta is the window's own. */
+	s->window_start_setup_failures = 0;
 	s->window_start_kcov_op_attempts = kb;
 	s->window_start_kcov_op_skipped_cmp = kb;
 	s->window_start_kcov_op_skipped_nested = kb;
@@ -113,6 +141,9 @@ static void close_window(const struct window *w)
 	c->wall_ns[OP] = BASE + w->wall_ns;
 	c->would_promote[OP] = 0;
 	c->would_demote[OP] = 0;
+	c->judged_runs[OP] = BASE + w->judged;
+	c->data_path[OP] = BASE + w->data_path;
+	c->bad_exits[OP] = BASE + w->bad_exits;
 
 	kcov_shm->childop_kcov.childop_kcov_op_attempts[OP] = kb + w->attempts;
 	kcov_shm->childop_kcov.childop_kcov_op_skipped_cmp[OP] =
@@ -125,11 +156,17 @@ static void close_window(const struct window *w)
 		w->skipped_inactive;
 
 	fake_outer_bracket = !w->no_outer_bracket;
+	fake_judge = w->counter_judged ? CHILDOP_JUDGE_COUNTERS
+				       : CHILDOP_JUDGE_EDGES;
 	fake_output_log[0] = '\0';
 	slot_kills = 0;
 	promotions_pushed = 0;
 	dormant_seen = -1;
+}
 
+static void close_window(const struct window *w)
+{
+	stage_window(w);
 	close_window_and_decide(OP);
 }
 
@@ -287,6 +324,258 @@ static void check_shadow(void)
 		     c->would_promote[OP] == 0 && c->would_demote[OP] == 0);
 }
 
+/* ---------- The counter judge ----------------------------------------- */
+
+static void check_counter_judge(void)
+{
+	struct canary_op_state *s = &canary_ops[OP];
+	struct childop_stats *c = &shm->stats.childop;
+
+	/* One perfect customer of six, the rest host-refused, under
+	 * 10000 invocations of instant refusals: about 43 setups in
+	 * 256 judged runs promotes, bracketless and not retired as
+	 * ineligible, with no shadow tally for a signal it never
+	 * claimed.  An invocation fraction could never pass this. */
+	CLOSE(.invocations = 10000, .judged = 256, .setup_ok = 43,
+	      .data_path = 43, .crashes = 1, .no_outer_bracket = true,
+	      .counter_judged = true);
+	CANARY_CHECK(s->state == CANARY_STATE_PROMOTED &&
+		     dormant_seen == 0 && c->would_promote[OP] == 0 &&
+		     c->would_demote[OP] == 0 &&
+		     logged("promoted (window data_path=43 setup_ok=43 "
+			    "bad_exits=0 crashes=1 in 256 judged runs;"));
+
+	/* The absolute setup floor, either side. */
+	CLOSE(.judged = 256, .setup_ok = 16, .data_path = 16,
+	      .counter_judged = true);
+	CANARY_CHECK(s->state == CANARY_STATE_PROMOTED);
+	CLOSE(.judged = 256, .setup_ok = 15, .data_path = 15,
+	      .counter_judged = true);
+	CANARY_CHECK(s->state == CANARY_STATE_DEMOTED &&
+		     logged("demoted (reason: counter_setup;"));
+
+	/* Two thirds of accepted setups on the data path, either side. */
+	CLOSE(.judged = 256, .setup_ok = 48, .data_path = 32,
+	      .counter_judged = true);
+	CANARY_CHECK(s->state == CANARY_STATE_PROMOTED);
+	CLOSE(.judged = 256, .setup_ok = 48, .data_path = 31,
+	      .counter_judged = true);
+	CANARY_CHECK(s->state == CANARY_STATE_DEMOTED &&
+		     logged("demoted (reason: counter_yield;"));
+
+	/* One bad exit in sixteen judged runs, either side.  The bad
+	 * runs are pre-ready, in neither setup nor data: a ceiling
+	 * over setup alone would demote the first window too. */
+	CLOSE(.judged = 256, .setup_ok = 43, .data_path = 43,
+	      .bad_exits = 16, .counter_judged = true);
+	CANARY_CHECK(s->state == CANARY_STATE_PROMOTED);
+	CLOSE(.judged = 256, .setup_ok = 43, .data_path = 43,
+	      .bad_exits = 17, .counter_judged = true);
+	CANARY_CHECK(s->state == CANARY_STATE_DEMOTED &&
+		     logged("demoted (reason: bad_exits;"));
+
+	/* Five good customers and one whose prologue always fails:
+	 * the broken one accepted setup and the data ratio passes, so
+	 * only counting prologue failure as bad catches it.  Three
+	 * accepted with one broken, the rest refused, likewise. */
+	CLOSE(.judged = 256, .setup_ok = 256, .data_path = 213,
+	      .bad_exits = 43, .counter_judged = true);
+	CANARY_CHECK(s->state == CANARY_STATE_DEMOTED &&
+		     logged("demoted (reason: bad_exits;"));
+	CLOSE(.judged = 256, .setup_ok = 129, .data_path = 86,
+	      .bad_exits = 43, .counter_judged = true);
+	CANARY_CHECK(s->state == CANARY_STATE_DEMOTED &&
+		     logged("demoted (reason: bad_exits;"));
+
+	/* The child's own crashes outrank a good window, and edges say
+	 * nothing either way. */
+	CLOSE(.judged = 256, .setup_ok = 256, .data_path = 256,
+	      .crashes = 2, .counter_judged = true);
+	CANARY_CHECK(s->state == CANARY_STATE_DEMOTED &&
+		     logged("demoted (reason: crash_threshold;"));
+	CLOSE(.judged = 256, .setup_ok = 256, .data_path = 10,
+	      .clean = 1000, .counter_judged = true);
+	CANARY_CHECK(s->state == CANARY_STATE_DEMOTED &&
+		     logged("demoted (reason: counter_yield;"));
+	CLOSE(.judged = 256, .setup_ok = 256, .data_path = 256,
+	      .clean = 0, .counter_judged = true);
+	CANARY_CHECK(s->state == CANARY_STATE_PROMOTED);
+}
+
+static void check_counter_window_length(void)
+{
+	unsigned int saved = canary_window_iters;
+
+	canary_window_iters = 10000;
+	kcov_shm->plateau.plateau_active = true;
+	fake_judge = CHILDOP_JUDGE_COUNTERS;
+	CANARY_CHECK(window_iters_for_op(OP) == 256);
+	fake_judge = CHILDOP_JUDGE_EDGES;
+	CANARY_CHECK(window_iters_for_op(OP) == 5000);
+	canary_window_iters = 1000000;
+	kcov_shm->plateau.plateau_active = false;
+	fake_judge = CHILDOP_JUDGE_COUNTERS;
+	CANARY_CHECK(window_iters_for_op(OP) == 256);
+	fake_judge = CHILDOP_JUDGE_EDGES;
+	CANARY_CHECK(window_iters_for_op(OP) == 1000000);
+	canary_window_iters = saved;
+}
+
+/* Entering a counter window leaves the dormant gate alone, so only
+ * the dedicated slots run it; an edge op still flips it. */
+static void check_counter_entry(void)
+{
+	struct canary_op_state *s = &canary_ops[OP];
+	cpu_set_t one_cpu;
+
+	/* One CPU can never prove overlap: the first counter window
+	 * says so, a retry does not repeat it. */
+	CPU_ZERO(&one_cpu);
+	CPU_SET(3, &one_cpu);
+	fake_sched_affinity(&one_cpu);
+
+	memset(s, 0, sizeof(*s));
+	s->op = OP;
+	s->name = "op";
+	fake_judge = CHILDOP_JUDGE_COUNTERS;
+	dormant_seen = -1;
+	slot_kills = 0;
+	fake_output_log[0] = '\0';
+	enter_canarying(OP);
+	CANARY_CHECK(s->state == CANARY_STATE_CANARYING &&
+		     dormant_seen == -1 && slot_kills == 1 &&
+		     logged("cannot prove overlap: parent affinity has "
+			    "1 CPU(s)") &&
+		     logged("entering window 1/256 judged runs"));
+
+	memset(s, 0, sizeof(*s));
+	s->op = OP;
+	s->name = "op";
+	fake_output_log[0] = '\0';
+	enter_canarying(OP);
+	CANARY_CHECK(!logged("cannot prove overlap"));
+	fake_sched_affinity(NULL);
+
+	memset(s, 0, sizeof(*s));
+	s->op = OP;
+	s->name = "op";
+	fake_judge = CHILDOP_JUDGE_EDGES;
+	dormant_seen = -1;
+	enter_canarying(OP);
+	CANARY_CHECK(dormant_seen == 0);
+}
+
+/* The tick wiring the close cases cannot reach: when a counter
+ * window closes, and which demote a zero-setup one takes.  Every
+ * other op is blocked, so the picker parks instead of staging a
+ * nameless op. */
+static void stage_tick(const struct window *w)
+{
+	unsigned int i;
+
+	stage_window(w);
+	for (i = 0; i < NR_CHILD_OP_TYPES; i++) {
+		if (i != OP)
+			canary_ops[i].state = CANARY_STATE_CONFIG_BLOCKED;
+	}
+	canary_active_op_cell = OP;
+	canary_active_op_set = true;
+	canary_slots_parked = false;
+	canary_op_setup_broken[OP] = false;
+}
+
+static void check_counter_tick(void)
+{
+	static struct canary_op_state saved_ops[NR_CHILD_OP_TYPES];
+	struct canary_op_state *s = &canary_ops[OP];
+	unsigned int saved_window = canary_window_iters;
+
+	memcpy(saved_ops, canary_ops, sizeof(saved_ops));
+	canary_window_iters = 10000;
+	canary_queue_live = true;
+	canary_slots_parked = false;
+	canary_priority_cursor = 0;
+	canary_priority_list_count = 0;
+	canary_last_plateau = false;
+
+#define TICK_STAGE(...) stage_tick(&(struct window){ __VA_ARGS__ })
+	/* Instant refusals are not a clock: 10000 invocations with no
+	 * judged run neither close the window nor trip the edge
+	 * setup-broken bail, and the progress line names judged runs
+	 * and data, not edges. */
+	TICK_STAGE(.invocations = 10000, .counter_judged = true);
+	canary_queue_tick();
+	CANARY_CHECK(s->state == CANARY_STATE_CANARYING &&
+		     logged("in window 0/256 judged runs "
+			    "(data_path=0 crashes=0)"));
+
+	TICK_STAGE(.invocations = 10000, .judged = 255, .setup_ok = 43,
+		   .data_path = 43, .counter_judged = true);
+	canary_queue_tick();
+	CANARY_CHECK(s->state == CANARY_STATE_CANARYING &&
+		     logged("in window 255/256 judged runs "
+			    "(data_path=43 crashes=0)"));
+	shm->stats.childop.judged_runs[OP] = BASE + 256;
+	canary_queue_tick();
+	CANARY_CHECK(s->state == CANARY_STATE_PROMOTED &&
+		     canary_slots_parked);
+
+	/* No setup at all in 256 judged runs: a plain demote, never
+	 * the setup-broken latch a host refusal would otherwise earn. */
+	TICK_STAGE(.invocations = 10000, .judged = 256,
+		   .counter_judged = true);
+	canary_queue_tick();
+	CANARY_CHECK(s->state == CANARY_STATE_DEMOTED &&
+		     !canary_op_setup_broken[OP] &&
+		     logged("demoted (reason: counter_setup;"));
+
+	/* The wall bound.  Returns with no judged runs were refused,
+	 * not wedged; no return at all is the wedge, latch included.
+	 * Less than half a window is stalled however perfect, half is
+	 * judged on what ran -- one customer of six included. */
+	TICK_STAGE(.invocations = 10000, .counter_judged = true);
+	s->last_canary_window_start = monotonic_seconds() - 601;
+	canary_queue_tick();
+	CANARY_CHECK(s->state == CANARY_STATE_DEMOTED &&
+		     !canary_op_setup_broken[OP] &&
+		     logged("demoted (reason: counter_stalled;"));
+
+	TICK_STAGE(.counter_judged = true);
+	s->last_canary_window_start = monotonic_seconds() - 601;
+	canary_queue_tick();
+	CANARY_CHECK(s->state == CANARY_STATE_DEMOTED &&
+		     canary_op_setup_broken[OP] &&
+		     logged("WEDGED: no op_fn return"));
+
+	TICK_STAGE(.invocations = 10000, .judged = 127, .setup_ok = 127,
+		   .data_path = 127, .counter_judged = true);
+	s->last_canary_window_start = monotonic_seconds() - 601;
+	canary_queue_tick();
+	CANARY_CHECK(s->state == CANARY_STATE_DEMOTED &&
+		     logged("demoted (reason: counter_stalled;"));
+
+	TICK_STAGE(.invocations = 10000, .judged = 128, .setup_ok = 21,
+		   .data_path = 21, .counter_judged = true);
+	s->last_canary_window_start = monotonic_seconds() - 601;
+	canary_queue_tick();
+	CANARY_CHECK(s->state == CANARY_STATE_PROMOTED);
+
+	/* An edge window still bails at 500, not its budget. */
+	TICK_STAGE(.invocations = 499);
+	canary_queue_tick();
+	CANARY_CHECK(s->state == CANARY_STATE_CANARYING);
+	shm->stats.childop.invocations[OP] = BASE + 500;
+	canary_queue_tick();
+	CANARY_CHECK(s->state == CANARY_STATE_DEMOTED &&
+		     canary_op_setup_broken[OP]);
+
+#undef TICK_STAGE
+	memcpy(canary_ops, saved_ops, sizeof(saved_ops));
+	canary_window_iters = saved_window;
+	canary_queue_live = false;
+	canary_active_op_set = false;
+}
+
 void canary_window_self_check(void);
 void canary_window_self_check(void)
 {
@@ -302,6 +591,10 @@ void canary_window_self_check(void)
 	check_pc_trial_retry();
 	check_demote_reasons();
 	check_shadow();
+	check_counter_judge();
+	check_counter_window_length();
+	check_counter_entry();
+	check_counter_tick();
 
 	free(kcov_shm);
 	kcov_shm = saved_kcov;
@@ -312,4 +605,5 @@ void canary_window_self_check(void)
 	canary_pending_op_set = false;
 	canary_slots_parked = false;
 	fake_outer_bracket = true;
+	fake_judge = CHILDOP_JUDGE_EDGES;
 }

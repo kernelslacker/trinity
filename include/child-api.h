@@ -94,6 +94,20 @@ struct sentinel_reading {
 };
 
 /*
+ * What a canary window is judged on.  Edges are the clean outer-
+ * bracket count.  Counters are for an op whose work no bracket of the
+ * calling task can see -- kcov is per task, so a grandchild's threads
+ * leave the bracket fork, poll and wait -- judged instead on the
+ * data-path and bad-exit counters the op itself bumps, over a window
+ * sized to its cost.  The .def has no include guard and cannot define
+ * this itself.
+ */
+enum childop_judge {
+	CHILDOP_JUDGE_EDGES,
+	CHILDOP_JUDGE_COUNTERS,
+};
+
+/*
  * enum child_op_type -- generated from include/childop.def.  Row order
  * in the .def file is load-bearing: it fixes the numeric value of
  * every CHILD_OP_* constant.  CHILD_OP_SYSCALL is the first row and
@@ -102,7 +116,7 @@ struct sentinel_reading {
  * count sentinel.
  */
 enum child_op_type {
-#define CHILDOP(enum_name, name_string, dispatch_fn, uses_outer_bracket, dormant_default) \
+#define CHILDOP(enum_name, name_string, dispatch_fn, uses_outer_bracket, dormant_default, judge) \
 	enum_name,
 #include "childop.def"
 #undef CHILDOP
@@ -246,11 +260,16 @@ enum child_op_type alt_op_lookup_by_name(const char *name);
 /* Structural predicate: does this op participate in the per-call outer
  * KCOV bracket that publishes childop_edges_clean[op]?  Returns false
  * for ops whose dispatch shape cannot carry the bracket
- * (CHILD_OP_SYSCALL today); such an op's clean-edge slot stays at zero
- * regardless of attribution mode, so any consumer that reads
- * childop_edges_clean[op] to derive a yield signal must gate the read
- * on this predicate (see canary queue close_window). */
+ * (CHILD_OP_SYSCALL, and the counter-judged race grandchild, whose
+ * threads a per-task bracket cannot see); such an op's clean-edge
+ * slot stays at zero regardless of attribution mode, so any consumer
+ * that reads childop_edges_clean[op] to derive a yield signal must
+ * gate the read on this predicate (see canary queue close_window). */
 bool op_uses_outer_bracket(enum child_op_type op);
+
+/* The judge field of the op's childop.def row.  An unknown op reads
+ * as edges, the behaviour every op had before the field existed. */
+enum childop_judge op_canary_judge(enum child_op_type op);
 
 /* ---- Canary queue (child-canary-*.c) -------------------------------
  *
@@ -409,7 +428,7 @@ struct canary_op_state {
 	unsigned long window_start_kcov_first_ebadf_op_nr;
 
 	/* Per-window snapshots for the SHADOW recommended-state computation
-	 * (see enum childop_recommended_state).  The live decision in
+	 * (see enum childop_recommended_state).  The live edge decision in
 	 * close_window_and_decide() runs off the clean-edge delta only and
 	 * is unaffected; these snapshots feed the parallel score-driven
 	 * recommendation that bumps childop_would_demote[] / childop_would_
@@ -423,6 +442,15 @@ struct canary_op_state {
 						 * open; close - open is the per-window wall delta
 						 * reported in the canary_shadow line.  Telemetry
 						 * only, no live decision reads it. */
+
+	/* The counter judge's snapshots, taken for every op so no
+	 * branch has to stay true: judged runs, the window's clock
+	 * and its bad-exit denominator, the data path it promotes
+	 * on against window_start_setup_accepted, and the bad exits
+	 * that ceiling it. */
+	unsigned long window_start_judged_runs;
+	unsigned long window_start_data_path;
+	unsigned long window_start_bad_exits;
 
 	/* cumulative diagnostics */
 	unsigned int  canary_iterations;	/* lifetime windows entered */
@@ -580,7 +608,7 @@ bool random_syscall_step_biased(struct childdata *child,
  * prototype here; no manual edit needed.
  */
 #define CHILDOP_SENTINEL(enum_name, name_string)	/* no dispatch fn */
-#define CHILDOP(enum_name, name_string, dispatch_fn, uses_outer_bracket, dormant_default) \
+#define CHILDOP(enum_name, name_string, dispatch_fn, uses_outer_bracket, dormant_default, judge) \
 	bool dispatch_fn(struct childdata *);
 #include "childop.def"
 #undef CHILDOP

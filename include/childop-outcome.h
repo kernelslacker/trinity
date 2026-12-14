@@ -97,8 +97,9 @@ enum frontier_pick_regime {
  *   wedges            shm->stats.childop.wedge_count[op]
  *   timeout_observed  shm->stats.childop.timeout_observed[op]
  *   timeout_missed    shm->stats.childop.timeout_missed[op]
- *   setup_failures    shm->stats.childop.invocations[op]
- *                     - shm->stats.childop.setup_accepted[op]
+ *   setup_failures    invocations[op] - setup_accepted[op], or
+ *                     judged_runs[op] - setup_accepted[op] for a
+ *                     counter-judged op, whose refusals are not runs
  *   taint_transition  shm->stats.childop.taint_transitions[op] > 0
  *
  * Subtractions are clamped at zero: the source counters race under

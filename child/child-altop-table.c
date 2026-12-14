@@ -19,10 +19,12 @@
 /*
  * KCOV bracketing opt-in.  Read by the childop dispatcher.  The
  * per-op verdict lives in childop.def's fourth (uses_outer_bracket)
- * field; today only CHILD_OP_SYSCALL is false.  It falls through to
- * run_sequence_chain which brackets per-syscall internally; an outer
- * bracket would double-call ioctl(KCOV_ENABLE) and the kernel returns
- * -EBUSY which kcov_enable_trace currently treats as fatal.
+ * field.  CHILD_OP_SYSCALL is false: it falls through to
+ * run_sequence_chain which brackets per-syscall internally, and an
+ * outer bracket would double-call ioctl(KCOV_ENABLE) and the kernel
+ * returns -EBUSY which kcov_enable_trace currently treats as fatal.
+ * So is the counter-judged op, whose bracket would see fork, poll and
+ * wait and none of the threads that did the work.
  *
  * Kept as an accessor (rather than a lookup table) so the compiler
  * can fold the switch into a constant-time check at the call site.
@@ -33,7 +35,7 @@
 bool op_uses_outer_bracket(enum child_op_type op)
 {
 	switch (op) {
-#define CHILDOP(enum_name, name_string, dispatch_fn, uses_outer_bracket, dormant_default)	\
+#define CHILDOP(enum_name, name_string, dispatch_fn, uses_outer_bracket, dormant_default, judge)	\
 	case enum_name: return uses_outer_bracket;
 #include "childop.def"
 #undef CHILDOP
@@ -42,10 +44,22 @@ bool op_uses_outer_bracket(enum child_op_type op)
 	return true;
 }
 
+enum childop_judge op_canary_judge(enum child_op_type op)
+{
+	switch (op) {
+#define CHILDOP(enum_name, name_string, dispatch_fn, uses_outer_bracket, dormant_default, judge)	\
+	case enum_name: return judge;
+#include "childop.def"
+#undef CHILDOP
+	case NR_CHILD_OP_TYPES:		break;
+	}
+	return CHILDOP_JUDGE_EDGES;
+}
+
 const char *alt_op_name(enum child_op_type op)
 {
 	switch (op) {
-#define CHILDOP(enum_name, name_string, dispatch_fn, uses_outer_bracket, dormant_default)	\
+#define CHILDOP(enum_name, name_string, dispatch_fn, uses_outer_bracket, dormant_default, judge)	\
 	case enum_name: return name_string;
 #include "childop.def"
 #undef CHILDOP
@@ -90,7 +104,7 @@ enum child_op_type alt_op_lookup_by_name(const char *name)
  * instead of the jump-table the compiler emits per branch site.
  */
 bool (*const op_dispatch[NR_CHILD_OP_TYPES])(struct childdata *) = {
-#define CHILDOP(enum_name, name_string, dispatch_fn, uses_outer_bracket, dormant_default)	\
+#define CHILDOP(enum_name, name_string, dispatch_fn, uses_outer_bracket, dormant_default, judge)	\
 	[enum_name] = dispatch_fn,
 #include "childop.def"
 #undef CHILDOP

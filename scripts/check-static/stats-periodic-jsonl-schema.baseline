@@ -71,6 +71,8 @@ reward_pc_edges_delta
 strategy
 
 [by_childop]
+bad_exits
+bad_exits_delta
 calls_with_edges
 calls_with_edges_delta
 canary_active
@@ -81,6 +83,8 @@ edges_discovered
 edges_discovered_delta
 invocations
 invocations_delta
+judged_runs
+judged_runs_delta
 kcov_op_attempts
 kcov_op_bracketed
 kcov_op_skipped_cmp

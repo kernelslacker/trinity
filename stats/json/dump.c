@@ -36,8 +36,10 @@ void __cold dump_stats_json(void)
 	/*
 	 * Per-childop arrays in struct stats_s indexed by NR_CHILD_OP_TYPES
 	 * (taint_transitions[], pool_race_aborted[],
-	 * childop_edges_discovered[], childop_calls_with_edges[]) are
-	 * intentionally not emitted here.
+	 * childop_edges_discovered[], childop_calls_with_edges[],
+	 * judged_runs[], bad_exits[]) are intentionally not emitted
+	 * here; the timeseries JSONL's by_childop rows carry the last
+	 * four.
 	 * The JSON schema in this function is a flat per-key mapping;
 	 * expanding any of these arrays as a nested object or array would
 	 * change the schema shape and inflate the JSON for consumers that
