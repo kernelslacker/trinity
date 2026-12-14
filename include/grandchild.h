@@ -27,6 +27,7 @@ enum race_customer_id {
 	RACE_CUSTOMER_RANDOM = 0,	/* --race-customer only, never a run */
 	RACE_CUSTOMER_MM,
 	RACE_CUSTOMER_USERFAULTFD,
+	RACE_CUSTOMER_SECCOMP,
 	NR_RACE_CUSTOMERS,
 };
 
@@ -54,6 +55,11 @@ enum race_counter {
 	RC_UFFD_EVENT_REMAP,	/* causal */
 	RC_UFFD_MUTATIONS,
 	RC_UFFD_TOUCHES,
+	RC_SECCOMP_NOTIFS,	/* causal */
+	RC_SECCOMP_REWRITTEN,	/* activity: changed check-to-send, CONTINUE sent */
+	RC_SECCOMP_ADDFD,
+	RC_SECCOMP_CONTINUES,
+	RC_SECCOMP_INTERRUPTS,
 	RC_NR_COUNTERS,
 };
 

@@ -536,6 +536,7 @@ static bool refusal_allowed(enum race_customer_id id, int err)
 	}
 	switch (id) {
 	case RACE_CUSTOMER_MM:
+	case RACE_CUSTOMER_SECCOMP:
 		return err == ENOSYS;
 	case RACE_CUSTOMER_USERFAULTFD:
 		return err == ENOSYS || err == EOPNOTSUPP;
@@ -585,6 +586,11 @@ static void check_prologues(void)
 		GC_CHECK(result.report.counters[RC_UFFD_EVENT_REMOVE] >= 1);
 		GC_CHECK(result.report.counters[RC_UFFD_EVENT_UNMAP] >= 1);
 		GC_CHECK(result.report.counters[RC_UFFD_EVENT_REMAP] >= 1);
+	}
+	if (prologue(&race_seccomp_ops, &result)) {
+		GC_CHECK(result.report.counters[RC_SECCOMP_NOTIFS] >= 5);
+		GC_CHECK(result.report.counters[RC_SECCOMP_ADDFD] >= 1);
+		GC_CHECK(result.report.counters[RC_SECCOMP_CONTINUES] >= 1);
 	}
 }
 

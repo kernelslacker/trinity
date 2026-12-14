@@ -112,7 +112,7 @@ static const struct option_help option_descs[] = {
 	{ "no-deferred-free-batch", 0, "bracket every deferred-free metadata mutation with its own mprotect pair (slow; debugging)" },
 	{ "random",		'r', "pick N syscalls at random and just fuzz those" },
 	{ "reach-band", 0, "reach-banded silent-regime weight: off/shadow-only/combined (default off)" },
-	{ "race-customer", 0, "force the race_grandchild customer: random/mm/userfaultfd (default random; --ra no longer abbreviates --random, --ran and --rac do)" },
+	{ "race-customer", 0, "force the race_grandchild customer: random/mm/userfaultfd/seccomp (default random; --ra no longer abbreviates --random, --ran and --rac do)" },
 	{ "redqueen-pending-pick", 0, "retained for compatibility; no-op (accepts 'random' or 'first')" },
 	{ "show-unannotated",	 0,  "show unannotated syscalls" },
 	{ "stats",		 0,  "per-syscall errno stats on exit; write stats-timeseries-<ep>.jsonl per window" },

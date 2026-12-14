@@ -50,6 +50,12 @@ struct race_grandchild_stats {
 	unsigned long userfaultfd_event_remap;
 	unsigned long userfaultfd_mutations;
 	unsigned long userfaultfd_touches;
+	unsigned long seccomp_runs;
+	unsigned long seccomp_notifs;
+	unsigned long seccomp_rewritten;
+	unsigned long seccomp_addfd;
+	unsigned long seccomp_continues;
+	unsigned long seccomp_interrupts;
 };
 
 #endif /* _TRINITY_STATS_SUBSYS_RACE_GRANDCHILD_H */

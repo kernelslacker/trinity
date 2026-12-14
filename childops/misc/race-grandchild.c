@@ -42,6 +42,11 @@ static const size_t counter_offsets[RC_NR_COUNTERS] = {
 	[RC_UFFD_EVENT_REMAP] = offsetof(struct race_grandchild_stats, userfaultfd_event_remap),
 	[RC_UFFD_MUTATIONS] = offsetof(struct race_grandchild_stats, userfaultfd_mutations),
 	[RC_UFFD_TOUCHES] = offsetof(struct race_grandchild_stats, userfaultfd_touches),
+	[RC_SECCOMP_NOTIFS] = offsetof(struct race_grandchild_stats, seccomp_notifs),
+	[RC_SECCOMP_REWRITTEN] = offsetof(struct race_grandchild_stats, seccomp_rewritten),
+	[RC_SECCOMP_ADDFD] = offsetof(struct race_grandchild_stats, seccomp_addfd),
+	[RC_SECCOMP_CONTINUES] = offsetof(struct race_grandchild_stats, seccomp_continues),
+	[RC_SECCOMP_INTERRUPTS] = offsetof(struct race_grandchild_stats, seccomp_interrupts),
 };
 
 static unsigned long *customer_runs(enum race_customer_id id)
@@ -51,6 +56,7 @@ static unsigned long *customer_runs(enum race_customer_id id)
 	switch (id) {
 	case RACE_CUSTOMER_MM:		return &s->mm_runs;
 	case RACE_CUSTOMER_USERFAULTFD:	return &s->userfaultfd_runs;
+	case RACE_CUSTOMER_SECCOMP:	return &s->seccomp_runs;
 	default:			return &s->runs;
 	}
 }

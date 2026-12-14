@@ -448,6 +448,12 @@ stats	object
     stats.race_grandchild.userfaultfd_event_remap	u64
     stats.race_grandchild.userfaultfd_mutations	u64
     stats.race_grandchild.userfaultfd_touches	u64
+    stats.race_grandchild.seccomp_runs	u64
+    stats.race_grandchild.seccomp_notifs	u64
+    stats.race_grandchild.seccomp_rewritten	u64
+    stats.race_grandchild.seccomp_addfd	u64
+    stats.race_grandchild.seccomp_continues	u64
+    stats.race_grandchild.seccomp_interrupts	u64
   stats.rxrpc_key_install	object
     stats.rxrpc_key_install.runs	u64
     stats.rxrpc_key_install.calls	u64
