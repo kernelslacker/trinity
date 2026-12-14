@@ -2,7 +2,7 @@
  * Child-slot sizing + canary/fork-pressure childop knobs:
  *   -C children, --alt-op-children, --explorer-children,
  *   --canary-slots, --canary-window, --no-canary-queue,
- *   --canary-seed, --fork-pressure-drain.
+ *   --canary-seed, --fork-pressure-drain, --race-customer.
  */
 
 #include <limits.h>
@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "child.h"
+#include "grandchild.h"
 #include "params.h"
 #include "trinity.h"	// outputerr
 
@@ -141,6 +142,22 @@ bool parse_child_options(int opt, const char *name, char *arg)
 				(unsigned char)op;
 		}
 		free(dup);
+		return true;
+	}
+
+	if (strcmp("race-customer", name) == 0) {
+		enum race_customer_id customer;
+
+		if (strcmp(arg, "random") == 0)
+			customer = RACE_CUSTOMER_RANDOM;
+		else if (strcmp(arg, "mm") == 0)
+			customer = RACE_CUSTOMER_MM;
+		else {
+			outputerr("--race-customer: unknown customer '%s'\n",
+				  arg);
+			exit(EXIT_FAILURE);
+		}
+		__atomic_store_n(&race_customer, customer, __ATOMIC_RELAXED);
 		return true;
 	}
 

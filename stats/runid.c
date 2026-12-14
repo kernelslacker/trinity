@@ -13,6 +13,7 @@
 #include "arg-len-semantics.h"
 #include "child-api.h"
 #include "cmp_hints.h"
+#include "grandchild.h"
 #include "kcov.h"
 #include "minicorpus.h"
 #include "params.h"
@@ -463,6 +464,12 @@ static void runid_knob_manifest_render(void)
 	if (fork_pressure_drain)
 		off = runid_knob_append(buf, sizeof(buf), off,
 					"fork-pressure-drain", "on");
+	if (__atomic_load_n(&race_customer, __ATOMIC_RELAXED) !=
+	    RACE_CUSTOMER_RANDOM)
+		off = runid_knob_append(
+			buf, sizeof(buf), off, "race-customer",
+			race_customer_name(__atomic_load_n(
+				&race_customer, __ATOMIC_RELAXED)));
 
 	output(0, "run-id knobs: %s\n", off > 0 ? buf : "all defaults");
 

@@ -7,6 +7,7 @@
 
 #include <stdbool.h>
 
+#include "grandchild.h"
 #include "kcov.h"
 #include "params.h"
 #include "strategy.h"
@@ -42,14 +43,18 @@ bool user_specified_canary_slots = false;
 unsigned int canary_window_iters = 10000;
 bool canary_queue_disabled = false;
 
+/* --race-customer: one customer of the race grandchild, or a draw
+ * an invocation. */
+enum race_customer_id race_customer = RACE_CUSTOMER_RANDOM;
+
 /* Opt-in drain mode: under sustained fork() failure, temporarily stop
- * scheduling pid-heavy canary ops (the ones that fork a helper worker
- * of their own, listed in child-canary-policy.c) so the canary picker
- * stops piling new fork demand on a parent already losing the spawn
- * race.  Default off -- this only engages in a degenerate state and
- * the canary picker is not normally a contributor to fork pressure, but
- * the flag exists so an operator who sees the bail snapshot in the log
- * can re-run with the suppression in place. */
+ * scheduling pid-heavy ops (the ones that fork a worker of their own,
+ * listed in child-canary-policy.c) so neither picker piles new fork
+ * demand on a parent already losing the spawn race.  Default off --
+ * this only engages in a degenerate state and the pickers are not
+ * normally contributors to fork pressure, but the flag exists so an
+ * operator who sees the bail snapshot in the log can re-run with the
+ * suppression in place. */
 bool fork_pressure_drain = false;
 unsigned char canary_seed_override[CANARY_SEED_OVERRIDE_MAX];
 unsigned int canary_seed_override_count = 0;

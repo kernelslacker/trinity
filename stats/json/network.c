@@ -37,6 +37,9 @@ void json_emit_pidfd_fs_and_container_section(void)
 
 	json_stats_sep();
 	stat_category_emit_json(&io_uring_churn_arrays_category);
+
+	json_stats_sep();
+	stat_category_emit_json(&race_grandchild_category);
 }
 
 void json_emit_iouring_iscsi_and_net_tail_section(void)

@@ -69,6 +69,7 @@ CHILDOP(CHILD_OP_PAGECACHE_CANARY_CHECK   , "pagecache_canary_check"     , pagec
 CHILDOP(CHILD_OP_PAGEMAP_WP_SCAN          , "pagemap_wp_scan"            , pagemap_wp_scan            , true, 1, CHILDOP_JUDGE_EDGES)
 CHILDOP(CHILD_OP_SOCKMAP_FIN              , "sockmap_fin"                , sockmap_fin                , true, 1, CHILDOP_JUDGE_EDGES)
 CHILDOP(CHILD_OP_IO_URING_CHURN           , "io_uring_churn"             , io_uring_churn             , true, 0, CHILDOP_JUDGE_EDGES)
+CHILDOP(CHILD_OP_RACE_GRANDCHILD          , "race_grandchild"            , race_grandchild            , false, 1, CHILDOP_JUDGE_COUNTERS)
 
 #ifdef _CHILDOP_SENTINEL_DEFAULT
 #undef CHILDOP_SENTINEL

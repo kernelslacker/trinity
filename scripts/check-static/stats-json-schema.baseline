@@ -409,6 +409,38 @@ stats	object
     stats.io_uring_churn_arrays.teardowns	array
     stats.io_uring_churn_arrays.opcode_submitted	array
     stats.io_uring_churn_arrays.opcode_negative	array
+  stats.race_grandchild	object
+    stats.race_grandchild.runs	u64
+    stats.race_grandchild.cap_denied	u64
+    stats.race_grandchild.debit_denied	u64
+    stats.race_grandchild.seccomp_skipped	u64
+    stats.race_grandchild.abandoned_skipped	u64
+    stats.race_grandchild.excluded_skipped	u64
+    stats.race_grandchild.image_incomplete	u64
+    stats.race_grandchild.fork_failed	u64
+    stats.race_grandchild.setup_failed	u64
+    stats.race_grandchild.prologue_failed	u64
+    stats.race_grandchild.clean	u64
+    stats.race_grandchild.signalled	u64
+    stats.race_grandchild.bad_exit	u64
+    stats.race_grandchild.timed_out	u64
+    stats.race_grandchild.unreapable	u64
+    stats.race_grandchild.unreapable_debit	u64
+    stats.race_grandchild.affinity_failed	u64
+    stats.race_grandchild.setup_ns	u64
+    stats.race_grandchild.customer_ns	u64
+    stats.race_grandchild.wall_ns	u64
+    stats.race_grandchild.cpu_ns	u64
+    stats.race_grandchild.threads	u64
+    stats.race_grandchild.rounds	u64
+    stats.race_grandchild.rounds_proved	u64
+    stats.race_grandchild.regions_unmapped	u64
+    stats.race_grandchild.mm_runs	u64
+    stats.race_grandchild.mm_faults	u64
+    stats.race_grandchild.mm_copy_efault	u64
+    stats.race_grandchild.mm_mutations	u64
+    stats.race_grandchild.mm_touches	u64
+    stats.race_grandchild.mm_copies	u64
   stats.rxrpc_key_install	object
     stats.rxrpc_key_install.runs	u64
     stats.rxrpc_key_install.calls	u64

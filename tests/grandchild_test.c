@@ -2,9 +2,10 @@
  * The race grandchild harness on real forks: containment proved by a
  * tracked page that faults and an inherited fd that is gone, signal
  * state repaired after a fuzzed parent, the kill and the group
- * cleanup, the abandoned slot, and the cap and the debit.  The
- * bodies here are test bodies only; nothing bursts against the
- * kernel.
+ * cleanup, the abandoned slot, the cap and the debit, and each
+ * customer's deterministic prologue.  No bursts against the
+ * kernel: prologues are bounded, and only an allowlisted host
+ * refusal skips one, with its reason.
  */
 
 #include <errno.h>
@@ -29,6 +30,7 @@
 #include "debug.h"
 #include "fake_parent.h"
 #include "grandchild.h"
+#include "race-internal.h"
 #include "shm.h"
 #include "utils.h"
 
@@ -503,6 +505,79 @@ static enum race_body_result body_roles(struct race_ctx *ctx)
 }
 TEST_OPS(ops_roles, body_roles);
 
+/*
+ * Which setup errnos are a host refusing a customer.  Common:
+ * ENOMEM and ENOSPC (memory, shmem), EAGAIN (pids.max,
+ * RLIMIT_NPROC, vm.max_map_count), EMFILE and ENFILE (a hard NOFILE
+ * under a customer's fd floor, the system table), EPERM and EACCES
+ * (a container seccomp, an LSM, Yama).  ENOSYS is a syscall or a
+ * config the kernel has not got, where a customer has one to miss.  EINVAL is deliberately no skip: a
+ * wrong ioctl, a bad filter, a feature asked for unprobed are the
+ * bugs this suite exists to fail, and an old kernel refusing a
+ * feature with it fails here rather than hiding them.  ETIMEDOUT
+ * likewise: a prologue that cannot finish in its budget is broken
+ * or wedged, not refused.
+ */
+static bool refusal_allowed(enum race_customer_id id, int err)
+{
+	switch (err) {
+	case ENOMEM:
+	case ENOSPC:
+	case EAGAIN:
+	case EMFILE:
+	case ENFILE:
+	case EPERM:
+	case EACCES:
+		return true;
+	default:
+		break;
+	}
+	switch (id) {
+	case RACE_CUSTOMER_MM:
+		return err == ENOSYS;
+	default:
+		return false;
+	}
+}
+
+/* One customer's prologue.  An allowlisted host refusal at the
+ * customer stage is a skip with its errno, never a pass; a harness
+ * stage failing, or any other errno, is a failure.  Anything else
+ * must be clean and ready. */
+static bool prologue(const struct race_customer_ops *ops,
+		     struct grandchild_result *result)
+{
+	enum grandchild_outcome outcome = run_body(ops, NULL, 2000, result);
+
+	if (outcome == GRANDCHILD_SETUP_FAILED) {
+		printf("grandchild: %s prologue setup errno %d stage %u\n",
+		       ops->name, result->report.setup_errno,
+		       result->report.setup_stage);
+		GC_CHECK(result->report.setup_stage == GC_STAGE_CUSTOMER);
+		GC_CHECK(refusal_allowed(ops->id,
+					 result->report.setup_errno));
+		return false;
+	}
+	if (outcome != GRANDCHILD_CLEAN)
+		fprintf(stderr, "grandchild: %s prologue outcome %d signo %d "
+			"errno %d stage %u\n", ops->name, outcome,
+			result->signo, result->report.setup_errno,
+			result->report.setup_stage);
+	GC_CHECK(outcome == GRANDCHILD_CLEAN);
+	GC_CHECK(result->report.ready);
+	return true;
+}
+
+static void check_prologues(void)
+{
+	struct grandchild_result result;
+
+	if (prologue(&race_mm_ops, &result)) {
+		GC_CHECK(result.report.counters[RC_MM_FAULTS] >= 1);
+		GC_CHECK(result.report.counters[RC_MM_COPY_EFAULT] >= 1);
+	}
+}
+
 void grandchild_self_check(void);
 void grandchild_self_check(void)
 {
@@ -529,5 +604,6 @@ void grandchild_self_check(void)
 	GC_CHECK(result.report.counters[RC_MM_FAULTS] == 20);
 	GC_CHECK(result.causal_moved == (result.report.rounds_proved > 0));
 
+	check_prologues();
 	fake_parent_reset();
 }

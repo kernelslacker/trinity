@@ -79,6 +79,16 @@ bool grandchild_captured_affinity(cpu_set_t *out)
 	return CPU_COUNT(out) != 0;
 }
 
+const char *race_customer_name(enum race_customer_id id)
+{
+	switch (id) {
+	case RACE_CUSTOMER_RANDOM:	return "random";
+	case RACE_CUSTOMER_MM:		return "mm";
+	case NR_RACE_CUSTOMERS:		break;
+	}
+	return "unknown";
+}
+
 unsigned int grandchild_inflight_cap(unsigned int cpus)
 {
 	/* Four role threads per grandchild, one grandchild per eight

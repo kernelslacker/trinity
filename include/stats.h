@@ -54,6 +54,7 @@
 #include "stats/subsys/pipe_waker.h"
 #include "stats/subsys/plateau.h"
 #include "stats/subsys/procfs_writer.h"
+#include "stats/subsys/race_grandchild.h"
 #include "stats/subsys/remote_adaptive.h"
 #include "stats/subsys/rtnl-ack-oracle.h"
 #include "stats/subsys/rxrpc_key_install.h"
@@ -407,6 +408,9 @@ struct stats_s {
 
 	/* vsock_transport_churn accounting.  See stats/subsys/vsock_transport_churn.h. */
 	struct vsock_transport_churn_stats vsock_transport_churn __attribute__((aligned(64)));
+
+	/* race_grandchild accounting.  See stats/subsys/race_grandchild.h. */
+	struct race_grandchild_stats race_grandchild __attribute__((aligned(64)));
 
 	/* ---- Group D: diagnostic / parent-side / one-shot ---- */
 

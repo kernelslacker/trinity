@@ -182,8 +182,9 @@ planted includes clean '#include <sys/mman.h>
 # by vanishing.
 if [ ! -f lib/grandchild.c ] || [ ! -f lib/grandchild-containment.c ] ||
 	[ ! -f lib/grandchild-threads.c ] ||
-	[ ! -f include/grandchild-internal.h ] || [ ! -f include/grandchild.h ]; then
-	echo "FAIL: $NAME: the harness or race headers are gone"
+	[ ! -f include/grandchild-internal.h ] || [ ! -d childops/race ] ||
+	[ ! -f include/race-internal.h ] || [ ! -f include/grandchild.h ]; then
+	echo "FAIL: $NAME: the harness, customers or race headers are gone"
 	exit 1
 fi
 detect thread lib/grandchild-threads.c | grep -q pthread_create || {
@@ -206,14 +207,17 @@ while IFS= read -r srcfile; do
 	detect thread "$srcfile" >> "$hits_tmp"
 done <<< "$candidates"
 
-race_files="$(printf '%s\n' "$srcs" | grep '^childops/race/' || true)"
-[ -f include/race-internal.h ] && race_files="$race_files
-include/race-internal.h"
+race_files="$(printf '%s\n' "$srcs" | grep '^childops/race/')"
+[ -n "$race_files" ] || {
+	echo "FAIL: $NAME: no race customers listed"
+	exit 1
+}
 while IFS= read -r srcfile; do
 	[ -n "$srcfile" ] || continue
 	detect race "$srcfile" >> "$hits_tmp"
 	detect includes "$srcfile" >> "$hits_tmp"
 done <<< "$race_files
+include/race-internal.h
 include/grandchild.h"
 
 n="$(wc -l < "$hits_tmp" | tr -d ' ')"

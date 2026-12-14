@@ -24,10 +24,15 @@ struct race_ctx;
 struct race_thread;
 
 enum race_customer_id {
-	RACE_CUSTOMER_RANDOM = 0,	/* never a run */
+	RACE_CUSTOMER_RANDOM = 0,	/* --race-customer only, never a run */
 	RACE_CUSTOMER_MM,
 	NR_RACE_CUSTOMERS,
 };
+
+/* --race-customer, defined with the other parameter state. */
+extern enum race_customer_id race_customer;
+
+const char *race_customer_name(enum race_customer_id id);
 
 /*
  * Report-page counters.  A customer's causal subset (its descriptor
@@ -38,6 +43,10 @@ enum race_customer_id {
  */
 enum race_counter {
 	RC_MM_FAULTS,		/* causal: SIGSEGV/SIGBUS a toucher took */
+	RC_MM_COPY_EFAULT,	/* causal: kernel copy into a gone slot */
+	RC_MM_MUTATIONS,
+	RC_MM_TOUCHES,
+	RC_MM_COPIES,
 	RC_NR_COUNTERS,
 };
 
@@ -108,6 +117,10 @@ struct race_customer_ops {
 	const enum race_counter *causal;
 	unsigned int nr_causal;
 };
+
+/* Every customer, in enum order; the op wrapper picks from it. */
+extern const struct race_customer_ops *const race_customers[];
+extern const unsigned int nr_race_customers;
 
 struct race_ctx {
 	struct grandchild_report *report;

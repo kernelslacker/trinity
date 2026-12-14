@@ -1512,13 +1512,15 @@ FAKE_SRCS	+= rxrpc_key_install_test.c
 PARENT_SRCS	+= $(TOP)/childops/net/sockmap-fin.c
 FAKE_SRCS	+= sockmap_fin_test.c
 
-# lib/grandchild*.c bring the contained race grandchild, whose
-# containment, kill and slots grandchild_test.c runs on real forks.
-# bind_cpu_test.c runs the affinity capture in lib/grandchild.c
-# against the faked affinity calls.
+# lib/grandchild*.c bring the contained race grandchild and
+# childops/race/ its customers, whose containment, kill, slots and
+# prologues grandchild_test.c runs on real forks.
 PARENT_SRCS	+= $(TOP)/lib/grandchild.c \
 		   $(TOP)/lib/grandchild-containment.c \
-		   $(TOP)/lib/grandchild-threads.c
+		   $(TOP)/lib/grandchild-threads.c \
+		   $(TOP)/childops/race/common.c \
+		   $(TOP)/childops/race/customers.c \
+		   $(TOP)/childops/race/mm.c
 FAKE_SRCS	+= grandchild_test.c
 
 # childops/fs/procfs-writer.c brings the procfs_writer childop, whose

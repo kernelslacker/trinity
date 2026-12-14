@@ -190,6 +190,7 @@ SRCS		:= $(sort $(wildcard args/*.c)) \
 		   $(sort $(wildcard childops/net/*.c)) \
 		   $(sort $(wildcard childops/misc/*.c)) \
 		   $(sort $(wildcard childops/mm/*.c)) \
+		   $(sort $(wildcard childops/race/*.c)) \
 		   $(sort $(wildcard childops/fs/*.c)) \
 		   $(sort $(wildcard cmp_hints/*.c)) \
 		   $(sort $(wildcard dispatch/*.c)) \

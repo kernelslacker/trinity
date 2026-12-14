@@ -70,6 +70,7 @@ const struct option longopts[] = {
 	{ "quiet", no_argument, NULL, 'q' },
 	{ "random", required_argument, NULL, 'r' },
 	{ "reach-band", required_argument, NULL, 0 },
+	{ "race-customer", required_argument, NULL, 0 },
 	{ "redqueen-pending-pick", required_argument, NULL, 0 },
 	{ "blob-mutator", required_argument, NULL, 0 },
 	{ "blob-ab-mode", no_argument, NULL, 0 },

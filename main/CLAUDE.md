@@ -72,7 +72,7 @@ repeatedly calls `main_loop()`; none of this fuzzes anything itself.
   self-throttle: `fork_throttle_us` (set from cgroup memory.high
   back-pressure) sleeps before each `spawn_child()` and yields back to
   `main_loop` after one spawn so reap/drain get a turn; `fork_pressure_drain`
-  suppresses pid-heavy canary ops for 30s once 100 consecutive spawn
+  suppresses pid-heavy ops for 30s once 100 consecutive spawn
   failures accumulate.
 - **Corruption/limit detection**: `shm_is_corrupt()` checks op-count
   monotonicity, the `shm_published` mirror page, and pid sanity every tick;

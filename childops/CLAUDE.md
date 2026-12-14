@@ -34,8 +34,9 @@ glob line per directory, and a new op needs a `childop.def` row.
   200 ms wall-clock budget, both well inside the `alarm(1)` that
   `child/child.c` arms around every alt-op, so a wedged kernel path still
   trips the stall detector.
-- `vsock_transport_churn` forks (through `userns_run_in_ns()`) and
-  `io_uring_churn`'s WAITID scenario forks a helper. They are the
+- `vsock_transport_churn` forks (through `userns_run_in_ns()`),
+  `race_grandchild` forks a contained threaded grandchild an invocation,
+  and `io_uring_churn`'s WAITID scenario forks a helper. They are the
   membership of the pid-heavy suppression set
   (`child/child-canary-policy.c`); anything else that grows an inner fork
   belongs there too. The canary picker defers new windows for them during
@@ -43,6 +44,13 @@ glob line per directory, and a new op needs a `childop.def` row.
   dormant-0 or promoted pick to a syscall, on the deadline the child
   forked with; an active window runs on a dedicated slot and is not
   interrupted.
+- `race_grandchild` is bracketless and counter-judged: kcov is per task,
+  so its canary window is 256 judged runs, past every instant refusal,
+  on causal counters the customers under `race/` report over a private
+  page.  Those customers see no bookkeeping header, on the
+  grandchild-containment gate's allowlist; `misc/race-grandchild.c` is
+  the shm side of the fork, and `lib/grandchild*.c` own the harness,
+  containment and threads.
 - `io_uring_churn` (`childops/misc/io-uring-churn*.c`) is dormant 0,
   outer-bracketed and edge-judged, and bounds itself harder than the
   looping ops: no drive batch past 30 ms, every ring wait clamped to a

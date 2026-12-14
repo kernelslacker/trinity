@@ -39,6 +39,9 @@ const unsigned int canary_config_blocked_count = ARRAY_SIZE(canary_config_blocke
  * fresh netns; io_uring_churn's WAITID scenario forks a helper. */
 static const enum child_op_type canary_pid_heavy_ops[] = {
 	CHILD_OP_VSOCK_TRANSPORT_CHURN,
+	/* A fork and its threads an invocation, on top of the slot
+	 * children the canary already runs. */
+	CHILD_OP_RACE_GRANDCHILD,
 	CHILD_OP_IO_URING_CHURN,
 };
 

@@ -25,6 +25,7 @@
 #include "debug.h"		/* BUG */
 #include "domains.h"		/* parse_exclude_domains */
 #include "fake_parent.h"	/* fake_output_log */
+#include "grandchild.h"		/* race_customer */
 #include "kcov-api.h"		/* the childop kcov and cmp modes */
 #include "kcov-groups/modes.h"	/* kcov_transition_coverage_mode */
 #include "main/params/internal.h"	/* longopts, paramstr */
@@ -136,6 +137,7 @@ struct outcome {
 	char victim[2][8];
 	unsigned char verbosity;
 	unsigned long writer_watch_addr;
+	enum race_customer_id race_customer;
 };
 
 static struct outcome *out;	/* MAP_SHARED: the child fills it in */
@@ -178,6 +180,7 @@ static void record_outcome(void)
 	out->user_specified_alt_op_children = user_specified_alt_op_children;
 	out->explorer_children = explorer_children;
 	out->canary_slots = canary_slots;
+	out->race_customer = race_customer;
 	out->nr_victim_paths = nr_victim_paths;
 	for (i = 0; i < 2 && i < nr_victim_paths; i++)
 		snprintf(out->victim[i], sizeof(out->victim[i]), "%s",
@@ -270,6 +273,7 @@ static void call_parse_args(void)
 	nr_victim_paths = 0;
 	verbosity = 1;
 	writer_watch_addr = 0;
+	race_customer = RACE_CUSTOMER_RANDOM;
 	do_exclude_syscall = false;
 	biarch = false;
 	syscalls = NULL;
@@ -595,6 +599,21 @@ static void check_line_shape(void)
 	PARAMS_CHECK(parses(ARGS("-r", "5", "-x", "read")));
 	PARAMS_CHECK(refuses(ARGS("-x", "read", "-r", "5"),
 			     "-r needs to be before any -x options"));
+
+	/* The race customer is forced by name, and only by a name. */
+	PARAMS_CHECK(parses(ARGS("--race-customer=mm")) &&
+		     out->race_customer == RACE_CUSTOMER_MM);
+	PARAMS_CHECK(parses(ARGS("--race-customer=random")) &&
+		     out->race_customer == RACE_CUSTOMER_RANDOM);
+	PARAMS_CHECK(refuses(ARGS("--race-customer=io-uring"),
+			     "unknown customer 'io-uring'"));
+
+	/* It took --ra from --random: getopt_long refuses the shared
+	 * abbreviation, and one more letter either way still works. */
+	PARAMS_CHECK(refuses(ARGS("--ra=5"), "ambiguous"));
+	PARAMS_CHECK(parses(ARGS("--ran=5")));
+	PARAMS_CHECK(parses(ARGS("--rac=mm")) &&
+		     out->race_customer == RACE_CUSTOMER_MM);
 }
 
 /* ---------- Derived defaults ------------------------------------------ */

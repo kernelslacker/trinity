@@ -174,6 +174,7 @@ extern const struct stat_category nfnl_subsys_calls_category;
 extern const struct stat_category no_domains_category;
 extern const struct stat_category oracle_category;
 extern const struct stat_category parent_category;
+extern const struct stat_category race_grandchild_category;
 extern const struct stat_category vsock_transport_churn_category;
 extern const struct stat_category rtnl_ack_oracle_category;
 extern const struct stat_category rxrpc_key_install_category;

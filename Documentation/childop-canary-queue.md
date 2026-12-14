@@ -128,12 +128,18 @@ diagnostic `edges_discovered` global-delta comparator.
 ## --fork-pressure-drain
 
 Under sustained `fork()` failure (`>=100` consecutive
-`spawn_child` failures), suppress canary picks of pid-heavy ops for
-30 s so the canary picker stops piling new fork demand on a parent
-already losing the spawn race.
+`spawn_child` failures), suppress pid-heavy ops for 30 s so neither
+picker piles new fork demand on a parent already losing the spawn
+race.  The canary picker defers new windows only, so an active
+window -- a counter window's judged runs included -- is never
+interrupted; the normal picker drops a suppressed dormant-0 or
+promoted pick to a syscall, on the parent-private deadline the child
+forked with, as it reads the dormant gate.
 
-The pid-heavy set is whichever ops fork a helper of their own:
+The pid-heavy set is whichever ops fork a worker of their own:
 `vsock_transport_churn` (reaches `fork()` through
-`userns_run_in_ns()`).  It is declared in
-`child/child-canary-policy.c`; an op that grows an inner fork belongs
-there too.  Default off; opt-in only.
+`userns_run_in_ns()`), `race_grandchild` (a contained threaded
+grandchild an invocation) and `io_uring_churn` (its WAITID scenario
+forks a helper).  It is declared in `child/child-canary-policy.c`;
+an op that grows an inner fork belongs there too.  Default off;
+opt-in only.

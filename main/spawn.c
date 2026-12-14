@@ -28,14 +28,16 @@
 #include "main-internal.h"
 
 #include "kernel/fcntl.h"
-/* CLOCK_MONOTONIC second past which the canary picker may resume
- * scheduling pid-heavy ops; 0 means no suppression is in effect.
- * Parent-private (the canary picker is parent-only).  Written from
- * fork_children() when fork_pressure_failures crosses
- * FORK_PRESSURE_DRAIN_THRESHOLD and --fork-pressure-drain is set;
- * read from child-canary-policy.c via fork_pressure_drain_active().  Read
- * RELAXED -- the picker only needs eventual consistency; a one-tick
- * lag in seeing pressure raised or lifted is fine. */
+/* CLOCK_MONOTONIC second past which pid-heavy ops may be scheduled
+ * again; 0 means no suppression is in effect.  Parent-private: the
+ * canary picker reads it live in the parent, and a child's normal
+ * picker reads the copy it forked with, as it does the dormant
+ * gate.  Written from fork_children() when fork_pressure_failures
+ * crosses FORK_PRESSURE_DRAIN_THRESHOLD and --fork-pressure-drain
+ * is set; read from child-canary-policy.c via
+ * fork_pressure_drain_active().  Read RELAXED -- the pickers only
+ * need eventual consistency; a one-tick lag in seeing pressure
+ * raised or lifted is fine. */
 static unsigned long fork_pressure_active_until;
 
 /* Consecutive failed spawns in fork_children(), across calls; only a
@@ -761,7 +763,7 @@ void fork_children(void)
 							FORK_PRESSURE_DRAIN_RECOVERY_S,
 						__ATOMIC_RELAXED);
 					if (fork_pressure_failures == FORK_PRESSURE_DRAIN_THRESHOLD)
-						output(0, "main: fork-pressure drain engaged (%lu consecutive spawn failures); pid-heavy canary picks suppressed for %u s\n",
+						output(0, "main: fork-pressure drain engaged (%lu consecutive spawn failures); pid-heavy picks suppressed for %u s\n",
 							fork_pressure_failures,
 							FORK_PRESSURE_DRAIN_RECOVERY_S);
 				}
