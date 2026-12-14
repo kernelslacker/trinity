@@ -178,6 +178,8 @@ struct iou_ctx {
 	size_t arena_sz;
 	char *regbuf;		/* a few pages: locked_vm is per-user */
 	size_t regbuf_sz;
+	char *advice;		/* MADVISE's own range */
+	size_t advice_sz;
 	int fds[IOU_MAX_FDS];	/* every sacrificial fd, rings apart */
 	unsigned int nr_fds;
 	unsigned int nr_adopted;
@@ -191,13 +193,13 @@ struct iou_ctx {
 	bool teardown;		/* the budget no longer gates batches */
 	bool recycle_child;	/* an fd this child cannot contain */
 	char prefix[64];
-	char scratch[PATH_MAX + 32];
+	char scratch[PATH_MAX + 32];	/* absolute: SETXATTR knows no dirfd */
 	/* The scenario's subset, -1 for what it did not make.  All are
 	 * in fds[] too, which is what closes them. */
-	int dirfd, file, memfd;
+	int dirfd, file, tmpfile, memfd;
 	int pipe_fds[2], pipe2_fds[2];
 	int park_fds[2];	/* never written: a poll on it stays parked */
-	int eventfd, timerfd;
+	int eventfd, timerfd, epoll;
 };
 
 /* ctx is in scope at every site, NULL only before one is made. */
@@ -286,3 +288,4 @@ int iou_add_read_pattern(struct iou_ctx *ctx, struct iou_ring *ring,
 int iou_add_invalid(struct iou_ctx *ctx, struct iou_ring *ring);
 
 void iou_scenario_core(struct iou_ctx *ctx);
+void iou_scenario_fs(struct iou_ctx *ctx);

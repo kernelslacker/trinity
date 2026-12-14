@@ -10,6 +10,7 @@
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -76,7 +77,12 @@ static bool objects_ready(struct iou_ctx *ctx)
 	    ctx->pipe_fds[1] < 0 || ctx->pipe2_fds[0] < 0 ||
 	    ctx->pipe2_fds[1] < 0)
 		return false;
-	return true;
+	switch (ctx->plan.scenario) {
+	case IOU_SCEN_FS:
+		return ctx->tmpfile >= 0 && ctx->epoll >= 0;
+	default:
+		return true;
+	}
 }
 
 /* The scenario's subset, held until the rings die, or false when a
@@ -116,6 +122,14 @@ static bool make_objects(struct iou_ctx *ctx)
 	if (ctx->memfd >= 0)
 		(void)ftruncate(ctx->memfd, 65536);
 	hold(ctx, &ctx->eventfd, eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
+	if (scenario == IOU_SCEN_FS) {
+		ctx->direct_calls++;
+		hold(ctx, &ctx->tmpfile,
+		     openat(ctx->dirfd, ".", O_TMPFILE | O_RDWR | O_CLOEXEC,
+			    0600));
+		if (ctx->tmpfile >= 0)
+			(void)ftruncate(ctx->tmpfile, 65536);
+	}
 	if (scenario == IOU_SCEN_CORE) {
 		ctx->direct_calls += 2;
 		hold(ctx, &ctx->timerfd,
@@ -123,6 +137,10 @@ static bool make_objects(struct iou_ctx *ctx)
 				    TFD_NONBLOCK | TFD_CLOEXEC));
 		if (ctx->timerfd >= 0)
 			timerfd_settime(ctx->timerfd, 0, &timer, NULL);
+	}
+	if (scenario == IOU_SCEN_FS) {
+		ctx->direct_calls++;
+		hold(ctx, &ctx->epoll, epoll_create1(EPOLL_CLOEXEC));
 	}
 	return objects_ready(ctx);
 }
@@ -245,7 +263,7 @@ static bool teardown_arm(struct iou_ctx *ctx)
  * heeds fatal signals only, so nothing here frees on a timeout. */
 void iou_teardown(struct iou_ctx *ctx)
 {
-	static const char *names[] = { "f" };
+	static const char *names[] = { "f", "o2", "s", "h", "r" };
 	unsigned int i, ring_nr, unreaped = 0;
 	char name[128];
 
@@ -323,12 +341,24 @@ void iou_teardown(struct iou_ctx *ctx)
 			ctx->direct_calls++;
 			(void)unlinkat(ctx->dirfd, name, 0);
 		}
+		snprintf(name, sizeof(name), "%sd", ctx->prefix);
+		(void)unlinkat(ctx->dirfd, name, AT_REMOVEDIR);
 	}
 	for (i = 0; i < ctx->nr_fds; i++)
 		if (ctx->fds[i] >= 0)
 			close(ctx->fds[i]);
 	munmap(ctx->arena, ctx->arena_sz);
 	munmap(ctx->regbuf, ctx->regbuf_sz);
+	munmap(ctx->advice, ctx->advice_sz);
+}
+
+static enum iou_scenario pick_scenario(void)
+{
+	unsigned int draw = rnd_modulo_u32(100);
+
+	if (draw < 50)
+		return IOU_SCEN_CORE;
+	return IOU_SCEN_FS;
 }
 
 /* -x on any of the three leaves a ring that can be made but not
@@ -366,14 +396,14 @@ bool io_uring_churn(struct childdata *child)
 		return true;
 	}
 	clock_gettime(CLOCK_MONOTONIC, &ctx->start);
-	iou_plan_make(&ctx->plan, IOU_SCEN_CORE, rnd_u32(), rnd_u32(),
+	iou_plan_make(&ctx->plan, pick_scenario(), rnd_u32(), rnd_u32(),
 		      rnd_u32());
 	ctx->variant = rnd_u32();
 	ctx->generation = (uint16_t)(++iou_counter * 2654435761U >> 16);
 	iou_drive_budgets(&ctx->plan, &ctx->batch_budget, &ctx->sqe_budget);
 	ctx->rings[0].fd = ctx->rings[1].fd = -1;
-	ctx->dirfd = ctx->file = ctx->memfd = -1;
-	ctx->eventfd = ctx->timerfd = -1;
+	ctx->dirfd = ctx->file = ctx->tmpfile = ctx->memfd = -1;
+	ctx->eventfd = ctx->timerfd = ctx->epoll = -1;
 	ctx->pipe_fds[0] = ctx->pipe_fds[1] = -1;
 	ctx->pipe2_fds[0] = ctx->pipe2_fds[1] = -1;
 	ctx->park_fds[0] = ctx->park_fds[1] = -1;
@@ -382,11 +412,15 @@ bool io_uring_churn(struct childdata *child)
 	iou_ledger_init(&ctx->ledger);
 	ctx->arena_sz = 512 * 1024;
 	ctx->regbuf_sz = 32768;	/* locked_vm is per-user, not per-child */
+	ctx->advice_sz = 16384;
 	ctx->arena = mmap(NULL, ctx->arena_sz, PROT_READ | PROT_WRITE,
 			  MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 	ctx->regbuf = mmap(NULL, ctx->regbuf_sz, PROT_READ | PROT_WRITE,
 			   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	if (ctx->arena == MAP_FAILED || ctx->regbuf == MAP_FAILED) {
+	ctx->advice = mmap(NULL, ctx->advice_sz, PROT_READ | PROT_WRITE,
+			   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (ctx->arena == MAP_FAILED || ctx->regbuf == MAP_FAILED ||
+	    ctx->advice == MAP_FAILED) {
 		IOU_BUMP(setup_failed, 1);
 		goto out_free;
 	}
@@ -442,7 +476,11 @@ bool io_uring_churn(struct childdata *child)
 	if (valid_op)
 		__atomic_add_fetch(&shm->stats.childop.setup_accepted[op], 1,
 				   __ATOMIC_RELAXED);
-	iou_scenario_core(ctx);
+	switch (ctx->plan.scenario) {
+	case IOU_SCEN_CORE:	iou_scenario_core(ctx); break;
+	case IOU_SCEN_FS:	iou_scenario_fs(ctx); break;
+	default:		break;
+	}
 	iou_teardown(ctx);
 	if (valid_op && ctx->data_path)
 		__atomic_add_fetch(&shm->stats.childop.data_path[op], 1,
@@ -464,6 +502,8 @@ out_free:
 		munmap(ctx->arena, ctx->arena_sz);
 	if (ctx->regbuf != MAP_FAILED)
 		munmap(ctx->regbuf, ctx->regbuf_sz);
+	if (ctx->advice != MAP_FAILED)
+		munmap(ctx->advice, ctx->advice_sz);
 	free(ctx);
 	return true;
 }
