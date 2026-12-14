@@ -148,8 +148,8 @@ static void unix_listener(struct iou_ctx *ctx)
 }
 
 /* What the scenario cannot be itself without.  Optional objects
- * (a timerfd) are not here: their SQEs are gated where they are
- * built. */
+ * (a timerfd, an IOPOLL direct file, odd's TCP pair) are not here:
+ * their SQEs are gated where they are built. */
 static bool objects_ready(struct iou_ctx *ctx)
 {
 	if (ctx->park_fds[0] < 0 || ctx->park_fds[1] < 0)
@@ -232,6 +232,16 @@ static bool make_objects(struct iou_ctx *ctx)
 		ctx->direct_calls++;
 		hold(ctx, &ctx->epoll, epoll_create1(EPOLL_CLOEXEC));
 	}
+	if (scenario == IOU_SCEN_ODD) {
+		snprintf(name, sizeof(name), "%sdirect", ctx->prefix);
+		ctx->direct_calls++;
+		hold(ctx, &ctx->direct,
+		     openat(ctx->dirfd, name,
+			    O_CREAT | O_EXCL | O_RDWR | O_DIRECT | O_CLOEXEC,
+			    0600));
+		if (ctx->direct >= 0)
+			(void)ftruncate(ctx->direct, 65536);
+	}
 	if (scenario == IOU_SCEN_NET || scenario == IOU_SCEN_REG) {
 		ctx->direct_calls++;
 		if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK |
@@ -240,7 +250,7 @@ static bool make_objects(struct iou_ctx *ctx)
 			hold(ctx, &ctx->pair[1], fds[1]);
 		}
 	}
-	if (scenario == IOU_SCEN_NET)
+	if (scenario == IOU_SCEN_NET || scenario == IOU_SCEN_ODD)
 		tcp_pair(ctx);
 	if (scenario == IOU_SCEN_NET)
 		unix_listener(ctx);
@@ -365,7 +375,7 @@ static bool teardown_arm(struct iou_ctx *ctx)
  * heeds fatal signals only, so nothing here frees on a timeout. */
 void iou_teardown(struct iou_ctx *ctx)
 {
-	static const char *names[] = { "f", "o2", "s", "h", "r" };
+	static const char *names[] = { "f", "o2", "s", "h", "r", "direct" };
 	unsigned int i, ring_nr, unreaped = 0;
 	char name[128];
 
@@ -458,13 +468,15 @@ static enum iou_scenario pick_scenario(void)
 {
 	unsigned int draw = rnd_modulo_u32(100);
 
-	if (draw < 27)
+	if (draw < 22)
 		return IOU_SCEN_CORE;
-	if (draw < 53)
+	if (draw < 44)
 		return IOU_SCEN_FS;
-	if (draw < 80)
+	if (draw < 67)
 		return IOU_SCEN_NET;
-	return IOU_SCEN_REG;
+	if (draw < 83)
+		return IOU_SCEN_REG;
+	return IOU_SCEN_ODD;
 }
 
 /* -x on any of the three leaves a ring that can be made but not
@@ -509,7 +521,7 @@ bool io_uring_churn(struct childdata *child)
 	iou_drive_budgets(&ctx->plan, &ctx->batch_budget, &ctx->sqe_budget);
 	ctx->rings[0].fd = ctx->rings[1].fd = -1;
 	ctx->dirfd = ctx->file = ctx->tmpfile = ctx->memfd = -1;
-	ctx->unix_listener = ctx->unix_client = -1;
+	ctx->direct = ctx->unix_listener = ctx->unix_client = -1;
 	ctx->tcp_listener = ctx->tcp_client = ctx->tcp_peer = -1;
 	ctx->eventfd = ctx->timerfd = ctx->epoll = -1;
 	ctx->pipe_fds[0] = ctx->pipe_fds[1] = -1;
@@ -590,6 +602,7 @@ bool io_uring_churn(struct childdata *child)
 	case IOU_SCEN_FS:	iou_scenario_fs(ctx); break;
 	case IOU_SCEN_NET:	iou_scenario_net(ctx); break;
 	case IOU_SCEN_REG:	iou_scenario_reg(ctx); break;
+	case IOU_SCEN_ODD:	iou_scenario_odd(ctx); break;
 	default:		break;
 	}
 	iou_teardown(ctx);
