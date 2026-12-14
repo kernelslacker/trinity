@@ -20,13 +20,6 @@
 
 #include "kernel/io_uring.h"
 
-#ifndef IORING_ENTER_EXT_ARG_REG
-#define IORING_ENTER_EXT_ARG_REG	(1U << 6)
-#endif
-#ifndef IORING_ENTER_NO_IOWAIT
-#define IORING_ENTER_NO_IOWAIT		(1U << 7)
-#endif
-
 static unsigned long io_uring_enter_flags[] = {
 	IORING_ENTER_GETEVENTS, IORING_ENTER_SQ_WAKEUP,
 	IORING_ENTER_SQ_WAIT, IORING_ENTER_EXT_ARG,
@@ -51,11 +44,6 @@ struct trinity_io_uring_sqe {
 	unsigned long long addr3;
 	unsigned long long __pad2;
 };
-
-/* IORING_OP_TIMEOUT op_flags bit added in Linux v7.1 merge window. */
-#ifndef IORING_TIMEOUT_IMMEDIATE_ARG
-#define IORING_TIMEOUT_IMMEDIATE_ARG	(1U << 7)
-#endif
 
 /*
  * The ops fill_sqe() builds.  Every child writes SQEs into the one SQ ring

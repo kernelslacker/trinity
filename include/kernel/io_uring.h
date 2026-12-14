@@ -534,4 +534,255 @@ _Static_assert(sizeof(struct trinity_io_uring_zcrx_ctrl) == 72,
 #ifndef HAVE_SOCKET_URING_OP_SETSOCKOPT
 #define SOCKET_URING_OP_SETSOCKOPT	3
 #endif
+#ifndef HAVE_SOCKET_URING_OP_GETSOCKNAME
+#define SOCKET_URING_OP_GETSOCKNAME	5
+#endif
+#ifndef HAVE_IORING_OP_NOP128
+#define IORING_OP_NOP128		63
+#endif
+#ifndef HAVE_IORING_OP_URING_CMD128
+#define IORING_OP_URING_CMD128		64
+#endif
+#ifndef HAVE_IORING_MSG_DATA
+#define IORING_MSG_DATA			0
+#endif
+#ifndef HAVE_IORING_MSG_SEND_FD
+#define IORING_MSG_SEND_FD		1
+#endif
+#ifndef HAVE_IOU_PBUF_RING_MMAP
+#define IOU_PBUF_RING_MMAP		1
+#endif
+#ifndef HAVE_IORING_RESTRICTION_REGISTER_OP
+#define IORING_RESTRICTION_REGISTER_OP	0
+#endif
+#ifndef HAVE_IORING_RESTRICTION_SQE_OP
+#define IORING_RESTRICTION_SQE_OP	1
+#endif
+#ifndef HAVE_IORING_RESTRICTION_SQE_FLAGS_ALLOWED
+#define IORING_RESTRICTION_SQE_FLAGS_ALLOWED	2
+#endif
 
+/* One past IORING_OP_URING_CMD128, the last opcode this header knows.
+ * Not IORING_OP_LAST: an old uapi header stops earlier, and a table
+ * sized by it would not hold the fallback opcodes above. */
+#define TRINITY_IORING_OP_NR		65
+
+/* Per-opcode, CQE and enter flags, one guard each: they arrived in
+ * different releases, so a header can hold any prefix of them. */
+#ifndef IORING_FSYNC_DATASYNC
+#define IORING_FSYNC_DATASYNC		(1U << 0)
+#endif
+#ifndef IORING_TIMEOUT_ABS
+#define IORING_TIMEOUT_ABS		(1U << 0)
+#endif
+#ifndef IORING_TIMEOUT_UPDATE
+#define IORING_TIMEOUT_UPDATE		(1U << 1)
+#endif
+#ifndef IORING_TIMEOUT_BOOTTIME
+#define IORING_TIMEOUT_BOOTTIME		(1U << 2)
+#endif
+#ifndef IORING_TIMEOUT_ETIME_SUCCESS
+#define IORING_TIMEOUT_ETIME_SUCCESS	(1U << 5)
+#endif
+#ifndef IORING_TIMEOUT_MULTISHOT
+#define IORING_TIMEOUT_MULTISHOT	(1U << 6)
+#endif
+#ifndef IORING_TIMEOUT_IMMEDIATE_ARG
+#define IORING_TIMEOUT_IMMEDIATE_ARG	(1U << 7)
+#endif
+#ifndef IORING_POLL_ADD_MULTI
+#define IORING_POLL_ADD_MULTI		(1U << 0)
+#endif
+#ifndef IORING_POLL_UPDATE_EVENTS
+#define IORING_POLL_UPDATE_EVENTS	(1U << 1)
+#endif
+#ifndef IORING_ASYNC_CANCEL_ALL
+#define IORING_ASYNC_CANCEL_ALL		(1U << 0)
+#endif
+#ifndef IORING_ASYNC_CANCEL_FD
+#define IORING_ASYNC_CANCEL_FD		(1U << 1)
+#endif
+#ifndef IORING_ASYNC_CANCEL_ANY
+#define IORING_ASYNC_CANCEL_ANY		(1U << 2)
+#endif
+#ifndef IORING_ASYNC_CANCEL_USERDATA
+#define IORING_ASYNC_CANCEL_USERDATA	(1U << 4)
+#endif
+#ifndef IORING_ASYNC_CANCEL_OP
+#define IORING_ASYNC_CANCEL_OP		(1U << 5)
+#endif
+#ifndef IORING_RECVSEND_POLL_FIRST
+#define IORING_RECVSEND_POLL_FIRST	(1U << 0)
+#endif
+#ifndef IORING_RECV_MULTISHOT
+#define IORING_RECV_MULTISHOT		(1U << 1)
+#endif
+#ifndef IORING_SEND_ZC_REPORT_USAGE
+#define IORING_SEND_ZC_REPORT_USAGE	(1U << 3)
+#endif
+#ifndef IORING_ACCEPT_MULTISHOT
+#define IORING_ACCEPT_MULTISHOT		(1U << 0)
+#endif
+#ifndef IORING_ACCEPT_DONTWAIT
+#define IORING_ACCEPT_DONTWAIT		(1U << 1)
+#endif
+#ifndef IORING_ACCEPT_POLL_FIRST
+#define IORING_ACCEPT_POLL_FIRST	(1U << 2)
+#endif
+#ifndef IORING_FIXED_FD_NO_CLOEXEC
+#define IORING_FIXED_FD_NO_CLOEXEC	(1U << 0)
+#endif
+#ifndef IORING_NOP_INJECT_RESULT
+#define IORING_NOP_INJECT_RESULT	(1U << 0)
+#endif
+#ifndef IORING_NOP_FILE
+#define IORING_NOP_FILE			(1U << 1)
+#endif
+#ifndef IORING_NOP_FIXED_FILE
+#define IORING_NOP_FIXED_FILE		(1U << 2)
+#endif
+#ifndef IORING_NOP_FIXED_BUFFER
+#define IORING_NOP_FIXED_BUFFER		(1U << 3)
+#endif
+#ifndef IORING_NOP_TW
+#define IORING_NOP_TW			(1U << 4)
+#endif
+#ifndef IORING_NOP_CQE32
+#define IORING_NOP_CQE32		(1U << 5)
+#endif
+#ifndef IORING_CQE_F_BUFFER
+#define IORING_CQE_F_BUFFER		(1U << 0)
+#endif
+#ifndef IORING_CQE_F_MORE
+#define IORING_CQE_F_MORE		(1U << 1)
+#endif
+#ifndef IORING_CQE_F_NOTIF
+#define IORING_CQE_F_NOTIF		(1U << 3)
+#endif
+#ifndef IORING_CQE_F_SKIP
+#define IORING_CQE_F_SKIP		(1U << 5)
+#endif
+#ifndef IORING_CQE_F_32
+#define IORING_CQE_F_32			(1U << 15)
+#endif
+#ifndef IORING_CQE_BUFFER_SHIFT
+#define IORING_CQE_BUFFER_SHIFT		16
+#endif
+#ifndef IORING_SQ_CQ_OVERFLOW
+#define IORING_SQ_CQ_OVERFLOW		(1U << 1)
+#endif
+#ifndef IORING_ENTER_GETEVENTS
+#define IORING_ENTER_GETEVENTS		(1U << 0)
+#endif
+#ifndef IORING_ENTER_SQ_WAKEUP
+#define IORING_ENTER_SQ_WAKEUP		(1U << 1)
+#endif
+#ifndef IORING_ENTER_SQ_WAIT
+#define IORING_ENTER_SQ_WAIT		(1U << 2)
+#endif
+#ifndef IORING_ENTER_EXT_ARG
+#define IORING_ENTER_EXT_ARG		(1U << 3)
+#endif
+#ifndef IORING_ENTER_REGISTERED_RING
+#define IORING_ENTER_REGISTERED_RING	(1U << 4)
+#endif
+#ifndef IORING_ENTER_ABS_TIMER
+#define IORING_ENTER_ABS_TIMER		(1U << 5)
+#endif
+#ifndef IORING_ENTER_EXT_ARG_REG
+#define IORING_ENTER_EXT_ARG_REG	(1U << 6)
+#endif
+#ifndef IORING_ENTER_NO_IOWAIT
+#define IORING_ENTER_NO_IOWAIT		(1U << 7)
+#endif
+#ifndef IORING_FILE_INDEX_ALLOC
+#define IORING_FILE_INDEX_ALLOC		(~0U)
+#endif
+#ifndef IORING_REGISTER_FILES_SKIP
+#define IORING_REGISTER_FILES_SKIP	(-2)
+#endif
+#ifndef IORING_OFF_PBUF_RING
+#define IORING_OFF_PBUF_RING		0x80000000ULL
+#endif
+#ifndef IORING_OFF_PBUF_SHIFT
+#define IORING_OFF_PBUF_SHIFT		16
+#endif
+
+/* Resource-table and provided-buffer-ring layouts, mirrored for the
+ * reason at the top of this file: no sentinel says whether the
+ * installed header has them under these names. */
+struct trinity_io_uring_rsrc_register {
+	__u32	nr;
+	__u32	flags;
+	__u64	resv2;
+	__aligned_u64 data;
+	__aligned_u64 tags;
+};
+
+struct trinity_io_uring_rsrc_update {
+	__u32	offset;
+	__u32	resv;
+	__aligned_u64 data;
+};
+
+struct trinity_io_uring_buf {
+	__u64	addr;
+	__u32	len;
+	__u16	bid;
+	__u16	resv;
+};
+_Static_assert(sizeof(struct trinity_io_uring_buf) == 16,
+	       "trinity_io_uring_buf must match upstream struct io_uring_buf");
+
+/* struct open_how (<linux/openat2.h>) and its RESOLVE_BENEATH bit,
+ * for IORING_OP_OPENAT2: that header is newer than some this builds
+ * against, and the kernel reads the layout alone. */
+#define TRINITY_RESOLVE_BENEATH		0x08
+struct trinity_open_how {
+	__u64	flags;
+	__u64	mode;
+	__u64	resolve;
+};
+
+#ifndef HAVE_IORING_REGISTER_EVENTFD_ASYNC
+#define IORING_REGISTER_EVENTFD_ASYNC	7
+#endif
+#ifndef HAVE_IORING_REGISTER_PROBE
+#define IORING_REGISTER_PROBE		8
+#endif
+#ifndef HAVE_IORING_REGISTER_RESTRICTIONS
+#define IORING_REGISTER_RESTRICTIONS	11
+#endif
+#ifndef HAVE_IORING_REGISTER_ENABLE_RINGS
+#define IORING_REGISTER_ENABLE_RINGS	12
+#endif
+#ifndef HAVE_IORING_REGISTER_FILES2
+#define IORING_REGISTER_FILES2		13
+#endif
+#ifndef HAVE_IORING_REGISTER_FILES_UPDATE2
+#define IORING_REGISTER_FILES_UPDATE2	14
+#endif
+#ifndef HAVE_IORING_REGISTER_BUFFERS2
+#define IORING_REGISTER_BUFFERS2	15
+#endif
+#ifndef HAVE_IORING_REGISTER_BUFFERS_UPDATE
+#define IORING_REGISTER_BUFFERS_UPDATE	16
+#endif
+#ifndef HAVE_IORING_REGISTER_RING_FDS
+#define IORING_REGISTER_RING_FDS	20
+#endif
+#ifndef HAVE_IORING_UNREGISTER_RING_FDS
+#define IORING_UNREGISTER_RING_FDS	21
+#endif
+#ifndef HAVE_IORING_REGISTER_PBUF_RING
+#define IORING_REGISTER_PBUF_RING	22
+#endif
+#ifndef HAVE_IORING_UNREGISTER_PBUF_RING
+#define IORING_UNREGISTER_PBUF_RING	23
+#endif
+#ifndef HAVE_IORING_REGISTER_SYNC_CANCEL
+#define IORING_REGISTER_SYNC_CANCEL	24
+#endif
+#ifndef HAVE_IORING_REGISTER_FILE_ALLOC_RANGE
+#define IORING_REGISTER_FILE_ALLOC_RANGE	25
+#endif
