@@ -297,3 +297,4 @@ int iou_add_invalid(struct iou_ctx *ctx, struct iou_ring *ring);
 void iou_scenario_core(struct iou_ctx *ctx);
 void iou_scenario_fs(struct iou_ctx *ctx);
 void iou_scenario_net(struct iou_ctx *ctx);
+void iou_scenario_reg(struct iou_ctx *ctx);

@@ -1,8 +1,8 @@
 /*
- * io_uring_churn - a private ring made, driven and destroyed per
- * invocation, against sacrificial objects only: links, drains,
- * cancels against completion, and closes with work parked.
- * Transport and pure policy are siblings.
+ * io_uring_churn - a private ring or two made, driven and destroyed
+ * per invocation, against sacrificial objects only: links, drains,
+ * cancels against completion, unregisters under in-flight I/O and
+ * closes with work parked.  Transport and pure policy are siblings.
  */
 
 #include <errno.h>
@@ -167,6 +167,9 @@ static bool objects_ready(struct iou_ctx *ctx)
 		       ctx->tcp_listener >= 0 && ctx->tcp_client >= 0 &&
 		       ctx->tcp_peer >= 0 && ctx->unix_listener >= 0 &&
 		       ctx->unix_addrlen;
+	case IOU_SCEN_REG:
+		return ctx->tmpfile >= 0 && ctx->pair[0] >= 0 &&
+		       ctx->pair[1] >= 0;
 	default:
 		return true;
 	}
@@ -209,7 +212,7 @@ static bool make_objects(struct iou_ctx *ctx)
 	if (ctx->memfd >= 0)
 		(void)ftruncate(ctx->memfd, 65536);
 	hold(ctx, &ctx->eventfd, eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
-	if (scenario == IOU_SCEN_FS) {
+	if (scenario == IOU_SCEN_FS || scenario == IOU_SCEN_REG) {
 		ctx->direct_calls++;
 		hold(ctx, &ctx->tmpfile,
 		     openat(ctx->dirfd, ".", O_TMPFILE | O_RDWR | O_CLOEXEC,
@@ -229,7 +232,7 @@ static bool make_objects(struct iou_ctx *ctx)
 		ctx->direct_calls++;
 		hold(ctx, &ctx->epoll, epoll_create1(EPOLL_CLOEXEC));
 	}
-	if (scenario == IOU_SCEN_NET) {
+	if (scenario == IOU_SCEN_NET || scenario == IOU_SCEN_REG) {
 		ctx->direct_calls++;
 		if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK |
 			       SOCK_CLOEXEC, 0, fds) == 0) {
@@ -455,11 +458,13 @@ static enum iou_scenario pick_scenario(void)
 {
 	unsigned int draw = rnd_modulo_u32(100);
 
-	if (draw < 34)
+	if (draw < 27)
 		return IOU_SCEN_CORE;
-	if (draw < 67)
+	if (draw < 53)
 		return IOU_SCEN_FS;
-	return IOU_SCEN_NET;
+	if (draw < 80)
+		return IOU_SCEN_NET;
+	return IOU_SCEN_REG;
 }
 
 /* -x on any of the three leaves a ring that can be made but not
@@ -584,6 +589,7 @@ bool io_uring_churn(struct childdata *child)
 	case IOU_SCEN_CORE:	iou_scenario_core(ctx); break;
 	case IOU_SCEN_FS:	iou_scenario_fs(ctx); break;
 	case IOU_SCEN_NET:	iou_scenario_net(ctx); break;
+	case IOU_SCEN_REG:	iou_scenario_reg(ctx); break;
 	default:		break;
 	}
 	iou_teardown(ctx);
