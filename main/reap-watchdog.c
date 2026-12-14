@@ -13,6 +13,7 @@
 #include "child.h"
 #include "debug.h"
 #include "fd.h"
+#include "grandchild.h"
 #include "kcov.h"
 #include "objects.h"
 #include "params.h"
@@ -117,6 +118,7 @@ static void scream_stuck_child(struct childdata *child, int childno,
 {
 	char sigblkstr[64];
 	char wchan[128];
+	char stamp[192] = "";
 	char stackbuf[2048];
 	char filename[80];
 	ssize_t stack_n = 0;
@@ -183,13 +185,20 @@ static void scream_stuck_child(struct childdata *child, int childno,
 		opname = alt_op_name(child->op_type);
 	}
 
+	/* This unbudgeted line may be the only one a wedged race child
+	 * gets, and its grandchild is in no /proc file read here.  Only
+	 * while the op is race, as in the D-state dump. */
+	if (child->op_type == CHILD_OP_RACE_GRANDCHILD &&
+	    race_stamp_snprintf(stamp, sizeof(stamp), child) <= 0)
+		stamp[0] = '\0';
+
 	if (stack_n > 0) {
 		char *line, *save = NULL;
 
 		output(0,
-		       "STUCK CHILD: pid=%d childno=%d op=%s wedged %lds state=%c wchan=%s sigblk=%s\nkernel stack:\n",
+		       "STUCK CHILD: pid=%d childno=%d op=%s wedged %lds state=%c wchan=%s sigblk=%s%s\nkernel stack:\n",
 		       pid, childno, opname, (long)wedge_seconds, state, wchan,
-		       sigblkstr);
+		       sigblkstr, stamp);
 		/* One output() call formats at most 1KB and the stack can
 		 * fill stackbuf, so it goes out a line at a time. */
 		for (line = strtok_r(stackbuf, "\n", &save); line != NULL;
@@ -212,9 +221,9 @@ static void scream_stuck_child(struct childdata *child, int childno,
 				 n ? n : "?");
 		}
 		output(0,
-		       "STUCK CHILD: pid=%d childno=%d op=%s wedged %lds state=%c wchan=%s sigblk=%s (kernel stack unavailable%s)\n",
+		       "STUCK CHILD: pid=%d childno=%d op=%s wedged %lds state=%c wchan=%s sigblk=%s%s (kernel stack unavailable%s)\n",
 		       pid, childno, opname, (long)wedge_seconds, state, wchan,
-		       sigblkstr, errtag);
+		       sigblkstr, stamp, errtag);
 	}
 }
 

@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include "arch.h"
 #include "child.h"
+#include "grandchild.h"
 #include "kcov.h"
 #include "params.h"
 #include "pids.h"
@@ -419,6 +420,17 @@ static char *capture_child_runtime_state(size_t *out_len)
 			continue;
 		fprintf(fp, "--- child %u (pid %d) runtime state ---\n",
 			i, (int) pid);
+		/* Every live child's last stamp, not only a race op's:
+		 * a taint can be noticed after the child moved on, and
+		 * active and op_nr keep a stale one from claiming the
+		 * taint.  One bounded line beside three /proc files. */
+		{
+			char stamp[192];
+
+			if (race_stamp_snprintf(stamp, sizeof(stamp),
+						children[i]) > 0)
+				fprintf(fp, "last race stamp:%s\n", stamp);
+		}
 		slurp_proc_file(fp, pid, "stack");
 		slurp_proc_file(fp, pid, "syscall");
 		slurp_proc_file(fp, pid, "wchan");

@@ -279,6 +279,8 @@ void clean_childdata(struct childdata *child)
 	 * in child_process() at every is_alt_op dispatch. */
 	child->last_setup_op = NR_CHILD_OP_TYPES;
 	child->last_setup_op_nr = 0;
+	memset(&child->race_grandchild, 0, sizeof(child->race_grandchild));
+	child->race_grandchild.customer = -1;
 	child->fd_created = 0;
 	child->fd_closed = 0;
 	memset(child->fd_created_by_group, 0, sizeof(child->fd_created_by_group));

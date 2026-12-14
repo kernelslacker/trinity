@@ -864,6 +864,20 @@ struct childdata {
 	enum child_op_type last_setup_op;
 	unsigned long last_setup_op_nr;
 
+	/* The race grandchild this child last forked: customer, seed
+	 * and pid, stamped after the fork, so a fork failure names no
+	 * grandchild that never ran.  Only active clears on the reap,
+	 * so a taint bit noticed after the op still names the run.
+	 * Customer is -1 when none has run. */
+	struct {
+		uint32_t seq;	/* seqlock: odd while the child restamps */
+		int32_t customer;
+		uint32_t active;
+		uint64_t seed;
+		unsigned long op_nr;
+		pid_t pid;
+	} race_grandchild;
+
 	/* The actual syscall records each child uses.  Dominated by a 4 KiB
 	 * prebuffer + 128 B postbuffer used by -v rendering — only nr / a1..a6
 	 * / retval / lock / state are touched on the hot path, and those are

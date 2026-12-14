@@ -21,10 +21,13 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "child.h"
+#include "grandchild.h"
 #include "kcov.h"		/* kcov_shm */
 #include "kmsg-monitor.h"
-#include "pids.h"		/* mainpid */
+#include "pids.h"		/* mainpid, for_each_child */
 #include "pre_crash_ring.h"
+#include "shm.h"		/* children */
 #include "stats.h"
 #include "trinity.h"
 #include "utils.h"
@@ -85,6 +88,12 @@ static const char * const kmsg_triggers[] = {
 /* Poll interval while idle.  Short enough that shutdown is responsive,
  * long enough that we don't burn CPU on an idle system. */
 #define KMSG_POLL_TIMEOUT_MS 200
+
+/* Active race stamps named beside one finding.  The in-flight cap can
+ * admit more, and a killed child can leave active set until its slot
+ * is cleaned, so the banner gets a bounded sample and a count of the
+ * rest rather than a line a slot. */
+#define KMSG_RACE_STAMPS_MAX 16
 
 /*
  * Parent-side cache of the helper's pid.  Zero means no helper running
@@ -250,6 +259,44 @@ static bool rcu_dump_due(struct kmsg_follow *st)
 	return true;
 }
 
+/*
+ * Name the race grandchildren active when a finding's banner was read.
+ * A repeat WARN makes no taint delta and a grandchild is in no child's
+ * syscall ring, so without this the customer and seed are lost.  It is
+ * a bracket, not attribution: the helper polls, the kernel printed
+ * earlier, and a run can end between the active check and the render,
+ * which the stamp's own active field then says.  children[] is mapped
+ * before the helper forks; pids[] is not, so slots are named by index.
+ */
+static void kmsg_emit_race_stamps(pre_crash_emit_fn emit)
+{
+	unsigned int i, shown = 0, omitted = 0;
+
+	if (children == NULL)
+		return;
+	for_each_child(i) {
+		struct childdata *child =
+			__atomic_load_n(&children[i], __ATOMIC_ACQUIRE);
+		char stamp[192];
+
+		if (child == NULL ||
+		    __atomic_load_n(&child->race_grandchild.active,
+				    __ATOMIC_ACQUIRE) != 1)
+			continue;
+		if (race_stamp_snprintf(stamp, sizeof(stamp), child) <= 0)
+			continue;
+		if (shown == KMSG_RACE_STAMPS_MAX) {
+			omitted++;
+			continue;
+		}
+		emit("KMSG: race stamp at banner: child %u%s\n", i, stamp);
+		shown++;
+	}
+	if (omitted != 0)
+		emit("KMSG: race stamps at banner: %u more omitted\n",
+		     omitted);
+}
+
 void kmsg_follow_record(struct kmsg_follow *st, const char *body,
 			pre_crash_emit_fn emit)
 {
@@ -316,8 +363,12 @@ void kmsg_follow_record(struct kmsg_follow *st, const char *body,
 		 * rings much like the last: dump the first report of it and
 		 * ration the repeats. */
 		if (kind != KMSG_EVENT_UNKNOWN &&
-		    (kind != KMSG_RCU || rcu_dump_due(st)))
+		    (kind != KMSG_RCU || rcu_dump_due(st))) {
+			/* Before the rings: the stamps are the part
+			 * that goes stale while they print. */
+			kmsg_emit_race_stamps(emit);
 			pre_crash_ring_dump_all(emit);
+		}
 		st->follow_remaining = KMSG_FOLLOW_MAX_RECORDS;
 		return;
 	}

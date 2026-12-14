@@ -39,7 +39,8 @@ this is a directory of convenience, not a subsystem.
   unreapable debit bounding D-state tasks; simultaneous forks take
   their page-table peak before any unmap, unmeasured but for setup
   ns.  One total deadline, a post-fork budget stamp, a group kill
-  observed with WNOWAIT on every terminal path.
+  observed with WNOWAIT on every terminal path, and the seqlock race
+  stamp diagnostics read live here.
 - **userns-bootstrap.c**: `userns_run_in_ns()` has one caller, `childops/net/vsock-transport-churn.c`, which wraps its fresh-netns variant in a transient grandchild. Counters live in `shm->stats.userns_bootstrap` (`stats/subsys/userns_bootstrap.h`).
 - **publish_resource.c**: called from `fds/fds-dup.c`, `fds/fds-pool.c` (whose `pool_typed_fd()` the mount, fs_ctx, epoll, io_uring, pidfd, perf and landlock producers go through), `dispatch/pids.c`, `random_syscall/chain-subst.c`, and directly from ~20 syscall post-handlers (`syscalls/poll/eventfd.c`, `memfd_create.c`, `timerfd_create.c`, `signalfd.c`, `socket/accept.c`, `socket/socket.c`, `socket/socketcall.c`, `socket/socketpair.c`, `userfaultfd.c`, `fanotify_init.c`, `inotify_init.c`, `io_setup.c`, `bpf.c`, `keyctl.c`, `timer_create.c`, `pkey.c`, `msgget.c`, `semget.c`, `fsconfig.c`).
 - **spsc-ring.c**: embedded as the header of two typed rings — `fd-event.c`'s fd-event ring and `stats/stats-ring.c`'s stats ring (both use init/try_enqueue/drain), and `pre_crash_ring.c` uses `spsc_ring_overwrite_enqueue()` for its rolling-history snapshot buffer. Declared in `include/spsc-ring.h`, `include/pre_crash_ring.h`, `include/stats.h`.

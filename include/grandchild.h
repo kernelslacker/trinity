@@ -321,6 +321,14 @@ unsigned int grandchild_inflight_cap(unsigned int cpus);
  * task, so the abandoned-slot test plants a live pid of its own. */
 void grandchild_plant_abandoned_for_test(pid_t pid, int pidfd);
 
+/* Render @child's race stamp (" race=mm seed=0x.. pid=.. op_nr=..
+ * active=1") into @buf, or 0 for no valid stamp.  Bounded and
+ * sequence-checked, since childdata is scribbleable and the child
+ * may be restamping it: parent diagnostics and kmsg bracketing are
+ * the readers. */
+int race_stamp_snprintf(char *buf, size_t buflen,
+			const struct childdata *child);
+
 /* Non-blocking abandoned-grandchild retry for the child's periodic
  * tick, so a demoted op does not leave a zombie for the child's
  * lifetime.  No-op with no abandoned slot. */

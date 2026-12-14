@@ -1,7 +1,7 @@
 /*
  * The calling child's half of the race grandchild: admission (the
  * in-flight slots and the unreapable debit), the fork and its one
- * total deadline, the kill and reap, and the report.
+ * total deadline, the kill and reap, the report and the race stamp.
  * Containment is grandchild-containment.c, threads and alignment
  * grandchild-threads.c.
  */
@@ -425,6 +425,99 @@ static int open_pidfd(pid_t pid)
 #endif
 }
 
+/*
+ * The child's race stamp under its seqlock: odd while restamping,
+ * even and stable for a reader in another process.  Stamped only
+ * after a successful fork, so a fork failure names no grandchild
+ * that never ran, and restamped with active clear at the terminal
+ * path rather than a bare store a reader could tear against.
+ */
+static void stamp_child(struct childdata *child,
+			const struct race_customer_ops *customer,
+			uint64_t seed, pid_t pid, bool active)
+{
+	uint32_t seq;
+
+	if (child == NULL)
+		return;
+	seq = __atomic_load_n(&child->race_grandchild.seq,
+			      __ATOMIC_RELAXED) | 1;
+	__atomic_store_n(&child->race_grandchild.seq, seq,
+			 __ATOMIC_SEQ_CST);
+	__atomic_thread_fence(__ATOMIC_SEQ_CST);
+	__atomic_store_n(&child->race_grandchild.customer,
+			 (int32_t)customer->id, __ATOMIC_RELAXED);
+	__atomic_store_n(&child->race_grandchild.active, active ? 1U : 0U,
+			 __ATOMIC_RELAXED);
+	__atomic_store_n(&child->race_grandchild.seed, seed,
+			 __ATOMIC_RELAXED);
+	__atomic_store_n(&child->race_grandchild.op_nr, child->op_nr,
+			 __ATOMIC_RELAXED);
+	__atomic_store_n(&child->race_grandchild.pid, pid,
+			 __ATOMIC_RELAXED);
+	__atomic_thread_fence(__ATOMIC_RELEASE);
+	__atomic_store_n(&child->race_grandchild.seq, seq + 1,
+			 __ATOMIC_RELEASE);
+}
+
+int race_stamp_snprintf(char *buf, size_t buflen,
+			const struct childdata *child)
+{
+	unsigned int attempt;
+
+	if (buf == NULL || buflen == 0 || child == NULL)
+		return 0;
+	buf[0] = '\0';
+	/* Bounded retries: childdata is scribbleable and the child
+	 * may be dead mid-restamp, so an odd or moving sequence is
+	 * no stamp rather than a parent diagnostic that spins. */
+	for (attempt = 0; attempt < 4; attempt++) {
+		uint32_t seq = __atomic_load_n(&child->race_grandchild.seq,
+					       __ATOMIC_ACQUIRE);
+		int32_t customer;
+		uint32_t active;
+		uint64_t seed;
+		unsigned long op_nr;
+		pid_t pid;
+		int n;
+
+		if (seq & 1) {
+			(void)sched_yield();
+			continue;
+		}
+		customer = __atomic_load_n(&child->race_grandchild.customer,
+					   __ATOMIC_RELAXED);
+		active = __atomic_load_n(&child->race_grandchild.active,
+					 __ATOMIC_RELAXED);
+		seed = __atomic_load_n(&child->race_grandchild.seed,
+				       __ATOMIC_RELAXED);
+		op_nr = __atomic_load_n(&child->race_grandchild.op_nr,
+					__ATOMIC_RELAXED);
+		pid = __atomic_load_n(&child->race_grandchild.pid,
+				      __ATOMIC_RELAXED);
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+		if (__atomic_load_n(&child->race_grandchild.seq,
+				    __ATOMIC_ACQUIRE) != seq)
+			continue;
+		/* A customer a run can name, a pid the kernel can
+		 * issue (PID_MAX_LIMIT), an active that is a bool. */
+		if (customer <= RACE_CUSTOMER_RANDOM ||
+		    customer >= NR_RACE_CUSTOMERS || pid <= 1 ||
+		    pid > 4194304 || active > 1)
+			return 0;
+		n = snprintf(buf, buflen,
+			     " race=%s seed=0x%llx pid=%d op_nr=%lu active=%u",
+			     race_customer_name(
+				     (enum race_customer_id)customer),
+			     (unsigned long long)seed, (int)pid, op_nr,
+			     active);
+		if (n < 0)
+			return 0;
+		return (size_t)n < buflen ? n : (int)buflen - 1;
+	}
+	return 0;
+}
+
 static void classify(struct grandchild_result *result, int status,
 		     bool timed_out)
 {
@@ -512,7 +605,6 @@ enum grandchild_outcome grandchild_run(struct childdata *child,
 	bool timed_out = false;
 	pid_t pid;
 
-	(void)child;
 	memset(result, 0, sizeof(*result));
 	memset(&st, 0, sizeof(st));
 	/* One clock for the whole op: the abandoned wait and the fork
@@ -620,6 +712,7 @@ enum grandchild_outcome grandchild_run(struct childdata *child,
 			 remaining > GC_TEARDOWN_MS
 				 ? remaining - GC_TEARDOWN_MS : 0,
 			 __ATOMIC_RELEASE);
+	stamp_child(child, customer, seed, pid, true);
 	pidfd = open_pidfd(pid);
 	gc_restore_rlimits(&saved);
 	if (st.parent_pidfd >= 0)
@@ -656,7 +749,8 @@ enum grandchild_outcome grandchild_run(struct childdata *child,
 			debit_add(1 + result->report.unreapable_tracees);
 		result->wall_ns = mono_ns() - wall_start;
 		(void)munmap(st.report, page_size);
-			return result->outcome;
+		stamp_child(child, customer, seed, pid, false);
+		return result->outcome;
 	}
 	if (pidfd >= 0)
 		close(pidfd);
@@ -686,5 +780,6 @@ enum grandchild_outcome grandchild_run(struct childdata *child,
 	}
 	(void)munmap(st.report, page_size);
 	slot_release(&slot);
+	stamp_child(child, customer, seed, pid, false);
 	return result->outcome;
 }

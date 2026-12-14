@@ -7,12 +7,14 @@
  * full rationale.
  */
 
+#include <inttypes.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <time.h>
 
 #include "child.h"
+#include "grandchild.h"
 #include "pids.h"
 #include "pre_crash_ring.h"
 #include "shm.h"
@@ -69,6 +71,21 @@ void pre_crash_ring_record_taint(struct childdata *child,
 	e.args[1] = tainted_now;
 	e.args[2] = (unsigned long) op_type;
 	e.args[3] = op_nr;
+	/* A race grandchild is named by customer and seed, which the
+	 * stamp retains past the reap for exactly this reader.  The
+	 * customer is stored one past its id, so zero is no stamp, and
+	 * the seed in halves: args are a 32-bit long on a 32-bit build,
+	 * where the whole seed would silently lose its top half. */
+	if (op_type == CHILD_OP_RACE_GRANDCHILD &&
+	    child->race_grandchild.customer > RACE_CUSTOMER_RANDOM &&
+	    child->race_grandchild.customer < NR_RACE_CUSTOMERS &&
+	    child->race_grandchild.op_nr == op_nr) {
+		uint64_t seed = child->race_grandchild.seed;
+
+		e.args[4] = (unsigned long)child->race_grandchild.customer + 1;
+		e.args[5] = (uint32_t)seed;
+		e.retval = (int32_t)(seed >> 32);
+	}
 	e.kind = PRE_CRASH_KIND_TAINT;
 	clock_gettime(CLOCK_MONOTONIC, &e.ts);
 
@@ -144,9 +161,24 @@ static void dump_one_ring(struct childdata *child,
 		format_ts_relative(tsbuf, sizeof(tsbuf), &e->ts, anchor);
 
 		if (e->kind == PRE_CRASH_KIND_TAINT) {
-			emit("  [%s] taint delta=0x%lx now=0x%lx op_type=%lu op_nr=%lu\n",
-			     tsbuf, e->args[0], e->args[1],
-			     e->args[2], e->args[3]);
+			/* The ring is scribbleable: a stamp only on a
+			 * race entry, and only a customer id the
+			 * record side could have stored. */
+			if (e->args[2] == CHILD_OP_RACE_GRANDCHILD &&
+			    e->args[4] > RACE_CUSTOMER_RANDOM + 1 &&
+			    e->args[4] <= NR_RACE_CUSTOMERS)
+				emit("  [%s] taint delta=0x%lx now=0x%lx op_type=%lu op_nr=%lu race_customer=%s race_seed=0x%016" PRIx64 "\n",
+				     tsbuf, e->args[0], e->args[1],
+				     e->args[2], e->args[3],
+				     race_customer_name(
+					     (enum race_customer_id)
+						     (e->args[4] - 1)),
+				     (uint64_t)(uint32_t)e->retval << 32 |
+					     (uint32_t)e->args[5]);
+			else
+				emit("  [%s] taint delta=0x%lx now=0x%lx op_type=%lu op_nr=%lu\n",
+				     tsbuf, e->args[0], e->args[1],
+				     e->args[2], e->args[3]);
 			continue;
 		}
 

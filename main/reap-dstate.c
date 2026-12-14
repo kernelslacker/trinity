@@ -9,6 +9,7 @@
 
 #include "child.h"
 #include "fd.h"
+#include "grandchild.h"
 #include "stats_ring.h"
 #include "syscall.h"
 #include "syscall_record.h"
@@ -418,7 +419,7 @@ void dump_dstate_diagnostics(struct childdata *child, int childno,
 	unsigned int callno;
 	bool do32;
 	bool got;
-	enum syscallstate state;
+	enum syscallstate state = UNKNOWN;
 	const char *name;
 
 	SREC_SNAPSHOT(rec, {
@@ -440,6 +441,17 @@ void dump_dstate_diagnostics(struct childdata *child, int childno,
 
 	if (child->op_type != CHILD_OP_SYSCALL)
 		output(0, "  child op: %s\n", alt_op_name(child->op_type));
+
+	/* The grandchild is invisible in the child's own /proc state:
+	 * customer, seed and its pid are the whole reproducer.  Only
+	 * while the op is race, so a stale stamp names no other wedge;
+	 * active and op_nr in the stamp say how fresh it is. */
+	if (child->op_type == CHILD_OP_RACE_GRANDCHILD) {
+		char stamp[192];
+
+		if (race_stamp_snprintf(stamp, sizeof(stamp), child) > 0)
+			output(0, "  last race stamp:%s\n", stamp);
+	}
 
 	if (got) {
 		entry = get_syscall_entry(callno, do32);

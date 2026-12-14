@@ -50,8 +50,12 @@ struct pre_crash_entry {
 	struct timespec ts;		/* CLOCK_MONOTONIC at event time. */
 	unsigned long args[6];		/* SYSCALL: argument values as the syscall saw them.
 					 * TAINT: args[0]=delta mask (XOR), args[1]=new tainted mask,
-					 *        args[2]=op_type, args[3]=op_nr, args[4..5] unused. */
-	long retval;			/* SYSCALL: return value the kernel reported. TAINT: 0. */
+					 *        args[2]=op_type, args[3]=op_nr, and for the
+					 *        race grandchild args[4]=customer+1 and
+					 *        args[5]=the seed's low 32 bits. */
+	long retval;			/* SYSCALL: return value the kernel reported.  TAINT: 0,
+					 * or the race seed's high 32 bits as an int32, so a
+					 * 32-bit long truncates neither half. */
 	unsigned int syscall_nr;	/* SYSCALL: index into the syscall table. TAINT: 0. */
 	int errno_post;			/* SYSCALL: errno after return. TAINT: 0. */
 	uint8_t do32bit;		/* SYSCALL: selects which table syscall_nr indexes

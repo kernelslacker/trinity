@@ -14,6 +14,7 @@
 #include "child.h"
 #include "debug.h"
 #include "fd.h"
+#include "grandchild.h"
 #include "kcov.h"
 #include "kmsg-monitor.h"
 #include "locks.h"
@@ -141,6 +142,21 @@ void reap_child(struct childdata *child, int childno, bool child_dead)
 	 * makes this call idempotent against that path so it is safe even if
 	 * both paths see the beacon. */
 	dump_child_fault_beacon(child, childno);
+	/* A child that faulted in the race op leaves the grandchild
+	 * unnamed by the beacon, whose syscall record is stale.  Crash
+	 * only, and only while the op is race: routine deaths and a
+	 * later syscall's fault get no stale stamp.  The poll may have
+	 * dumped the beacon on an earlier tick; this line names the
+	 * child and pid itself either way. */
+	if (child->op_type == CHILD_OP_RACE_GRANDCHILD &&
+	    __atomic_load_n(&child->fault_beacon.written,
+			    __ATOMIC_ACQUIRE) != 0) {
+		char stamp[192];
+
+		if (race_stamp_snprintf(stamp, sizeof(stamp), child) > 0)
+			outputerr("FAULT!: child %d pid %d last race stamp:%s\n",
+				  childno, pid, stamp);
+	}
 	/*
 	 * Classify the on-disk bug log once the child has exited.  Pass pid
 	 * explicitly -- captured from pids[childno] above -- so the zombie-
