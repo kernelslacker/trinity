@@ -1509,6 +1509,11 @@ FAKE_SRCS	+= rxrpc_key_install_test.c
 PARENT_SRCS	+= $(TOP)/childops/net/sockmap-fin.c
 FAKE_SRCS	+= sockmap_fin_test.c
 
+# lib/grandchild.c brings the affinity capture child init takes
+# before its CPU pin, which bind_cpu_test.c runs against the faked
+# affinity calls.
+PARENT_SRCS	+= $(TOP)/lib/grandchild.c
+
 # childops/fs/procfs-writer.c brings the procfs_writer childop, whose
 # discovery walk procfs_writer_test.c runs through an access() stand-in.
 PARENT_SRCS	+= $(TOP)/childops/fs/procfs-writer.c

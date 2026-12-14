@@ -25,8 +25,9 @@
 #include "child.h"
 #include "child-internal.h"
 #include "fd.h"
-#include "futex.h"
 #include "fd-event.h"
+#include "futex.h"
+#include "grandchild.h"
 #include "kcov.h"
 #include "maps.h"
 #include "minicorpus.h"
@@ -308,6 +309,10 @@ void init_child_rendezvous_parent(struct childdata *child, int childno)
 
 	dirty_random_mapping();
 
+	/* Before the pin below could take the child to one CPU: the
+	 * race grandchild's roles need the mask the fleet inherited,
+	 * and nothing before here changes affinity. */
+	grandchild_capture_affinity();
 	if (RAND_BOOL())
 		bind_child_to_cpu(child, childno);
 }

@@ -17,6 +17,7 @@
 
 #include "child-internal.h"	/* bind_child_to_cpu */
 #include "debug.h"		/* BUG */
+#include "grandchild.h"		/* grandchild_capture_affinity */
 #include "pids.h"
 #include "shm.h"		/* children */
 #include "trinity.h"		/* no_bind_to_cpu, num_online_cpus */
@@ -159,7 +160,34 @@ void bind_cpu_self_check(void)
 	if (pin(0xf, 0, 2) != -1)
 		BUG("bind cpu: pinned a child of a run that does not pin");
 
+	/* The grandchild's capture, taken before the pin in child
+	 * init, keeps the inherited mask whole; a mask that cannot
+	 * be read captures nothing. */
+	no_bind_to_cpu = false;
+	CPU_ZERO(&reported);
+	CPU_SET(8, &reported);
+	CPU_SET(9, &reported);
+	CPU_SET(10, &reported);
+	CPU_SET(11, &reported);
+	report_errno = 0;
+	grandchild_capture_affinity();
+	{
+		cpu_set_t captured;
+
+		if (pin(0xf00, 0, 1) < 0 ||
+		    !grandchild_captured_affinity(&captured) ||
+		    CPU_COUNT(&captured) != 4 || !CPU_ISSET(11, &captured))
+			BUG("bind cpu: the capture did not survive the pin");
+		report_errno = EINVAL;
+		grandchild_capture_affinity();
+		if (grandchild_captured_affinity(&captured))
+			BUG("bind cpu: an unreadable mask was captured");
+		report_errno = 0;
+	}
+
 	armed = false;
+	/* Real again, for the suites that fork. */
+	grandchild_capture_affinity();
 	no_bind_to_cpu = false;
 	num_online_cpus = 0;
 	fake_parent_reset();
