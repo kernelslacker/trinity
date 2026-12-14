@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -17,6 +18,7 @@
 
 #include "tmpdir.h"
 #include "trinity.h"
+#include "uid.h"
 
 /*
  * Absolute path of trinity's tmp/ directory, resolved once at startup
@@ -101,6 +103,56 @@ const char *make_scratch_dir(const char *path)
 	    st.st_uid != geteuid())
 		return "exists and is not a directory we own";
 	return NULL;
+}
+
+/*
+ * Drain @prefix<pid>/ under trinity_tmpdir_abs() and rmdir it, for a
+ * child's graceful exit and for the parent reaping one that was
+ * SIGKILL'd first.  tmp/ is world-writable, so the name may be a
+ * planted symlink or another user's dir, which a root parent would
+ * empty as root: opened O_NOFOLLOW, taken only if the uid children
+ * run as owns it, and drained relative to its fd.
+ */
+void cleanup_pid_scratch_dir(const char *prefix, pid_t pid)
+{
+	char name[64];
+	struct dirent *de;
+	struct stat st;
+	DIR *d;
+	int tmpfd, fd;
+
+	if (pid <= 0 ||
+	    snprintf(name, sizeof(name), "%s%d", prefix, (int)pid) >=
+		    (int)sizeof(name))
+		return;
+	tmpfd = open(trinity_tmpdir_abs(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (tmpfd < 0)
+		return;
+	fd = openat(tmpfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0)
+		goto out;
+	if (fstat(fd, &st) != 0 ||
+	    st.st_uid != ((orig_uid == 0) ? nobody_uid : orig_uid)) {
+		close(fd);
+		goto out;
+	}
+	d = fdopendir(fd);
+	if (d == NULL) {
+		close(fd);
+		goto out;
+	}
+	while ((de = readdir(d)) != NULL) {
+		if (de->d_name[0] == '.' &&
+		    (de->d_name[1] == '\0' ||
+		     (de->d_name[1] == '.' && de->d_name[2] == '\0')))
+			continue;
+		if (unlinkat(fd, de->d_name, 0) == -1 && errno == EISDIR)
+			(void)unlinkat(fd, de->d_name, AT_REMOVEDIR);
+	}
+	closedir(d);
+	(void)unlinkat(tmpfd, name, AT_REMOVEDIR);
+out:
+	close(tmpfd);
 }
 
 /*

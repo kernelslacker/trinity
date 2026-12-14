@@ -6,8 +6,6 @@
  * tmpfs, which would eat host memory and persist across runs.
  */
 
-#include <dirent.h>
-#include <errno.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <sys/stat.h>
@@ -30,7 +28,6 @@
 #include "shm.h"
 #include "tmpdir.h"
 #include "trinity.h"
-#include "uid.h"
 #include "utils.h"
 
 #include "kernel/falloc.h"
@@ -349,58 +346,6 @@ bool inode_spewer(struct childdata *child)
 }
 
 /*
- * Drain trinity-inodes-<pid>/ and rmdir it.  Used by both the
- * graceful-exit cleanup (own pid) and the parent-side reaper
- * (reaped child's pid, in case the child was SIGKILL'd before
- * running its own cleanup).  tmp/ is world-writable, so the name may
- * be a planted symlink or another user's dir, which a root parent
- * would empty as root: the dir is opened O_NOFOLLOW, taken only if
- * the uid children run as owns it, and drained relative to its fd.
- */
-static void cleanup_spew_dir_for(pid_t pid)
-{
-	char name[32];
-	struct dirent *de;
-	struct stat st;
-	DIR *d;
-	int tmpfd, fd;
-
-	tmpfd = open(trinity_tmpdir_abs(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-	if (tmpfd < 0)
-		return;
-
-	snprintf(name, sizeof(name), "trinity-inodes-%d", (int)pid);
-	fd = openat(tmpfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-	if (fd < 0)
-		goto out;
-	if (fstat(fd, &st) != 0 ||
-	    st.st_uid != ((orig_uid == 0) ? nobody_uid : orig_uid)) {
-		close(fd);
-		goto out;
-	}
-	d = fdopendir(fd);
-	if (d == NULL) {
-		close(fd);
-		goto out;
-	}
-
-	while ((de = readdir(d)) != NULL) {
-		if (de->d_name[0] == '.' &&
-		    (de->d_name[1] == '\0' ||
-		     (de->d_name[1] == '.' && de->d_name[2] == '\0')))
-			continue;
-
-		if (unlinkat(fd, de->d_name, 0) == -1 && errno == EISDIR)
-			(void)unlinkat(fd, de->d_name, AT_REMOVEDIR);
-	}
-	closedir(d);
-
-	(void)unlinkat(tmpfd, name, AT_REMOVEDIR);
-out:
-	close(tmpfd);
-}
-
-/*
  * Called from child_process() out: block on graceful exit so we don't
  * leak an empty trinity-inodes-<pid> directory per child.  No-op if
  * the spewer never ran in this child (most do not).
@@ -409,7 +354,7 @@ void inode_spewer_cleanup(void)
 {
 	if (!spew_dir_created)
 		return;
-	cleanup_spew_dir_for(mypid());
+	cleanup_pid_scratch_dir("trinity-inodes-", mypid());
 	spew_dir_created = false;
 }
 
@@ -425,5 +370,5 @@ void inode_spewer_reap(pid_t pid)
 {
 	if (pid <= 0)
 		return;
-	cleanup_spew_dir_for(pid);
+	cleanup_pid_scratch_dir("trinity-inodes-", pid);
 }

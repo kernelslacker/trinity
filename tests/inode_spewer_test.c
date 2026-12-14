@@ -153,6 +153,20 @@ void inode_spewer_self_check(void)
 	if (faccessat(tmpfd, "../victim/file", F_OK, 0) != 0)
 		BUG("inode spewer reap: followed a symlink in a spew dir");
 
+	/* The same cleanup under io_uring_churn's prefix, with the
+	 * empty dir and symlink a killed invocation leaves. */
+	if (mkdirat(tmpfd, "trinity-iouring-100004", 0700) != 0 ||
+	    mknodat(tmpfd, "trinity-iouring-100004/f", S_IFREG | 0600, 0) != 0 ||
+	    mkdirat(tmpfd, "trinity-iouring-100004/d", 0700) != 0 ||
+	    symlinkat("../../victim/file", tmpfd,
+		      "trinity-iouring-100004/s") != 0)
+		BUG("io_uring_churn reap: cannot make a scratch dir");
+	cleanup_pid_scratch_dir("trinity-iouring-", 100004);
+	if (faccessat(tmpfd, "trinity-iouring-100004", F_OK,
+		      AT_SYMLINK_NOFOLLOW) == 0 ||
+	    faccessat(tmpfd, "../victim/file", F_OK, 0) != 0)
+		BUG("io_uring_churn reap: left a scratch dir or followed a link");
+
 	make_spew_dir(THEIRS);
 	orig_uid = geteuid() + 1;
 	inode_spewer_reap(THEIRS);
