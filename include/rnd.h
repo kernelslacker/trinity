@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 
+#include "splitmix.h"
+
 /*
  * Inline per-process PRNG used on the syscall-generation hot path
  * in place of libc rand().
@@ -48,20 +50,12 @@ extern uint64_t rnd_blob_state;
 
 void rnd_blob_seed(uint64_t seed);
 
-/*
- * splitmix64.  Public-domain mixer by Sebastiano Vigna (see
- * https://prng.di.unimi.it/splitmix64.c).  Picked over xoshiro256**
- * because the state is a single u64 -- no array, no alignment
- * concerns, no all-zero-state escape requirement -- and the output
- * quality is more than enough for fuzz argument generation.
- */
+/* splitmix64 (include/splitmix.h), on the process global: the state
+ * is a single u64, so fork() gives each child its own copy and there
+ * is no all-zero-state escape to need. */
 static inline uint64_t rnd_u64(void)
 {
-	uint64_t z = (rnd_state += 0x9e3779b97f4a7c15ULL);
-
-	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-	z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
-	return z ^ (z >> 31);
+	return splitmix64_next(&rnd_state);
 }
 
 static inline uint32_t rnd_u32(void)
@@ -113,20 +107,5 @@ static inline uint32_t rnd_modulo_u32(uint32_t n)
  */
 static inline uint64_t rnd_modulo_u64(uint64_t n)
 {
-	__uint128_t m;
-	uint64_t l, t;
-
-	if (n == 0)
-		return 0;
-
-	m = (__uint128_t) rnd_u64() * (__uint128_t) n;
-	l = (uint64_t) m;
-	if (l < n) {
-		t = ((uint64_t) -n) % n;
-		while (l < t) {
-			m = (__uint128_t) rnd_u64() * (__uint128_t) n;
-			l = (uint64_t) m;
-		}
-	}
-	return (uint64_t) (m >> 64);
+	return splitmix64_below(&rnd_state, n);
 }
