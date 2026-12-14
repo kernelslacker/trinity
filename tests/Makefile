@@ -1476,10 +1476,12 @@ PARENT_SRCS	+= $(TOP)/childops/misc/epoll-volatility.c \
 		   $(TOP)/rand/interesting-numbers.c
 FAKE_SRCS	+= epoll_volatility_test.c
 
-# childops/misc/io-uring-churn-policy.c brings io_uring_churn's
-# shapes and ledgers, which io_uring_churn_test.c checks as pure
-# policy; it makes no ring and issues no io_uring syscall.
-PARENT_SRCS	+= $(TOP)/childops/misc/io-uring-churn-policy.c
+# childops/misc/io-uring-churn-policy.c and -ring.c bring
+# io_uring_churn's shapes, ledgers and transport, which
+# io_uring_churn_test.c runs on fabricated rings; it publishes batches
+# and posts CQEs in memory, and issues no io_uring syscall.
+PARENT_SRCS	+= $(TOP)/childops/misc/io-uring-churn-policy.c \
+		   $(TOP)/childops/misc/io-uring-churn-ring.c
 FAKE_SRCS	+= io_uring_churn_test.c
 
 # fds/userfaultfd.c brings the userfaultfd provider, whose child-init

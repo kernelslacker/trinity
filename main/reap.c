@@ -193,6 +193,7 @@ void reap_child(struct childdata *child, int childno, bool child_dead)
 	/* Catch the SIGKILL'd-child case where inode_spewer_cleanup()
 	 * never ran in the child.  No-op when the dir doesn't exist. */
 	inode_spewer_reap(pid);
+	io_uring_churn_reap(pid);
 
 	/* Same for fuzzed SysV shm segments: a SIGKILL'd/OOM'd child never ran
 	 * its OBJ_LOCAL RMID destructor, so RMID them here from the id ring

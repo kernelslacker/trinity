@@ -37,6 +37,7 @@
 #include "stats/subsys/diag.h"
 #include "stats/subsys/divergence_sentinel.h"
 #include "stats/subsys/epoll_volatility.h"
+#include "stats/subsys/io_uring_churn.h"
 #include "stats/subsys/errno_gradient.h"
 #include "stats/subsys/ebpf_gen.h"
 #include "stats/subsys/expensive_adaptive.h"
@@ -393,6 +394,9 @@ struct stats_s {
 
 	/* epoll_volatility childop counters.  See stats/subsys/epoll_volatility.h. */
 	struct epoll_volatility_stats epoll_volatility __attribute__((aligned(64)));
+
+	/* io_uring_churn childop counters.  See stats/subsys/io_uring_churn.h. */
+	struct io_uring_churn_stats io_uring_churn __attribute__((aligned(64)));
 
 	/* watchdog signal-handler clobber + reinstall accounting.  See
 	 * stats/subsys/watchdog_signal.h. */

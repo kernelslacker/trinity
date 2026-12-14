@@ -1,15 +1,20 @@
 /*
- * Self-check for io_uring_churn's policy: shapes, reachability and
- * budgets, mixed strides at a wrap, and the fd epochs.  No ring is
- * made here and no io_uring syscall is issued.
+ * Self-check for io_uring_churn's policy and transport on fabricated
+ * rings: shapes, reachability and budgets, mixed strides at a wrap,
+ * the fd epochs, and a head and CQEs this test moves itself.  No ring
+ * is made here and no io_uring syscall is issued.
  */
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "debug.h"
-#include "io-uring-churn-policy.h"
+#include "io-uring-churn-internal.h"
+#include "shm.h"
 
 static void check_shapes(void)
 {
@@ -368,6 +373,266 @@ static void check_mixed_room(void)
 	}
 }
 
+/* The transport on a fabricated ring: memory where the kernel's
+ * rings would be, a head this test moves, CQEs it posts.  fd 0 is
+ * never entered -- batches are published only, and a wait's ring is
+ * disabled before it could poke. */
+static struct iou_ctx *fake_ctx(uint32_t flags, unsigned int entries,
+				unsigned int cq_entries)
+{
+	struct iou_ctx *ctx = calloc(1, sizeof(*ctx));
+	struct iou_ring *ring;
+	char *rings = calloc(1, 8192);
+
+	if (!ctx || !rings)
+		BUG("io_uring_churn: cannot fabricate a ring");
+	ctx->arena = calloc(1, 512 * 1024);
+	ctx->arena_sz = 512 * 1024;
+	ctx->regbuf = calloc(1, 32768);
+	if (!ctx->arena || !ctx->regbuf)
+		BUG("io_uring_churn: cannot fabricate a ring");
+	clock_gettime(CLOCK_MONOTONIC, &ctx->start);
+	ctx->generation = 0x1234;
+	ctx->batch_budget = IOU_MAX_BATCHES;
+	ctx->sqe_budget = IOU_MAX_SQES;
+	ctx->nr_rings = 1;
+	iou_ledger_init(&ctx->ledger);
+	ring = &ctx->rings[0];
+	ring->fd = 0;
+	ring->flags = flags;
+	ring->entries = entries;
+	ring->cq_entries = cq_entries;
+	ring->personality = -1;
+	ring->registered_index = -1;
+	ring->rings = rings;
+	ring->sqes = calloc(entries, 128);
+	ring->sq_head = (uint32_t *)rings;
+	ring->sq_tail = (uint32_t *)(rings + 4);
+	ring->sq_flags = (uint32_t *)(rings + 8);
+	ring->cq_head = (uint32_t *)(rings + 16);
+	ring->cq_tail = (uint32_t *)(rings + 20);
+	ring->cq_overflow = (uint32_t *)(rings + 24);
+	ring->sq_array = flags & IORING_SETUP_NO_SQARRAY ? NULL :
+			 (uint32_t *)(rings + 64);
+	ring->cqes = rings + 512;
+	return ctx;
+}
+
+static void free_fake(struct iou_ctx *ctx)
+{
+	unsigned int i;
+
+	for (i = 0; i < IOU_NR_BGIDS; i++)
+		free(ctx->rings[0].pbufs[i].ring);
+	free(ctx->rings[0].rings);
+	free(ctx->rings[0].sqes);
+	free(ctx->arena);
+	free(ctx->regbuf);
+	free(ctx);
+}
+
+static void post_cqe(struct iou_ctx *ctx, int slot, int32_t res,
+		     uint32_t flags, uint64_t extra1, uint64_t extra2,
+		     unsigned int taken)
+{
+	struct iou_ring *ring = &ctx->rings[0];
+	char *cqe = ring->cqes + (size_t)(*ring->cq_tail &
+					  (ring->cq_entries - 1)) *
+					 iou_cqe_bytes(ring->flags);
+	uint64_t user_data = slot < 0 ? 0 : iou_cookie_of(ctx, slot);
+
+	memcpy(cqe, &user_data, sizeof(user_data));
+	memcpy(cqe + 8, &res, sizeof(res));
+	memcpy(cqe + 12, &flags, sizeof(flags));
+	memcpy(cqe + 16, &extra1, sizeof(extra1));
+	memcpy(cqe + 24, &extra2, sizeof(extra2));
+	*ring->cq_tail += taken;
+}
+
+static void check_transport(void)
+{
+	struct io_uring_churn_stats before;
+	struct iou_ctx *ctx;
+	struct iou_ring *ring;
+	int slot, big, recv_slot, pipe_fds[2];
+
+	/* Published is not submitted, and a cancel counts when the
+	 * head passes it. */
+	ctx = fake_ctx(0, 8, 16);
+	ring = &ctx->rings[0];
+	before = shm->stats.io_uring_churn;
+	if (!iou_batch_begin(ctx, ring, false) ||
+	    !iou_add(ctx, ring, IORING_OP_NOP, IOU_FD_NONE, 0, &slot) ||
+	    !iou_add(ctx, ring, IORING_OP_NOP, IOU_FD_NONE, 0, &slot) ||
+	    !iou_add(ctx, ring, IORING_OP_ASYNC_CANCEL, IOU_FD_NONE, 0,
+		     &slot))
+		BUG("io_uring_churn: a fabricated batch refuses its SQEs");
+	ctx->slots[slot].cancel = true;
+	if (!iou_batch_publish_only(ctx, ring) ||
+	    shm->stats.io_uring_churn.sqes_published !=
+		    before.sqes_published + 3 ||
+	    shm->stats.io_uring_churn.sqes_submitted !=
+		    before.sqes_submitted ||
+	    shm->stats.io_uring_churn.cancels != before.cancels ||
+	    iou_sq_unconsumed(ring) != 3)
+		BUG("io_uring_churn: an unconsumed tail reads as submitted");
+	*ring->sq_head = 2;
+	iou_reap(ctx, ring);
+	if (shm->stats.io_uring_churn.sqes_submitted !=
+		    before.sqes_submitted + 2 ||
+	    shm->stats.io_uring_churn.cancels != before.cancels)
+		BUG("io_uring_churn: the head is not the submission record");
+	*ring->sq_head = 3;
+	iou_reap(ctx, ring);
+	if (shm->stats.io_uring_churn.sqes_submitted !=
+		    before.sqes_submitted + 3 ||
+	    shm->stats.io_uring_churn.cancels != before.cancels + 1 ||
+	    shm->stats.io_uring_churn.opcode_submitted[IORING_OP_NOP] !=
+		    before.opcode_submitted[IORING_OP_NOP] + 2)
+		BUG("io_uring_churn: a consumed batch is not counted");
+	free_fake(ctx);
+
+	/* A mixed filler, CQE32 extras, a provided buffer replenished
+	 * on its returning CQE, and an unreaped count in CQEs. */
+	ctx = fake_ctx(IORING_SETUP_SQE_MIXED | IORING_SETUP_CQE_MIXED, 8, 16);
+	ring = &ctx->rings[0];
+	ring->local_tail = 7;
+	*ring->sq_head = 7;
+	ring->pbufs[2].ring = calloc(1, 4096);
+	iou_buf_provide(&ring->groups[2], 1);
+	before = shm->stats.io_uring_churn;
+	if (!iou_batch_begin(ctx, ring, false) ||
+	    !iou_add(ctx, ring, IORING_OP_NOP128, IOU_FD_NONE, 0, &big))
+		BUG("io_uring_churn: a mixed batch refuses a big SQE");
+	if (ring->batch_entries != 3 || ring->batch_nr != 2 ||
+	    ctx->ledger.slots[ring->batch_slots[0]].opcode != IORING_OP_NOP ||
+	    ring->batch_ends[0] != 1 || ring->batch_ends[1] != 3)
+		BUG("io_uring_churn: the mixed filler is not tracked");
+	ctx->slots[big].expect_extra = true;
+	ctx->slots[big].extra1 = 0x1111;
+	ctx->slots[big].extra2 = 0x2222;
+	if (!iou_add(ctx, ring, IORING_OP_RECV, IOU_FD_NONE,
+		     IOSQE_BUFFER_SELECT, &recv_slot))
+		BUG("io_uring_churn: a fabricated recv is refused");
+	ctx->slots[recv_slot].bgid = 2;
+	iou_batch_publish_only(ctx, ring);
+	*ring->sq_head = ring->local_tail;
+	post_cqe(ctx, ring->batch_slots[0], 0, 0, 0, 0, 1);
+	post_cqe(ctx, big, 0, IORING_CQE_F_32, 0x1111, 0x2222, 2);
+	post_cqe(ctx, recv_slot, 4,
+		 IORING_CQE_F_BUFFER | (1U << IORING_CQE_BUFFER_SHIFT),
+		 0, 0, 1);
+	post_cqe(ctx, -1, 0, IORING_CQE_F_SKIP, 0, 0, 1);
+	if (iou_cq_unreaped(ring) != 3 || iou_reap(ctx, ring) != 3 ||
+	    shm->stats.io_uring_churn.buffers_returned !=
+		    before.buffers_returned + 1 ||
+	    shm->stats.io_uring_churn.cqe_oracles_checked !=
+		    before.cqe_oracles_checked + 1 ||
+	    shm->stats.io_uring_churn.anomalies != before.anomalies ||
+	    !ring->groups[2].in_kernel[1] || ring->pbufs[2].tail != 1)
+		BUG("io_uring_churn: a mixed reap loses a buffer or an oracle");
+	/* Wrong extras are an anomaly, an injected result is judged. */
+	if (!iou_batch_begin(ctx, ring, false) ||
+	    !iou_add(ctx, ring, IORING_OP_NOP, IOU_FD_NONE, 0, &slot))
+		BUG("io_uring_churn: a second fabricated batch is refused");
+	ctx->slots[slot].expect_extra = true;
+	ctx->slots[slot].extra1 = 9;
+	ctx->slots[slot].expect_res = true;
+	ctx->slots[slot].want_res = 17;
+	iou_batch_publish_only(ctx, ring);
+	*ring->sq_head = ring->local_tail;
+	post_cqe(ctx, slot, 17, IORING_CQE_F_32, 8, 0, 2);
+	iou_reap(ctx, ring);
+	if (shm->stats.io_uring_churn.anomalies != before.anomalies + 1 ||
+	    shm->stats.io_uring_churn.cqe_oracles_checked !=
+		    before.cqe_oracles_checked + 3)
+		BUG("io_uring_churn: a wrong CQE32 extra reads true");
+	free_fake(ctx);
+
+	/* Past the adoption cap the child is recycled, not left with
+	 * the fd; an IOPOLL ring takes no poll. */
+	ctx = fake_ctx(0, 8, 16);
+	ring = &ctx->rings[0];
+	ctx->nr_adopted = IOU_MAX_ADOPTED;
+	before = shm->stats.io_uring_churn;
+	if (pipe(pipe_fds) != 0 || !iou_batch_begin(ctx, ring, false) ||
+	    !iou_add(ctx, ring, IORING_OP_OPENAT, IOU_FD_INSTALLER, 0, &slot))
+		BUG("io_uring_churn: a fabricated installer is refused");
+	ctx->slots[slot].adopt = IOU_ADOPT_RES;
+	iou_batch_publish_only(ctx, ring);
+	*ring->sq_head = ring->local_tail;
+	post_cqe(ctx, slot, pipe_fds[0], 0, 0, 0, 1);
+	iou_reap(ctx, ring);
+	if (!ctx->recycle_child ||
+	    shm->stats.io_uring_churn.fds_uncontained !=
+		    before.fds_uncontained + 1 ||
+	    shm->stats.io_uring_churn.fds_adopted != before.fds_adopted)
+		BUG("io_uring_churn: an fd past the cap is left contained");
+	close(pipe_fds[0]);
+	close(pipe_fds[1]);
+	free_fake(ctx);
+
+	/* A CQE32 ring posts the extras without F_32. */
+	ctx = fake_ctx(IORING_SETUP_CQE32, 8, 16);
+	ring = &ctx->rings[0];
+	before = shm->stats.io_uring_churn;
+	if (!iou_batch_begin(ctx, ring, false) ||
+	    !iou_add(ctx, ring, IORING_OP_NOP, IOU_FD_NONE, 0, &slot))
+		BUG("io_uring_churn: a fabricated CQE32 batch is refused");
+	ctx->slots[slot].expect_extra = true;
+	ctx->slots[slot].extra1 = 5;
+	ctx->slots[slot].extra2 = 6;
+	iou_batch_publish_only(ctx, ring);
+	*ring->sq_head = ring->local_tail;
+	post_cqe(ctx, slot, 0, 0, 5, 6, 1);
+	if (iou_cq_unreaped(ring) != 1 || iou_reap(ctx, ring) != 1 ||
+	    shm->stats.io_uring_churn.anomalies != before.anomalies)
+		BUG("io_uring_churn: a CQE32 CQE wants F_32");
+	free_fake(ctx);
+
+	ctx = fake_ctx(IORING_SETUP_IOPOLL, 8, 16);
+	ring = &ctx->rings[0];
+	if (!iou_batch_begin(ctx, ring, false) ||
+	    iou_add(ctx, ring, IORING_OP_POLL_ADD, IOU_FD_NONE, 0, &slot) ||
+	    !iou_add(ctx, ring, IORING_OP_NOP, IOU_FD_NONE, 0, &slot))
+		BUG("io_uring_churn: an IOPOLL ring takes a poll");
+	free_fake(ctx);
+
+	/* A named slot returns beside parked work, and the deadline
+	 * ends a wait its caller asked far more of. */
+	ctx = fake_ctx(0, 8, 16);
+	ring = &ctx->rings[0];
+	if (!iou_batch_begin(ctx, ring, false) ||
+	    !iou_add(ctx, ring, IORING_OP_POLL_ADD, IOU_FD_NONE, 0, &big) ||
+	    !iou_add(ctx, ring, IORING_OP_NOP, IOU_FD_NONE, 0, &slot))
+		BUG("io_uring_churn: a fabricated wait batch is refused");
+	iou_batch_publish_only(ctx, ring);
+	*ring->sq_head = ring->local_tail;
+	post_cqe(ctx, slot, 0, 0, 0, 0, 1);
+	ring->disabled = true;	/* no poke at a fabricated fd */
+	{
+		struct timespec t0, t1;
+		long long ms;
+
+		clock_gettime(CLOCK_MONOTONIC, &t0);
+		iou_wait_slots(ctx, &slot, 1, 5000);
+		clock_gettime(CLOCK_MONOTONIC, &t1);
+		ms = (t1.tv_sec - t0.tv_sec) * 1000 +
+		     (t1.tv_nsec - t0.tv_nsec) / 1000000;
+		if (ms > 1000 || !ctx->ledger.slots[big].live)
+			BUG("io_uring_churn: parked work holds a named wait");
+		ctx->start.tv_sec -= 10;
+		clock_gettime(CLOCK_MONOTONIC, &t0);
+		iou_wait_slots(ctx, &big, 1, 5000);
+		clock_gettime(CLOCK_MONOTONIC, &t1);
+		ms = (t1.tv_sec - t0.tv_sec) * 1000 +
+		     (t1.tv_nsec - t0.tv_nsec) / 1000000;
+		if (ms > 1000)
+			BUG("io_uring_churn: a wait outlives the deadline");
+	}
+	free_fake(ctx);
+}
+
 void io_uring_churn_self_check(void);
 void io_uring_churn_self_check(void)
 {
@@ -378,4 +643,5 @@ void io_uring_churn_self_check(void)
 	check_buffers();
 	check_reachability();
 	check_mixed_room();
+	check_transport();
 }

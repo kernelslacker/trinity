@@ -617,6 +617,7 @@ static void child_exit_cleanup(struct childdata *child, int childno)
 	kcov_child_flush_stats(child);
 	kcov_cleanup_child(&child->kcov);
 	inode_spewer_cleanup();
+	io_uring_churn_cleanup();
 
 	if (child->fail_nth_fd != -1) {
 		close(child->fail_nth_fd);

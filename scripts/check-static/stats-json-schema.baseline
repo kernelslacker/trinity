@@ -368,6 +368,44 @@ stats	object
     stats.epoll_volatility.runs	u64
     stats.epoll_volatility.ctl_calls	u64
     stats.epoll_volatility.failed	u64
+  stats.io_uring_churn	object
+    stats.io_uring_churn.runs	u64
+    stats.io_uring_churn.setup_failed	u64
+    stats.io_uring_churn.latched	u64
+    stats.io_uring_churn.shape_rejected	u64
+    stats.io_uring_churn.rings	u64
+    stats.io_uring_churn.batches	u64
+    stats.io_uring_churn.sqes_published	u64
+    stats.io_uring_churn.sqes_submitted	u64
+    stats.io_uring_churn.sqes_dropped	u64
+    stats.io_uring_churn.cqes	u64
+    stats.io_uring_churn.cqe_negative	u64
+    stats.io_uring_churn.cancels	u64
+    stats.io_uring_churn.cancels_live	u64
+    stats.io_uring_churn.live_at_close	u64
+    stats.io_uring_churn.unreaped_at_close	u64
+    stats.io_uring_churn.sq_unconsumed_at_close	u64
+    stats.io_uring_churn.overflow	u64
+    stats.io_uring_churn.cq_dropped	u64
+    stats.io_uring_churn.anomalies	u64
+    stats.io_uring_churn.buffers_returned	u64
+    stats.io_uring_churn.fds_adopted	u64
+    stats.io_uring_churn.fds_uncontained	u64
+    stats.io_uring_churn.installers_unresolved	u64
+    stats.io_uring_churn.closers_unresolved	u64
+    stats.io_uring_churn.children_recycled	u64
+    stats.io_uring_churn.register_calls	u64
+    stats.io_uring_churn.register_calls_failed	u64
+    stats.io_uring_churn.teardown_skipped	u64
+    stats.io_uring_churn.msg_ring_ok	u64
+    stats.io_uring_churn.patterns_checked	u64
+    stats.io_uring_churn.cqe_oracles_checked	u64
+  stats.io_uring_churn_arrays	object
+    stats.io_uring_churn_arrays.runs_by_scenario	array
+    stats.io_uring_churn_arrays.rings_by_shape	array
+    stats.io_uring_churn_arrays.teardowns	array
+    stats.io_uring_churn_arrays.opcode_submitted	array
+    stats.io_uring_churn_arrays.opcode_negative	array
   stats.rxrpc_key_install	object
     stats.rxrpc_key_install.runs	u64
     stats.rxrpc_key_install.calls	u64

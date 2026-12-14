@@ -162,6 +162,8 @@ extern const struct stat_category bpf_fd_provider_category;
 extern const struct stat_category child_category;
 extern const struct stat_category cold_overflow_category;
 extern const struct stat_category epoll_volatility_category;
+extern const struct stat_category io_uring_churn_category;
+extern const struct stat_category io_uring_churn_arrays_category;
 extern const struct stat_category errno_gradient_category;
 extern const struct stat_category fd_lifecycle_category;
 extern const struct stat_category fd_runtime_skipped_category;

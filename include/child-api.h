@@ -588,6 +588,8 @@ bool random_syscall_step_biased(struct childdata *child,
 
 void inode_spewer_cleanup(void);
 void inode_spewer_reap(pid_t pid);
+void io_uring_churn_cleanup(void);
+void io_uring_churn_reap(pid_t pid);
 void procfs_writer_init(void);
 /* Comma-separated distinct-class list of the compile-time deny policy
  * applied by discover_targets().  Emitted from the run-identity block
