@@ -1523,7 +1523,8 @@ PARENT_SRCS	+= $(TOP)/lib/grandchild.c \
 		   $(TOP)/childops/race/mm.c \
 		   $(TOP)/childops/race/userfaultfd.c \
 		   $(TOP)/childops/race/seccomp.c \
-		   $(TOP)/childops/race/epoll.c
+		   $(TOP)/childops/race/epoll.c \
+		   $(TOP)/childops/race/futex.c
 FAKE_SRCS	+= grandchild_test.c
 
 # childops/fs/procfs-writer.c brings the procfs_writer childop, whose

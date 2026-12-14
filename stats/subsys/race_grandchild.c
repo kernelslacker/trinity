@@ -52,6 +52,13 @@ static const struct stat_field race_grandchild_fields[] = {
 	STAT_FIELD_SUB(race_grandchild, epoll_read_wakes),
 	STAT_FIELD_SUB(race_grandchild, epoll_ctl),
 	STAT_FIELD_SUB(race_grandchild, epoll_reused),
+	STAT_FIELD_SUB(race_grandchild, futex_runs),
+	STAT_FIELD_SUB(race_grandchild, futex_pi_contended),
+	STAT_FIELD_SUB(race_grandchild, futex_edeadlk),
+	STAT_FIELD_SUB(race_grandchild, futex_owner_died),
+	STAT_FIELD_SUB(race_grandchild, futex_requeued),
+	STAT_FIELD_SUB(race_grandchild, futex_waitv_woken),
+	STAT_FIELD_SUB(race_grandchild, futex_ops),
 };
 
 const struct stat_category race_grandchild_category =

@@ -459,6 +459,13 @@ stats	object
     stats.race_grandchild.epoll_read_wakes	u64
     stats.race_grandchild.epoll_ctl	u64
     stats.race_grandchild.epoll_reused	u64
+    stats.race_grandchild.futex_runs	u64
+    stats.race_grandchild.futex_pi_contended	u64
+    stats.race_grandchild.futex_edeadlk	u64
+    stats.race_grandchild.futex_owner_died	u64
+    stats.race_grandchild.futex_requeued	u64
+    stats.race_grandchild.futex_waitv_woken	u64
+    stats.race_grandchild.futex_ops	u64
   stats.rxrpc_key_install	object
     stats.rxrpc_key_install.runs	u64
     stats.rxrpc_key_install.calls	u64

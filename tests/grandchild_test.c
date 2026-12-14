@@ -538,6 +538,7 @@ static bool refusal_allowed(enum race_customer_id id, int err)
 	switch (id) {
 	case RACE_CUSTOMER_MM:
 	case RACE_CUSTOMER_SECCOMP:
+	case RACE_CUSTOMER_FUTEX:
 		return err == ENOSYS;
 	case RACE_CUSTOMER_USERFAULTFD:
 		return err == ENOSYS || err == EOPNOTSUPP;
@@ -598,6 +599,13 @@ static void check_prologues(void)
 	if (prologue(&race_epoll_ops, &result)) {
 		GC_CHECK(result.report.counters[RC_EPOLL_EVENTS] >= 1);
 		GC_CHECK(result.report.counters[RC_EPOLL_READ_WAKES] >= 1);
+	}
+	if (prologue(&race_futex_ops, &result)) {
+		GC_CHECK(result.report.counters[RC_FUTEX_PI_CONTENDED] >= 1);
+		GC_CHECK(result.report.counters[RC_FUTEX_EDEADLK] >= 1);
+		GC_CHECK(result.report.counters[RC_FUTEX_OWNER_DIED] >= 1);
+		GC_CHECK(result.report.counters[RC_FUTEX_REQUEUED] >= 1);
+		GC_CHECK(result.report.counters[RC_FUTEX_WAITV_WOKEN] >= 1);
 	}
 }
 

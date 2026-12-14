@@ -29,6 +29,7 @@ enum race_customer_id {
 	RACE_CUSTOMER_USERFAULTFD,
 	RACE_CUSTOMER_SECCOMP,
 	RACE_CUSTOMER_EPOLL,
+	RACE_CUSTOMER_FUTEX,
 	NR_RACE_CUSTOMERS,
 };
 
@@ -65,6 +66,12 @@ enum race_counter {
 	RC_EPOLL_READ_WAKES,	/* activity: blocking read returned */
 	RC_EPOLL_CTL,
 	RC_EPOLL_REUSED,
+	RC_FUTEX_PI_CONTENDED,	/* causal: PI lock another task held */
+	RC_FUTEX_EDEADLK,	/* causal */
+	RC_FUTEX_OWNER_DIED,	/* causal */
+	RC_FUTEX_REQUEUED,	/* causal */
+	RC_FUTEX_WAITV_WOKEN,	/* causal */
+	RC_FUTEX_OPS,
 	RC_NR_COUNTERS,
 };
 

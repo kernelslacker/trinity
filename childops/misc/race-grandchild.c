@@ -51,6 +51,12 @@ static const size_t counter_offsets[RC_NR_COUNTERS] = {
 	[RC_EPOLL_READ_WAKES] = offsetof(struct race_grandchild_stats, epoll_read_wakes),
 	[RC_EPOLL_CTL] = offsetof(struct race_grandchild_stats, epoll_ctl),
 	[RC_EPOLL_REUSED] = offsetof(struct race_grandchild_stats, epoll_reused),
+	[RC_FUTEX_PI_CONTENDED] = offsetof(struct race_grandchild_stats, futex_pi_contended),
+	[RC_FUTEX_EDEADLK] = offsetof(struct race_grandchild_stats, futex_edeadlk),
+	[RC_FUTEX_OWNER_DIED] = offsetof(struct race_grandchild_stats, futex_owner_died),
+	[RC_FUTEX_REQUEUED] = offsetof(struct race_grandchild_stats, futex_requeued),
+	[RC_FUTEX_WAITV_WOKEN] = offsetof(struct race_grandchild_stats, futex_waitv_woken),
+	[RC_FUTEX_OPS] = offsetof(struct race_grandchild_stats, futex_ops),
 };
 
 static unsigned long *customer_runs(enum race_customer_id id)
@@ -62,6 +68,7 @@ static unsigned long *customer_runs(enum race_customer_id id)
 	case RACE_CUSTOMER_USERFAULTFD:	return &s->userfaultfd_runs;
 	case RACE_CUSTOMER_SECCOMP:	return &s->seccomp_runs;
 	case RACE_CUSTOMER_EPOLL:	return &s->epoll_runs;
+	case RACE_CUSTOMER_FUTEX:	return &s->futex_runs;
 	default:			return &s->runs;
 	}
 }

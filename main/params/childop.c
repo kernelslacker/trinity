@@ -158,6 +158,8 @@ bool parse_child_options(int opt, const char *name, char *arg)
 			customer = RACE_CUSTOMER_SECCOMP;
 		else if (strcmp(arg, "epoll") == 0)
 			customer = RACE_CUSTOMER_EPOLL;
+		else if (strcmp(arg, "futex") == 0)
+			customer = RACE_CUSTOMER_FUTEX;
 		else {
 			outputerr("--race-customer: unknown customer '%s'\n",
 				  arg);

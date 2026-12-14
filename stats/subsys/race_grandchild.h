@@ -61,6 +61,13 @@ struct race_grandchild_stats {
 	unsigned long epoll_read_wakes;
 	unsigned long epoll_ctl;
 	unsigned long epoll_reused;
+	unsigned long futex_runs;
+	unsigned long futex_pi_contended;
+	unsigned long futex_edeadlk;
+	unsigned long futex_owner_died;
+	unsigned long futex_requeued;
+	unsigned long futex_waitv_woken;
+	unsigned long futex_ops;
 };
 
 #endif /* _TRINITY_STATS_SUBSYS_RACE_GRANDCHILD_H */
