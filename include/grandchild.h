@@ -28,6 +28,7 @@ enum race_customer_id {
 	RACE_CUSTOMER_MM,
 	RACE_CUSTOMER_USERFAULTFD,
 	RACE_CUSTOMER_SECCOMP,
+	RACE_CUSTOMER_EPOLL,
 	NR_RACE_CUSTOMERS,
 };
 
@@ -60,6 +61,10 @@ enum race_counter {
 	RC_SECCOMP_ADDFD,
 	RC_SECCOMP_CONTINUES,
 	RC_SECCOMP_INTERRUPTS,
+	RC_EPOLL_EVENTS,	/* causal: round-stamped events collected */
+	RC_EPOLL_READ_WAKES,	/* activity: blocking read returned */
+	RC_EPOLL_CTL,
+	RC_EPOLL_REUSED,
 	RC_NR_COUNTERS,
 };
 

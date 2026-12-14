@@ -513,7 +513,8 @@ TEST_OPS(ops_roles, body_roles);
  * (a container seccomp, an LSM, Yama).  ENOSYS is a syscall or a
  * config the kernel has not got, where a customer has one to miss;
  * userfaultfd's EOPNOTSUPP is a probed feature mask without the
- * events it requires.  EINVAL is deliberately no skip: a
+ * events it requires, epoll's EAFNOSUPPORT a kernel without
+ * AF_UNIX.  EINVAL is deliberately no skip: a
  * wrong ioctl, a bad filter, a feature asked for unprobed are the
  * bugs this suite exists to fail, and an old kernel refusing a
  * feature with it fails here rather than hiding them.  ETIMEDOUT
@@ -540,6 +541,8 @@ static bool refusal_allowed(enum race_customer_id id, int err)
 		return err == ENOSYS;
 	case RACE_CUSTOMER_USERFAULTFD:
 		return err == ENOSYS || err == EOPNOTSUPP;
+	case RACE_CUSTOMER_EPOLL:
+		return err == EAFNOSUPPORT;
 	default:
 		return false;
 	}
@@ -591,6 +594,10 @@ static void check_prologues(void)
 		GC_CHECK(result.report.counters[RC_SECCOMP_NOTIFS] >= 5);
 		GC_CHECK(result.report.counters[RC_SECCOMP_ADDFD] >= 1);
 		GC_CHECK(result.report.counters[RC_SECCOMP_CONTINUES] >= 1);
+	}
+	if (prologue(&race_epoll_ops, &result)) {
+		GC_CHECK(result.report.counters[RC_EPOLL_EVENTS] >= 1);
+		GC_CHECK(result.report.counters[RC_EPOLL_READ_WAKES] >= 1);
 	}
 }
 

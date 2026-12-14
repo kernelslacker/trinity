@@ -47,6 +47,11 @@ static const struct stat_field race_grandchild_fields[] = {
 	STAT_FIELD_SUB(race_grandchild, seccomp_addfd),
 	STAT_FIELD_SUB(race_grandchild, seccomp_continues),
 	STAT_FIELD_SUB(race_grandchild, seccomp_interrupts),
+	STAT_FIELD_SUB(race_grandchild, epoll_runs),
+	STAT_FIELD_SUB(race_grandchild, epoll_events),
+	STAT_FIELD_SUB(race_grandchild, epoll_read_wakes),
+	STAT_FIELD_SUB(race_grandchild, epoll_ctl),
+	STAT_FIELD_SUB(race_grandchild, epoll_reused),
 };
 
 const struct stat_category race_grandchild_category =

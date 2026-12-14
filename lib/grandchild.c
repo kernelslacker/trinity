@@ -86,6 +86,7 @@ const char *race_customer_name(enum race_customer_id id)
 	case RACE_CUSTOMER_MM:		return "mm";
 	case RACE_CUSTOMER_USERFAULTFD:	return "userfaultfd";
 	case RACE_CUSTOMER_SECCOMP:	return "seccomp";
+	case RACE_CUSTOMER_EPOLL:	return "epoll";
 	case NR_RACE_CUSTOMERS:		break;
 	}
 	return "unknown";

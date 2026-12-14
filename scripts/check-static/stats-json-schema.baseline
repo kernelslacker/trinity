@@ -454,6 +454,11 @@ stats	object
     stats.race_grandchild.seccomp_addfd	u64
     stats.race_grandchild.seccomp_continues	u64
     stats.race_grandchild.seccomp_interrupts	u64
+    stats.race_grandchild.epoll_runs	u64
+    stats.race_grandchild.epoll_events	u64
+    stats.race_grandchild.epoll_read_wakes	u64
+    stats.race_grandchild.epoll_ctl	u64
+    stats.race_grandchild.epoll_reused	u64
   stats.rxrpc_key_install	object
     stats.rxrpc_key_install.runs	u64
     stats.rxrpc_key_install.calls	u64

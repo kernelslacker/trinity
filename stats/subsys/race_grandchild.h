@@ -56,6 +56,11 @@ struct race_grandchild_stats {
 	unsigned long seccomp_addfd;
 	unsigned long seccomp_continues;
 	unsigned long seccomp_interrupts;
+	unsigned long epoll_runs;
+	unsigned long epoll_events;
+	unsigned long epoll_read_wakes;
+	unsigned long epoll_ctl;
+	unsigned long epoll_reused;
 };
 
 #endif /* _TRINITY_STATS_SUBSYS_RACE_GRANDCHILD_H */
