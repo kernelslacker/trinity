@@ -155,6 +155,7 @@ void chain_bias_self_check(void);
 void rlimits_self_check(void);
 void fanotify_flags_self_check(void);
 void epoll_volatility_self_check(void);
+void io_uring_churn_self_check(void);
 void userfaultfd_arm_self_check(void);
 void cmsg_build_self_check(void);
 void rxrpc_key_install_self_check(void);
@@ -958,6 +959,11 @@ int main(int argc, char **argv)
 	printf("  epoll_volatility_self_check ... ");
 	fflush(stdout);
 	epoll_volatility_self_check();
+	printf("OK\n");
+
+	printf("  io_uring_churn_self_check ... ");
+	fflush(stdout);
+	io_uring_churn_self_check();
 	printf("OK\n");
 
 	printf("  userfaultfd_arm_self_check ... ");
