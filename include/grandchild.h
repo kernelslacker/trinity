@@ -26,6 +26,7 @@ struct race_thread;
 enum race_customer_id {
 	RACE_CUSTOMER_RANDOM = 0,	/* --race-customer only, never a run */
 	RACE_CUSTOMER_MM,
+	RACE_CUSTOMER_USERFAULTFD,
 	NR_RACE_CUSTOMERS,
 };
 
@@ -47,6 +48,12 @@ enum race_counter {
 	RC_MM_MUTATIONS,
 	RC_MM_TOUCHES,
 	RC_MM_COPIES,
+	RC_UFFD_FAULTS_SERVED,	/* causal */
+	RC_UFFD_EVENT_REMOVE,	/* causal */
+	RC_UFFD_EVENT_UNMAP,	/* causal */
+	RC_UFFD_EVENT_REMAP,	/* causal */
+	RC_UFFD_MUTATIONS,
+	RC_UFFD_TOUCHES,
 	RC_NR_COUNTERS,
 };
 

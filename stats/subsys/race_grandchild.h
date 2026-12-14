@@ -43,6 +43,13 @@ struct race_grandchild_stats {
 	unsigned long mm_mutations;
 	unsigned long mm_touches;
 	unsigned long mm_copies;
+	unsigned long userfaultfd_runs;
+	unsigned long userfaultfd_faults_served;
+	unsigned long userfaultfd_event_remove;
+	unsigned long userfaultfd_event_unmap;
+	unsigned long userfaultfd_event_remap;
+	unsigned long userfaultfd_mutations;
+	unsigned long userfaultfd_touches;
 };
 
 #endif /* _TRINITY_STATS_SUBSYS_RACE_GRANDCHILD_H */

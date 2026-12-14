@@ -511,7 +511,9 @@ TEST_OPS(ops_roles, body_roles);
  * RLIMIT_NPROC, vm.max_map_count), EMFILE and ENFILE (a hard NOFILE
  * under a customer's fd floor, the system table), EPERM and EACCES
  * (a container seccomp, an LSM, Yama).  ENOSYS is a syscall or a
- * config the kernel has not got, where a customer has one to miss.  EINVAL is deliberately no skip: a
+ * config the kernel has not got, where a customer has one to miss;
+ * userfaultfd's EOPNOTSUPP is a probed feature mask without the
+ * events it requires.  EINVAL is deliberately no skip: a
  * wrong ioctl, a bad filter, a feature asked for unprobed are the
  * bugs this suite exists to fail, and an old kernel refusing a
  * feature with it fails here rather than hiding them.  ETIMEDOUT
@@ -535,6 +537,8 @@ static bool refusal_allowed(enum race_customer_id id, int err)
 	switch (id) {
 	case RACE_CUSTOMER_MM:
 		return err == ENOSYS;
+	case RACE_CUSTOMER_USERFAULTFD:
+		return err == ENOSYS || err == EOPNOTSUPP;
 	default:
 		return false;
 	}
@@ -575,6 +579,12 @@ static void check_prologues(void)
 	if (prologue(&race_mm_ops, &result)) {
 		GC_CHECK(result.report.counters[RC_MM_FAULTS] >= 1);
 		GC_CHECK(result.report.counters[RC_MM_COPY_EFAULT] >= 1);
+	}
+	if (prologue(&race_userfaultfd_ops, &result)) {
+		GC_CHECK(result.report.counters[RC_UFFD_FAULTS_SERVED] >= 3);
+		GC_CHECK(result.report.counters[RC_UFFD_EVENT_REMOVE] >= 1);
+		GC_CHECK(result.report.counters[RC_UFFD_EVENT_UNMAP] >= 1);
+		GC_CHECK(result.report.counters[RC_UFFD_EVENT_REMAP] >= 1);
 	}
 }
 

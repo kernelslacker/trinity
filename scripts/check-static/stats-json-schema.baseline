@@ -441,6 +441,13 @@ stats	object
     stats.race_grandchild.mm_mutations	u64
     stats.race_grandchild.mm_touches	u64
     stats.race_grandchild.mm_copies	u64
+    stats.race_grandchild.userfaultfd_runs	u64
+    stats.race_grandchild.userfaultfd_faults_served	u64
+    stats.race_grandchild.userfaultfd_event_remove	u64
+    stats.race_grandchild.userfaultfd_event_unmap	u64
+    stats.race_grandchild.userfaultfd_event_remap	u64
+    stats.race_grandchild.userfaultfd_mutations	u64
+    stats.race_grandchild.userfaultfd_touches	u64
   stats.rxrpc_key_install	object
     stats.rxrpc_key_install.runs	u64
     stats.rxrpc_key_install.calls	u64

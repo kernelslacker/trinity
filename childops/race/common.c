@@ -1,4 +1,4 @@
-/* The fault guard the mm customer needs: a toucher
+/* The fault guard the mm and userfaultfd customers share: a toucher
  * expects the mapping under it to go away, and only that fault is
  * its to take.  Per-thread jump buffers, since the touchers fault
  * at once. */

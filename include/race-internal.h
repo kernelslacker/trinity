@@ -1,7 +1,7 @@
 #pragma once
 
 /* Shared by the childops/race/ customers alone: their descriptors
- * and the fault guard.  No shm, no childdata. */
+ * and the fault guard two of them need.  No shm, no childdata. */
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -10,6 +10,7 @@
 #include "grandchild.h"
 
 extern const struct race_customer_ops race_mm_ops;
+extern const struct race_customer_ops race_userfaultfd_ops;
 
 struct race_range {
 	uintptr_t lo;

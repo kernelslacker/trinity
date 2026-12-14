@@ -152,6 +152,8 @@ bool parse_child_options(int opt, const char *name, char *arg)
 			customer = RACE_CUSTOMER_RANDOM;
 		else if (strcmp(arg, "mm") == 0)
 			customer = RACE_CUSTOMER_MM;
+		else if (strcmp(arg, "userfaultfd") == 0)
+			customer = RACE_CUSTOMER_USERFAULTFD;
 		else {
 			outputerr("--race-customer: unknown customer '%s'\n",
 				  arg);

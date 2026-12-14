@@ -34,6 +34,13 @@ static const struct stat_field race_grandchild_fields[] = {
 	STAT_FIELD_SUB(race_grandchild, mm_mutations),
 	STAT_FIELD_SUB(race_grandchild, mm_touches),
 	STAT_FIELD_SUB(race_grandchild, mm_copies),
+	STAT_FIELD_SUB(race_grandchild, userfaultfd_runs),
+	STAT_FIELD_SUB(race_grandchild, userfaultfd_faults_served),
+	STAT_FIELD_SUB(race_grandchild, userfaultfd_event_remove),
+	STAT_FIELD_SUB(race_grandchild, userfaultfd_event_unmap),
+	STAT_FIELD_SUB(race_grandchild, userfaultfd_event_remap),
+	STAT_FIELD_SUB(race_grandchild, userfaultfd_mutations),
+	STAT_FIELD_SUB(race_grandchild, userfaultfd_touches),
 };
 
 const struct stat_category race_grandchild_category =
