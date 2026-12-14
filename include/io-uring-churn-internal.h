@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/socket.h>
 #include <sys/types.h>
 #include <time.h>
 
@@ -194,11 +195,17 @@ struct iou_ctx {
 	bool recycle_child;	/* an fd this child cannot contain */
 	char prefix[64];
 	char scratch[PATH_MAX + 32];	/* absolute: SETXATTR knows no dirfd */
+	struct sockaddr_storage tcp_addr;
+	socklen_t tcp_addrlen;
+	struct sockaddr_storage unix_addr;
+	socklen_t unix_addrlen;
 	/* The scenario's subset, -1 for what it did not make.  All are
 	 * in fds[] too, which is what closes them. */
 	int dirfd, file, tmpfile, memfd;
-	int pipe_fds[2], pipe2_fds[2];
+	int pipe_fds[2], pipe2_fds[2], pair[2];
 	int park_fds[2];	/* never written: a poll on it stays parked */
+	int unix_listener, unix_client;
+	int tcp_listener, tcp_client, tcp_peer;
 	int eventfd, timerfd, epoll;
 };
 
@@ -289,3 +296,4 @@ int iou_add_invalid(struct iou_ctx *ctx, struct iou_ring *ring);
 
 void iou_scenario_core(struct iou_ctx *ctx);
 void iou_scenario_fs(struct iou_ctx *ctx);
+void iou_scenario_net(struct iou_ctx *ctx);

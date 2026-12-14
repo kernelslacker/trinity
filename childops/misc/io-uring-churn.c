@@ -7,14 +7,17 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/timerfd.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #include "child.h"
@@ -65,6 +68,85 @@ static bool scratch_dir(struct iou_ctx *ctx)
 	return ctx->dirfd >= 0;
 }
 
+static void tcp_pair(struct iou_ctx *ctx)
+{
+	struct sockaddr_in sin;
+	socklen_t len = sizeof(sin);
+	struct pollfd pfd;
+	int err = 0, listener, client;
+
+	memset(&sin, 0, sizeof(sin));
+	sin.sin_family = AF_INET;
+	sin.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	ctx->direct_calls += 4;
+	listener = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
+			  0);
+	hold(ctx, &ctx->tcp_listener, listener);
+	if (ctx->tcp_listener < 0 ||
+	    bind(ctx->tcp_listener, (struct sockaddr *)&sin, sizeof(sin)) ||
+	    listen(ctx->tcp_listener, 4) ||
+	    getsockname(ctx->tcp_listener, (struct sockaddr *)&sin, &len))
+		return;
+	memcpy(&ctx->tcp_addr, &sin, sizeof(sin));
+	ctx->tcp_addrlen = sizeof(sin);
+	ctx->direct_calls += 3;
+	client = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
+			0);
+	hold(ctx, &ctx->tcp_client, client);
+	if (ctx->tcp_client < 0 ||
+	    (connect(ctx->tcp_client, (struct sockaddr *)&sin, sizeof(sin)) &&
+	     errno != EINPROGRESS))
+		return;
+	pfd.fd = ctx->tcp_client;
+	pfd.events = POLLOUT;
+	/* Loopback, inside the deadline: a slow connect is a
+	 * setup failure for the scenarios that need the pair. */
+	if (poll(&pfd, 1, 5) != 1)
+		return;
+	len = sizeof(err);
+	ctx->direct_calls += 2;
+	if (getsockopt(ctx->tcp_client, SOL_SOCKET, SO_ERROR, &err, &len) ||
+	    err)
+		return;
+	hold(ctx, &ctx->tcp_peer,
+	     accept4(ctx->tcp_listener, NULL, NULL,
+		     SOCK_NONBLOCK | SOCK_CLOEXEC));
+}
+
+static void unix_listener(struct iou_ctx *ctx)
+{
+	struct sockaddr_un sun;
+	int fd, client;
+
+	memset(&sun, 0, sizeof(sun));
+	sun.sun_family = AF_UNIX;
+	/* Abstract, and the invocation's: a pathname under the
+	 * scratch can run past sun_path, and a fixed one collides. */
+	snprintf(sun.sun_path + 1, sizeof(sun.sun_path) - 1,
+		 "trinity-iou-%d-%lu-%x", mypid(), iou_counter,
+		 ctx->variant);
+	ctx->unix_addrlen = offsetof(struct sockaddr_un, sun_path) + 1 +
+			    strlen(sun.sun_path + 1);
+	memcpy(&ctx->unix_addr, &sun, ctx->unix_addrlen);
+	ctx->direct_calls += 3;
+	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+	hold(ctx, &ctx->unix_listener, fd);
+	if (ctx->unix_listener < 0 ||
+	    bind(ctx->unix_listener, (struct sockaddr *)&sun,
+		 ctx->unix_addrlen) ||
+	    listen(ctx->unix_listener, 4)) {
+		ctx->unix_addrlen = 0;
+		return;
+	}
+	ctx->direct_calls += 2;
+	client = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC,
+			0);
+	hold(ctx, &ctx->unix_client, client);
+	if (ctx->unix_client >= 0)
+		(void)connect(ctx->unix_client, (struct sockaddr *)&sun,
+			      ctx->unix_addrlen);
+}
+
 /* What the scenario cannot be itself without.  Optional objects
  * (a timerfd) are not here: their SQEs are gated where they are
  * built. */
@@ -80,6 +162,11 @@ static bool objects_ready(struct iou_ctx *ctx)
 	switch (ctx->plan.scenario) {
 	case IOU_SCEN_FS:
 		return ctx->tmpfile >= 0 && ctx->epoll >= 0;
+	case IOU_SCEN_NET:
+		return ctx->pair[0] >= 0 && ctx->pair[1] >= 0 &&
+		       ctx->tcp_listener >= 0 && ctx->tcp_client >= 0 &&
+		       ctx->tcp_peer >= 0 && ctx->unix_listener >= 0 &&
+		       ctx->unix_addrlen;
 	default:
 		return true;
 	}
@@ -142,6 +229,18 @@ static bool make_objects(struct iou_ctx *ctx)
 		ctx->direct_calls++;
 		hold(ctx, &ctx->epoll, epoll_create1(EPOLL_CLOEXEC));
 	}
+	if (scenario == IOU_SCEN_NET) {
+		ctx->direct_calls++;
+		if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK |
+			       SOCK_CLOEXEC, 0, fds) == 0) {
+			hold(ctx, &ctx->pair[0], fds[0]);
+			hold(ctx, &ctx->pair[1], fds[1]);
+		}
+	}
+	if (scenario == IOU_SCEN_NET)
+		tcp_pair(ctx);
+	if (scenario == IOU_SCEN_NET)
+		unix_listener(ctx);
 	return objects_ready(ctx);
 }
 
@@ -356,9 +455,11 @@ static enum iou_scenario pick_scenario(void)
 {
 	unsigned int draw = rnd_modulo_u32(100);
 
-	if (draw < 50)
+	if (draw < 34)
 		return IOU_SCEN_CORE;
-	return IOU_SCEN_FS;
+	if (draw < 67)
+		return IOU_SCEN_FS;
+	return IOU_SCEN_NET;
 }
 
 /* -x on any of the three leaves a ring that can be made but not
@@ -403,9 +504,12 @@ bool io_uring_churn(struct childdata *child)
 	iou_drive_budgets(&ctx->plan, &ctx->batch_budget, &ctx->sqe_budget);
 	ctx->rings[0].fd = ctx->rings[1].fd = -1;
 	ctx->dirfd = ctx->file = ctx->tmpfile = ctx->memfd = -1;
+	ctx->unix_listener = ctx->unix_client = -1;
+	ctx->tcp_listener = ctx->tcp_client = ctx->tcp_peer = -1;
 	ctx->eventfd = ctx->timerfd = ctx->epoll = -1;
 	ctx->pipe_fds[0] = ctx->pipe_fds[1] = -1;
 	ctx->pipe2_fds[0] = ctx->pipe2_fds[1] = -1;
+	ctx->pair[0] = ctx->pair[1] = -1;
 	ctx->park_fds[0] = ctx->park_fds[1] = -1;
 	snprintf(ctx->prefix, sizeof(ctx->prefix), "u%lu-%x-", iou_counter,
 		 ctx->variant & 0xffff);
@@ -479,6 +583,7 @@ bool io_uring_churn(struct childdata *child)
 	switch (ctx->plan.scenario) {
 	case IOU_SCEN_CORE:	iou_scenario_core(ctx); break;
 	case IOU_SCEN_FS:	iou_scenario_fs(ctx); break;
+	case IOU_SCEN_NET:	iou_scenario_net(ctx); break;
 	default:		break;
 	}
 	iou_teardown(ctx);
