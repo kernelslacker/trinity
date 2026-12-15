@@ -12,6 +12,23 @@
 #include "vt-internal.h"
 
 /*
+ * struct termio is UAPI (asm/termios.h) but unusable next to the libc
+ * headers: <termios.h> never declared it, <termio.h> is gone, and
+ * <asm/termios.h> redefines struct termios and struct winsize.
+ * The TCSETA family only needs the layout — four unsigned-short flag
+ * words, c_line and c_cc[8] — so spell it directly (cf. the comment
+ * on sanitise_vt_termio).
+ */
+struct vt_termio {
+	unsigned short c_iflag;
+	unsigned short c_oflag;
+	unsigned short c_cflag;
+	unsigned short c_lflag;
+	unsigned char c_line;
+	unsigned char c_cc[8];
+};
+
+/*
  * Compile-time: sanitise_vt_termios2() fills a struct termios2 whose
  * shape must match the _IOC_SIZE the TCGETS2 family encodes.  The
  * bare-numeric TIOC ioctls dispatched elsewhere (TCGETS, TCSETS,
@@ -126,7 +143,7 @@ static void sanitise_vt_termios(struct syscallrecord *rec)
  */
 static void sanitise_vt_termio(struct syscallrecord *rec)
 {
-	struct termio *t;
+	struct vt_termio *t;
 	tcflag_t iflag, oflag, cflag, lflag;
 
 	t = get_writable_struct(sizeof(*t));
