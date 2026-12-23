@@ -52,7 +52,6 @@ _fi_state_file="/run/trinity/fault-injectors.state"
 _fi_injectors_armed=0
 _fi_skb_realloc_armed=0
 _fi_lockdep_stats_readable=0
-_fi_make_it_fail_pid=""
 if [[ -r "${_fi_state_file}" ]]; then
     # Source key=value lines; skip comment lines.
     while IFS='=' read -r _k _v; do
@@ -62,43 +61,32 @@ if [[ -r "${_fi_state_file}" ]]; then
             injectors_armed)         _fi_injectors_armed="${_v}"         ;;
             skb_realloc_armed)       _fi_skb_realloc_armed="${_v}"       ;;
             lockdep_stats_readable)  _fi_lockdep_stats_readable="${_v}"  ;;
-            make_it_fail_pid)        _fi_make_it_fail_pid="${_v}"        ;;
         esac
     done < "${_fi_state_file}"
 fi
 
 if [[ "${_fi_injectors_armed}" == "1" ]]; then
     # Determine whether the task-filtered injectors are actually scoped to
-    # this run.  fail_task() in lib/fault-inject.c:81 gates five of the six
+    # this run.  fail_task() in lib/fault-inject.c gates five of the six
     # injectors on current->make_it_fail, which is only set via the
     # /proc/<pid>/make-it-fail procfs knob and inherited by dup_task_struct().
-    # If setup-fault-injectors.sh ran without --pid, make_it_fail_pid is
-    # empty and those five injectors inject nothing for any task in this run.
-    _fi_task_filtered_inert=0
-    if [[ -z "${_fi_make_it_fail_pid}" ]]; then
-        _fi_task_filtered_inert=1
-    else
-        # Walk the PPid chain upward from this process to see whether
-        # make_it_fail_pid is an ancestor of $$ (and therefore whether
-        # current->make_it_fail is set for tasks spawned from this shell).
-        _fi_pid_is_ancestor=0
-        _fi_walk="$$"
-        while [[ -n "${_fi_walk}" ]] && [[ "${_fi_walk}" != "0" ]]; do
-            if [[ "${_fi_walk}" == "${_fi_make_it_fail_pid}" ]]; then
-                _fi_pid_is_ancestor=1
-                break
-            fi
-            _fi_walk=$(awk '/^PPid:/ {print $2}' "/proc/${_fi_walk}/status" 2>/dev/null) || break
-        done
-        if [[ "${_fi_pid_is_ancestor}" != "1" ]]; then
-            _fi_task_filtered_inert=1
-        fi
+    # /proc/self/make-it-fail is world-readable (S_IRUGO, fs/proc/base.c) and
+    # reports that bit for the reading task, so this shell's own value is
+    # what the tasks it spawns inherit, however it came to be set.  The pid
+    # the state file records only names a task setup wrote to: it goes stale
+    # with a reused pid, a failed write or a bit cleared since, and misses a
+    # bit set any other way.
+    _fi_make_it_fail=""
+    { read -r _fi_make_it_fail < /proc/self/make-it-fail; } 2>/dev/null || true
+    _fi_task_filtered_inert=1
+    if [[ "${_fi_make_it_fail}" == "1" ]]; then
+        _fi_task_filtered_inert=0
     fi
     if [[ "${_fi_task_filtered_inert}" == "1" ]]; then
-        echo "WARNING: fault injectors armed but make_it_fail_pid is absent or targets a different task tree (see ${_fi_state_file})." >&2
+        echo "WARNING: fault injectors armed (see ${_fi_state_file}) but /proc/self/make-it-fail is '${_fi_make_it_fail:-unreadable}', not 1." >&2
         echo "  Five task-filtered injectors (failslab, fail_page_alloc, fail_usercopy, fail_futex, fail_sunrpc)" >&2
-        echo "  are inert for this run: fail_task() (lib/fault-inject.c:81) gates them on current->make_it_fail," >&2
-        echo "  which is only inherited by dup_task_struct() descendants of the --pid target." >&2
+        echo "  are inert for this run: fail_task() (lib/fault-inject.c) gates them on current->make_it_fail," >&2
+        echo "  which is only inherited by dup_task_struct() descendants of a task it was written to." >&2
         echo "  Only fail_skb_realloc is not task-filtered and will fire." >&2
         echo "  Fix: sudo scripts/setup-fault-injectors.sh --pid \$\$ then re-run." >&2
     else
