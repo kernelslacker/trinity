@@ -91,7 +91,7 @@ struct syscallentry syscall_unshare = {
 	 * in-flight counter; a re-exec would re-admit before the prior
 	 * post_unshare release fires, risking counter imbalance.  Drop
 	 * REEXEC_SANITISE_OK and add AVOID_REEXEC (same shape as clone/clone3). */
-	.flags = KCOV_REMOTE_HEAVY | AVOID_REEXEC,
+	.flags = AVOID_REEXEC,
 	.sanitise = sanitise_unshare,
 	.post = post_unshare,
 	.rettype = RET_ZERO_SUCCESS,

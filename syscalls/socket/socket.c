@@ -320,7 +320,7 @@ struct syscallentry syscall_socket = {
 	.rettype = RET_FD,
 	.ret_objtype = OBJ_FD_SOCKET,
 	.group = GROUP_NET,
-	.flags = KCOV_REMOTE_HEAVY | REEXEC_SANITISE_OK,
+	.flags = REEXEC_SANITISE_OK,
 	/* sanitise_socket() draws the whole triplet and writes all three
 	 * slots without reading them, so none is generated.  They stay
 	 * untyped: type is an enum ORed with flags and protocol depends on

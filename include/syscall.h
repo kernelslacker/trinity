@@ -989,9 +989,13 @@ struct syscalltable {
  * KCOV_REMOTE_HEAVY: this syscall does most of its interesting kernel
  * work in a deferred context only KCOV_REMOTE_ENABLE sees.  That is
  * kernel code annotated with kcov_remote_start_common() -- io_uring's SQ
- * poll and io-wq workers, vhost workers, and the bluetooth, mac80211 and
- * nfc receive paths; other kthreads, workqueues and softirqs are not
- * traced at all (see KCOV_SUBSYSTEM_COMMON).  When
+ * poll and io-wq workers, vhost workers, usbip's vhci receive, and the
+ * bluetooth, mac80211 and nfc receive paths; other kthreads, workqueues
+ * and softirqs are not traced at all (see KCOV_SUBSYSTEM_COMMON).  Only
+ * the io_uring syscalls carry it: the other sections are reached
+ * through an ioctl, a sysfs write or sockets of particular families
+ * and devices, and the flag on those calls would sample every other
+ * use of them too.  When
  * the random-syscall dispatcher decides whether to enter remote mode for
  * the upcoming call it picks the heavier 1-in-KCOV_REMOTE_RATIO_HEAVY
  * sample rate for syscalls flagged here, instead of the default

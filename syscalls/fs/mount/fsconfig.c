@@ -482,7 +482,7 @@ struct syscallentry syscall_fsconfig = {
 	.argname = { [0] = "fd", [1] = "cmd", [2] = "_key", [3] = "_value", [4] = "aux" },
 	.arg_params[1].list = ARGLIST(fsconfig_ops),
 	.group = GROUP_VFS_MOUNT,
-	.flags = NEEDS_ROOT | KCOV_REMOTE_HEAVY,
+	.flags = NEEDS_ROOT,
 	.init = make_sacrificial_mount_paths,
 	.sanitise = sanitise_fsconfig,
 	.cleanup = cleanup_sanitiser_fd,

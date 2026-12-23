@@ -22,6 +22,6 @@ struct syscallentry syscall_open_tree = {
 	.rettype = RET_FD,
 	.ret_objtype = OBJ_FD_MOUNT,
 	.group = GROUP_VFS_MOUNT,
-	.flags = NEEDS_ROOT | KCOV_REMOTE_HEAVY,
+	.flags = NEEDS_ROOT,
 	.post = post_mount_fd,
 };

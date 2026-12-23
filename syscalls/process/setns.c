@@ -56,7 +56,7 @@ struct syscallentry syscall_setns= {
 	.argname = { [0] = "fd", [1] = "nstype" },
 	.arg_params[1].list = ARGLIST(setns_types),
 	/* Not REEXEC_SANITISE_OK: setns rewrites the child's namespace state (cwd, root); re-exec repeats it. */
-	.flags = NEED_ALARM | KCOV_REMOTE_HEAVY,
+	.flags = NEED_ALARM,
 	.sanitise = sanitise_setns,
 	.cleanup = cleanup_sanitiser_fd,
 	.rettype = RET_ZERO_SUCCESS,

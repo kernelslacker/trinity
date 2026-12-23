@@ -238,12 +238,11 @@
 #define KCOV_REMOTE_RATIO 10
 
 /* Heavier sampling rate for syscalls flagged with KCOV_REMOTE_HEAVY in
- * their per-syscall flags (see include/syscall.h).  These are meant to be
- * the calls whose interesting kernel work runs in a section only the
- * remote handle sees -- one annotated with kcov_remote_start_common(),
- * such as io_uring's SQ poll and io-wq workers (see
- * KCOV_SUBSYSTEM_COMMON above); deferred work elsewhere is not traced
- * at all, remote or local.  At the default 1-in-10 rate those edges are
+ * their per-syscall flags (see include/syscall.h): the io_uring calls,
+ * whose interesting kernel work runs in io_uring's SQ poll and io-wq
+ * workers, sections annotated with kcov_remote_start_common() that only
+ * the remote handle sees (see KCOV_SUBSYSTEM_COMMON above); deferred
+ * work elsewhere is not traced at all, remote or local.  At the default 1-in-10 rate those edges are
  * persistently under-sampled and stay cold long after the synchronous
  * syscall surface has saturated, so flagged syscalls bump to 1-in-2.
  * Cost is ~5x more remote enables on those specific calls, not a

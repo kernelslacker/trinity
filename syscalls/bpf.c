@@ -681,7 +681,7 @@ struct syscallentry syscall_bpf = {
 	.argname = { [0] = "cmd", [1] = "uattr", [2] = "size",
 		     [3] = "uattr_common", [4] = "size_common" },
 	.arg_params[0].list = ARGLIST(bpf_cmds),
-	.flags = KCOV_REMOTE_HEAVY | REEXEC_SANITISE_OK,
+	.flags = REEXEC_SANITISE_OK,
 	.sanitise = sanitise_bpf,
 	.sanitiser_owned_mask = (1u << 3) | (1u << 4),
 	.post = post_bpf,

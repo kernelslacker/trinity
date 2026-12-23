@@ -122,7 +122,7 @@ struct syscallentry syscall_clone = {
 	 * in-flight counter; a re-exec would re-admit without the prior
 	 * post_clone release having fired, risking counter imbalance.
 	 * AVOID_REEXEC belt-and-braces alongside AVOID_SYSCALL. */
-	.flags = AVOID_SYSCALL | KCOV_REMOTE_HEAVY | AVOID_REEXEC,
+	.flags = AVOID_SYSCALL | AVOID_REEXEC,
 	.argtype = { [0] = ARG_LIST, [1] = ARG_ADDRESS, [2] = ARG_ADDRESS, [3] = ARG_ADDRESS, [4] = ARG_ADDRESS },
 	.argname = { [0] = "clone_flags", [1] = "newsp", [2] = "parent_tid", [3] = "child_tid", [4] = "regs" },
 	.arg_params[0].list = ARGLIST(clone_flags),
