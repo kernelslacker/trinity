@@ -369,8 +369,9 @@
 #define KCOV_ENABLE_EINTR_MAX 8
 
 /* Per-slot cap on how many times kcov_recover_fd() may rebuild a
- * vanished kcov fd before kcov_enable_trace gives up and _exit()s
- * the child so the parent's reaper respawns it with a fresh slot.
+ * vanished or displaced kcov fd before the enable loops give up and
+ * _exit() the child so the parent's reaper respawns it with a fresh
+ * slot.
  * The closer driving these EBADFs is not transient — fleet evidence
  * shows the first hit on a child usually arrives within seconds and
  * recovery cost is essentially init cost (open + INIT_TRACE + mmap +

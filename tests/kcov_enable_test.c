@@ -47,14 +47,25 @@ void kcov_child_flush_stats(struct childdata *child)
 #define FAKE_KCOV_FD	1000
 #define REBUILT_KCOV_FD	1001
 
+/* What an enable on the child's own fd gets: EBADF once a fuzzed call
+ * closed it, ENOTTY or EINVAL once another file sits at its number, or
+ * EBUSY. */
+static int own_fd_errno;
+
+/* Exit status for a rebuild handed a number whose file may not be the
+ * child's. */
+#define FOREIGN_FD_CLOSED	3
+
 /* The rebuild opened, initialised and mapped a fresh fd; the buffer the
- * case set up stands in for the new mapping. */
+ * case set up stands in for the new mapping.  It closes the number it
+ * replaces, which only an EBADF leaves it. */
 bool kcov_recover_fd(struct kcov_child *kc, bool is_cmp)
 {
-	if (is_cmp)
-		kc->cmp_fd = REBUILT_KCOV_FD;
-	else
-		kc->fd = REBUILT_KCOV_FD;
+	int *slot = is_cmp ? &kc->cmp_fd : &kc->fd;
+
+	if (*slot != -1 && own_fd_errno != EBADF)
+		_exit(FOREIGN_FD_CLOSED);
+	*slot = REBUILT_KCOV_FD;
 	return true;
 }
 
@@ -120,11 +131,8 @@ static void bracket_books_local_after_remote(void)
 	free(kc.dedup);
 }
 
-/* What an enable on the child's own fd gets: EBADF once a fuzzed call
- * closed it, or EBUSY.  The rebuilt fd always gets EBUSY, as the closed
- * fd's enable still holds the task. */
-static int own_fd_errno;
-
+/* The rebuilt fd always gets EBUSY, as the lost fd's enable still holds
+ * the task. */
 static int task_still_traced(int fd, unsigned long request, void *arg)
 {
 	(void) arg;
@@ -136,6 +144,20 @@ static int task_still_traced(int fd, unsigned long request, void *arg)
 		errno = EBUSY;
 	else
 		BUG("kcov enable: an ioctl on an unknown fd");
+	return -1;
+}
+
+/* No enable holds the task, so the rebuilt fd enables. */
+static int task_free(int fd, unsigned long request, void *arg)
+{
+	(void) arg;
+	if (request != KCOV_ENABLE && request != KCOV_REMOTE_ENABLE)
+		BUG("kcov enable: an unscripted ioctl");
+	if (fd == REBUILT_KCOV_FD)
+		return 0;
+	if (fd != FAKE_KCOV_FD)
+		BUG("kcov enable: an ioctl on an unknown fd");
+	errno = own_fd_errno;
 	return -1;
 }
 
@@ -196,26 +218,57 @@ static int enable_in_child(enum enable_loop loop, int first_errno)
 	return WEXITSTATUS(status);
 }
 
-/* A fuzzed call closed the kcov fd while it was enabled, so the kernel
- * refuses every fd the child rebuilds for as long as it lives, and each
- * loop must exit it for a respawn.  An EBUSY on the child's own fd turns
- * its coverage off and leaves it running. */
+/* Answers a lost kcov fd gets: closed, or another file at its number. */
+static const int lost_fd_errnos[] = { EBADF, ENOTTY, EINVAL };
+
+/* A fuzzed call closed the kcov fd, or put another file at its number,
+ * while it was enabled, so the kernel refuses every fd the child
+ * rebuilds for as long as it lives, and each loop must exit it for a
+ * respawn.  An EBUSY on the child's own fd turns its coverage off and
+ * leaves it running. */
 static void refused_rebuild_exits(void)
 {
-	unsigned int loop;
+	unsigned int loop, i;
 
 	fake_ioctl_hook = task_still_traced;
 	for (loop = 0; loop < NR_ENABLE_LOOPS; loop++) {
-		if (enable_in_child(loop, EBADF) !=
-		    KCOV_RECOVERY_EXHAUSTED_EXIT_CODE) {
-			fprintf(stderr, "\n    kcov enable: %s enable",
-				loop_names[loop]);
+		for (i = 0; i < ARRAY_SIZE(lost_fd_errnos); i++) {
+			int status = enable_in_child(loop, lost_fd_errnos[i]);
+
+			if (status == KCOV_RECOVERY_EXHAUSTED_EXIT_CODE)
+				continue;
+			fprintf(stderr, "\n    kcov enable: %s enable, %s",
+				loop_names[loop], strerror(lost_fd_errnos[i]));
+			if (status == FOREIGN_FD_CLOSED)
+				BUG("kcov enable: the rebuild was handed a number another file holds");
 			BUG("kcov enable: a refused rebuild left the child running");
 		}
 		if (enable_in_child(loop, EBUSY) != DEMOTED) {
 			fprintf(stderr, "\n    kcov enable: %s enable",
 				loop_names[loop]);
 			BUG("kcov enable: an EBUSY on the child's own fd did not just demote it");
+		}
+	}
+}
+
+/* The same losses with no enable holding the task: each loop rebuilds
+ * the fd and keeps its coverage. */
+static void lost_fd_rebuilds(void)
+{
+	unsigned int loop, i;
+
+	fake_ioctl_hook = task_free;
+	for (loop = 0; loop < NR_ENABLE_LOOPS; loop++) {
+		for (i = 0; i < ARRAY_SIZE(lost_fd_errnos); i++) {
+			int status = enable_in_child(loop, lost_fd_errnos[i]);
+
+			if (status == KEPT)
+				continue;
+			fprintf(stderr, "\n    kcov enable: %s enable, %s",
+				loop_names[loop], strerror(lost_fd_errnos[i]));
+			if (status == FOREIGN_FD_CLOSED)
+				BUG("kcov enable: the rebuild was handed a number another file holds");
+			BUG("kcov enable: a lost fd was not rebuilt");
 		}
 	}
 }
@@ -232,6 +285,7 @@ void kcov_enable_self_check(void)
 
 	bracket_books_local_after_remote();
 	refused_rebuild_exits();
+	lost_fd_rebuilds();
 
 	fake_ioctl_hook = NULL;
 	free(kcov_shm);

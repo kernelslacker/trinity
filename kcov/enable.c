@@ -163,8 +163,19 @@ void kcov_enable_trace(struct kcov_child *kc)
 		kcov_diag_record(
 			&kcov_shm->pc_diag.pc_enable_errno,
 			&kcov_shm->pc_diag.pc_enable_count, errno);
-		if (errno == EBADF) {
-			kcov_latch_first_ebadf(kc, this_child());
+		/* EBADF: a fuzzed close took the fd.  ENOTTY or EINVAL:
+		 * its number names a file that will not take KCOV_ENABLE.
+		 * A fuzzed dup2/dup3, or a close and a later open, put
+		 * another file there (only such a file answers ENOTTY),
+		 * or, for EINVAL, our own file's enable is still live.
+		 * All three rebuild.  The last two drop the number first,
+		 * since the file at it may be someone else's to close; a
+		 * live enable then refuses the rebuilt fd with EBUSY. */
+		if (errno == EBADF || errno == ENOTTY || errno == EINVAL) {
+			if (errno == EBADF)
+				kcov_latch_first_ebadf(kc, this_child());
+			else
+				kc->fd = -1;
 
 			/* Try to rebuild the vanished fd up to KCOV_-
 			 * RECOVERY_MAX times across this slot's lifetime.
@@ -231,7 +242,9 @@ void kcov_enable_cmp(struct kcov_child *kc)
 		 * the recovery loop below the count is no longer one-per-
 		 * child, it tracks the true rate of close-race incidents
 		 * hitting cmp_fd.  An EBADF means the slot was aliased by
-		 * a fuzzed close/dup/close_range; try to rebuild the cmp
+		 * a fuzzed close/dup/close_range, and an ENOTTY or EINVAL
+		 * that its number names another file or a still-live
+		 * enable, as in kcov_enable_trace(); try to rebuild the cmp
 		 * fd up to KCOV_RECOVERY_MAX times before giving up.
 		 * Mirrors the PC-side recovery in kcov_enable_trace() --
 		 * same _exit(KCOV_RECOVERY_EXHAUSTED_EXIT_CODE) bail,
@@ -244,7 +257,10 @@ void kcov_enable_cmp(struct kcov_child *kc)
 		 * without coverage, as it never enables the PC fd. */
 		kcov_diag_record(&kcov_shm->cmp_diag.runtime_enable_errno,
 			&kcov_shm->cmp_diag.runtime_enable_count, errno);
-		if (errno == EBADF) {
+		if (errno == EBADF || errno == ENOTTY || errno == EINVAL) {
+			/* Not ours to close; see kcov_enable_trace(). */
+			if (errno != EBADF)
+				kc->cmp_fd = -1;
 			kc->cmp_recovery_attempts++;
 			if (kc->cmp_recovery_attempts <= KCOV_RECOVERY_MAX &&
 			    kcov_recover_fd(kc, true)) {
@@ -335,9 +351,14 @@ void kcov_enable_remote(struct kcov_child *kc, unsigned int child_id,
 		 * above does not trigger recovery -- its failure flips
 		 * remote_capable=false and demotes the child to PC-only,
 		 * and the PC-only retries (which land here when EBADF
-		 * strikes them too) own the fd-rebuild budget. */
-		if (errno == EBADF) {
-			kcov_latch_first_ebadf(kc, this_child());
+		 * strikes them too) own the fd-rebuild budget.  ENOTTY and
+		 * EINVAL rebuild too, from a dropped number, as in
+		 * kcov_enable_trace(). */
+		if (errno == EBADF || errno == ENOTTY || errno == EINVAL) {
+			if (errno == EBADF)
+				kcov_latch_first_ebadf(kc, this_child());
+			else
+				kc->fd = -1;
 
 			kc->recovery_attempts++;
 			if (kc->recovery_attempts <= KCOV_RECOVERY_MAX &&
