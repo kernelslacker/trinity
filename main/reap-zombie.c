@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include "child.h"
+#include "child-api.h"
 #include "debug.h"
 #include "locks.h"
 #include "pids.h"
@@ -338,7 +339,12 @@ void process_zombie_pending(void)
 		 * avoid racing a still-alive child registering new ids.
 		 * waitpid above confirms death; drain now before
 		 * replace_child recycles the slot and clean_childdata()
-		 * zeroes the rings. */
+		 * zeroes the rings.
+		 *
+		 * Scratch dirs: reap_child() swept them at the deferral,
+		 * while the task, or io-wq workers it left behind, could
+		 * still make files in them.  Nothing can now, and no later
+		 * run sweeps these prefixes, so a dir left here stays. */
 		{
 			long elapsed = (long)(now.tv_sec - zombie_since[i]);
 			/* Only report when the kernel actually held the
@@ -367,6 +373,8 @@ void process_zombie_pending(void)
 		reap_child_sysv_shm(children[i]);
 		reap_child_sysv_msg(children[i]);
 		reap_child_sysv_sem(children[i]);
+		inode_spewer_reap(pid);
+		io_uring_churn_reap(pid);
 
 		replace_child(i);
 	}

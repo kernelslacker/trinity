@@ -207,7 +207,9 @@ void reap_child(struct childdata *child, int childno, bool child_dead)
 				 __ATOMIC_RELAXED);
 
 	/* Catch the SIGKILL'd-child case where inode_spewer_cleanup()
-	 * never ran in the child.  No-op when the dir doesn't exist. */
+	 * never ran in the child.  No-op when the dir doesn't exist.  A
+	 * deferred reap's task can still make files, so
+	 * process_zombie_pending() sweeps again once it is confirmed gone. */
 	inode_spewer_reap(pid);
 	io_uring_churn_reap(pid);
 
