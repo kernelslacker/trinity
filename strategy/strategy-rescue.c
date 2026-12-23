@@ -14,10 +14,10 @@
  * RRC_COLD_SKIP threshold.  STRATEGY_HEURISTIC's kcov_syscall_cold_skip_pct
  * returns the per-syscall probability the heuristic picker rejects the
  * candidate on the cold-skip retry; 50 is the baseline the heuristic uses
- * for a freshly-cold syscall (see kcov.c).  A SR_PLATEAU_FORCE rescue
- * whose rec->nr scores at or above the baseline would have been skipped
- * by the heuristic at least half the time -- enough that the RANDOM
- * intervention is plausibly the only path that exercised it.
+ * for a freshly-cold syscall (see kcov/cold-skip.c).  A SR_PLATEAU_FORCE
+ * rescue whose rec->nr scores at or above the baseline would have been
+ * skipped by the heuristic at least half the time -- enough that the
+ * RANDOM intervention is plausibly the only path that exercised it.
  */
 #define RRC_COLD_SKIP_PCT 50U
 

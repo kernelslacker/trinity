@@ -72,8 +72,8 @@ void cold_skip_self_check(void)
 
 	/* Both twins have produced edges, the native one its last just
 	 * now, the compat one more than two cold thresholds ago: each is
-	 * as stale as its own last edge, which puts the compat syscall two
-	 * steps up the ramp. */
+	 * as stale as its own last edge, which puts the compat syscall on
+	 * the ramp's second step. */
 	set_priors(false, 0, 0);
 	set_priors(true, 0, 0);
 	set_counts(false, 2 * KCOV_SAT_CAP_CALLS, KCOV_SAT_CAP_CALLS);
@@ -82,11 +82,20 @@ void cold_skip_self_check(void)
 	kcov_shm->per_syscall.last_edge_at[NR][0] = 3 * KCOV_COLD_THRESHOLD;
 	kcov_shm->per_syscall.last_edge_at[NR][1] = KCOV_COLD_THRESHOLD - 1;
 	if (kcov_syscall_cold_skip_pct(NR, false) != 0 ||
-	    kcov_syscall_cold_skip_pct(NR, true) != 70) {
-		fprintf(stderr, "\n    cold skip: fresh native %u%%, stale compat %u%% (want 0 and 70)",
+	    kcov_syscall_cold_skip_pct(NR, true) != 60) {
+		fprintf(stderr, "\n    cold skip: fresh native %u%%, stale compat %u%% (want 0 and 60)",
 			kcov_syscall_cold_skip_pct(NR, false),
 			kcov_syscall_cold_skip_pct(NR, true));
 		BUG("cold skip: one ABI's last edge set its twin's staleness");
+	}
+
+	/* Just past one cold threshold is the ramp's first step, its 50%
+	 * base. */
+	kcov_shm->per_syscall.last_edge_at[NR][1] = 2 * KCOV_COLD_THRESHOLD - 1;
+	if (kcov_syscall_cold_skip_pct(NR, true) != 50) {
+		fprintf(stderr, "\n    cold skip: first step %u%% (want 50)",
+			kcov_syscall_cold_skip_pct(NR, true));
+		BUG("cold skip: the ramp skipped its 50% first step");
 	}
 
 	free(kcov_shm);

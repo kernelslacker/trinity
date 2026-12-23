@@ -69,8 +69,9 @@ unsigned int kcov_syscall_cold_skip_pct(unsigned int nr, bool do32)
 	 * Formula is a 50% base plus 10 percentage points per additional
 	 * KCOV_COLD_THRESHOLD-sized step, capped at 90% so a syscall on the
 	 * ramp still gets called once every ~10 attempts in case kernel
-	 * state changes underneath us. */
-	pct = 50 + (unsigned int)((gap / KCOV_COLD_THRESHOLD) * 10);
+	 * state changes underneath us.  gap > KCOV_COLD_THRESHOLD above,
+	 * so the quotient is at least 1, and the first step is the base. */
+	pct = 50 + (unsigned int)((gap / KCOV_COLD_THRESHOLD - 1) * 10);
 	if (pct > 90)
 		pct = 90;
 	return pct;
