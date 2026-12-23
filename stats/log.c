@@ -144,11 +144,12 @@ static FILE *stats_timeseries_fp = NULL;
 
 /* Last op_count successfully emitted in a window record.  Used at
  * clean shutdown for the terminal record's cross-check: the running
- * tally the sink itself printed vs the authoritative parent_stats.op_count
- * we stamp into total_ops.  op_count is monotonic, so a shutdown-total
- * below the last emitted value indicates a rewind or corruption -- log
- * a warning and mark cross_check_ok=false so a downstream consumer can
- * reject the stream. */
+ * tally the sink itself printed vs the authoritative
+ * parent_stats.total_op_count we stamp into total_ops.  That total is
+ * monotonic across epochs, so a shutdown-total below the last emitted
+ * value indicates a rewind or corruption -- log a warning and mark
+ * cross_check_ok=false so a downstream consumer can reject the
+ * stream. */
 static unsigned long stats_ts_last_emitted_op_count = 0;
 
 void stats_timeseries_open(void)

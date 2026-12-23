@@ -25,11 +25,9 @@
  * survive first-pass validators (size, enum bounds, flag-mask checks,
  * length-of-sibling checks, magic-version checks, fd validity).
  *
- * Implemented today: FT_RAW (fall-through), FT_FLAGS, the
- * pointer/length pair (FT_PTR_BYTES, FT_PTR_ARRAY, FT_PTR_STRUCT
- * paired with FT_LEN_BYTES / FT_LEN_COUNT).  Other tag values are
- * reserved so the catalog can be annotated incrementally; the fill
- * switch falls through to FT_RAW for tags it does not yet understand.
+ * The fill implements every tag but FT_VERSION_MAGIC and
+ * FT_TAGGED_UNION, which are reserved so the catalog can be annotated
+ * ahead of them and fall through to FT_RAW until they are.
  */
 enum field_tag {
 	FT_RAW = 0,		/* current per-field random splat (default) */

@@ -40,11 +40,12 @@
  * struct slot satisfies both, and a scribbled value that aliases
  * neither does not.  Bump nested_scrub_reject_untracked on the reject
  * so a clean run (near-zero rate-of-change) double-checks the guard
- * is not false-rejecting valid bases.  The predicates are
- * lifecycle-independent on purpose: by scrub time the deferred-free
- * ring has already consumed the tracker entries for these pointers,
- * so an alloc_track_lookup()-based gate would false-reject ~100% of
- * legitimately-generated bases.
+ * is not false-rejecting valid bases.  Shape and arena only: a
+ * scribbled value inside the arena that starts no allocation still
+ * passes.  An alloc_track_lookup() gate would refuse it, and would
+ * hold for a zmalloc_tracked() base, whose tracker entry the
+ * deferred-free ring consumes only when it frees the pointer, after
+ * dispatch.
  */
 static bool nested_scrub_base_unsafe(unsigned long base)
 {
@@ -253,10 +254,12 @@ static void scrub_variant_overlay_nested(unsigned char *buf,
 /*
  * Walk one cataloged-struct buffer and scrub every FT_ADDRESS field,
  * recursing into FT_PTR_STRUCT targets and FT_PTR_ARRAY elements whose
- * element struct is itself cataloged.  FT_PTR_BYTES and the FT_PTR_*
- * pointers themselves are trinity-allocated via zmalloc_tracked() and
- * cannot alias shared_regions[] or the libc brk arena; they are not
- * scrub targets, only recursion edges.
+ * element struct is itself cataloged.  The FT_PTR_* pointers
+ * themselves point at zmalloc_tracked() buffers the fill allocated
+ * for this call, inside the allocator heap and clear of
+ * shared_regions[]: they are not scrub targets, and the
+ * FT_PTR_STRUCT / FT_PTR_ARRAY ones are recursion edges whose bases
+ * nested_scrub_base_unsafe() vets before the walk.
  *
  * Variant-aware: when desc carries variants the active variant
  * resolves the field set the FILL path actually wrote, and a variant-

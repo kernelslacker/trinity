@@ -85,9 +85,9 @@ unsigned int gen_embedded_nul(char *buf, unsigned int buflen)
  *
  * A kernel driver that accidentally passes user data as the format argument
  * to printk / seq_printf / sprintf-family interprets these as format strings.
- * Kernel printk dropped %n support years ago (commit f2d5dcb48f7b "vsprintf:
- * remove %n handling", v5.2), so the classic write-where primitive is inert
- * against modern kernels — focus on the surfaces that ARE still processed:
+ * Kernel vsprintf no longer handles %n, so the classic write-where primitive
+ * is inert against modern kernels — focus on the surfaces that ARE still
+ * processed:
  * %s with bogus pointers (kernel uses pgtable check + zero-substitution but
  * the path is still reachable), %p extended specifiers (%pS, %pK, %pV, %pa),
  * and excessive padding/precision fields that exercise the formatter's
