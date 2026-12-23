@@ -78,6 +78,10 @@ extern struct genl_family_grammar fam_seg6;
 extern struct genl_family_grammar fam_batadv;
 #endif
 extern struct genl_family_grammar fam_nl80211;
+#if __has_include(<linux/net_shaper.h>)
+#include "kernel/net_shaper.h"
+extern struct genl_family_grammar fam_net_shaper;
+#endif
 
 #define CMD_CAPS	(GENL_CMD_CAP_DO | GENL_CMD_CAP_DUMP)
 
@@ -4286,6 +4290,46 @@ static void check_exact_len_declared(void)
 	}
 }
 
+#if __has_include(<linux/net_shaper.h>)
+/*
+ * net/shaper/shaper_nl_gen.c: CAP_GET reads the NET_SHAPER_A_CAPS_*
+ * namespace, not the top-level one the other cmds share.  The doit takes the
+ * netdev, which net_shaper_nl_cap_pre_doit() needs, and a scope of at most
+ * 3, which net_shaper_nl_cap_get_doit() does; the dump takes the netdev
+ * alone.  The family has no policy mirrors above, so the cmd's tables are
+ * checked directly.
+ */
+static struct slot net_shaper_cap_get[] = {
+	S_U32(NET_SHAPER_A_CAPS_IFINDEX, .required = true),
+	S_U32_RANGE(NET_SHAPER_A_CAPS_SCOPE, 0, 3, .required = true),
+};
+static struct slot net_shaper_cap_get_dump[] = {
+	S_U32(NET_SHAPER_A_CAPS_IFINDEX, .required = true),
+};
+
+static void check_net_shaper_cap_get(void)
+{
+	const struct nla_attr_spec *table;
+	size_t n_table = 0;
+
+	table = genl_cmd_attrs(&fam_net_shaper, NET_SHAPER_CMD_CAP_GET, false,
+			       &n_table);
+	if (table == NULL || n_table != ARRAY_SIZE(net_shaper_cap_get))
+		BUG("genl ops: net-shaper CAP_GET does not draw from the table of its policy");
+	expect_specs_declared(table, n_table, net_shaper_cap_get,
+			      ARRAY_SIZE(net_shaper_cap_get), "net-shaper CAP_GET");
+
+	n_table = 0;
+	table = genl_cmd_attrs(&fam_net_shaper, NET_SHAPER_CMD_CAP_GET, true,
+			       &n_table);
+	if (table == NULL || n_table != ARRAY_SIZE(net_shaper_cap_get_dump))
+		BUG("genl ops: net-shaper CAP_GET dump does not draw from the table of its policy");
+	expect_specs_declared(table, n_table, net_shaper_cap_get_dump,
+			      ARRAY_SIZE(net_shaper_cap_get_dump),
+			      "net-shaper CAP_GET dump");
+}
+#endif
+
 /* ---------- Checking the attributes a handler requires ------------------- */
 
 /*
@@ -4633,6 +4677,9 @@ void genl_ops_self_check(void)
 	check_policy_specs();
 	check_netlabel_oneof_declared();
 	check_exact_len_declared();
+#if __has_include(<linux/net_shaper.h>)
+	check_net_shaper_cap_get();
+#endif
 	check_policy_required();
 	check_policy_values();
 	close(peer_fd);

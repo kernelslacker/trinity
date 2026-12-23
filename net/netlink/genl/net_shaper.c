@@ -1,7 +1,8 @@
 /*
  * Genetlink family grammar: net-shaper, the 6.13+ per-netdev HW rate
- * limiting control plane (net/shaper/).  The inner HANDLE and CAPS
- * attribute namespaces are not listed; see the attribute table.
+ * limiting control plane (net/shaper/).  The inner HANDLE attribute
+ * namespace is not listed, and the CAPS one only for CAP_GET; see the
+ * attribute tables.
  */
 
 /* Keeps the TU non-empty when the guard below drops the family. */
@@ -14,6 +15,27 @@
 #include "utils.h"
 
 /*
+ * CAP_GET reads the NET_SHAPER_A_CAPS_* namespace of its own, not the
+ * top-level one the other cmds share (net_shaper_cap_get_do_nl_policy and
+ * its dump's, in net/shaper/shaper_nl_gen.c), and the strict parse turns
+ * an id past CAPS_SCOPE away.  The doit takes the netdev, which
+ * net_shaper_nl_cap_pre_doit() needs, and a scope of at most 3
+ * (NET_SHAPER_SCOPE_MAX), which net_shaper_nl_cap_get_doit() needs; the
+ * dump takes the netdev alone, which its pre_dumpit needs.
+ */
+static const struct nla_attr_spec net_shaper_cap_get_attrs[] = {
+	{ NET_SHAPER_A_CAPS_IFINDEX,	NLA_KIND_U32,       4, 0,
+	  .required = true },
+	{ NET_SHAPER_A_CAPS_SCOPE,	NLA_KIND_U32_RANGE, 3, 0,
+	  .required = true },
+};
+
+static const struct nla_attr_spec net_shaper_cap_get_dump_attrs[] = {
+	{ NET_SHAPER_A_CAPS_IFINDEX,	NLA_KIND_U32,       4, 0,
+	  .required = true },
+};
+
+/*
  * net_shaper exposes five user-callable commands.  SET / DELETE /
  * GROUP are GENL_ADMIN_PERM, which the genl core checks before the
  * nla_policy walker runs; CAP_GET / GET are not.  Listing every id
@@ -21,7 +43,10 @@
  * passes that check.
  */
 static const struct genl_cmd_grammar net_shaper_cmds[] = {
-	{ NET_SHAPER_CMD_CAP_GET,	"NET_SHAPER_CMD_CAP_GET" },
+	{ NET_SHAPER_CMD_CAP_GET,	"NET_SHAPER_CMD_CAP_GET",
+	  net_shaper_cap_get_attrs, ARRAY_SIZE(net_shaper_cap_get_attrs),
+	  net_shaper_cap_get_dump_attrs,
+	  ARRAY_SIZE(net_shaper_cap_get_dump_attrs) },
 	{ NET_SHAPER_CMD_GET,		"NET_SHAPER_CMD_GET" },
 	{ NET_SHAPER_CMD_SET,		"NET_SHAPER_CMD_SET" },
 	{ NET_SHAPER_CMD_DELETE,	"NET_SHAPER_CMD_DELETE" },
@@ -44,7 +69,8 @@ static const struct genl_cmd_grammar net_shaper_cmds[] = {
  * NET_SHAPER_A_HANDLE_{SCOPE,ID} and NET_SHAPER_A_CAPS_* enums share
  * id 1..N with the top-level namespace; the shim header carries
  * #ifndef-guarded fallbacks for those inner ids for the next reader
- * who extends the grammar to typed nested emission.
+ * who extends the grammar to typed nested emission, and CAP_GET's
+ * tables above use the CAPS ones.
  */
 static const struct nla_attr_spec net_shaper_attrs[] = {
 	{ NET_SHAPER_A_HANDLE,		NLA_KIND_NESTED, 0 },
