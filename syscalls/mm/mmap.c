@@ -441,6 +441,8 @@ static void post_mmap_clamp_filebacked(struct object *new, struct syscallrecord 
 
 	if (rec->a5 != (unsigned long) -1) {
 		if (fstat((int) rec->a5, &st) == 0) {
+			new->map.dev = st.st_dev;
+			new->map.ino = st.st_ino;
 			if (st.st_size > 0) {
 				off_t off_bytes = 0;
 				bool pgoff_overflows = false;
@@ -482,6 +484,7 @@ static void post_mmap_clamp_filebacked(struct object *new, struct syscallrecord 
 				} else {
 					off_t backed = (off_t) st.st_size - off_bytes;
 
+					new->map.offset = (unsigned long) off_bytes;
 					if (backed <= 0)
 						new->map.size = 0;
 					else if ((unsigned long) backed < new->map.size)
@@ -515,35 +518,23 @@ static void post_mmap_clamp_filebacked(struct object *new, struct syscallrecord 
  * BUS_ADRERR on the first page past the new EOF, killing the child
  * before it contributes to coverage (post_mmap → memcpy SIGBUS).
  *
- * Re-snapshot into a stack-local and re-fstat right before the
- * dirty walk, mirroring dirty_random_mapping (mm/maps-dirty.c).  The
- * obj's stored map is left at its post-allocation extent — other
- * consumers (the OBJ_LOCAL pool walker, get_map() readers from
- * later syscalls in this child) reuse that value and may race with
- * us, but mutating it would leak this narrowed view to anyone
- * holding the same handle.
- *
- * fstat failure (EBADF after a sibling close) drops the dirty walk
- * entirely; falling back to the stale stored size is exactly what
- * this clamp exists to avoid.
+ * Re-snapshot into a stack-local with the extent map_walk_size()
+ * allows right before the dirty walk, mirroring dirty_random_mapping
+ * (mm/maps-dirty.c).  The obj's stored map is left at its
+ * post-allocation extent — other consumers (the OBJ_LOCAL pool walker,
+ * get_map() readers from later syscalls in this child) reuse that value
+ * and may race with us, but mutating it would leak this narrowed view
+ * to anyone holding the same handle.  No extent drops the walk;
+ * falling back to the stale stored size is exactly what this clamp
+ * exists to avoid.
  */
 static void post_mmap_dirty(struct object *new)
 {
 	if (new->map.size > 0 && RAND_BOOL()) {
 		struct map local = new->map;
-		bool walk = true;
 
-		if (local.type == MMAPED_FILE && local.fd >= 0) {
-			struct stat st2;
-
-			if (fstat(local.fd, &st2) != 0 || st2.st_size == 0) {
-				walk = false;
-			} else if ((unsigned long) st2.st_size < local.size) {
-				local.size = (unsigned long) st2.st_size & PAGE_MASK;
-			}
-		}
-
-		if (walk && local.size > 0)
+		local.size = map_walk_size(&local);
+		if (local.size > 0)
 			dirty_mapping(&local);
 	}
 }

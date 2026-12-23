@@ -178,41 +178,50 @@ static const struct faultfn read_faultfns[] = {
 };
 
 /*
- * Snapshot the caller's map into a stack-local and re-fstat the backing
- * fd to clamp the walkable extent against current i_size.  Mirrors the
- * defense already present in dirty_random_mapping (mm/maps-dirty.c) so every
- * read entry path benefits from a fresh clamp instead of just the
- * dirty_random_mapping caller.
+ * Snapshot the caller's map into a stack-local with the extent
+ * map_walk_size() allows now, as dirty_random_mapping (mm/maps-dirty.c)
+ * does, so every read entry path gets a fresh clamp.
  *
  * The original obj->map is left untouched — other callers reuse the
  * stored value and a different walker may race with us; mutating it
  * would leak the narrowed view to anyone holding the same handle.
- *
- * fstat failure (EBADF after a sibling close, etc.) is treated as
- * "no walkable extent" and the read walk is dropped entirely rather
- * than falling back to the stale stored size.  Anonymous mappings
- * (INITIAL_ANON, CHILD_ANON) carry no underlying file extent and pass
- * through unchanged — their sibling-munmap / MADV_DONTNEED race is
- * caught by the sigsetjmp wrap below instead.
+ * Anonymous mappings' sibling-munmap / MADV_DONTNEED race is caught by
+ * the sigsetjmp wrap below instead.
  *
  * Returns true with *out filled in if the walk should proceed; false
  * if the walk should be dropped.
  */
+/*
+ * How much of @map a walk may touch now.  A file-backed mapping starts
+ * offset bytes into its file, so it is cut to what the file still holds
+ * past that, page-aligned down, as its creator cut it: a sibling's
+ * ftruncate() since then would otherwise run the walk past EOF into a
+ * SIGBUS.  0, no walk, when the fd's fstat fails, finds the file empty,
+ * or names another inode than the one mapped, as after the fd was closed
+ * and its number reused.  An anonymous mapping keeps its size.
+ */
+unsigned long map_walk_size(const struct map *map)
+{
+	struct stat st;
+	off_t backed;
+
+	if (map->type != MMAPED_FILE || map->fd < 0)
+		return map->size;
+	if (fstat(map->fd, &st) != 0 || st.st_size == 0 ||
+	    st.st_dev != map->dev || st.st_ino != map->ino)
+		return 0;
+	backed = st.st_size - (off_t) map->offset;
+	if (backed <= 0)
+		return 0;
+	if ((unsigned long) backed < map->size)
+		return (unsigned long) backed & PAGE_MASK;
+	return map->size;
+}
+
 static bool read_clamp_size(struct map *map, struct map *out)
 {
 	*out = *map;
-
-	if (out->type == MMAPED_FILE && out->fd >= 0) {
-		struct stat st;
-
-		if (fstat(out->fd, &st) != 0)
-			return false;
-		if (st.st_size == 0)
-			return false;
-		if ((unsigned long) st.st_size < out->size)
-			out->size = (unsigned long) st.st_size & PAGE_MASK;
-	}
-
+	out->size = map_walk_size(out);
 	return out->size > 0;
 }
 

@@ -51,32 +51,17 @@ void dirty_random_mapping(void)
 	 * the stale stored size SIGBUSes BUS_ADRERR on the first page past
 	 * the new EOF.
 	 *
-	 * Snapshot the map into a stack-local, re-fstat the fd, and clamp
-	 * a local-effective walk extent using the same min / page-aligned
-	 * down arithmetic as the mmap_fd clamp.  obj->map.size itself is
-	 * left untouched -- other consumers reuse the stored value and a
-	 * different walker may race with us; mutating it would leak the
-	 * narrowed view to anyone holding the same handle.
-	 *
-	 * fstat failure (EBADF after a sibling close, etc.) is treated as
-	 * "no walkable extent" and the dirty walk is dropped entirely
-	 * rather than falling back to the stale stored size.  Anonymous
-	 * mappings (INITIAL_ANON, CHILD_ANON) carry no underlying file
-	 * extent and pass through unchanged.
+	 * Snapshot the map into a stack-local and cut its walk extent to
+	 * what the file holds now past the mapping's offset
+	 * (map_walk_size()).  obj->map.size itself is left untouched --
+	 * other consumers reuse the stored value and a different walker may
+	 * race with us; mutating it would leak the narrowed view to anyone
+	 * holding the same handle.  No extent, as after an fstat failure or
+	 * a reused fd, drops the walk rather than falling back to the stale
+	 * stored size.
 	 */
 	local = *h.map;
-
-	if (local.type == MMAPED_FILE && local.fd >= 0) {
-		struct stat st;
-
-		if (fstat(local.fd, &st) != 0)
-			return;
-		if (st.st_size == 0)
-			return;
-		if ((unsigned long) st.st_size < local.size)
-			local.size = (unsigned long) st.st_size & PAGE_MASK;
-	}
-
+	local.size = map_walk_size(&local);
 	if (local.size == 0)
 		return;
 

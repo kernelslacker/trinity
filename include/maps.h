@@ -2,6 +2,7 @@
 
 #include <limits.h>
 #include <stdbool.h>
+#include <sys/types.h>
 #include "compiler.h"
 #include "types.h"
 #include "list.h"
@@ -61,6 +62,16 @@ struct map {
 	 * closed or reused by the time of an unmap.
 	 */
 	unsigned long huge_size;
+	/*
+	 * A file-backed mapping's byte offset into its file and the inode it
+	 * maps, recorded at creation (mmap_fd(), post_mmap()): the VMA starts
+	 * offset bytes in, so a walk is cut to what the file holds past that,
+	 * and an fd whose fstat names another inode was closed and reused
+	 * (map_walk_size()).  0 for an anonymous mapping.
+	 */
+	unsigned long offset;
+	dev_t dev;
+	ino_t ino;
 	int prot;
 	int flags;
 	int fd;
@@ -235,6 +246,7 @@ struct syscallrecord;
 bool map_range_vet(const struct syscallrecord *rec, struct map_range *range);
 
 void dirty_mapping(struct map *map);
+unsigned long map_walk_size(const struct map *map);
 void dirty_random_mapping(void);
 
 struct faultfn {
@@ -272,9 +284,9 @@ unsigned int invalidate_obj_mmap_in_range(unsigned long addr,
  * pools and clears map->prot on every entry whose map->fd == fd; the
  * ANON pool is skipped (its map->fd is -1).  Used by post handlers
  * for syscalls that mutate file content at an offset (fallocate
- * hole-punch / range-zero, ftruncate shrink) where the affected file
- * range cannot be matched against the tracked virtual extent because
- * struct map carries no file-offset bookkeeping.  Returns the number
- * of entries the invalidate covered.
+ * hole-punch / range-zero, ftruncate shrink), invalidating each entry
+ * whole rather than matching the file range the syscall touched
+ * against the one the entry maps.  Returns the number of entries the
+ * invalidate covered.
  */
 unsigned int invalidate_obj_mmap_by_fd(int fd);

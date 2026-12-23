@@ -619,6 +619,9 @@ retry_mmap:
 		} else {
 			off_t backed = (off_t) st.st_size - (off_t) offset;
 
+			obj->map.offset = (unsigned long) offset;
+			obj->map.dev = st.st_dev;
+			obj->map.ino = st.st_ino;
 			if (backed <= 0)
 				obj->map.size = 0;
 			else if ((unsigned long) backed < obj->map.size)

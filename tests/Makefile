@@ -2121,6 +2121,11 @@ LDFLAGS		+= -Wl,--wrap=looks_like_corrupted_ptr \
 # and to the values a kernel write leaves over one.
 FAKE_SRCS	+= corrupt_ptr_shape_test.c
 
+# map_walk_test.c holds map_walk_size(), the extent the walkers take, and
+# the read walker, both of the mm/fault-read.c linked above, to a file it
+# cuts under a mapping.
+FAKE_SRCS	+= map_walk_test.c
+
 # user_va_ceiling_test.c runs utils/utils.c's probe_user_va_ceiling() on
 # staged maps and holds the band the pointer gates share to the ceiling it
 # leaves.
