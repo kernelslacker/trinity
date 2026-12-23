@@ -460,6 +460,9 @@ REAL_SRCS	:= \
 # fds the per-child provider seeds.
 # ioctls/ext.c brings the ext group, whose sanitiser ioctl_args_test.c runs
 # with the drm group's, for the args they build; its fd_test is not run.
+# ioctls/mtd.c brings the mtd group, whose sanitiser the same test runs on
+# fds that are no MTD device, and the sysfs name check it runs on a class
+# directory of its own.
 # ioctls/hidraw.c, input.c and joystick.c bring the groups that rewrite a
 # size-0 request to a random length, whose sanitisers ioctl_args_test.c
 # runs, as it does cdrom.c's for its read cmds.  ioctls/ioctl-arg.c brings the arg tiers they rebuild a3 with,
@@ -563,6 +566,7 @@ PARENT_SRCS	:= \
 	$(TOP)/ioctls/epoll.c \
 	$(TOP)/ioctls/perf_event.c \
 	$(TOP)/ioctls/ext.c \
+	$(TOP)/ioctls/mtd.c \
 	$(TOP)/ioctls/hidraw.c \
 	$(TOP)/ioctls/input.c \
 	$(TOP)/ioctls/joystick.c \

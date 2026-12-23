@@ -2,6 +2,7 @@
 
 #include <sys/ioctl.h>		/* _IOC_SIZE for IOCTL_SIZE_ASSERT() */
 #include <sys/stat.h>
+#include <sys/types.h>		/* dev_t */
 #include "syscall.h"
 
 struct ioctl {
@@ -131,6 +132,12 @@ int gpio_line_request_fd(unsigned long cmd, unsigned long req);
  * statfs()'s answer: a namespace file is a regular file with no size, like
  * many others, and nothing else tells them apart. */
 bool fd_is_nsfs(int fd);
+
+/* Whether @dev is an MTD character device that @sysfs_dir, the mtd class
+ * directory, names as an emulated one: RAM, the NAND simulator, or a block
+ * device made to stand in for flash.  Anything else, a device it cannot read
+ * included, is flash the host may depend on. */
+bool mtd_dev_is_emulated(const char *sysfs_dir, dev_t dev);
 
 void dump_ioctls(void);
 

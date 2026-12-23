@@ -12,12 +12,14 @@
 #include <stdint.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/timerfd.h>
 #include <net/if.h>
 #include <netinet/in.h>
@@ -34,9 +36,11 @@
 #include <linux/hidraw.h>
 #include <linux/input.h>
 #include <linux/joystick.h>
+#include <linux/major.h>
 #include <linux/perf_event.h>
 #include <linux/rtc.h>
 #include <linux/uinput.h>
+#include <mtd/mtd-abi.h>
 
 #include "arch.h"		/* page_size */
 #include "debug.h"		/* BUG */
@@ -1458,6 +1462,149 @@ static void epoll_params_pass_the_checks(void)
 	}
 }
 
+/*
+ * mtdchar_ioctl() holds the erase, write, lock, bad-block and OTP-lock cmds
+ * to FMODE_WRITE, and a host's flash takes them, so the group draws them
+ * only for a device whose sysfs name says it is emulated.  An fd that is no
+ * MTD character device at all, which the group may be handed when it is
+ * drawn without regard to the fd, gets a read instead, and the group holds
+ * its cmds so that the pair it drew is the pair that is sent.
+ */
+static void mtd_writes_go_only_to_an_emulated_device(void)
+{
+	static const unsigned long writes[] = {
+		MEMERASE, MEMERASE64, MEMLOCK, MEMUNLOCK, MEMSETBADBLOCK,
+		MEMWRITEOOB, MEMWRITEOOB64, OTPLOCK,
+#ifdef MEMWRITE
+		MEMWRITE,
+#endif
+#ifdef OTPERASE
+		OTPERASE,
+#endif
+	};
+	static const unsigned long reads[] = {
+		MEMGETINFO, MEMREADOOB, MEMREADOOB64, MEMGETBADBLOCK,
+		OTPGETREGIONINFO, OTPSELECT, ECCGETSTATS,
+#ifdef MEMISLOCKED
+		MEMISLOCKED,
+#endif
+#ifdef MEMREAD
+		MEMREAD,
+#endif
+	};
+	static struct syscallrecord rec;
+	const struct ioctl_group *grp = fake_ioctl_group("mtd");
+	int fds[3], pipefd[2];
+	size_t i, j;
+
+	if (grp == NULL)
+		BUG("ioctl args: the mtd group is not linked");
+	if (!grp->cmd_held)
+		BUG("ioctl args: the mtd group lets a pin move a write onto another device");
+
+	fds[0] = open("/dev/null", O_RDWR | O_CLOEXEC);
+	if (fds[0] < 0 || pipe(pipefd) != 0)
+		BUG("ioctl args: cannot open a device for the mtd group");
+	fds[1] = pipefd[0];
+	fds[2] = -1;
+
+	for (j = 0; j < ARRAY_SIZE(fds); j++) {
+		for (i = 0; i < ARRAY_SIZE(writes); i++) {
+			memset(&rec, 0, sizeof(rec));
+			rec.a1 = (unsigned long) fds[j];
+			fake_ioctl_request = writes[i];
+			grp->sanitise(grp, &rec);
+			if (rec.a2 == writes[i]) {
+				fprintf(stderr, "cmd %#lx for fd %d\n", writes[i], fds[j]);
+				BUG("ioctl args: an mtd write cmd is drawn for a device not named emulated");
+			}
+		}
+		for (i = 0; i < ARRAY_SIZE(reads); i++) {
+			memset(&rec, 0, sizeof(rec));
+			rec.a1 = (unsigned long) fds[j];
+			fake_ioctl_request = reads[i];
+			grp->sanitise(grp, &rec);
+			if (rec.a2 != reads[i]) {
+				fprintf(stderr, "cmd %#lx for fd %d became %#lx\n",
+					reads[i], fds[j], (unsigned long) rec.a2);
+				BUG("ioctl args: an mtd cmd that writes nothing is turned away");
+			}
+		}
+	}
+	close(fds[0]);
+	close(pipefd[0]);
+	close(pipefd[1]);
+}
+
+/*
+ * mtd_dev_is_emulated() reads /sys/class/mtd/mtdN/name for an MTD character
+ * device, minor 2N and the read-only twin at 2N + 1, and takes the names the
+ * three emulating drivers give: mtdram's one, nandsim's partitions and
+ * block2mtd's, which carry the block device they stand on.  A name that
+ * only resembles one, an empty one, a device of another major and one with
+ * no directory are flash.
+ */
+static void mtd_emulated_devices_are_named_by_sysfs(void)
+{
+	static const struct {
+		const char *name;
+		bool emulated;
+	} rows[] = {
+		{ "mtdram test device\n", true },
+		{ "NAND simulator partition 0\n", true },
+		{ "NAND simulator partition 12", true },
+		{ "block2mtd: /dev/loop0\n", true },
+		{ "spi0.0\n", false },
+		{ "mtdram test devic\n", false },
+		{ "mtdram test device 2\n", false },
+		{ "NAND simulator partition\n", false },
+		{ "block2mtd:\n", false },
+		{ "\n", false },
+		{ "", false },
+	};
+	char dir[] = "/tmp/trinity-mtd-XXXXXX";
+	char path[128];
+	unsigned int i;
+	int fd;
+
+	if (mkdtemp(dir) == NULL)
+		BUG("ioctl args: cannot make a mtd class directory");
+	for (i = 0; i < ARRAY_SIZE(rows); i++) {
+		snprintf(path, sizeof(path), "%s/mtd%u", dir, i);
+		if (mkdir(path, 0700) != 0)
+			BUG("ioctl args: cannot make an mtd directory");
+		snprintf(path, sizeof(path), "%s/mtd%u/name", dir, i);
+		fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+		if (fd < 0 ||
+		    write(fd, rows[i].name, strlen(rows[i].name)) !=
+				(ssize_t) strlen(rows[i].name))
+			BUG("ioctl args: cannot write an mtd name");
+		close(fd);
+	}
+
+	for (i = 0; i < ARRAY_SIZE(rows); i++) {
+		if (mtd_dev_is_emulated(dir, makedev(MTD_CHAR_MAJOR, 2 * i)) !=
+			    rows[i].emulated ||
+		    mtd_dev_is_emulated(dir, makedev(MTD_CHAR_MAJOR, 2 * i + 1)) !=
+			    rows[i].emulated) {
+			fprintf(stderr, "name \"%s\"\n", rows[i].name);
+			BUG("ioctl args: an mtd device is judged emulated by the wrong name");
+		}
+		if (mtd_dev_is_emulated(dir, makedev(MTD_CHAR_MAJOR + 1, 2 * i)))
+			BUG("ioctl args: a device of another major is judged an mtd one");
+	}
+	if (mtd_dev_is_emulated(dir, makedev(MTD_CHAR_MAJOR, 2 * ARRAY_SIZE(rows))))
+		BUG("ioctl args: an mtd device with no sysfs directory is judged emulated");
+
+	for (i = 0; i < ARRAY_SIZE(rows); i++) {
+		snprintf(path, sizeof(path), "%s/mtd%u/name", dir, i);
+		unlink(path);
+		snprintf(path, sizeof(path), "%s/mtd%u", dir, i);
+		rmdir(path);
+	}
+	rmdir(dir);
+}
+
 void ioctl_args_self_check(void);
 void ioctl_args_self_check(void)
 {
@@ -1488,4 +1635,6 @@ void ioctl_args_self_check(void)
 	socket_tunnel_requests_name_their_device();
 	cdrom_reads_get_a_block_buffer();
 	epoll_params_pass_the_checks();
+	mtd_writes_go_only_to_an_emulated_device();
+	mtd_emulated_devices_are_named_by_sysfs();
 }

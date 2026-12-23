@@ -1,4 +1,11 @@
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <linux/ioctl.h>
+#include <linux/major.h>
 #include <mtd/mtd-abi.h>
 
 #include "ioctls.h"
@@ -56,6 +63,78 @@ IOCTL_SIZE_ASSERT(OTPERASE, struct otp_info);
 #ifdef MEMREAD
 IOCTL_SIZE_ASSERT(MEMREAD, struct mtd_read_req);
 #endif
+
+/*
+ * The drivers' names for what is not flash: mtdram_init() in
+ * drivers/mtd/devices/mtdram.c, nandsim's partitions, and block2mtd, which
+ * names itself for the block device it was given.
+ */
+static bool mtd_name_is_emulated(const char *name)
+{
+	return strcmp(name, "mtdram test device") == 0 ||
+	       strncmp(name, "NAND simulator partition ",
+		       strlen("NAND simulator partition ")) == 0 ||
+	       strncmp(name, "block2mtd: ", strlen("block2mtd: ")) == 0;
+}
+
+bool mtd_dev_is_emulated(const char *sysfs_dir, dev_t dev)
+{
+	char path[128], name[64];
+	ssize_t n;
+	int fd;
+
+	if (major(dev) != MTD_CHAR_MAJOR)
+		return false;
+	/* mtdN is minor 2N, and its read-only twin 2N + 1 (MTD_DEVT()). */
+	snprintf(path, sizeof(path), "%s/mtd%u/name", sysfs_dir, minor(dev) / 2);
+	fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	n = read(fd, name, sizeof(name) - 1);
+	close(fd);
+	if (n <= 0)
+		return false;
+	if (name[n - 1] == '\n')
+		n--;
+	name[n] = '\0';
+	return mtd_name_is_emulated(name);
+}
+
+/*
+ * The cmds mtdchar_ioctl() holds to FMODE_WRITE, which erase, write, lock
+ * and rewrite what a flash holds.  A host's flash would take them, so they
+ * go only to a device the sysfs name says is emulated.
+ */
+static bool mtd_cmd_writes(unsigned long cmd)
+{
+	switch (cmd) {
+	case MEMERASE:
+	case MEMERASE64:
+	case MEMLOCK:
+	case MEMUNLOCK:
+	case MEMSETBADBLOCK:
+	case MEMWRITEOOB:
+	case MEMWRITEOOB64:
+	case OTPLOCK:
+#ifdef MEMWRITE
+	case MEMWRITE:
+#endif
+#ifdef OTPERASE
+	case OTPERASE:
+#endif
+		return true;
+	default:
+		return false;
+	}
+}
+
+static bool mtd_fd_emulated(int fd)
+{
+	struct stat st;
+
+	return fstat(fd, &st) == 0 && S_ISCHR(st.st_mode) &&
+	       mtd_dev_is_emulated("/sys/class/mtd", st.st_rdev);
+}
 
 static void sanitise_erase_info_user(struct syscallrecord *rec)
 {
@@ -221,6 +300,11 @@ static void mtd_sanitise(const struct ioctl_group *grp, struct syscallrecord *re
 {
 	pick_random_ioctl(grp, rec);
 
+	/* The group holds its cmds, so what is drawn here for the fd is what
+	 * reaches the device. */
+	if (mtd_cmd_writes(rec->a2) && !mtd_fd_emulated((int) rec->a1))
+		rec->a2 = MEMGETINFO;
+
 	switch (rec->a2) {
 	case MEMERASE:
 	case MEMLOCK:
@@ -379,10 +463,12 @@ static const char *const mtd_devs[] = {
 };
 
 static const struct ioctl_group mtd_grp = {
+	.name = "mtd",
 	.devtype = DEV_MISC,
 	.devs = mtd_devs,
 	.devs_cnt = ARRAY_SIZE(mtd_devs),
 	.sanitise = mtd_sanitise,
+	.cmd_held = true,
 	.ioctls = mtd_ioctls,
 	.ioctls_cnt = ARRAY_SIZE(mtd_ioctls),
 };
