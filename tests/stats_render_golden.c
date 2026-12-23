@@ -32,11 +32,11 @@ const char stats_golden_cmp_full_1[] =
 	"  reexec_attribution_ambiguous     +464  (0.773/s, total 1774981)\n"
 	"  reexec_attribution_width_match   +501  (0.835/s, total 1775035)\n"
 	"  reexec_new_cmps_total            +538  (0.896/s, total 1775089)\n"
-	"  reexec_new_edges_total           +1486  (2.476/s, total 38151141)\n"
+	"  reexec_new_edges_total           +1449  (2.415/s, total 38151087)\n"
 	"  reexec burst_drain_arm cohort (A=drain-all, B=drain<=4 during plateau):\n"
-	"    attempts_by_arm      A +1523 (total 38151195)   B +1560 (total 38151249)\n"
-	"    new_cmps_by_arm      A +1597 (total 38151303)   B +1634 (total 38151357)\n"
-	"    new_edges_by_arm     A +1671 (total 38151411)   B +1708 (total 38151465)\n"
+	"    attempts_by_arm      A +1486 (total 38151141)   B +1523 (total 38151195)\n"
+	"    new_cmps_by_arm      A +1560 (total 38151249)   B +1597 (total 38151303)\n"
+	"    new_edges_by_arm     A +1634 (total 38151357)   B +1671 (total 38151411)\n"
 	"  reexec_skipped_destructive       +575  (0.958/s, total 1775143)\n"
 	"  reexec_skipped_validate_silent   +612  (1.020/s, total 1775197)\n"
 	"  reexec_window_cap_hit            +649  (1.081/s, total 1775251)\n"
@@ -303,11 +303,11 @@ const char stats_golden_cmp_full_2[] =
 	"  reexec_attribution_ambiguous     +565  (0.727/s, total 1775546)\n"
 	"  reexec_attribution_width_match   +602  (0.774/s, total 1775637)\n"
 	"  reexec_new_cmps_total            +639  (0.822/s, total 1775728)\n"
-	"  reexec_new_edges_total           +1587  (2.042/s, total 38152728)\n"
+	"  reexec_new_edges_total           +1550  (1.994/s, total 38152637)\n"
 	"  reexec burst_drain_arm cohort (A=drain-all, B=drain<=4 during plateau):\n"
-	"    attempts_by_arm      A +1624 (total 38152819)   B +1661 (total 38152910)\n"
-	"    new_cmps_by_arm      A +1698 (total 38153001)   B +1735 (total 38153092)\n"
-	"    new_edges_by_arm     A +1772 (total 38153183)   B +1809 (total 38153274)\n"
+	"    attempts_by_arm      A +1587 (total 38152728)   B +1624 (total 38152819)\n"
+	"    new_cmps_by_arm      A +1661 (total 38152910)   B +1698 (total 38153001)\n"
+	"    new_edges_by_arm     A +1735 (total 38153092)   B +1772 (total 38153183)\n"
 	"  reexec_skipped_destructive       +676  (0.870/s, total 1775819)\n"
 	"  reexec_skipped_validate_silent   +713  (0.917/s, total 1775910)\n"
 	"  reexec_window_cap_hit            +750  (0.965/s, total 1776001)\n"
@@ -1431,3 +1431,9 @@ const char stats_golden_cmp_edge_no_minicorpus[] =
 const char stats_golden_kcov_reexec_step[] =
 	"kcov_coverage           reexec_step_skip_entry_null       3\n"
 	"kcov_coverage           reexec_step_skip_bad_slot         5\n";
+
+const char stats_golden_kcov_shared_tier_serve[] =
+	"kcov_coverage           cmp_shared_tier_serves            8\n"
+	"kcov_coverage           cmp_shared_tier_serve_accept_reject  1\n"
+	"kcov_coverage           cmp_hint_tier_shared_wins         3\n"
+	"kcov_coverage           cmp_hint_tier_shared_misses       5\n";

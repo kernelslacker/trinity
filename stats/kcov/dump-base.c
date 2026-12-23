@@ -44,8 +44,11 @@ void dump_stats_render_kcov_exit_edge_delta(void)
 		unsigned long st_entries = __atomic_load_n(&kcov_shm->cmp_shared_tier.cmp_shared_tier_entries, __ATOMIC_RELAXED);
 		unsigned long st_excluded = __atomic_load_n(&kcov_shm->cmp_shared_tier.cmp_shared_tier_entry_path_excluded_ips, __ATOMIC_RELAXED);
 		unsigned long st_eligible = __atomic_load_n(&kcov_shm->cmp_shared_tier.cmp_shared_tier_shadow_warmstart_eligible, __ATOMIC_RELAXED);
-		unsigned long st_would_confirm = __atomic_load_n(&kcov_shm->cmp_shared_tier_shadow.cmp_shared_tier_shadow_would_confirm, __ATOMIC_RELAXED);
 		unsigned long st_supplied = __atomic_load_n(&kcov_shm->cmp_shared_tier.cmp_shared_tier_shadow_dedup_supplied, __ATOMIC_RELAXED);
+		unsigned long st_serves = __atomic_load_n(&kcov_shm->cmp_shared_tier.cmp_shared_tier_serves, __ATOMIC_RELAXED);
+		unsigned long st_accept_reject = __atomic_load_n(&kcov_shm->cmp_shared_tier.cmp_shared_tier_serve_accept_reject, __ATOMIC_RELAXED);
+		unsigned long st_wins = __atomic_load_n(&kcov_shm->cmp_shared_tier.cmp_hint_tier_shared_wins, __ATOMIC_RELAXED);
+		unsigned long st_misses = __atomic_load_n(&kcov_shm->cmp_shared_tier.cmp_hint_tier_shared_misses, __ATOMIC_RELAXED);
 
 		if (rc_inserts > 0)
 			stat_row("kcov_coverage", "cmp_recent_inserts", rc_inserts);
@@ -65,10 +68,20 @@ void dump_stats_render_kcov_exit_edge_delta(void)
 			stat_row("kcov_coverage", "cmp_shared_tier_entry_path_excluded_ips", st_excluded);
 		if (st_eligible > 0)
 			stat_row("kcov_coverage", "cmp_shared_tier_shadow_warmstart_eligible", st_eligible);
-		if (st_would_confirm > 0)
-			stat_row("kcov_coverage", "cmp_shared_tier_shadow_would_confirm", st_would_confirm);
 		if (st_supplied > 0)
 			stat_row("kcov_coverage", "cmp_shared_tier_shadow_dedup_supplied", st_supplied);
+		/* What the --cmp-shared-tier=combined serve is judged on:
+		 * the PC outcome of each served value against the serves,
+		 * and the served values the caller's accept range threw
+		 * back. */
+		if (st_serves > 0)
+			stat_row("kcov_coverage", "cmp_shared_tier_serves", st_serves);
+		if (st_accept_reject > 0)
+			stat_row("kcov_coverage", "cmp_shared_tier_serve_accept_reject", st_accept_reject);
+		if (st_wins > 0)
+			stat_row("kcov_coverage", "cmp_hint_tier_shared_wins", st_wins);
+		if (st_misses > 0)
+			stat_row("kcov_coverage", "cmp_hint_tier_shared_misses", st_misses);
 }
 
 void dump_stats_render_kcov_exit_edge_totals(void)

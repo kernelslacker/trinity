@@ -37,5 +37,8 @@ extern const char stats_golden_cmp_edge_no_minicorpus[];
 /* End-of-run KCOV block: the re-exec step's early-FAIL skip rows. */
 extern const char stats_golden_kcov_reexec_step[];
 
+/* End-of-run KCOV block: the shared tier's serve and outcome rows. */
+extern const char stats_golden_kcov_shared_tier_serve[];
+
 /* The core sections of the --stats-json "stats" object. */
 extern const char stats_golden_json_core[];

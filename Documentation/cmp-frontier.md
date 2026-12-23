@@ -155,9 +155,11 @@ Validate the
 `(shadow_dedup_supplied / cmp_hints_unique_inserts)` cross-nr
 redundancy rate and the
 `(shadow_warmstart_eligible / cold-miss population)` opportunity
-size under `shadow`, and use the shared-tier lane wins/misses
-counters under `combined` to gauge whether served values earn their
-consumption.
+size under `shadow`.  Judge `combined` by `cmp_hint_tier_shared_wins`
+and `cmp_hint_tier_shared_misses` against `cmp_shared_tier_serves`,
+with `cmp_shared_tier_serve_accept_reject` for the served values the
+caller's accept range threw back; the end-of-run `kcov_coverage` rows
+print all four.
 
 ## --childop-cmp-harvest
 

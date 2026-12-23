@@ -58,7 +58,6 @@
 #include "kcov-groups/cmp_nonconst.h"
 #include "kcov-groups/cmp_width_pin.h"
 #include "kcov-groups/cmp_hyp_shadow.h"
-#include "kcov-groups/cmp_shared_tier_shadow.h"
 #include "kcov-groups/reexec_arms.h"
 
 /* Shared coverage state, allocated in shared memory. */
@@ -223,11 +222,6 @@ struct kcov_shared {
 	 * typed-hypothesis derive.  Nothing on the live pick path reads
 	 * these; sizes the coverage headroom of promoting the class. */
 	struct kcov_cmp_hyp_shadow cmp_hyp_shadow;
-	/* SHADOW would-confirm win-scalar for the shared-tier cold-serve
-	 * arm.  Election is READ-ONLY, no-RNG, deterministic; sizes the
-	 * fraction of opportunities already corroborated by this nr's
-	 * native pool. */
-	struct kcov_cmp_shared_tier_shadow cmp_shared_tier_shadow;
 	/* RedQueen plateau_burst per-call drain-cap A/B measure arm
 	 * counters.  Distinct-edge lift domain, not CMP-record domain --
 	 * see Documentation/kcov-shared-layout.md#reexec_arms. */
@@ -274,12 +268,12 @@ static inline unsigned long per_syscall_calls_abi(unsigned int nr, bool do32)
  * reorder or padding-introducing edit fails to compile instead of
  * silently shifting layout across a wide set of readers. */
 /* Absolute values:
- *   sizeof:                     26294384
+ *   sizeof:                     26294376
  *   cmp_records..:              8388680  (precedes childop_kcov)
  *   hints_flat..:               8388736  (precedes childop_kcov)
  *   per_syscall.per_syscall_edges: 8403880
- *   reexec_arms..:              26294368 */
-_Static_assert(sizeof(struct kcov_shared) == 26294384UL,
+ *   reexec_arms..:              26294360 */
+_Static_assert(sizeof(struct kcov_shared) == 26294376UL,
 	"struct kcov_shared sizeof drifted -- audit layout before updating this");
 _Static_assert(offsetof(struct kcov_shared, bucket_seen) == 0UL,
 	"kcov_shared.bucket_seen must remain the first field");
@@ -289,5 +283,5 @@ _Static_assert(offsetof(struct kcov_shared, hints_flat.cmp_hints_injected) == 83
 	"kcov_shared.hints_flat.cmp_hints_injected offset drifted");
 _Static_assert(offsetof(struct kcov_shared, per_syscall.per_syscall_edges) == 8403880UL,
 	"kcov_shared.per_syscall.per_syscall_edges offset drifted");
-_Static_assert(offsetof(struct kcov_shared, reexec_arms.reexec_new_edges_by_arm) == 26294368UL,
+_Static_assert(offsetof(struct kcov_shared, reexec_arms.reexec_new_edges_by_arm) == 26294360UL,
 	"kcov_shared last-field offset drifted -- append-only tail broken");

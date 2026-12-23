@@ -451,20 +451,21 @@ static void scenario_cmp_edges(void)
 
 /* ---------- End-of-run KCOV block ------------------------------------ */
 
-/* Run the re-exec rows once and compare what they printed with @golden. */
-static void reexec_rows(const char *what, const char *golden_name,
-			const char *golden)
+/* Run one end-of-run KCOV renderer and compare what it printed with
+ * @golden. */
+static void kcov_dump_rows(void (*render)(void), const char *what,
+			   const char *golden_name, const char *golden)
 {
 	capture_len = 0;
 	capture[0] = '\0';
 	fake_output_log[0] = '\0';
-	dump_stats_render_kcov_reexec();
+	render();
 	capture_drain_output();
 	golden_expect(what, golden_name, golden, capture, '\n');
 }
 
 #define REEXEC_ROWS(what, golden) \
-	reexec_rows(what, #golden, golden)
+	kcov_dump_rows(dump_stats_render_kcov_reexec, what, #golden, golden)
 
 /* A row prints once its counter moves, the step's early-FAIL skips too. */
 static void scenario_kcov_reexec(void)
@@ -475,6 +476,29 @@ static void scenario_kcov_reexec(void)
 	kcov_shm->reexec_step.reexec_step_skip_entry_null += 3;
 	kcov_shm->reexec_step.reexec_step_skip_bad_slot += 5;
 	REEXEC_ROWS("the re-exec step's skips", stats_golden_kcov_reexec_step);
+}
+
+#define SHARED_TIER_ROWS(what, golden) \
+	kcov_dump_rows(dump_stats_render_kcov_exit_edge_delta, what, \
+		       #golden, golden)
+
+/* The --cmp-shared-tier=combined serve is judged on its serves, their
+ * accept-range rejects and the PC outcomes of what it served, so each
+ * prints once it moves. */
+static void scenario_kcov_shared_tier(void)
+{
+	struct kcov_cmp_shared_tier *st;
+
+	scenario_setup();
+	st = &kcov_shm->cmp_shared_tier;
+
+	SHARED_TIER_ROWS("the shared-tier rows with nothing counted", "");
+	st->cmp_shared_tier_serves += 8;
+	st->cmp_shared_tier_serve_accept_reject += 1;
+	st->cmp_hint_tier_shared_wins += 3;
+	st->cmp_hint_tier_shared_misses += 5;
+	SHARED_TIER_ROWS("the combined serve's rows",
+			 stats_golden_kcov_shared_tier_serve);
 }
 
 /* ---------- Per-syscall rows per ABI --------------------------------- */
@@ -879,6 +903,7 @@ void stats_render_self_check(void)
 	run_scenario(scenario_cmp_totals);
 	run_scenario(scenario_cmp_edges);
 	run_scenario(scenario_kcov_reexec);
+	run_scenario(scenario_kcov_shared_tier);
 	run_scenario(scenario_redqueen_abi);
 	run_scenario(scenario_cmp_rich_abi);
 	run_scenario(scenario_oldpool_abi);
