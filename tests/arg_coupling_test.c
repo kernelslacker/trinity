@@ -4818,12 +4818,45 @@ static void move_pages_array_follows_abi(struct syscallentry *entry,
 	fake_map_drawn = NULL;
 }
 
+extern bool fake_zmalloc_tracks;	/* fake_stubs.c */
+
+/* move_pages returns the pages it could not move (do_pages_move(),
+ * mm/migrate.c), no more than the count it was handed: the return path
+ * keeps such a count, as for a call that worked, and runs the post handler
+ * on it, which releases the snapshot as it does for a call that moved every
+ * page.  The fake allocator tracks the call's buffers, so the drain frees
+ * the arrays and the release the snapshot. */
+static void move_pages_unmoved_count_kept(struct syscallentry *entry)
+{
+	static struct syscall_runtime rt;
+	unsigned long rejects = shm->stats.diag.rzs_blanket_reject;
+	struct syscallrecord *mrec;
+
+	entry->rt = &rt;
+	fake_zmalloc_tracks = true;
+	mrec = mm_call(entry);
+	mrec->_canary = REC_CANARY_MAGIC;
+	entry->sanitise(mrec);
+	if (validate_arg_coupling(mrec, mrec->entry) != 0 || mrec->a2 == 0)
+		BUG("move_pages: the sanitiser built no call that moves pages");
+	mrec->retval = mrec->a2;
+	mrec->errno_post = 0;
+	mrec->state = AFTER;
+	handle_syscall_ret(mrec, entry);
+	fake_zmalloc_tracks = false;
+	entry->rt = NULL;
+	if (shm->stats.diag.rzs_blanket_reject != rejects ||
+	    (long) mrec->retval <= 0 || mrec->post_state != 0)
+		BUG("move_pages: a count of pages left unmoved was taken for a failure");
+}
+
 static void move_pages_held_to_arrays(void)
 {
 	struct syscallentry move_pages_entry = syscall_move_pages;
 
 	move_pages_count_held_to_arrays(&move_pages_entry);
 	move_pages_needs_its_snapshot(&move_pages_entry);
+	move_pages_unmoved_count_kept(&move_pages_entry);
 	move_pages_array_follows_abi(&move_pages_entry, false);
 #ifdef ARCH_IS_BIARCH
 	move_pages_array_follows_abi(&move_pages_entry, true);

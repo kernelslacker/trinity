@@ -265,6 +265,8 @@ struct syscallentry syscall_move_pages = {
 	.sanitise = sanitise_move_pages,
 	.vet_final = vet_final_move_pages,
 	.post = post_move_pages,
-	.rettype = RET_ZERO_SUCCESS,
+	/* Not RET_ZERO_SUCCESS: a call that worked returns the pages it
+	 * could not move, which post_move_pages() holds to the count. */
+	.rettype = RET_NONE,
 	.flags = REEXEC_SANITISE_OK,
 };
