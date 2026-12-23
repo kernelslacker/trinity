@@ -401,12 +401,13 @@ static void sanitise_add_key(struct syscallrecord *rec)
  * Post-hook: for a5 == KEY_SPEC_USER_KEYRING or
  * KEY_SPEC_USER_SESSION_KEYRING, arm KEYCTL_SET_TIMEOUT on the
  * returned serial so the kernel GC reaps the key once the child is
- * gone.  Only the two persistent ringids need this —
- * thread/process/session keyrings die with the credential that owns
- * them, so their keys are already cleaned up by the kernel on child
- * exit.  Best-effort: ignore the return value.  register_key_serial()
- * itself is still handled by the generic .ret_objtype =
- * OBJ_KEY_SERIAL dispatch.
+ * gone.  Only the two persistent ringids need this: the thread and
+ * process keyrings die with the child, and so does the session keyring,
+ * which each child swaps for one of its own at init
+ * (join_own_session_keyring()) rather than keep the login's, so their
+ * keys go with it.  Best-effort: ignore the return value.
+ * register_key_serial() itself is still handled by the generic
+ * .ret_objtype = OBJ_KEY_SERIAL dispatch.
  */
 static void post_add_key(struct syscallrecord *rec)
 {

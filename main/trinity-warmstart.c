@@ -29,6 +29,7 @@
 #include "random.h"
 #include "rlimits.h"
 #include "rotation_event.h"
+#include "sanitise.h"
 #include "self_cgroup.h"
 #include "sequence.h"
 #include "signals.h"
@@ -511,6 +512,7 @@ enum init_action init_taint_and_handle_disabled_dump(void)
 /*
  * Pre-fork init that has to complete before fork_children() starts
  * carving up the fleet: syscall table compilation, the uid-0 guard,
+ * the startup isolation and a session keyring of the run's own,
  * optional specific-domain restriction, pid + fd + object pool init,
  * the initial address-space mappings, device discovery, the global
  * objects table, main-process signal handlers, the no-bind-to-cpu
@@ -541,6 +543,12 @@ void init_pre_fork(void)
 	 * byte-for-byte unchanged from a pre-isolation run.
 	 */
 	setup_startup_isolation();
+
+	/*
+	 * Off the login's session keyring before the fleet inherits it, so
+	 * a child whose own join fails still holds a keyring of the run's.
+	 */
+	join_own_session_keyring();
 
 	if (do_specific_domain == true)
 		find_specific_domain(specific_domain_optarg);

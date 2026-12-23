@@ -49,6 +49,29 @@ int32_t get_random_key_serial(void)
 	return obj->keyserialobj.serial;
 }
 
+/*
+ * Whether this process's session keyring is trinity's own, made for it or
+ * for the parent it was forked from.  Until a join goes through it is the
+ * login's that started the run.
+ */
+static bool own_session_keyring;
+
+/*
+ * copy_creds() hands a forked child its parent's session keyring, so
+ * without this every child shares the login's, keys a fuzzed call adds or
+ * links there outlive the run, and a destructive cmd on it reaches the
+ * operator's shell.  The parent joins an anonymous one before it forks
+ * the fleet, and each child again at init, so the child's dies with it;
+ * a child whose join fails keeps the parent's, which is still trinity's.
+ * Bare syscall(): trinity_raw_syscall() honours -x, which must not skip
+ * this.
+ */
+void join_own_session_keyring(void)
+{
+	if (syscall(SYS_keyctl, KEYCTL_JOIN_SESSION_KEYRING, NULL) >= 0)
+		own_session_keyring = true;
+}
+
 static unsigned long keyctl_cmds[] = {
 	KEYCTL_GET_KEYRING_ID, KEYCTL_JOIN_SESSION_KEYRING, KEYCTL_UPDATE, KEYCTL_REVOKE,
 	KEYCTL_CHOWN, KEYCTL_SETPERM, KEYCTL_DESCRIBE, KEYCTL_CLEAR,
@@ -93,10 +116,11 @@ static long random_key_id(void)
 
 /*
  * Whether @id names a keyring that processes outside the run hold.  The
- * session keyring a child inherits is the login's that started the run,
- * and the user and user-session keyrings are every process's of the uid,
- * but for a child in the userns-admin lane: the kernel keeps them per
- * user namespace (look_up_user_keyrings()).  The requestor keyring is the
+ * session keyring is the login's that started the run until a join gives
+ * the process one of its own (join_own_session_keyring()), and the user
+ * and user-session keyrings are every process's of the uid, but for a
+ * child in the userns-admin lane: the kernel keeps them per user
+ * namespace (look_up_user_keyrings()).  The requestor keyring is the
  * destination of another process's request_key(), and .bpf, .dm-verity
  * and .fs-verity are the kernel's own.  The kernel reads the id as a
  * key_serial_t.
@@ -104,10 +128,11 @@ static long random_key_id(void)
 static bool keyring_is_shared(unsigned long id)
 {
 	switch ((int32_t) id) {
+	case KEY_SPEC_SESSION_KEYRING:
+		return !own_session_keyring;
 	case KEY_SPEC_USER_KEYRING:
 	case KEY_SPEC_USER_SESSION_KEYRING:
 		return !child_userns_lane_is_active();
-	case KEY_SPEC_SESSION_KEYRING:
 	case KEY_SPEC_REQUESTOR_KEYRING:
 	case KEY_SPEC_BPF_KEYRING:
 	case KEY_SPEC_DM_VERITY_KEYRING:
@@ -635,8 +660,9 @@ static void sanitise_keyctl(struct syscallrecord *rec)
  * (random_key_id()), REVOKE, CLEAR and INVALIDATE among them, so a
  * keyring the child does not own stays out of it.  GET_KEYRING_ID pools
  * only the thread and process keyrings, which die with the child
- * anyway: the session keyring a child inherits is the parent's and
- * every sibling's, and the login's that started the run, and the user,
+ * anyway: the session keyring is the child's own only if its join at
+ * init went through (join_own_session_keyring()), else the parent's and
+ * every sibling's, or the login's that started the run, and the user,
  * user-session and requestor keyrings are shared as well, all of them
  * reachable again through their KEY_SPEC_* ids.  KEY_SPEC_BPF_KEYRING,
  * KEY_SPEC_DM_VERITY_KEYRING and KEY_SPEC_FS_VERITY_KEYRING name the

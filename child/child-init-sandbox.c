@@ -40,6 +40,7 @@
 #include "random.h"
 #include "rnd.h"
 #include "rotation_event.h"
+#include "sanitise.h"	// join_own_session_keyring
 #include "shm.h"
 #include "signals.h"
 #include "stats.h"
@@ -482,8 +483,9 @@ static void drop_all_capabilities(void)
  *   - randomly unshare into a private mount/ipc/io/net ns (with
  *     the MS_PRIVATE remount + no_private_ns latch dance) and a
  *     PID ns (with the no_pidns latch),
- *   - if we started as root, drop_privs() lowers the child to
- *     nobody so subsequent fuzz syscalls run unprivileged,
+ *   - join a session keyring of the child's own, then, if we started
+ *     as root, drop_privs() lowers the child to nobody so subsequent
+ *     fuzz syscalls run unprivileged,
  *   - after the capset() drop, fork the idle init of a new PID ns,
  *   - stamp the cap-drop oracle's namespace anchors, then enter the
  *     userns-admin lane if an active syscall asks for it,
@@ -523,6 +525,13 @@ void init_child_setup_sandbox(struct childdata *child, int childno)
 	mask_signals_child();
 
 	new_pidns = unshare_random_namespaces(childno);
+
+	/*
+	 * A session keyring of the child's own, so the keys a fuzzed call
+	 * links there die with it.  Before drop_privs(): a root run charges
+	 * it to root's key quota, not to the one nobody's children share.
+	 */
+	join_own_session_keyring();
 
 	if (orig_uid == 0) {
 		drop_privs();

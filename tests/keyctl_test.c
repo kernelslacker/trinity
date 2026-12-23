@@ -5,13 +5,16 @@
  * looks the key up; a compat KEYCTL_INSTANTIATE_IOV call carries the
  * 8-byte struct compat_iovec its kernel reads; and a cmd that changes the
  * keyring a slot names for every holder of it never names one that
- * processes outside the run hold.
+ * processes outside the run hold, the session keyring included until
+ * join_own_session_keyring() has given the process one of its own.
  */
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/syscall.h>
 
 #include "arg_coupling.h"	/* validate_arg_coupling */
 #include "child.h"		/* struct childdata */
@@ -26,6 +29,8 @@
 
 extern struct childdata *fake_this_child;	/* fake_shm.c */
 extern bool fake_lane_active;	/* lane_socket_test.c */
+extern bool (*fake_syscall)(long number, const unsigned long a[6],
+			    long *ret);	/* landlock_test.c */
 
 /* keyctl on i386. */
 #define NR_KEYCTL_32	288
@@ -57,11 +62,13 @@ static unsigned int destructive_slot(unsigned long cmd)
  * the destination of another process's request_key(), and .bpf,
  * .dm-verity and .fs-verity the kernel's: a destructive slot names none
  * of them, but for the user keyrings of a child in the userns-admin lane,
- * whose user namespace has its own.  The other slots keep drawing the
- * user keyring. */
-static void destructive_slots_skip_shared_keyrings(bool lane)
+ * whose user namespace has its own, and the session keyring once the
+ * process has one of its own.  The other slots keep drawing the user
+ * keyring. */
+static void destructive_slots_skip_shared_keyrings(bool lane, bool own_session)
 {
 	unsigned int i, destructive = 0, user_kept = 0, user_elsewhere = 0;
+	unsigned int session_kept = 0;
 
 	fake_get_objhead = fake_no_objhead;
 	fake_lane_active = lane;
@@ -83,6 +90,10 @@ static void destructive_slots_skip_shared_keyrings(bool lane)
 		id = slot == 2 ? rec.a2 : rec.a3;
 		switch ((int32_t) id) {
 		case KEY_SPEC_SESSION_KEYRING:
+			if (!own_session)
+				BUG("keyctl: a destructive cmd named the login's session keyring");
+			session_kept++;
+			break;
 		case KEY_SPEC_REQUESTOR_KEYRING:
 		case KEY_SPEC_BPF_KEYRING:
 		case KEY_SPEC_DM_VERITY_KEYRING:
@@ -105,6 +116,8 @@ static void destructive_slots_skip_shared_keyrings(bool lane)
 		BUG("keyctl: too few destructive cmds drawn to judge");
 	if (lane && user_kept == 0)
 		BUG("keyctl: a lane child's destructive cmds never named its own user keyrings");
+	if (own_session && session_kept == 0)
+		BUG("keyctl: no destructive cmd named the process's own session keyring");
 	if (user_elsewhere == 0)
 		BUG("keyctl: LINK stopped drawing the user keyring");
 }
@@ -192,6 +205,55 @@ static void rewrites_kept_off_shared_keyrings(void)
 	fake_lane_active = false;
 }
 
+/* What the join stand-in answers, a serial or -errno, and what it was
+ * asked. */
+static long join_answer;
+static unsigned int joins;
+static unsigned long join_name;
+
+static bool answer_join(long number, const unsigned long a[6], long *ret)
+{
+	if (number != __NR_keyctl || a[0] != KEYCTL_JOIN_SESSION_KEYRING)
+		return false;
+	joins++;
+	join_name = a[1];
+	*ret = join_answer;
+	return true;
+}
+
+/* join_own_session_keyring() asks for an anonymous session keyring.  One
+ * that fails leaves the process the login's, which a destructive cmd
+ * still may not name; one that goes through gives it its own, which a
+ * destructive cmd then may name. */
+static void session_keyring_named_once_own(void)
+{
+	struct syscallrecord rec;
+
+	memset(&rec, 0, sizeof(rec));
+	rec.a1 = KEYCTL_REVOKE;
+	rec.a2 = (unsigned long) KEY_SPEC_SESSION_KEYRING;
+
+	fake_syscall = answer_join;
+	join_answer = -EDQUOT;
+	join_own_session_keyring();
+	fake_syscall = NULL;
+	if (joins != 1 || join_name != 0)
+		BUG("keyctl: the join asked for no anonymous session keyring");
+	destructive_slots_skip_shared_keyrings(false, false);
+	if (validate_arg_coupling(&rec, &syscall_keyctl) == 0)
+		BUG("keyctl: a REVOKE of the login's session keyring was passed");
+
+	fake_syscall = answer_join;
+	join_answer = 0x1234567;
+	join_own_session_keyring();
+	fake_syscall = NULL;
+	if (joins != 2)
+		BUG("keyctl: the second join was not asked for");
+	destructive_slots_skip_shared_keyrings(false, true);
+	if (validate_arg_coupling(&rec, &syscall_keyctl) != 0)
+		BUG("keyctl: a REVOKE of the process's own session keyring was refused");
+}
+
 void keyctl_self_check(void);
 void keyctl_self_check(void)
 {
@@ -244,7 +306,9 @@ void keyctl_self_check(void)
 	if (iovs == 0)
 		BUG("keyctl: no compat INSTANTIATE_IOV call was built");
 
-	destructive_slots_skip_shared_keyrings(false);
-	destructive_slots_skip_shared_keyrings(true);
+	destructive_slots_skip_shared_keyrings(false, false);
+	destructive_slots_skip_shared_keyrings(true, false);
 	rewrites_kept_off_shared_keyrings();
+	/* Last: the process keeps the session keyring it joins. */
+	session_keyring_named_once_own();
 }

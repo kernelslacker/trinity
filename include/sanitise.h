@@ -232,6 +232,12 @@ pid_t get_random_pid_from_pool(void);
 void register_returned_pid(pid_t pid);
 int32_t get_random_key_serial(void);
 void register_key_serial(int32_t serial);
+/*
+ * Swap the session keyring this process inherited for an anonymous one of
+ * its own (syscalls/keyctl/keyctl.c): the parent calls it before it forks
+ * the fleet and each child again at init.
+ */
+void join_own_session_keyring(void);
 int get_random_pkey_id(void);
 void register_pkey_obj(int id);
 int32_t get_random_timerid(void);
