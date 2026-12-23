@@ -1531,13 +1531,14 @@ FAKE_SRCS	+= io_uring_enter_test.c
 # fake_arg_gens.c's stand-ins, which gen_arg_time_test.c holds to the
 # layout each call's ABI reads, syscalls/timer/timer_settime.c the
 # sanitiser that rewrites ARG_ITIMERSPEC's struct, and
-# syscalls/fs/timestamp/utimensat.c, syscalls/timer/timerfd_settime.c,
-# syscalls/poll/pselect6.c, syscalls/poll/select.c,
-# syscalls/clock/adjtimex.c and syscalls/clock/clock_adjtime.c ones that
-# build their own.
+# syscalls/fs/timestamp/utimensat.c, futimesat.c,
+# syscalls/timer/timerfd_settime.c, syscalls/poll/pselect6.c,
+# syscalls/poll/select.c, syscalls/clock/adjtimex.c and
+# syscalls/clock/clock_adjtime.c ones that build their own.
 PARENT_SRCS	+= $(TOP)/args/gen_arg_time.c \
 		   $(TOP)/syscalls/timer/timer_settime.c \
 		   $(TOP)/syscalls/fs/timestamp/utimensat.c \
+		   $(TOP)/syscalls/fs/timestamp/futimesat.c \
 		   $(TOP)/syscalls/timer/timerfd_settime.c \
 		   $(TOP)/syscalls/poll/pselect6.c \
 		   $(TOP)/syscalls/poll/select.c \

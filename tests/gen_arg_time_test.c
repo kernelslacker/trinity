@@ -84,6 +84,7 @@ static struct object *no_object(int fd)
 #define NR_TIMER_SETTIME_TIME32		260
 #define NR_SETTIMEOFDAY_TIME32		79
 #define NR_SETITIMER_TIME32		104
+#define NR_FUTIMESAT_TIME32		299
 #define NR_UTIMENSAT_TIME32		320
 #define NR_TIMERFD_SETTIME_TIME32	325
 #define NR_NEWSELECT_TIME32		142
@@ -207,6 +208,17 @@ static bool compat_first_now(const void *buf)
 	const struct old_timespec32 *ts = buf;
 
 	return ts[0].tv_sec == 0 && ts[0].tv_nsec == UTIME_NOW;
+}
+
+/* A second pair's tv_usec at or past a second, which only the sanitiser's
+ * invalid buckets draw and the native layout never leaves where a time32
+ * call reads it, the first pair's in range. */
+static bool compat_usec_past_second(const void *buf)
+{
+	const struct old_timeval32 *tv = buf;
+
+	return tv[0].tv_usec >= 0 && tv[0].tv_usec < 2000000 &&
+	       tv[1].tv_usec >= 1000000 && tv[1].tv_usec < 2000000;
 }
 
 /* A wait under a second, but not 0, which a misplaced read leaves. */
@@ -365,6 +377,9 @@ void gen_arg_time_self_check(void)
 	if (!sanitised(&syscall_utimensat, NR_UTIMENSAT_TIME32, 3,
 		       compat_first_now))
 		BUG("gen_arg_time: utimensat's UTIME_NOW never reached a time32 call");
+	if (!sanitised(&syscall_futimesat, NR_FUTIMESAT_TIME32, 3,
+		       compat_usec_past_second))
+		BUG("gen_arg_time: futimesat's invalid tv_usec never reached a time32 call");
 	/* timerfd_settime's sanitiser looks the timerfd's clock up in
 	 * its pool, which stays empty here too. */
 	fake_get_objhead = fake_no_objhead;

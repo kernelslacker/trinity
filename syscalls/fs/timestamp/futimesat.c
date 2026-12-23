@@ -104,6 +104,9 @@ static void sanitise_futimesat(struct syscallrecord *rec)
 			tv[i].tv_usec = rnd_modulo_u32(1000000);
 		}
 	}
+	/* A time32 call is sys_futimesat_time32(), which reads the pair as
+	 * struct old_timeval32. */
+	time_struct_for_abi(rec, tv, 2);
 
 	rec->a3 = (unsigned long) tv;
 
