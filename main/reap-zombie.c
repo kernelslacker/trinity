@@ -249,16 +249,16 @@ void process_zombie_pending(void)
 				__atomic_load_n(&child->hit_bug, __ATOMIC_ACQUIRE));
 			unsigned long qcount;
 
+			/* No bug_text or bug_func here: the child writes
+			 * those pointers, and dump_child_bug() already
+			 * printed the strings once it had checked them. */
 			if (from_bug) {
 				output(0, "child %d zombie (pid %u) still pending "
 					"after %d seconds — child hit __BUG() "
-					"(\"%s\" at %s:%u) and exited; kernel is "
-					"finishing the SIGKILL teardown. Not a "
-					"kernel bug.\n",
-					i, pid, ZOMBIE_REAP_TIMEOUT_SEC,
-					child->bug_text ? child->bug_text : "?",
-					child->bug_func ? child->bug_func : "?",
-					child->bug_lineno);
+					"and exited (see its BUG! report); "
+					"kernel is finishing the SIGKILL "
+					"teardown. Not a kernel bug.\n",
+					i, pid, ZOMBIE_REAP_TIMEOUT_SEC);
 			} else {
 				output(0, "child %d zombie (pid %u) still pending "
 					"after %d seconds — D-state task not "
