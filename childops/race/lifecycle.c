@@ -9,6 +9,7 @@
 #include <elf.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <sched.h>
 #include <signal.h>
@@ -385,6 +386,15 @@ static void tracee_body(struct race_ctx *ctx, struct lifecycle_state *st,
 #define LIFE_WANT_SECCOMP	(1U << 2)
 #define LIFE_WANT_SYSCALL	(1U << 3)
 #define LIFE_WANT_EXIT		(1U << 4)	/* ECHILD, nothing less */
+
+/*
+ * A prologue pump's ceiling: none short of the hard deadline, which
+ * life_pump() clips every ceiling to.  The event is certain and only its
+ * time is not, so a fixed few tens of milliseconds that a loaded host
+ * overruns would fail a prologue its budget had not ended, which is a bad
+ * exit where running out of budget is a setup failure.
+ */
+#define LIFE_UNTIL_DEADLINE	UINT_MAX
 
 static int life_task(struct lifecycle_state *st, pid_t pid)
 {
@@ -1050,7 +1060,8 @@ static int start_and_seize(struct race_ctx *ctx, struct lifecycle_state *st)
  * back, a seccomp stop where the filter held, a syscall stop, a
  * clone event told from both, then every known task detached and
  * the leader exiting 0 on command.  Event-driven throughout, so
- * three tracees fit the production budget the ceilings only cap.
+ * three tracees fit the production budget, each pump waiting for its
+ * event until the hard deadline.
  * The getfd here is the main thread's; the burst snapshot excludes
  * it, and in bursts only the inspector helper ever does it.
  */
@@ -1069,8 +1080,8 @@ static enum race_body_result prologue_main(struct race_ctx *ctx,
 	tracer_inspect(ctx, st);
 	if ((st->info.held & TRACEE_HELD_SECCOMP) && !st->saw_seccomp) {
 		life_resume(ctx, st, 0, PTRACE_CONT);
-		(void)life_pump(ctx, st, 50, PTRACE_CONT, LIFE_WANT_SECCOMP,
-				0);
+		(void)life_pump(ctx, st, LIFE_UNTIL_DEADLINE, PTRACE_CONT,
+				LIFE_WANT_SECCOMP, 0);
 	}
 	if ((st->info.held & TRACEE_HELD_SECCOMP) && !st->saw_seccomp)
 		ok = false;
@@ -1078,24 +1089,27 @@ static enum race_body_result prologue_main(struct race_ctx *ctx,
 		race_direct_calls(ctx, 1);
 		(void)syscall(__NR_ptrace, PTRACE_INTERRUPT, st->tracee,
 			      NULL, NULL);
-		(void)life_pump(ctx, st, 50, 0, LIFE_WANT_STOPPED, 0);
+		(void)life_pump(ctx, st, LIFE_UNTIL_DEADLINE, 0,
+				LIFE_WANT_STOPPED, 0);
 	}
 	target = st->syscall_stops + 1;
 	life_resume(ctx, st, 0, PTRACE_SYSCALL);
-	(void)life_pump(ctx, st, 50, PTRACE_SYSCALL, LIFE_WANT_SYSCALL,
-			target);
+	(void)life_pump(ctx, st, LIFE_UNTIL_DEADLINE, PTRACE_SYSCALL,
+			LIFE_WANT_SYSCALL, target);
 	if (st->syscall_stops < target)
 		ok = false;
 	send_command(st, 't');
 	life_resume(ctx, st, 0, PTRACE_CONT);
-	(void)life_pump(ctx, st, 75, PTRACE_CONT, LIFE_WANT_CLONE, 0);
+	(void)life_pump(ctx, st, LIFE_UNTIL_DEADLINE, PTRACE_CONT,
+			LIFE_WANT_CLONE, 0);
 	if (!st->saw_clone)
 		ok = false;
 	if (!detach_all(ctx, st)) {
 		ok = false;
 	} else {
 		send_command(st, 'x');
-		(void)life_pump(ctx, st, 50, PTRACE_CONT, LIFE_WANT_EXIT, 0);
+		(void)life_pump(ctx, st, LIFE_UNTIL_DEADLINE, PTRACE_CONT,
+				LIFE_WANT_EXIT, 0);
 		if (!st->no_children || st->leader_code != CLD_EXITED ||
 		    st->leader_status != 0)
 			ok = false;
@@ -1125,7 +1139,8 @@ static enum race_body_result prologue_exec(struct race_ctx *ctx,
 		return race_setup_failed(ctx, err);
 	send_command(st, 'e');
 	life_resume(ctx, st, 0, PTRACE_CONT);
-	(void)life_pump(ctx, st, 100, PTRACE_CONT, LIFE_WANT_EXIT, 0);
+	(void)life_pump(ctx, st, LIFE_UNTIL_DEADLINE, PTRACE_CONT,
+			LIFE_WANT_EXIT, 0);
 	(void)kill_and_reap(ctx, st);
 	if (st->saw_exec && st->leader_code == CLD_EXITED &&
 	    st->leader_status == 42) {
@@ -1153,7 +1168,8 @@ static enum race_body_result prologue_kill(struct race_ctx *ctx,
 	if (err != 0)
 		return race_setup_failed(ctx, err);
 	ok = life_signal(ctx, st);
-	(void)life_pump(ctx, st, 50, PTRACE_CONT, LIFE_WANT_EXIT, 0);
+	(void)life_pump(ctx, st, LIFE_UNTIL_DEADLINE, PTRACE_CONT,
+			LIFE_WANT_EXIT, 0);
 	(void)kill_and_reap(ctx, st);
 	if (!st->no_children || st->leader_code != CLD_KILLED ||
 	    st->leader_status != SIGKILL)
