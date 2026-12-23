@@ -351,7 +351,6 @@ void clean_childdata(struct childdata *child)
 	child->fail_nth_fd = -1;
 	child->tainted_fd = -1;
 	child->last_tainted = 0;
-	child->current_recipe_name = NULL;
 
 	/* Drop the previous occupant's sentinel reading so the first
 	 * periodic_work tick re-populates instead of comparing against

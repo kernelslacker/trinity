@@ -352,11 +352,6 @@ struct childdata {
 	 * include/stats_ring.h for the field set and overflow policy. */
 	struct stats_ring *stats_ring;
 
-	/* Name of the recipe currently executing inside recipe_runner(),
-	 * or NULL when no recipe is in flight.  Read by post-mortem to
-	 * attribute a kernel taint to a specific multi-syscall sequence. */
-	const char *current_recipe_name;
-
 	/* Set by __BUG() in the child immediately before _exit() so the
 	 * parent's reap path can attribute a "child gone" event to a self-
 	 * inflicted assertion failure rather than a kernel zombie or wild
