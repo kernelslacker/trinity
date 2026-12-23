@@ -373,6 +373,15 @@ static void stats_publish_locked(void)
  */
 static struct opclock_slot *opclock_slots;
 
+/*
+ * Per-slot latch of a childdata ring pointer that differs from its canary,
+ * parent-private like the canary.  The pointer stays wrong until
+ * reset_child_rings() runs at respawn or the epoch reset, so without it one
+ * scribble would log and count on every drain, a tick each, for the rest of
+ * the run in a quarantined slot, and the counter would count ticks.
+ */
+static bool *ring_pointer_latched;
+
 void stats_ring_drain_all(void)
 {
 	unsigned int i;
@@ -393,6 +402,9 @@ void stats_ring_drain_all(void)
 	 * ceiling, the guard off without a word. */
 	if (opclock_slots == NULL)
 		opclock_slots = zmalloc(max_children * sizeof(*opclock_slots));
+	if (ring_pointer_latched == NULL)
+		ring_pointer_latched = zmalloc(max_children *
+					       sizeof(*ring_pointer_latched));
 
 	for_each_child(i) {
 		struct childdata *child;
@@ -409,12 +421,13 @@ void stats_ring_drain_all(void)
 		 * D-state zombie waking after its slot was recycled can leave
 		 * anything in it.  The canary is parent-private, so a live
 		 * pointer that differs from it was overwritten after init;
-		 * count and report that, then drain the real ring as usual;
-		 * skipping the slot would also drop its lossless_op_count from
-		 * the fleet sum below.
+		 * count and report that once per overwrite, then drain the
+		 * real ring as usual; skipping the slot would also drop its
+		 * lossless_op_count from the fleet sum below.
 		 */
 		live = __atomic_load_n(&child->stats_ring, __ATOMIC_ACQUIRE);
-		if (live != ring) {
+		if (spsc_ring_ptr_overwritten(&ring_pointer_latched[i], live,
+					      ring)) {
 			output(0, "stats_ring: child[%u] ring pointer %p overwritten (expected %p)\n",
 			       i, live, ring);
 			__atomic_add_fetch(&shm->stats.diag.stats_ring_overwritten, 1,

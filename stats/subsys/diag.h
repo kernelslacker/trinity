@@ -248,7 +248,9 @@ struct diag_stats {
 	 * stats_ring_drain_all() found a live child->stats_ring that
 	 * differed from the parent-private canary taken at init time,
 	 * whatever the value.  Indicates the pointer was overwritten
-	 * after init; the drain still reads the canary's ring.
+	 * after init; the drain still reads the canary's ring.  Counted
+	 * once per overwrite, not once per drain that sees it: a latch
+	 * per slot holds until the pointer is right again.
 	 */
 	unsigned long stats_ring_overwritten;
 

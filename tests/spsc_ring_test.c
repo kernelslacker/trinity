@@ -3,7 +3,9 @@
  * or non-power-of-two nslots fails gracefully (false/0/no-op) with the
  * ring and slots untouched, in every build flavor, instead of masking
  * with garbage and writing out of bounds.  A valid ring round-trips, and
- * the NULL-argument early-outs it shares the checks with still hold.
+ * the NULL-argument early-outs it shares the checks with still hold.  A ring
+ * pointer a child overwrote is reported by the drain that first sees it and
+ * not by those after, until the pointer was right in between.
  */
 
 #include <stdbool.h>
@@ -150,10 +152,29 @@ static void valid_ring_round_trips(void)
 		BUG("spsc ring: overwrite did not wrap into the oldest slots");
 }
 
+static void ptr_overwrite_reports_once(void)
+{
+	static int ring, other;
+	bool latched = false;
+
+	if (spsc_ring_ptr_overwritten(&latched, &ring, &ring))
+		BUG("spsc ring: a pointer equal to its canary was reported");
+	if (!spsc_ring_ptr_overwritten(&latched, &other, &ring))
+		BUG("spsc ring: an overwritten pointer was not reported");
+	if (spsc_ring_ptr_overwritten(&latched, &other, &ring) ||
+	    spsc_ring_ptr_overwritten(&latched, NULL, &ring))
+		BUG("spsc ring: an overwrite was reported again while it persisted");
+	if (spsc_ring_ptr_overwritten(&latched, &ring, &ring) || latched)
+		BUG("spsc ring: a restored pointer was reported or kept the latch");
+	if (!spsc_ring_ptr_overwritten(&latched, &other, &ring))
+		BUG("spsc ring: an overwrite after a restore was not reported");
+}
+
 void spsc_ring_self_check(void);
 void spsc_ring_self_check(void)
 {
 	bad_nslots_rejected();
 	null_args_rejected();
 	valid_ring_round_trips();
+	ptr_overwrite_reports_once();
 }

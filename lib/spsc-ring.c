@@ -107,6 +107,19 @@ uint32_t spsc_ring_drain(struct spsc_ring *r,
 	return processed;
 }
 
+bool spsc_ring_ptr_overwritten(bool *latched, const void *live,
+			       const void *expected)
+{
+	if (live == expected) {
+		*latched = false;
+		return false;
+	}
+	if (*latched)
+		return false;
+	*latched = true;
+	return true;
+}
+
 void spsc_ring_overwrite_enqueue(struct spsc_ring *r,
 				 void *slots, uint32_t nslots, size_t slot_size,
 				 const void *payload)

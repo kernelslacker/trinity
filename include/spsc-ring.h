@@ -115,3 +115,18 @@ uint32_t spsc_ring_drain(struct spsc_ring *r,
 void spsc_ring_overwrite_enqueue(struct spsc_ring *r,
 				 void *slots, uint32_t nslots, size_t slot_size,
 				 const void *payload);
+
+/*
+ * A parent that drains a ring through its own copy of the ring's address
+ * (a canary), never through the pointer a child keeps in its writable
+ * childdata, checks the two against each other on every drain.  Nothing
+ * puts the child's pointer right again until the slot is respawned or the
+ * epoch resets, so a scribble stays visible to every drain after it.
+ * @latched is the parent-private flag of one slot: this returns true on
+ * the drain that first finds @live differing from @expected, for the
+ * caller to report and count the overwrite once, false while the mismatch
+ * persists, and clears the flag once the pointer is right again, so the
+ * next scribble reports.
+ */
+bool spsc_ring_ptr_overwritten(bool *latched, const void *live,
+			       const void *expected);
