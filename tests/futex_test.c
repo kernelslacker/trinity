@@ -6,7 +6,9 @@
  * kernel would take as a wait of any length; an op the kernel reads an
  * absolute time for gets that clock's now plus the clamp.  FUTEX_WAIT
  * never carries FUTEX_CLOCK_REALTIME, which do_futex() refuses on it.  A
- * compat call reads the
+ * FUTEX_WAKE_OP's op word is laid out as FUTEX_OP() lays it, and a
+ * FUTEX_CMP_REQUEUE_PI mostly wakes the one waiter futex_requeue() allows.
+ * A compat call reads the
  * slot as its low 32 bits, and a time32 one the timeout as an
  * old_timespec32, so the clamp must sit below 4 GiB in that layout for
  * one, and so must the futex words, where a mapping there can hold them.
@@ -255,6 +257,70 @@ static bool deadline_within_clamp(const struct timespec *ts,
 	       ns >= 0 && ns <= 1005000000LL;
 }
 
+/* Runs over which a lock pool held by someone else sends one sanitiser
+ * draw in eight to WAKE_OP and one in sixteen to CMP_REQUEUE_PI. */
+#define OP_RUNS	8192
+
+/*
+ * futex_atomic_op_inuser() reads FUTEX_WAKE_OP's op from bits 28-30, the
+ * shift flag from bit 31, the comparison from bits 24-27, oparg from 12-23
+ * and cmparg from 0-11: the op word draws every op and comparison there,
+ * and a shifted oparg stays inside 0 to 31 most of the time, past which
+ * the kernel logs it.  futex_requeue() refuses a FUTEX_CMP_REQUEUE_PI that
+ * wakes other than one waiter, which most of them ask for.
+ */
+static void wake_op_and_requeue_pi_drawn(void)
+{
+	unsigned int ops_seen = 0, cmps_seen = 0;
+	unsigned int shifted = 0, shift_in_range = 0;
+	unsigned int requeue_pi = 0, wake_one = 0;
+	unsigned int i;
+
+	for (i = 0; i < 2; i++) {
+		lock_objs[i].obj_type = OBJ_FUTEX;
+		lock_objs[i].lock.futex = 1;	/* held */
+		lock_array[i] = &lock_objs[i];
+	}
+	lock_pool.array = lock_array;
+	lock_pool.num_entries = 2;
+	lock_pool.array_capacity = 2;
+	fake_get_objhead = held_locks;
+	for (i = 0; i < OP_RUNS; i++) {
+		struct syscallrecord rec;
+		uint32_t word;
+
+		memset(&rec, 0, sizeof(rec));
+		rec.a2 = FUTEX_WAKE;
+		syscall_futex.sanitise(&rec);
+		if (rec.a2 == FUTEX_CMP_REQUEUE_PI) {
+			requeue_pi++;
+			wake_one += rec.a3 == 1;
+			continue;
+		}
+		if (rec.a2 != FUTEX_WAKE_OP)
+			continue;
+		word = (uint32_t) rec.a6;
+		if (((word >> 28) & 7) > FUTEX_OP_XOR ||
+		    ((word >> 24) & 0xf) > FUTEX_OP_CMP_GE)
+			BUG("futex: a WAKE_OP op word names no op or comparison");
+		ops_seen |= 1u << ((word >> 28) & 7);
+		cmps_seen |= 1u << ((word >> 24) & 0xf);
+		if (word >> 31) {
+			shifted++;
+			shift_in_range += ((word >> 12) & 0xfff) <= 31;
+		}
+	}
+	fake_get_objhead = NULL;
+	if (ops_seen != 0x1f || cmps_seen != 0x3f)
+		BUG("futex: a WAKE_OP op word never drew some op or comparison");
+	if (shifted < 100 || shift_in_range * 4 < shifted * 3 ||
+	    shift_in_range == shifted)
+		BUG("futex: a shifted WAKE_OP oparg is not in 0 to 31 most of the time");
+	if (requeue_pi < 100 || wake_one * 4 < requeue_pi * 3 ||
+	    wake_one == requeue_pi)
+		BUG("futex: a CMP_REQUEUE_PI does not mostly wake the one waiter it may");
+}
+
 void futex_self_check(void);
 void futex_self_check(void)
 {
@@ -408,4 +474,5 @@ void futex_self_check(void)
 
 	pi_composite_judged_by_command();
 	nice_reset_by_what_was_set();
+	wake_op_and_requeue_pi_drawn();
 }

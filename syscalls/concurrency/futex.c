@@ -256,7 +256,14 @@ static inline void futex_unlock(struct __lock *thislock)
 	}
 }
 
-static inline int random_futex_wake_op(void)
+/*
+ * FUTEX_OP() lays the op word out as futex_atomic_op_inuser() reads it:
+ * the op in bits 28-30, FUTEX_OP_OPARG_SHIFT in 31, the comparison in
+ * 24-27 and the 12-bit oparg and cmparg in 12-23 and 0-11.  A shifted op
+ * takes 1 << oparg, which the kernel allows for an oparg of 0 to 31 and
+ * logs, then masks, for any other, so most shifted draws keep it there.
+ */
+static inline unsigned int random_futex_wake_op(void)
 {
 	const unsigned int op_flags[] = {
 		FUTEX_OP_SET, FUTEX_OP_ADD, FUTEX_OP_OR,
@@ -266,18 +273,15 @@ static inline int random_futex_wake_op(void)
 		FUTEX_OP_CMP_EQ, FUTEX_OP_CMP_NE, FUTEX_OP_CMP_LT,
 		FUTEX_OP_CMP_LE, FUTEX_OP_CMP_GT, FUTEX_OP_CMP_GE,
 	};
-	unsigned int op = RAND_ARRAY(op_flags) | RAND_ARRAY(cmp_flags);
+	unsigned int op = RAND_ARRAY(op_flags);
+	unsigned int oparg = rnd_u32() & 0xfff;
 
-	/* Exercise the shift path: bit 3 of op field uses (1 << oparg) */
-	if (RAND_BOOL())
+	if (RAND_BOOL()) {
 		op |= FUTEX_OP_OPARG_SHIFT;
-
-	/* Fill oparg (bits 23-12) and cmparg (bits 3-0) with random values
-	 * so the FUTEX_WAKE_OP arithmetic is actually exercised. */
-	op |= (rnd_u32() & 0xfff) << 12;	/* oparg: 12-bit operand */
-	op |= rnd_u32() & 0xf;			/* cmparg: 4-bit compare rhs */
-
-	return op;
+		if (!ONE_IN(8))
+			oparg = rnd_modulo_u32(32);
+	}
+	return FUTEX_OP(op, oparg, RAND_ARRAY(cmp_flags), rnd_u32() & 0xfff);
 }
 
 /*
@@ -389,15 +393,13 @@ static void sanitise_futex(struct syscallrecord *rec)
 	case 3:
 		if (RAND_BOOL()) {
 			rec->a2 = FUTEX_WAKE;
+			rec->a3 = INT_MAX;
 		} else  {
+			/* futex_requeue() refuses a PI requeue that wakes other
+			 * than one waiter: keep a naughty count now and then. */
 			rec->a2 = FUTEX_CMP_REQUEUE_PI;
+			rec->a3 = ONE_IN(8) ? INT_MAX : 1;
 		}
-
-		/*
-		 * In the case of cmp requeue_pi, val (nr_wakeups) should
-		 * normally be 1, but be naughty.
-		 */
-		rec->a3 = INT_MAX;
 		break;
 	default:
 		break;
