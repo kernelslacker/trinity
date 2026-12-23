@@ -62,7 +62,8 @@ int32_t __wrap_seed_timerid_if_empty(void)
 
 /* pselect6's sanitiser draws pollable fds, of which there are none, and
  * looks up the object behind each other fd it sets, which finds none. */
-int get_pollable_random_fd(void)
+int __wrap_get_pollable_random_fd(void);
+int __wrap_get_pollable_random_fd(void)
 {
 	return -1;
 }

@@ -248,7 +248,15 @@ regen:
 	} else
 		child->fd_lifetime--;
 
-	if (child->current_fd <= 2) {
+	/*
+	 * A protected number is never handed out, tracked or not: the pools
+	 * publish none, but one a kcov recovery has reopened onto is still
+	 * pooled under its old file, the untracked rerolls above end in
+	 * taking the draw, and a number cached for several calls can become
+	 * one.  Callers that put the number in a message or a struct
+	 * (SCM_RIGHTS, ioctl and aio args) take it as it comes.
+	 */
+	if (child->current_fd <= 2 || fd_is_protected(child->current_fd)) {
 		child->fd_lifetime = 0;
 		goto regen;
 	}

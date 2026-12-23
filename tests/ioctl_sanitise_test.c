@@ -491,7 +491,8 @@ const struct ioctl_group *get_random_fd_class_ioctl_group(void)
 	return class_registered ? &class_grp : NULL;
 }
 
-int get_typed_fd(enum argtype type)
+int __wrap_get_typed_fd(enum argtype type);
+int __wrap_get_typed_fd(enum argtype type)
 {
 	class_asked = type;
 	return typed_fd;

@@ -176,6 +176,12 @@ LDFLAGS		+= -Wl,--wrap=get_rand_bpf_map -Wl,--wrap=get_rand_bpf_fd \
 		   -Wl,--wrap=get_rand_bpf_link_fd -Wl,--wrap=get_rand_bpf_btf_fd \
 		   -Wl,--wrap=get_rand_bpf_token_fd
 
+# The generic fd pickers' stand-ins: fds/fds-pick.c is linked for
+# fd_pick_test.c, which runs get_random_fd() through __real_, and every other
+# test gets the wrappers its own file defines in its place, which read no pool.
+LDFLAGS		+= -Wl,--wrap=get_random_fd -Wl,--wrap=get_typed_fd \
+		   -Wl,--wrap=get_pollable_random_fd
+
 # The socket picker's stand-in: fds/sockets-pick.c is linked for
 # socket_pick_test.c, which runs the picker through __real_, and every
 # other caller gets fake_fds.c's wrapper, which reads no pool.
@@ -1230,6 +1236,11 @@ FAKE_SRCS	+= lane_socket_test.c \
 # get_objhead() stand-in.
 PARENT_SRCS	+= $(TOP)/fds/sockets-pick.c
 FAKE_SRCS	+= socket_pick_test.c
+
+# fds/fds-pick.c brings get_random_fd(), whose draw of a protected number
+# fd_pick_test.c holds to a retry and, once the budget is spent, to -1.
+PARENT_SRCS	+= $(TOP)/fds/fds-pick.c
+FAKE_SRCS	+= fd_pick_test.c
 
 # syscalls/process/seccomp.c and syscalls/concurrency/set_robust_list.c
 # bring seccomp, whose GET_ACTION_AVAIL word, and set_robust_list, whose

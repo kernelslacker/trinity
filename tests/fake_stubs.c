@@ -201,7 +201,8 @@ bool fake_random_fd_empty;
 int fake_random_fd = -1;
 int (*fake_random_fd_draw)(void);
 
-int get_random_fd(void)
+int __wrap_get_random_fd(void);
+int __wrap_get_random_fd(void)
 {
 	if (fake_random_fd_draw != NULL)
 		return fake_random_fd_draw();
