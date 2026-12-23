@@ -9,4 +9,9 @@
   `/sys/class/<class>/`, each directory entered once.  In a root run,
   whose children drop to nobody before they write, discovery admits only
   what nobody could write by its mode bits, besides the per-task files and
-  the net sysctls, which a userns-lane child writes in its own netns.
+  the net sysctls, which a userns-lane child writes in its own netns.  A
+  non-root run's children keep its uid, which owns the files systemd
+  delegates in user@UID.service, so the cgroup files that set something
+  for a whole subtree (cgroup.kill/freeze/type/pressure, memory.oom.group,
+  memory.reclaim, the controllers' limits, protections and weights) are
+  denied by full name wherever the walk finds them.

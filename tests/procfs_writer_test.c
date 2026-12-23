@@ -11,7 +11,8 @@
  * /proc and /sys, where debugfs may be out of the test user's reach, and
  * nothing is written.  Each case runs in a child, as the table is built once
  * per process.  /sys/class holds a link to each device's directory, and the
- * walk goes into those links and no others.
+ * walk goes into those links and no others.  No file that sets something
+ * for a whole cgroup subtree is admitted, wherever in cgroupfs it lies.
  */
 
 #include <dirent.h>
@@ -38,6 +39,7 @@
 #define SYSCLASS	"/sys/class/"
 #define NET_SYSCTL	"/proc/sys/net/"
 #define ROOT_SYSCTL	"/proc/sys/kernel/hostname"
+#define CGROUPFS	"/sys/fs/cgroup/"
 
 /* How the access() stand-in answers while it records: yes to every path,
  * as a root run's access(W_OK) does for a regular file, or only to the
@@ -312,6 +314,63 @@ static void class_devices_are_walked_once(void)
 			BUG("procfs_writer: a class device was not walked");
 }
 
+/* The files by which a cgroup's owner sets something for its whole
+ * subtree: who is in it, its type and children, whether it runs, OOM kills
+ * and PSI accounting across it, reclaim, and every controller's limits,
+ * protections and weights. */
+static const char *const cgroup_subtree_controls[] = {
+	"cgroup.subtree_control", "cgroup.procs", "cgroup.threads",
+	"cgroup.max.depth", "cgroup.max.descendants", "cgroup.freeze",
+	"cgroup.kill", "cgroup.type", "cgroup.pressure",
+	"memory.oom.group", "memory.reclaim", "memory.min", "memory.low",
+	"memory.high", "memory.max", "memory.swap.high", "memory.swap.max",
+	"memory.zswap.max", "memory.zswap.writeback",
+	"cpu.weight", "cpu.weight.nice", "cpu.max", "cpu.max.burst",
+	"cpu.idle", "cpu.uclamp.min", "cpu.uclamp.max",
+	"cpuset.cpus", "cpuset.mems", "cpuset.cpus.exclusive",
+	"cpuset.cpus.partition",
+	"io.weight", "io.max", "io.latency", "io.prio.class", "io.bfq.weight",
+	"io.cost.qos", "io.cost.model",
+	"pids.max", "rdma.max", "misc.max", "dmem.max", "dmem.min", "dmem.low",
+};
+
+/* A non-root run's children keep its uid, so the walk admits what that uid
+ * may write, and systemd delegates memory.oom.group and memory.reclaim of
+ * user@UID.service, three levels into cgroupfs, to it.  With every walk run
+ * to its end, none of the subtree controls is admitted from any cgroup the
+ * walk reaches, and the rest of cgroupfs still is. */
+static void cgroup_subtree_controls_denied(void)
+{
+	unsigned int i, j, cgroup_files = 0;
+	struct stat st;
+
+	if (stat(CGROUPFS "cgroup.controllers", &st) != 0) {
+		fprintf(stderr, "(no cgroup2 mount, skipping) ");
+		return;
+	}
+
+	orig_uid = 1;
+	policy = ACCESS_PER_TASK_ONLY;
+	procfs_writer_init();
+
+	for (i = 0; i < nr_probed; i++) {
+		const char *name;
+
+		if (!under(probed[i], CGROUPFS))
+			continue;
+		cgroup_files++;
+		name = strrchr(probed[i], '/') + 1;
+		for (j = 0; j < ARRAY_SIZE(cgroup_subtree_controls); j++) {
+			if (strcmp(name, cgroup_subtree_controls[j]) != 0)
+				continue;
+			fprintf(stderr, "procfs_writer: %s\n", probed[i]);
+			BUG("procfs_writer: a non-root run admitted a cgroup subtree control");
+		}
+	}
+	if (cgroup_files == 0)
+		BUG("procfs_writer: a non-root run admitted nothing in cgroupfs");
+}
+
 /* The check runs in a child of its own: the table is built once per
  * process. */
 static void in_a_child(void (*check)(void), const char *failure)
@@ -354,4 +413,6 @@ void procfs_writer_self_check(void)
 		   "procfs_writer: debugfs was not walked once, after the other roots");
 	in_a_child(class_devices_are_walked_once,
 		   "procfs_writer: the /sys/class devices were not each walked once, by their links alone");
+	in_a_child(cgroup_subtree_controls_denied,
+		   "procfs_writer: a non-root run admitted a file that sets something for a whole cgroup subtree");
 }

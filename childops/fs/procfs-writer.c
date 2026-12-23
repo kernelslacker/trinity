@@ -274,6 +274,55 @@ static const struct path_rule deny_rules[] = {
 	{ "/cgroup.threads",         MATCH_SUFFIX, "cgroup-host" },
 	{ "/cgroup.max.depth",       MATCH_SUFFIX, "cgroup-host" },
 	{ "/cgroup.max.descendants", MATCH_SUFFIX, "cgroup-host" },
+	/*
+	 * The rest of what a cgroup's owner sets for its whole subtree:
+	 * kill or freeze it, change its type, turn off the PSI accounting
+	 * systemd-oomd reads, make one OOM kill take all of it, reclaim it,
+	 * and each controller's limits, protections and weights.  systemd
+	 * delegates memory.oom.group and memory.reclaim of user@UID.service
+	 * to the user, within the walk's reach, and a "1" in the first makes
+	 * any OOM kill there take the whole user manager, long after the
+	 * run.  Matched by full name: a bare ".max" would catch nodes
+	 * outside cgroupfs.
+	 */
+	{ "/cgroup.freeze",          MATCH_SUFFIX, "cgroup-host" },
+	{ "/cgroup.kill",            MATCH_SUFFIX, "cgroup-host" },
+	{ "/cgroup.type",            MATCH_SUFFIX, "cgroup-host" },
+	{ "/cgroup.pressure",        MATCH_SUFFIX, "cgroup-host" },
+	{ "/memory.oom.group",       MATCH_SUFFIX, "cgroup-host" },
+	{ "/memory.reclaim",         MATCH_SUFFIX, "cgroup-host" },
+	{ "/memory.min",             MATCH_SUFFIX, "cgroup-host" },
+	{ "/memory.low",             MATCH_SUFFIX, "cgroup-host" },
+	{ "/memory.high",            MATCH_SUFFIX, "cgroup-host" },
+	{ "/memory.max",             MATCH_SUFFIX, "cgroup-host" },
+	{ "/memory.swap.high",       MATCH_SUFFIX, "cgroup-host" },
+	{ "/memory.swap.max",        MATCH_SUFFIX, "cgroup-host" },
+	{ "/memory.zswap.max",       MATCH_SUFFIX, "cgroup-host" },
+	{ "/memory.zswap.writeback", MATCH_SUFFIX, "cgroup-host" },
+	{ "/cpu.weight",             MATCH_SUFFIX, "cgroup-host" },
+	{ "/cpu.weight.nice",        MATCH_SUFFIX, "cgroup-host" },
+	{ "/cpu.max",                MATCH_SUFFIX, "cgroup-host" },
+	{ "/cpu.max.burst",          MATCH_SUFFIX, "cgroup-host" },
+	{ "/cpu.idle",               MATCH_SUFFIX, "cgroup-host" },
+	{ "/cpu.uclamp.min",         MATCH_SUFFIX, "cgroup-host" },
+	{ "/cpu.uclamp.max",         MATCH_SUFFIX, "cgroup-host" },
+	{ "/cpuset.cpus",            MATCH_SUFFIX, "cgroup-host" },
+	{ "/cpuset.mems",            MATCH_SUFFIX, "cgroup-host" },
+	{ "/cpuset.cpus.exclusive",  MATCH_SUFFIX, "cgroup-host" },
+	{ "/cpuset.cpus.partition",  MATCH_SUFFIX, "cgroup-host" },
+	{ "/io.weight",              MATCH_SUFFIX, "cgroup-host" },
+	{ "/io.max",                 MATCH_SUFFIX, "cgroup-host" },
+	{ "/io.latency",             MATCH_SUFFIX, "cgroup-host" },
+	{ "/io.prio.class",          MATCH_SUFFIX, "cgroup-host" },
+	{ "/io.bfq.weight",          MATCH_SUFFIX, "cgroup-host" },
+	{ "/io.cost.qos",            MATCH_SUFFIX, "cgroup-host" },
+	{ "/io.cost.model",          MATCH_SUFFIX, "cgroup-host" },
+	{ "/pids.max",               MATCH_SUFFIX, "cgroup-host" },
+	{ "/rdma.max",               MATCH_SUFFIX, "cgroup-host" },
+	{ "/misc.max",               MATCH_SUFFIX, "cgroup-host" },
+	{ "/dmem.max",               MATCH_SUFFIX, "cgroup-host" },
+	{ "/dmem.min",               MATCH_SUFFIX, "cgroup-host" },
+	{ "/dmem.low",               MATCH_SUFFIX, "cgroup-host" },
 };
 
 /*
