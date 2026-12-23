@@ -42,3 +42,11 @@ int race_memfd(const char *name, size_t len);
  * missing syscall) rather than the customer asking wrong?  Prologues
  * class the first as setup failure and keep the second as their own. */
 bool race_host_refusal(int err);
+
+/* A prologue that came up short, @err the errno that stopped it or 0.
+ * Once the hard deadline has gone, or is a millisecond from it, it is a
+ * setup failure for ETIMEDOUT: the loops that stop on it leave their
+ * counters short, and a host out of time has not shown the customer
+ * broken.  Before it, a host refusal is a setup failure for @err and
+ * anything else the customer's own bad prologue. */
+enum race_body_result race_prologue_failed(struct race_ctx *ctx, int err);

@@ -554,13 +554,12 @@ out:
 						      ? st->abandon_errno
 						      : ETIMEDOUT);
 	if (bad)
-		return race_host_refusal(err) ? race_setup_failed(ctx, err)
-					      : RACE_BODY_PROLOGUE_FAILED;
+		return race_prologue_failed(ctx, err);
 	if (race_counter_read(ctx, RC_UFFD_FAULTS_SERVED) < 3 ||
 	    race_counter_read(ctx, RC_UFFD_EVENT_REMOVE) < 1 ||
 	    race_counter_read(ctx, RC_UFFD_EVENT_UNMAP) < 1 ||
 	    race_counter_read(ctx, RC_UFFD_EVENT_REMAP) < 2)
-		return RACE_BODY_PROLOGUE_FAILED;
+		return race_prologue_failed(ctx, 0);
 	return RACE_BODY_OK;
 }
 

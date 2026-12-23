@@ -671,8 +671,7 @@ static enum race_body_result mm_prologue(struct race_ctx *ctx,
 	return RACE_BODY_OK;
 
 failed:
-	return race_host_refusal(err) ? race_setup_failed(ctx, err)
-				      : RACE_BODY_PROLOGUE_FAILED;
+	return race_prologue_failed(ctx, err);
 }
 
 static enum race_body_result mm_run(struct race_ctx *ctx)

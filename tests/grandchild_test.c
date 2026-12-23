@@ -554,6 +554,107 @@ static enum race_body_result body_roles(struct race_ctx *ctx)
 }
 TEST_OPS(ops_roles, body_roles);
 
+static enum race_body_result body_prologue_failed(struct race_ctx *ctx)
+{
+	ctx->report->ready = 1;
+	return race_prologue_failed(ctx, (int)(intptr_t)ctx->arg);
+}
+TEST_OPS(ops_prologue_failed, body_prologue_failed);
+
+static enum race_body_result body_prologue_failed_late(struct race_ctx *ctx)
+{
+	ctx->report->ready = 1;
+	while (!race_past_hard_deadline(ctx))
+		race_sleep_ms(1);
+	return race_prologue_failed(ctx, (int)(intptr_t)ctx->arg);
+}
+TEST_OPS(ops_prologue_failed_late, body_prologue_failed_late);
+
+static enum race_body_result body_prologue_failed_near(struct race_ctx *ctx)
+{
+	ctx->report->ready = 1;
+	while (race_hard_remaining_ms(ctx) > 1)
+		race_sleep_ms(1);
+	return race_prologue_failed(ctx, (int)(intptr_t)ctx->arg);
+}
+TEST_OPS(ops_prologue_failed_near, body_prologue_failed_near);
+
+/*
+ * A prologue that came up short is the customer's bad exit, unless the
+ * host refused something (a setup failure for that errno) or the hard
+ * deadline has gone, or is a millisecond away, which is a setup failure for
+ * ETIMEDOUT whatever stopped it: the waits clip to the deadline in whole
+ * milliseconds, so a prologue can give up that much short of it.
+ */
+static void check_prologue_failed(void)
+{
+	static const struct {
+		int err;
+		enum grandchild_outcome outcome;
+	} early[] = {
+		{ 0, GRANDCHILD_PROLOGUE_FAILED },
+		{ EINVAL, GRANDCHILD_PROLOGUE_FAILED },
+		{ ENOMEM, GRANDCHILD_SETUP_FAILED },
+		{ EPERM, GRANDCHILD_SETUP_FAILED },
+	};
+	static const int late[] = { 0, EINVAL, ENOMEM };
+	struct grandchild_result result;
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(early); i++) {
+		GC_CHECK(run_body(&ops_prologue_failed,
+				  (void *)(intptr_t)early[i].err, 2000,
+				  &result) == early[i].outcome);
+		if (early[i].outcome == GRANDCHILD_SETUP_FAILED) {
+			GC_CHECK(result.report.setup_stage == GC_STAGE_CUSTOMER);
+			GC_CHECK(result.report.setup_errno == early[i].err);
+		}
+	}
+	/* A kill 150 ms out leaves the body about 50 ms, which it waits
+	 * out before it fails. */
+	for (i = 0; i < ARRAY_SIZE(late); i++) {
+		GC_CHECK(run_body(&ops_prologue_failed_late,
+				  (void *)(intptr_t)late[i], 150,
+				  &result) == GRANDCHILD_SETUP_FAILED);
+		GC_CHECK(result.report.setup_stage == GC_STAGE_CUSTOMER);
+		GC_CHECK(result.report.setup_errno == ETIMEDOUT);
+		GC_CHECK(run_body(&ops_prologue_failed_near,
+				  (void *)(intptr_t)late[i], 150,
+				  &result) == GRANDCHILD_SETUP_FAILED);
+		GC_CHECK(result.report.setup_stage == GC_STAGE_CUSTOMER);
+		GC_CHECK(result.report.setup_errno == ETIMEDOUT);
+	}
+}
+
+/*
+ * A budget that runs out mid-prologue is no bad exit.  The harness keeps
+ * 100 ms of the kill for teardown, so a kill just past that leaves the
+ * grandchild a few milliseconds, and stepping it moves the hard
+ * deadline through the prologues whose loops stop on it: the counters
+ * they leave short are a host out of time, not a customer broken.  Where
+ * it lands is the host's, so only the outcome is held, at every step.
+ */
+static void check_spent_budget(void)
+{
+	static const struct race_customer_ops *const customers[] = {
+		&race_futex_ops, &race_lifecycle_ops,
+	};
+	struct grandchild_result result;
+	unsigned int i, kill_ms;
+
+	for (i = 0; i < ARRAY_SIZE(customers); i++) {
+		for (kill_ms = 101; kill_ms <= 140; kill_ms++) {
+			if (run_body(customers[i], NULL, kill_ms, &result) !=
+			    GRANDCHILD_PROLOGUE_FAILED)
+				continue;
+			fprintf(stderr, "grandchild: %s killed at %u ms: a "
+				"prologue out of budget is a bad exit\n",
+				customers[i]->name, kill_ms);
+			BUG("grandchild: a prologue out of budget failed");
+		}
+	}
+}
+
 /*
  * The hard deadline landing on a start barrier: role 1 arrives first and
  * is in its spin's deadline check, its view of the barrier loaded, when
@@ -838,5 +939,7 @@ void grandchild_self_check(void)
 	GC_CHECK(result.report.counters[RC_MM_FAULTS] == 0);
 
 	check_prologues();
+	check_prologue_failed();
+	check_spent_budget();
 	fake_parent_reset();
 }

@@ -512,8 +512,9 @@ static enum race_body_result futex_run(struct race_ctx *ctx)
 	/* Whoever queues second closes the cycle and takes EDEADLK,
 	 * so the flag only has to prove the partner holds its word
 	 * (or failed to, in which case no EDEADLK can follow). */
-	if (pi_lock(ctx, &st.pi[0], FUTEX_PROLOGUE_PI_MS) != 0)
-		return RACE_BODY_PROLOGUE_FAILED;
+	err = pi_lock(ctx, &st.pi[0], FUTEX_PROLOGUE_PI_MS);
+	if (err != 0)
+		return race_prologue_failed(ctx, err);
 	err = spawn_and_wait_flag(ctx, &st, &t, prologue_deadlock, 101);
 	if (err != 0) {
 		pi_unlock(ctx, &st.pi[0]);
@@ -564,7 +565,7 @@ static enum race_body_result futex_run(struct race_ctx *ctx)
 	    race_counter_read(ctx, RC_FUTEX_REQUEUED) < 1 ||
 	    race_counter_read(ctx, RC_FUTEX_WAITV_WOKEN) < 1 ||
 	    race_counter_read(ctx, RC_FUTEX_OWNER_DIED) < 1)
-		return RACE_BODY_PROLOGUE_FAILED;
+		return race_prologue_failed(ctx, 0);
 	if (ctx->burst_ms == 0)
 		return RACE_BODY_OK;
 	err = race_run_roles(ctx, roles, ARRAY_SIZE(roles), &st, 128);

@@ -570,8 +570,7 @@ static enum race_body_result epoll_prologue(struct race_ctx *ctx,
 	return RACE_BODY_OK;
 
 failed:
-	return race_host_refusal(err) ? race_setup_failed(ctx, err)
-				      : RACE_BODY_PROLOGUE_FAILED;
+	return race_prologue_failed(ctx, err);
 }
 
 /* A fixed number under the temp floor, whatever the kernel handed

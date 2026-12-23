@@ -137,3 +137,19 @@ bool race_host_refusal(int err)
 		return false;
 	}
 }
+
+/*
+ * The waits clip to the hard deadline in whole milliseconds, so a prologue
+ * can give up, and fail, a little short of it: the last millisecond is past
+ * it as far as a failure goes.
+ */
+#define RACE_DEADLINE_SLACK_MS	1
+
+enum race_body_result race_prologue_failed(struct race_ctx *ctx, int err)
+{
+	if (ctx->hard_deadline_ns != 0 &&
+	    race_hard_remaining_ms(ctx) <= RACE_DEADLINE_SLACK_MS)
+		return race_setup_failed(ctx, ETIMEDOUT);
+	return race_host_refusal(err) ? race_setup_failed(ctx, err)
+				      : RACE_BODY_PROLOGUE_FAILED;
+}

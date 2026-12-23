@@ -1103,7 +1103,7 @@ static enum race_body_result prologue_main(struct race_ctx *ctx,
 	(void)kill_and_reap(ctx, st);
 	close_tracee(st);
 	return ok && !st->unreapable ? RACE_BODY_OK
-				     : RACE_BODY_PROLOGUE_FAILED;
+				     : race_prologue_failed(ctx, 0);
 }
 
 /* The ELF itself, or an honest refusal: an exec event and exit 42
@@ -1138,7 +1138,7 @@ static enum race_body_result prologue_exec(struct race_ctx *ctx,
 	}
 	close_tracee(st);
 	return ok && !st->unreapable ? RACE_BODY_OK
-				     : RACE_BODY_PROLOGUE_FAILED;
+				     : race_prologue_failed(ctx, 0);
 }
 
 /* Kill mid-stop, uncounted: KILLS_MID_STOP is the helper's causal
@@ -1160,7 +1160,7 @@ static enum race_body_result prologue_kill(struct race_ctx *ctx,
 		ok = false;
 	close_tracee(st);
 	return ok && !st->unreapable ? RACE_BODY_OK
-				     : RACE_BODY_PROLOGUE_FAILED;
+				     : race_prologue_failed(ctx, 0);
 }
 
 static enum race_body_result lifecycle_run(struct race_ctx *ctx)
@@ -1196,7 +1196,7 @@ static enum race_body_result lifecycle_run(struct race_ctx *ctx)
 	if (race_counter_read(ctx, RC_LIFE_SEIZES) < 1 ||
 	    race_counter_read(ctx, RC_LIFE_STOPS) < 1 ||
 	    race_counter_read(ctx, RC_LIFE_CLONES) < 1)
-		return RACE_BODY_PROLOGUE_FAILED;
+		return race_prologue_failed(ctx, 0);
 
 	if (ctx->burst_ms == 0)
 		return RACE_BODY_OK;
