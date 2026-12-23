@@ -97,7 +97,10 @@ literals `tables/` copies into shared memory.
    sanitiser that builds or rewrites one (`timer/timer_settime.c`,
    `poll/select.c`); `struct timex` goes through `timex_for_abi()`
    (`clock/adjtimex.c`), and a post oracle widens its snapshot back
-   with `time_struct_from_abi()` (`timer/timer_gettime.c`).  A lock
+   with `time_struct_from_abi()` (`timer/timer_gettime.c`).  A re-call
+   oracle whose answer is a compat struct it does not decode stands down
+   on `do32bit` instead (`process/getrusage.c`, `getrlimit.c`,
+   `times.c`, `sysinfo.c`, `fs/stat/fstatfs.c`).  A lock
    request follows the ABI as well (`fs/fcntl.c`): a compat F_SETLK reads
    `struct compat_flock`, a compat F_OFD_ cmd the packed
    `struct compat_flock64`.  A buffer a sanitiser points a slot at comes

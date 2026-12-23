@@ -1465,6 +1465,13 @@ FAKE_SRCS	+= keyctl_test.c
 PARENT_SRCS	+= $(TOP)/syscalls/process/setrlimit.c
 FAKE_SRCS	+= prlimit_test.c
 
+# syscalls/process/times.c and syscalls/sysinfo.c bring the times and
+# sysinfo re-call oracles, which compat_recall_test.c runs on compat answers
+# alongside getrlimit's and fstatfs's, linked above.
+PARENT_SRCS	+= $(TOP)/syscalls/process/times.c \
+		   $(TOP)/syscalls/sysinfo.c
+FAKE_SRCS	+= compat_recall_test.c
+
 # child/child-capdrop-oracle.c brings the cap-drop oracle, whose probes
 # capdrop_oracle_test.c answers through landlock_test.c's syscall() seam
 # and alg_restrict_test.c's setsockopt() one.

@@ -190,6 +190,11 @@ static void post_sysinfo(struct syscallrecord *rec)
 	if (!ONE_IN(100))
 		goto out_release;
 
+	/* A compat call writes a struct compat_sysinfo, its counters at 32
+	 * bits, which the native compare cannot read. */
+	if (rec->do32bit)
+		goto out_release;
+
 	if (sysinfo(&kernel_view) != 0)
 		goto out_release;
 

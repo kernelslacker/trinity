@@ -225,6 +225,11 @@ static void post_getrlimit(struct syscallrecord *rec)
 	if (!ONE_IN(100))
 		goto out_free;
 
+	/* A compat call writes a struct compat_rlimit, both limits at 32
+	 * bits, which the native compare cannot read. */
+	if (rec->do32bit)
+		goto out_free;
+
 	resource = (unsigned int) get_arg_snapshot(rec, 1);
 	memset(&local, 0, sizeof(local));
 	if (getrlimit(resource, &local) == -1)

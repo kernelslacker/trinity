@@ -158,6 +158,11 @@ static void post_fstatfs(struct syscallrecord *rec)
 	if (snap->buf == 0)
 		goto out_release;
 
+	/* A compat call writes a struct compat_statfs, every field at 32
+	 * bits, which the native compare cannot read. */
+	if (rec->do32bit)
+		goto out_release;
+
 	/* The fd the kernel answered for. */
 	fd = (int) get_arg_snapshot(rec, 1);
 

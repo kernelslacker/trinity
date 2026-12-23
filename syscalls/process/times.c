@@ -198,6 +198,11 @@ static void post_times(struct syscallrecord *rec)
 	if (!ONE_IN(100))
 		goto out_release;
 
+	/* A compat call writes a struct compat_tms, four 32-bit clock_ts,
+	 * which the native compare cannot read. */
+	if (rec->do32bit)
+		goto out_release;
+
 	if (!post_snapshot_or_skip(&first,
 				   (const void *)(unsigned long) snap->tbuf,
 				   sizeof(first)))
