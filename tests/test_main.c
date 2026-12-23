@@ -55,6 +55,7 @@ void pidns_init_self_check(void);
 void userns_bootstrap_self_check(void);
 void dispatch_extrafork_self_check(void);
 void tables_extrafork_self_check(void);
+void tables_biarch_self_check(void);
 void cmp_collect_self_check(void);
 void cmp_hyp_credit_self_check(void);
 void cmp_hyp_store_self_check(void);
@@ -483,6 +484,11 @@ int main(int argc, char **argv)
 	printf("  tables_extrafork_self_check ... ");
 	fflush(stdout);
 	tables_extrafork_self_check();
+	printf("OK\n");
+
+	printf("  tables_biarch_self_check ... ");
+	fflush(stdout);
+	tables_biarch_self_check();
 	printf("OK\n");
 
 	printf("  cmp_collect_self_check ... ");

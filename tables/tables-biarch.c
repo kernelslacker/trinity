@@ -258,11 +258,6 @@ int setup_syscall_group_biarch(unsigned int group)
 			toggle_syscall(entry->name, true);
 	}
 
-	if (shm->nr_active_32bit_syscalls == 0)
-		outputstd("No 32-bit syscalls in group\n");
-	else
-		outputstd("Found %d 32-bit syscalls in group\n", shm->nr_active_32bit_syscalls);
-
 	/* now the 64 bit table*/
 	for_each_64bit_syscall(i) {
 		struct syscallentry *entry = syscalls_64bit[i].entry;
@@ -274,13 +269,17 @@ int setup_syscall_group_biarch(unsigned int group)
 			toggle_syscall(entry->name, true);
 	}
 
-	if (shm->nr_active_64bit_syscalls == 0) {
-		outputstd("No 64-bit syscalls in group\n");
+	/* A group with members in one width only is still a group to run,
+	 * and `-a 32` or `-a 64` leaves the other width none: it is empty
+	 * only when neither width has a syscall in it. */
+	if (shm->nr_active_32bit_syscalls == 0 &&
+	    shm->nr_active_64bit_syscalls == 0) {
+		outputstd("No syscalls found in group\n");
 		return false;
-	} else {
-		outputstd("Found %d 64-bit syscalls in group\n", shm->nr_active_64bit_syscalls);
 	}
 
+	outputstd("Found %u 32-bit and %u 64-bit syscalls in group\n",
+		  shm->nr_active_32bit_syscalls, shm->nr_active_64bit_syscalls);
 	return true;
 }
 

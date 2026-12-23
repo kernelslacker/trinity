@@ -484,7 +484,10 @@ REAL_SRCS	:= \
 # fake_shm.c is told to track.
 # tables/tables.c brings deactivate_extrafork_syscalls(), which
 # tables_extrafork_test.c drives over fake tables with the deactivation
-# it makes faked.
+# it makes faked.  tables/tables-biarch.c brings the 32- and 64-bit tables
+# and the toggles and group setup that fill them, which
+# tables_biarch_test.c drives over fake tables with the activation it
+# makes faked.
 # syscalls/fs/path/fchdir.c and fchroot.c, syscalls/process/setns.c and
 # lib/sanitiser-fd.c bring the entries whose sanitisers open an fd and the
 # helper that closes it, which the same test runs through sanitise, dispatch
@@ -520,6 +523,7 @@ PARENT_SRCS	:= \
 	$(TOP)/stats/rotation_event.c \
 	$(TOP)/tables/table-meta.c \
 	$(TOP)/tables/tables.c \
+	$(TOP)/tables/tables-biarch.c \
 	$(TOP)/utils/uid.c \
 	$(TOP)/utils/utils.c \
 	$(TOP)/args/generate-args.c \
@@ -679,6 +683,7 @@ FAKE_SRCS	:= \
 	userns_bootstrap_test.c \
 	dispatch_extrafork_test.c \
 	tables_extrafork_test.c \
+	tables_biarch_test.c \
 	cmp_collect_test.c \
 	cmp_hyp_credit_test.c \
 	cmp_hyp_store_test.c \

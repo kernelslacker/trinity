@@ -61,14 +61,11 @@ struct stats_ring **expected_stats_rings;
 struct rlimit max_files_rlimit;
 unsigned int fork_throttle_us;
 
-/* Owned by tables/tables-uniarch.c and tables-biarch.c in production.
- * Empty, so get_syscall_entry() finds no entry. */
+/* Owned by tables/tables-uniarch.c in production; tables-biarch.c, which
+ * this binary links, owns the 32- and 64-bit tables.  Empty, so
+ * get_syscall_entry() finds no entry. */
 const struct syscalltable *syscalls;
-const struct syscalltable *syscalls_32bit;
-const struct syscalltable *syscalls_64bit;
 unsigned int max_nr_syscalls;
-unsigned int max_nr_32bit_syscalls;
-unsigned int max_nr_64bit_syscalls;
 
 struct fake_slot_log fake_slot_log[FAKE_NR_CHILDREN];
 unsigned int fake_fork_fail[FAKE_NR_CHILDREN];

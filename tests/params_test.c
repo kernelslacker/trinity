@@ -82,12 +82,6 @@ void process_taint_arg(char *taintarg)
 	kernel_taint_mask = 1;
 }
 
-void toggle_syscall_biarch(const char *arg, bool state)
-{
-	(void)arg;
-	(void)state;
-}
-
 /* ---------- exit() in a case's child ---------------------------------- */
 
 /*
