@@ -145,11 +145,12 @@ static void prctl_mark_reexec_ok(struct syscallrecord *rec, int option)
 	switch (option) {
 	/*
 	 * Pure scalar SETs.  Kernel reads the arg as an unsigned long
-	 * without dereferencing any pointer.  PR_SET_TSC /
-	 * PR_SET_SHADOW_STACK_STATUS / PR_SET_SYSCALL_USER_DISPATCH
-	 * were pinned to safe/idempotent values by their sanitise arms
-	 * in sanitise_prctl_option(); PR_SET_NO_NEW_PRIVS is a sticky
-	 * one-way bit whose second SET is a no-op.
+	 * without dereferencing any pointer.  PR_SET_PDEATHSIG /
+	 * PR_SET_TSC / PR_SET_SHADOW_STACK_STATUS /
+	 * PR_SET_SYSCALL_USER_DISPATCH were pinned to safe/idempotent
+	 * values by their sanitise arms in sanitise_prctl_option();
+	 * PR_SET_NO_NEW_PRIVS is a sticky one-way bit whose second SET
+	 * is a no-op.
 	 */
 	case PR_SET_PDEATHSIG:
 	case PR_SET_DUMPABLE:

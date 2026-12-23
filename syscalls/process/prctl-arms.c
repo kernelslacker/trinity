@@ -569,7 +569,14 @@ struct sock_fprog *sanitise_prctl_option(struct syscallrecord *rec,
 		break;
 
 	case PR_SET_PDEATHSIG:
-		rec->a2 = RAND_RANGE(0, _NSIG);
+		/*
+		 * The child armed SIGKILL (child_process()) so that it dies
+		 * with the parent.  Any other signal, 0, SIGSTOP or one it
+		 * ignores leaves it to the 16-op parent check, which a child
+		 * asleep where alarm(1)'s SIGALRM cannot wake it never reaches.
+		 * Re-arming SIGKILL is the one value that changes nothing.
+		 */
+		rec->a2 = SIGKILL;
 		rec->a3 = rec->a4 = rec->a5 = 0;
 		break;
 

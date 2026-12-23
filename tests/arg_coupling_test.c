@@ -17,6 +17,7 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -6893,6 +6894,24 @@ static void prctl_irreversible_states_held(void)
 	fake_pid_draws = false;
 }
 
+/* The child arms PR_SET_PDEATHSIG with SIGKILL so it dies with the
+ * parent; any other signal a fuzzed PR_SET_PDEATHSIG installs, 0, SIGSTOP
+ * or an ignored one, leaves it alive, so the sanitiser draws SIGKILL. */
+static void prctl_pdeathsig_stays_sigkill(void)
+{
+	static struct syscallrecord call;
+	unsigned int n;
+
+	fake_pid_draws = true;
+	for (n = 0; n < 200; n++) {
+		prctl_drawn(&call, PR_SET_PDEATHSIG, false);
+		if (call.a2 != SIGKILL)
+			BUG("prctl: PR_SET_PDEATHSIG drew a signal other than SIGKILL");
+		free((void *) call.post_state);
+	}
+	fake_pid_draws = false;
+}
+
 void arg_coupling_self_check(void);
 void arg_coupling_self_check(void)
 {
@@ -6971,6 +6990,7 @@ void arg_coupling_self_check(void)
 	ipc_stat_any_gets_a_buffer();
 	msgsnd_draws_only_ipc_nowait();
 	prctl_irreversible_states_held();
+	prctl_pdeathsig_stays_sigkill();
 #ifdef ARCH_IS_BIARCH
 	ipc_compat_buffers_reachable();
 	ipc_compat_layouts();
