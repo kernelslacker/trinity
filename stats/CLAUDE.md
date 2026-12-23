@@ -29,7 +29,7 @@ timeseries, and periodic operator-facing dumps.
 | kcov/dump-reexec.c | CMP hint tier, reexec, and ring replay blocks. |
 | kcov/dump-shadow.c | Shadow measurements, KCOV probe costs, KCOV dispatch stats. |
 | periodic/top-syscalls.c | Per-syscall bandit/explorer/frontier/RQ/warm-reserve top-N deltas. |
-| periodic/vma.c | Parent + child `/proc/*/maps` line-count snapshot for VMA-leak triage. |
+| periodic/vma.c | Parent `/proc/self/maps` line count plus the count each child publishes of its own (`vma_count_child_sample()`), for VMA-leak triage; the parent never opens a child's maps. |
 
 ## Data Model
 

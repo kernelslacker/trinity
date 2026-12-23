@@ -14,6 +14,7 @@
 #include "params.h"
 #include "pids.h"
 #include "shm.h"
+#include "stats.h"
 #include "trinity.h"
 
 /*
@@ -90,6 +91,11 @@ void periodic_work(struct childdata *child, unsigned long op_nr)
 	grandchild_retry_abandoned();
 
 	divergence_sentinel_tick(child);
+
+	/* Publish the VMA count of this process for the parent's dump; the
+	 * time gate inside makes all but one tick per half window a clock
+	 * read. */
+	vma_count_child_sample(child);
 
 	/* Sampled invariant asserting the init_child_setup_sandbox()
 	 * capset()-to-empty drop held.  Self-gates on ONE_IN(N) so the

@@ -26,7 +26,7 @@ Each forked child's per-iteration lifecycle: bring-up + sandbox, then the loop t
 | child-canary-report.c | Canary reporting: 60-s summary, crash hook, read-only slot queries. |
 | child-canary-stats.c | Canary counter helpers: window length, clean-edge/invocation counts. |
 | child-dispatch-arm.c | Dispatch bookkeeping: fd-leak probe bracketing, corruption-rate recycle. |
-| child-periodic.c | Periodic maintenance: every-16-ops tick, parent-pid check. |
+| child-periodic.c | Periodic maintenance: every-16-ops tick, parent-pid check, VMA-count publish. |
 | child-sentinel.c | Divergence sentinel: re-read stomp-sensitive values each tick. |
 | child-capdrop-oracle.c | Cap-drop oracle: sampled assert the capset-to-empty drop held. |
 | cred_throttle.c | Credential-syscall observability oracle + flag-gated throttle. |

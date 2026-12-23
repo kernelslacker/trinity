@@ -502,6 +502,14 @@ struct childdata {
 	 * the staggered cycle from a known phase. */
 	unsigned int sentinel_tick_ix;
 
+	/* The /proc/self/maps line count this child last took of itself
+	 * (vma_count_child_sample()), for the parent's VMA dump to sum.  The
+	 * parent does not read a child's maps: that takes the child's mmap
+	 * lock, which a child wedged in D state may hold, and the parent's
+	 * loop would wait for it.  0 until the first sample and again for a
+	 * fresh occupant of the slot: a live process has VMAs. */
+	unsigned long vma_count;
+
 	/* Per-child seen-bloom over (cmp_ip, value, size) tuples consulted
 	 * by cmp_hints_collect() to short-circuit pool_add_locked's per-call
 	 * linear-scan dedup when this child has already pushed the tuple into

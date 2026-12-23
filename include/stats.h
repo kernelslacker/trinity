@@ -675,11 +675,17 @@ void top_syscalls_periodic_dump(void) __cold;
 
 /* Per-tick scan paired with periodic_counter_rates_dump: every dump
  * window, snapshot the parent's /proc/self/maps line count and walk the
- * live child pid slots to sum/max/min the children's per-process VMA
- * counts.  Surfaces VMA-count growth (e.g. a thaw/freeze path that
+ * live child pid slots to sum/max/min the counts the children last
+ * published.  Surfaces VMA-count growth (e.g. a thaw/freeze path that
  * leaks a split VMA per cycle) before a host OOM-kill removes the
  * post-mortem evidence; children_max specifically is the leak-finder. */
 void vma_count_periodic_dump(void) __cold;
+
+/* The child's half, from its periodic tick: count its own
+ * /proc/self/maps lines into childdata, at most twice per dump window.
+ * The parent never opens a child's maps, which a child wedged holding
+ * its mmap lock would never let go of. */
+void vma_count_child_sample(struct childdata *child);
 
 /* Per-tick scan paired with periodic_counter_rates_dump: every dump
  * window, emit the KCOV CMP counter block (per-window deltas + rates for

@@ -359,6 +359,7 @@ void clean_childdata(struct childdata *child)
 	 * post-populate tick is at parity 0 (uname). */
 	child->sentinel_prev.valid = false;
 	child->sentinel_tick_ix = 0;
+	__atomic_store_n(&child->vma_count, 0, __ATOMIC_RELAXED);
 
 	/* Clear the cmp_hints seen-bloom so a fresh occupant does not
 	 * inherit the previous child's dedup-refresh skips.  Both arch

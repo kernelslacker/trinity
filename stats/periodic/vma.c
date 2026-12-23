@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include "child.h"
 #include "pids.h"
 #include "shm.h"
 #include "stats.h"
@@ -11,7 +12,7 @@
 
 /*
  * Count newline-terminated lines in @path.  Returns -1 on open failure
- * (caller skips the slot) and the line count otherwise.  Each completed
+ * (caller skips) and the line count otherwise.  Each completed
  * /proc/<pid>/maps line is one VMA in the target's address space, so the
  * line count is the VMA count without the cost of parsing the address /
  * permission / pathname columns we don't care about here.  Anchoring on
@@ -39,17 +40,46 @@ static long count_proc_maps_lines(const char *path)
 }
 
 /*
+ * A child counts the VMAs of its own address space for the parent's dump,
+ * which then reads that number and opens no child's maps: a maps read takes
+ * the target's mmap lock, which a child wedged in D state holding it never
+ * lets go of, and the parent's loop, which reaps, runs the watchdog and
+ * counts those very children, would wait with it.  Twice per dump window
+ * keeps the published count under half a window old, and a child pays one
+ * read of its maps per half window however often its tick runs.  The static
+ * is per process: only children call this, so each starts at 0 and takes its
+ * first sample on its first tick.
+ */
+void vma_count_child_sample(struct childdata *child)
+{
+	static struct timespec last;
+	struct timespec now;
+	long n;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	if (last.tv_sec != 0 &&
+	    now.tv_sec - last.tv_sec < DEFENSE_DUMP_INTERVAL_SEC / 2)
+		return;
+	last = now;
+
+	n = count_proc_maps_lines("/proc/self/maps");
+	if (n > 0)
+		__atomic_store_n(&child->vma_count, (unsigned long)n,
+				 __ATOMIC_RELAXED);
+}
+
+/*
  * Per-tick scan paired with periodic_counter_rates_dump: every dump
  * window, snapshot the parent's VMA count and walk the live child pid
- * slots to sum, max, and min the children's VMA counts.  The point is
- * post-mortem visibility for the cgroup-OOM class where one of trinity's
- * thaw/freeze paths leaks a VMA per cycle (a failed mprotect that gets
- * retried can split a VMA without merging back, and the leak only
- * manifests when the host kills the parent for memory exhaustion).
+ * slots to sum, max, and min the VMA counts the children published.  The
+ * point is post-mortem visibility for the cgroup-OOM class where one of
+ * trinity's thaw/freeze paths leaks a VMA per cycle (a failed mprotect
+ * that gets retried can split a VMA without merging back, and the leak
+ * only manifests when the host kills the parent for memory exhaustion).
  * children_max is the diagnostic of interest: if a single slot grows
  * its VMA count an order of magnitude faster than the others, that's
- * the leak signature.  /proc reads that fail (process died between the
- * pid snapshot and the open) are silently skipped rather than panicked.
+ * the leak signature.  A slot whose child has not sampled yet is left
+ * out rather than counted as empty.
  */
 void __cold vma_count_periodic_dump(void)
 {
@@ -79,24 +109,24 @@ void __cold vma_count_periodic_dump(void)
 	parent_vmas = count_proc_maps_lines("/proc/self/maps");
 
 	for_each_child(i) {
-		char path[32];
-		pid_t pid;
-		long n;
+		struct childdata *child;
+		unsigned long n;
 
-		pid = __atomic_load_n(&pids[i], __ATOMIC_RELAXED);
-		if (pid == EMPTY_PIDSLOT)
+		if (__atomic_load_n(&pids[i], __ATOMIC_RELAXED) == EMPTY_PIDSLOT)
+			continue;
+		child = __atomic_load_n(&children[i], __ATOMIC_ACQUIRE);
+		if (child == NULL)
 			continue;
 
-		snprintf(path, sizeof(path), "/proc/%d/maps", (int)pid);
-		n = count_proc_maps_lines(path);
-		if (n < 0)
+		n = __atomic_load_n(&child->vma_count, __ATOMIC_RELAXED);
+		if (n == 0)
 			continue;
 
-		total += (unsigned long)n;
-		if ((unsigned long)n > max_vmas)
-			max_vmas = (unsigned long)n;
-		if (!min_set || (unsigned long)n < min_vmas) {
-			min_vmas = (unsigned long)n;
+		total += n;
+		if (n > max_vmas)
+			max_vmas = n;
+		if (!min_set || n < min_vmas) {
+			min_vmas = n;
 			min_set = true;
 		}
 	}

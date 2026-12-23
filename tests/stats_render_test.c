@@ -31,6 +31,7 @@
 #include "sequence.h"		/* chain_corpus_shm */
 #include "shm.h"
 #include "stats.h"
+#include "stats-internal.h"	/* DEFENSE_DUMP_INTERVAL_SEC */
 #include "stats_ring.h"
 #include "strategy.h"		/* STRATEGY_RANDOM */
 #include "syscall.h"
@@ -683,6 +684,57 @@ static void scenario_oldpool_abi(void)
 		 "want_oldpool_reused", want_oldpool_reused);
 }
 
+/*
+ * The VMA dump sums the counts the live children published and opens no
+ * child's maps, which a child wedged holding its mmap lock would never let
+ * the parent's loop out of.  One live child has not sampled yet and is left
+ * out, and the two empty slots hold counts of children that are gone.  The
+ * child's own sampler takes a count on its first tick and then no more
+ * until half a dump window has passed.
+ */
+static void scenario_vma_counts(void)
+{
+	static const unsigned long published[NLIVE_CHILDREN] = {
+		30, 12, 7, 20, 9, 11, 0,
+	};
+	unsigned long parent = 0;
+	char want[128];
+	unsigned int i;
+
+	scenario_setup();
+	for (i = 0; i < NLIVE_SLOTS; i++)
+		live_kid[i].vma_count = i < NLIVE_CHILDREN ? published[i] : 999;
+
+	vma_count_periodic_dump();	/* arms the window */
+	sleep(DEFENSE_DUMP_INTERVAL_SEC);
+	capture_len = 0;
+	capture[0] = '\0';
+	vma_count_periodic_dump();
+	capture_drain_output();
+
+	/* The parent counts its own maps, so its figure is the test
+	 * process's own, whatever that is. */
+	if (sscanf(capture, "VMAs: parent=%lu ", &parent) != 1 || parent == 0)
+		BUG("stats render: the VMA dump has no parent count");
+	snprintf(want, sizeof(want), "VMAs: parent=%lu children_total=89 "
+		 "children_max=30 children_min=7\n", parent);
+	golden_expect("the VMA dump", "want_vma_dump", want, capture, '\n');
+
+	live_kid[0].vma_count = 1;
+	vma_count_child_sample(&live_kid[0]);
+	if (live_kid[0].vma_count <= 1)
+		BUG("stats render: a child took no first VMA sample");
+	live_kid[0].vma_count = 1;
+	sleep(DEFENSE_DUMP_INTERVAL_SEC / 2 - 1);
+	vma_count_child_sample(&live_kid[0]);
+	if (live_kid[0].vma_count != 1)
+		BUG("stats render: a child sampled its VMAs again inside half a window");
+	sleep(1);
+	vma_count_child_sample(&live_kid[0]);
+	if (live_kid[0].vma_count <= 1)
+		BUG("stats render: a child took no VMA sample after half a window");
+}
+
 static const char want_top_syscalls_abi[] =
 	"Top 5 syscalls by new edges in last 600s:\n"
 	"  bandit (15 total, top 3 = 100%):\n"
@@ -1009,6 +1061,7 @@ void stats_render_self_check(void)
 	run_scenario(scenario_redqueen_abi);
 	run_scenario(scenario_cmp_rich_abi);
 	run_scenario(scenario_oldpool_abi);
+	run_scenario(scenario_vma_counts);
 	run_scenario(scenario_top_syscalls_abi);
 	run_scenario(scenario_json_core);
 	run_scenario(scenario_covjump);
