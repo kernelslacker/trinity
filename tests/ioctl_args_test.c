@@ -1654,6 +1654,130 @@ static void mtd_otp_requests_take_what_the_kernel_reads(void)
 	}
 }
 
+/*
+ * What MEMGETINFO answers for the device the ranges below are drawn in: a
+ * toy NAND of two 2 KiB erase blocks, 1 KiB pages and 16 bytes of OOB, small
+ * enough that a range that ran past the end is a common draw, not a rare one.
+ */
+static const struct mtd_info_user mtd_geo = {
+	.type = MTD_NANDFLASH, .size = 4096, .erasesize = 2048,
+	.writesize = 1024, .oobsize = 16,
+};
+
+static int mtd_geometry_known(int fd, unsigned long request, void *arg)
+{
+	(void) fd;
+	if (request != MEMGETINFO) {
+		errno = ENOTTY;
+		return -1;
+	}
+	memcpy(arg, &mtd_geo, sizeof(mtd_geo));
+	return 0;
+}
+
+static int mtd_geometry_unknown(int fd, unsigned long request, void *arg)
+{
+	(void) fd;
+	(void) request;
+	(void) arg;
+	errno = ENOTTY;
+	return -1;
+}
+
+/* Whether the arg a read cmd drew lies inside mtd_geo as its kernel path takes it. */
+static bool mtd_range_inside(unsigned long cmd, unsigned long arg)
+{
+	switch (cmd) {
+	case MEMISLOCKED: {
+		const struct erase_info_user *e = (const struct erase_info_user *) arg;
+
+		return e->length != 0 && e->start % mtd_geo.erasesize == 0 &&
+		       e->length % mtd_geo.erasesize == 0 &&
+		       (uint64_t) e->start + e->length <= mtd_geo.size;
+	}
+	case MEMREADOOB: {
+		const struct mtd_oob_buf *o = (const struct mtd_oob_buf *) arg;
+
+		return o->start % mtd_geo.writesize == 0 && o->start < mtd_geo.size &&
+		       o->length <= mtd_geo.oobsize;
+	}
+	case MEMREADOOB64: {
+		const struct mtd_oob_buf64 *o = (const struct mtd_oob_buf64 *) arg;
+
+		return o->start % mtd_geo.writesize == 0 && o->start < mtd_geo.size &&
+		       o->length <= mtd_geo.oobsize;
+	}
+#ifdef MEMREAD
+	case MEMREAD: {
+		const struct mtd_read_req *r = (const struct mtd_read_req *) arg;
+
+		return r->start % mtd_geo.writesize == 0 &&
+		       r->start + r->len <= mtd_geo.size &&
+		       r->ooblen <= mtd_geo.oobsize;
+	}
+#endif
+	default: {
+		const __u64 *off = (const __u64 *) arg;
+
+		return *off % mtd_geo.erasesize == 0 && *off < mtd_geo.size;
+	}
+	}
+}
+
+/*
+ * The offset and length cmds take a start and a length that the kernel's own
+ * checks bound by the device: erase blocks for the erase and lock ranges and
+ * the bad-block offset, pages and the OOB size for the OOB and page cmds.
+ * Where MEMGETINFO gives the geometry the group draws inside it seven times
+ * in eight, and the rest stay uniform for the refusals; where it gives none
+ * the draws are all uniform.  The read cmds stand for the writes that share
+ * their draw: the group sends no write to a device it does not know to be
+ * emulated.
+ */
+static void mtd_ranges_fall_inside_the_device(void)
+{
+	static const unsigned long cmds[] = {
+		MEMISLOCKED, MEMREADOOB, MEMREADOOB64, MEMGETBADBLOCK,
+#ifdef MEMREAD
+		MEMREAD,
+#endif
+	};
+	static struct syscallrecord rec;
+	const struct ioctl_group *grp = fake_ioctl_group("mtd");
+	int fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+	unsigned int i, known, unknown;
+	size_t j;
+
+	if (grp == NULL || fd < 0)
+		BUG("ioctl args: the mtd group is not linked");
+
+	for (j = 0; j < ARRAY_SIZE(cmds); j++) {
+		known = unknown = 0;
+		for (i = 0; i < ROUNDS; i++) {
+			fake_ioctl_hook = mtd_geometry_known;
+			memset(&rec, 0, sizeof(rec));
+			rec.a1 = (unsigned long) fd;
+			fake_ioctl_request = cmds[j];
+			grp->sanitise(grp, &rec);
+			known += mtd_range_inside(cmds[j], rec.a3);
+
+			fake_ioctl_hook = mtd_geometry_unknown;
+			memset(&rec, 0, sizeof(rec));
+			rec.a1 = (unsigned long) fd;
+			grp->sanitise(grp, &rec);
+			unknown += mtd_range_inside(cmds[j], rec.a3);
+		}
+		fake_ioctl_hook = NULL;
+		if (known < ROUNDS * 3 / 4 || known == ROUNDS ||
+		    unknown > ROUNDS / 8) {
+			fprintf(stderr, "cmd %#lx: %u of %u inside with the geometry, %u without\n",
+				cmds[j], known, ROUNDS, unknown);
+			BUG("ioctl args: an mtd range is not drawn inside the device, or never outside it");
+		}
+	}
+	close(fd);
+}
+
 void ioctl_args_self_check(void);
 void ioctl_args_self_check(void)
 {
@@ -1687,4 +1811,5 @@ void ioctl_args_self_check(void)
 	mtd_writes_go_only_to_an_emulated_device();
 	mtd_emulated_devices_are_named_by_sysfs();
 	mtd_otp_requests_take_what_the_kernel_reads();
+	mtd_ranges_fall_inside_the_device();
 }

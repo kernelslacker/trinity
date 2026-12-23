@@ -139,48 +139,109 @@ static bool mtd_fd_emulated(int fd)
 /* The bytes mtdchar_ioctl() copies out for OTPGETREGIONINFO at most. */
 #define MTD_OTP_REGION_INFO_MAX	4096
 
+/*
+ * What MEMGETINFO says of the device @fd is, or zeroes where it says nothing
+ * or too little to draw inside, which leaves the draws below uniform.  A
+ * device with no page size, RAM, writes by the byte.
+ */
+static void mtd_geometry(int fd, struct mtd_info_user *geo)
+{
+	memset(geo, 0, sizeof(*geo));
+	if (ioctl(fd, MEMGETINFO, geo) != 0 || geo->erasesize == 0 ||
+	    geo->size < geo->erasesize)
+		memset(geo, 0, sizeof(*geo));
+	else if (geo->writesize == 0)
+		geo->writesize = 1;
+}
+
+/*
+ * A start and a length of whole @unit-byte blocks, one to four of them,
+ * inside the device: the ranges that erase, lock, page and OOB requests take
+ * past their alignment and bounds checks.  False one time in eight, and where
+ * @geo is empty or the device is smaller than a block, for the caller's
+ * uniform draw, which keeps the refusals in reach.
+ */
+static bool mtd_blocks_in_device(const struct mtd_info_user *geo, uint32_t unit,
+				 uint64_t *start, uint64_t *length)
+{
+	uint32_t blocks, first;
+
+	if (unit == 0 || geo->size < unit || ONE_IN(8))
+		return false;
+	blocks = geo->size / unit;
+	first = rnd_modulo_u32(blocks);
+	*start = (uint64_t) first * unit;
+	*length = (uint64_t) (1 + rnd_modulo_u32(min(4U, blocks - first))) * unit;
+	return true;
+}
+
 static void sanitise_erase_info_user(struct syscallrecord *rec)
 {
 	struct erase_info_user *eiu;
+	struct mtd_info_user geo;
+	uint64_t start, length;
 
 	eiu = (struct erase_info_user *) get_writable_struct(sizeof(*eiu));
 	if (!eiu)
 		return;
 	memset(eiu, 0, sizeof(*eiu));
-	eiu->start = rand32();
-	eiu->length = rand32();
+	mtd_geometry((int) rec->a1, &geo);
+	if (mtd_blocks_in_device(&geo, geo.erasesize, &start, &length)) {
+		eiu->start = start;
+		eiu->length = length;
+	} else {
+		eiu->start = rand32();
+		eiu->length = rand32();
+	}
 	rec->a3 = (unsigned long) eiu;
 }
 
 static void sanitise_erase_info_user64(struct syscallrecord *rec)
 {
 	struct erase_info_user64 *eiu;
+	struct mtd_info_user geo;
+	uint64_t start, length;
 
 	eiu = (struct erase_info_user64 *) get_writable_struct(sizeof(*eiu));
 	if (!eiu)
 		return;
 	memset(eiu, 0, sizeof(*eiu));
-	eiu->start = rand64();
-	eiu->length = rand64();
+	mtd_geometry((int) rec->a1, &geo);
+	if (mtd_blocks_in_device(&geo, geo.erasesize, &start, &length)) {
+		eiu->start = start;
+		eiu->length = length;
+	} else {
+		eiu->start = rand64();
+		eiu->length = rand64();
+	}
 	rec->a3 = (unsigned long) eiu;
 }
 
 static void sanitise_mtd_oob_buf(struct syscallrecord *rec)
 {
 	struct mtd_oob_buf *oob;
+	struct mtd_info_user geo;
 	unsigned char *ptr;
+	uint64_t start, span;
 	__u32 length;
 
 	oob = (struct mtd_oob_buf *) get_writable_struct(sizeof(*oob));
 	if (!oob)
 		return;
 	memset(oob, 0, sizeof(*oob));
+	mtd_geometry((int) rec->a1, &geo);
 	length = rnd_modulo_u32(64);
+	if (geo.oobsize != 0 && length > geo.oobsize)
+		length = geo.oobsize;
 	ptr = get_writable_struct(length + 1);
 	if (!ptr)
 		return;
 	generate_rand_bytes(ptr, length + 1);
-	oob->start = rand32();
+	/* The page the OOB belongs to; the low bits are an offset into it. */
+	if (mtd_blocks_in_device(&geo, geo.writesize, &start, &span))
+		oob->start = start;
+	else
+		oob->start = rand32();
 	oob->length = length;
 	oob->ptr = ptr;
 	rec->a3 = (unsigned long) oob;
@@ -189,19 +250,27 @@ static void sanitise_mtd_oob_buf(struct syscallrecord *rec)
 static void sanitise_mtd_oob_buf64(struct syscallrecord *rec)
 {
 	struct mtd_oob_buf64 *oob;
+	struct mtd_info_user geo;
 	void *usr_ptr;
+	uint64_t start, span;
 	__u32 length;
 
 	oob = (struct mtd_oob_buf64 *) get_writable_struct(sizeof(*oob));
 	if (!oob)
 		return;
 	memset(oob, 0, sizeof(*oob));
+	mtd_geometry((int) rec->a1, &geo);
 	length = rnd_modulo_u32(64);
+	if (geo.oobsize != 0 && length > geo.oobsize)
+		length = geo.oobsize;
 	usr_ptr = get_writable_struct(length + 1);
 	if (!usr_ptr)
 		return;
 	generate_rand_bytes(usr_ptr, length + 1);
-	oob->start = rand64();
+	if (mtd_blocks_in_device(&geo, geo.writesize, &start, &span))
+		oob->start = start;
+	else
+		oob->start = rand64();
 	oob->length = length;
 	oob->usr_ptr = (unsigned long) usr_ptr;
 	rec->a3 = (unsigned long) oob;
@@ -236,19 +305,29 @@ static void sanitise_otp_info(struct syscallrecord *rec)
 static void sanitise_mtd_write_req(struct syscallrecord *rec)
 {
 	struct mtd_write_req *req;
+	struct mtd_info_user geo;
 	void *usr_data;
+	uint64_t start, span;
 	__u32 len, ooblen;
 
 	req = (struct mtd_write_req *) get_writable_struct(sizeof(*req));
 	if (!req)
 		return;
 	memset(req, 0, sizeof(*req));
+	mtd_geometry((int) rec->a1, &geo);
 	len = rnd_modulo_u32(4096);
 	ooblen = rnd_modulo_u32(128);
+	if (mtd_blocks_in_device(&geo, geo.writesize, &start, &span)) {
+		len = min(len, (__u32) span);
+		if (geo.oobsize != 0 && ooblen > geo.oobsize)
+			ooblen = geo.oobsize;
+	} else {
+		start = rand64();
+	}
 	usr_data = get_writable_struct(len + 1);
 	if (!usr_data)
 		return;
-	req->start = rand64();
+	req->start = start;
 	req->len = len;
 	req->ooblen = ooblen;
 	req->mode = rnd_modulo_u32(3);
@@ -269,19 +348,29 @@ static void sanitise_mtd_write_req(struct syscallrecord *rec)
 static void sanitise_mtd_read_req(struct syscallrecord *rec)
 {
 	struct mtd_read_req *req;
+	struct mtd_info_user geo;
 	void *usr_data;
+	uint64_t start, span;
 	__u32 len, ooblen;
 
 	req = (struct mtd_read_req *) get_writable_struct(sizeof(*req));
 	if (!req)
 		return;
 	memset(req, 0, sizeof(*req));
+	mtd_geometry((int) rec->a1, &geo);
 	len = rnd_modulo_u32(4096);
 	ooblen = rnd_modulo_u32(128);
+	if (mtd_blocks_in_device(&geo, geo.writesize, &start, &span)) {
+		len = min(len, (__u32) span);
+		if (geo.oobsize != 0 && ooblen > geo.oobsize)
+			ooblen = geo.oobsize;
+	} else {
+		start = rand64();
+	}
 	usr_data = get_writable_struct(len + 1);
 	if (!usr_data)
 		return;
-	req->start = rand64();
+	req->start = start;
 	req->len = len;
 	req->ooblen = ooblen;
 	req->mode = rnd_modulo_u32(3);
@@ -427,8 +516,15 @@ static void mtd_sanitise(const struct ioctl_group *grp, struct syscallrecord *re
 	case MEMGETBADBLOCK:
 	case MEMSETBADBLOCK: {
 		__u64 *off = (__u64 *) get_writable_struct(sizeof(__u64));
+		struct mtd_info_user geo;
+		uint64_t start, span;
+
 		if (off) {
-			*off = rand64();
+			mtd_geometry((int) rec->a1, &geo);
+			if (mtd_blocks_in_device(&geo, geo.erasesize, &start, &span))
+				*off = start;
+			else
+				*off = rand64();
 			rec->a3 = (unsigned long) off;
 		}
 		break;
