@@ -25,6 +25,7 @@
 #include <linux/genetlink.h>
 #include <linux/if_ether.h>
 #include <linux/netlink.h>
+#include <linux/nl80211.h>
 
 #include "debug.h"		/* BUG */
 #include "kernel/in.h"		/* IPPROTO_L2TP */
@@ -60,6 +61,23 @@ extern struct genl_family_grammar fam_tcp_metrics;
 #include <linux/hsr_netlink.h>
 extern struct genl_family_grammar fam_hsr;
 #endif
+#if __has_include(<linux/fou.h>)
+#include "kernel/fou.h"
+extern struct genl_family_grammar fam_fou;
+#endif
+#if __has_include(<linux/gtp.h>)
+#include "kernel/gtp.h"
+extern struct genl_family_grammar fam_gtp;
+#endif
+#if __has_include(<linux/seg6_genl.h>)
+#include "kernel/seg6_genl.h"
+extern struct genl_family_grammar fam_seg6;
+#endif
+#if __has_include(<linux/batman_adv.h>)
+#include "kernel/batadv.h"
+extern struct genl_family_grammar fam_batadv;
+#endif
+extern struct genl_family_grammar fam_nl80211;
 
 #define CMD_CAPS	(GENL_CMD_CAP_DO | GENL_CMD_CAP_DUMP)
 
@@ -4149,8 +4167,8 @@ static void check_netlabel_oneof_declared(void)
 }
 
 /*
- * The binary attributes whose policy takes one length, an exact one or a
- * minimum that its handler reads the whole of, and refuses the rest.  The
+ * The binary attributes whose policy, or handler, takes one length, an exact
+ * one or a minimum that its handler reads the whole of, and refuses the rest.  The
  * generator draws an NLA_KIND_BINARY at a length from min_len to max_len, so
  * a spec with a min_len of 0 sends most draws to an -ERANGE before the
  * handler sees the address.  These families have no policy mirrors above, so
@@ -4163,6 +4181,7 @@ struct exact_len {
 };
 
 #define EXACT_LEN(fam, attr, len)	{ &fam, attr, len, len }
+#define EXACT_BATADV(attr)		EXACT_LEN(fam_batadv, BATADV_ATTR_##attr, ETH_ALEN)
 
 static const struct exact_len exact_lens[] = {
 #if __has_include(<linux/tcp_metrics.h>)
@@ -4175,6 +4194,47 @@ static const struct exact_len exact_lens[] = {
 	 * handler reads the six bytes */
 	EXACT_LEN(fam_hsr, HSR_A_NODE_ADDR, ETH_ALEN),
 	EXACT_LEN(fam_hsr, HSR_A_NODE_ADDR_B, ETH_ALEN),
+#endif
+	/* netlbl_mgmt_add_common() turns away an address or mask that is not
+	 * a struct in_addr or in6_addr long; netlbl_unlabel_genl_policy
+	 * takes them by NLA_POLICY_EXACT_LEN */
+	EXACT_LEN(fam_nlbl_mgmt, NLBL_MGMT_A_IPV4ADDR, 4),
+	EXACT_LEN(fam_nlbl_mgmt, NLBL_MGMT_A_IPV4MASK, 4),
+	EXACT_LEN(fam_nlbl_mgmt, NLBL_MGMT_A_IPV6ADDR, 16),
+	EXACT_LEN(fam_nlbl_mgmt, NLBL_MGMT_A_IPV6MASK, 16),
+	EXACT_LEN(fam_nlbl_unlabel, NLBL_UNLABEL_A_IPV4ADDR, 4),
+	EXACT_LEN(fam_nlbl_unlabel, NLBL_UNLABEL_A_IPV4MASK, 4),
+	EXACT_LEN(fam_nlbl_unlabel, NLBL_UNLABEL_A_IPV6ADDR, 16),
+	EXACT_LEN(fam_nlbl_unlabel, NLBL_UNLABEL_A_IPV6MASK, 16),
+#if __has_include(<linux/fou.h>)
+	/* fou_nl_policy: NLA_POLICY_EXACT_LEN(16) */
+	EXACT_LEN(fam_fou, FOU_ATTR_LOCAL_V6, 16),
+	EXACT_LEN(fam_fou, FOU_ATTR_PEER_V6, 16),
+#endif
+#if __has_include(<linux/gtp.h>)
+	/* gtp_genl_policy: { .len = sizeof(struct in6_addr) }, a minimum */
+	EXACT_LEN(fam_gtp, GTPA_PEER_ADDR6, 16),
+	EXACT_LEN(fam_gtp, GTPA_MS_ADDR6, 16),
+#endif
+#if __has_include(<linux/seg6_genl.h>)
+	/* seg6_genl_policy: NLA_POLICY_EXACT_LEN(sizeof(struct in6_addr)) */
+	EXACT_LEN(fam_seg6, SEG6_ATTR_DST, 16),
+#endif
+	/* nl80211_policy: NLA_POLICY_EXACT_LEN_WARN(ETH_ALEN), which refuses
+	 * a shorter one, and NLA_POLICY_RANGE(NLA_BINARY, 2, 3) */
+	EXACT_LEN(fam_nl80211, NL80211_ATTR_MAC, ETH_ALEN),
+	{ &fam_nl80211, NL80211_ATTR_REG_ALPHA2, 2, 3 },
+#if __has_include(<linux/batman_adv.h>)
+	/* batadv_netlink_policy: { .len = ETH_ALEN }, a minimum */
+	EXACT_BATADV(MESH_ADDRESS),
+	EXACT_BATADV(HARD_ADDRESS),
+	EXACT_BATADV(ORIG_ADDRESS),
+	EXACT_BATADV(TT_ADDRESS),
+	EXACT_BATADV(NEIGH_ADDRESS),
+	EXACT_BATADV(ROUTER),
+	EXACT_BATADV(BLA_ADDRESS),
+	EXACT_BATADV(BLA_BACKBONE),
+	EXACT_BATADV(DAT_CACHE_HWADDRESS),
 #endif
 };
 

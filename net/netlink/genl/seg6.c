@@ -20,8 +20,8 @@ static const struct genl_cmd_grammar seg6_cmds[] = {
 /*
  * Attribute spec follows the SEG6_ATTR_* enum in <linux/seg6_genl.h>.
  * DST is a 16-byte IPv6 destination address (the kernel's seg6_genl_
- * policy caps the binary payload at sizeof(struct in6_addr)); SET_TUNSRC
- * keys on it via nla_get_in6_addr() to atomically swap the per-net
+ * policy takes the binary payload at exactly sizeof(struct in6_addr));
+ * SET_TUNSRC keys on it via nla_get_in6_addr() to atomically swap the per-net
  * tun_src.  DSTLEN is a 4-byte prefix-length scalar (the kernel's
  * policy declares it NLA_S32 but the wire size matches NLA_KIND_U32,
  * and the validator's signedness check is byte-pattern only).
@@ -37,7 +37,7 @@ static const struct genl_cmd_grammar seg6_cmds[] = {
  * the DUMPHMAC replies carry the HMAC fields as flat top-level attrs.
  */
 static const struct nla_attr_spec seg6_attrs[] = {
-	{ SEG6_ATTR_DST,		NLA_KIND_BINARY, 16 },
+	{ SEG6_ATTR_DST,		NLA_KIND_BINARY, 16, 16 },
 	{ SEG6_ATTR_DSTLEN,		NLA_KIND_U32,    4 },
 	{ SEG6_ATTR_HMACKEYID,		NLA_KIND_U32,    4 },
 	{ SEG6_ATTR_SECRET,		NLA_KIND_BINARY, 64 },

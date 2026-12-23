@@ -47,8 +47,8 @@ static const struct nla_attr_spec gtp_attrs[] = {
 	{ GTPA_NET_NS_FD,	NLA_KIND_U32,    4 },
 	{ GTPA_I_TEI,		NLA_KIND_U32,    4 },
 	{ GTPA_O_TEI,		NLA_KIND_U32,    4 },
-	{ GTPA_PEER_ADDR6,	NLA_KIND_BINARY, 16 },
-	{ GTPA_MS_ADDR6,	NLA_KIND_BINARY, 16 },
+	{ GTPA_PEER_ADDR6,	NLA_KIND_BINARY, 16, 16 },
+	{ GTPA_MS_ADDR6,	NLA_KIND_BINARY, 16, 16 },
 	{ GTPA_FAMILY,		NLA_KIND_U8,     1 },
 };
 
