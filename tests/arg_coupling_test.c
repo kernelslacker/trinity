@@ -270,6 +270,135 @@ static unsigned long *slot_of(unsigned int slot)
 	return slots[slot - 1];
 }
 
+/* The entries that declare a buffer and the length of it the kernel takes
+ * from another slot (coupled_len), with the slots and the unit their
+ * signatures give, a compat call's too: byte counts, then the counts of
+ * iocb pointers, kexec segments and gids. */
+static const struct {
+	struct syscallentry *entry;
+	unsigned int addr_slot, len_slot, elem, compat_elem;
+} coupled_entries[] = {
+	{ &syscall_statfs64, 3, 2, 1, 1 },
+	{ &syscall_fstatfs64, 3, 2, 1, 1 },
+	{ &syscall_pciconfig_read, 5, 4, 1, 1 },
+	{ &syscall_pciconfig_write, 5, 4, 1, 1 },
+	{ &syscall_kexec_file_load, 4, 3, 1, 1 },
+	{ &syscall_sched_getaffinity, 3, 2, 1, 1 },
+	{ &syscall_io_submit, 3, 2, 8, 4 },
+	{ &syscall_kexec_load, 3, 2, 32, 16 },
+	{ &syscall_getgroups, 2, 1, 4, 4 },
+	{ &syscall_getgroups16, 2, 1, 2, 2 },
+};
+
+/* coupled_len is checked at startup: a buffer slot that holds no address,
+ * a slot past num_args, the same slot twice or a unit of no bytes would aim
+ * the rule at the wrong argument.  The real entries that set it pass. */
+static void coupled_len_checked_at_table_init(void)
+{
+	unsigned int i;
+	struct syscallentry entry = {
+		.name = "coupled_len_probe",
+		.num_args = 3,
+		.argname = { "a1", "a2", "a3" },
+		.argtype = { ARG_FD, ARG_LEN, ARG_ADDRESS },
+		.coupled_len = { .addr_slot = 3, .len_slot = 2, .elem_size = 1 },
+	};
+
+	if (entry_check_status(&entry) != 0)
+		BUG("sanity_check_tables: refused a coupled length of an address");
+	entry.argtype[2] = ARG_PID;
+	if (entry_check_status(&entry) != EXIT_FAILURE)
+		BUG("sanity_check_tables: accepted a coupled length of a pid");
+	entry.argtype[2] = ARG_ADDRESS;
+	entry.coupled_len.addr_slot = 4;
+	if (entry_check_status(&entry) != EXIT_FAILURE)
+		BUG("sanity_check_tables: accepted a coupled buffer past num_args");
+	entry.coupled_len.addr_slot = 2;
+	if (entry_check_status(&entry) != EXIT_FAILURE)
+		BUG("sanity_check_tables: accepted a coupled buffer in its own length's slot");
+	entry.coupled_len.addr_slot = 3;
+	entry.coupled_len.elem_size = 0;
+	if (entry_check_status(&entry) != EXIT_FAILURE)
+		BUG("sanity_check_tables: accepted a coupled length of units of no bytes");
+
+	for (i = 0; i < ARRAY_SIZE(coupled_entries); i++) {
+		if (entry_check_status(coupled_entries[i].entry) != 0)
+			BUG("sanity_check_tables: refused a real entry's coupled length");
+	}
+}
+
+/* What the kernel will be given for the coupled length, after the
+ * validator. */
+static unsigned long coupled_len_after(unsigned int i, bool compat,
+				       unsigned long buf, unsigned long len)
+{
+	memset(&rec, 0, sizeof(rec));
+	rec.entry = coupled_entries[i].entry;
+	rec.do32bit = compat;
+	*slot_of(coupled_entries[i].addr_slot) = buf;
+	*slot_of(coupled_entries[i].len_slot) = len;
+	if (validate_arg_coupling(&rec, rec.entry) != 0)
+		BUG("arg coupling: a call with a coupled length was refused");
+	return *slot_of(coupled_entries[i].len_slot);
+}
+
+/* A coupled length of more units than lie between the buffer and the end
+ * of its tracked region is cut to those units, three times in four, and
+ * kept otherwise; one within them is left alone, a compat call counting
+ * its own units; and a NULL buffer with a length is refused. */
+static void coupled_len_held_to_buffer(void)
+{
+	const unsigned long buf = REGION + REGION_SIZE - 1000;
+	unsigned int i, n, compat;
+
+	fake_untrack_regions();
+	fake_track_region(REGION, REGION_SIZE);
+	for (i = 0; i < ARRAY_SIZE(coupled_entries); i++) {
+		const struct syscallentry *e = coupled_entries[i].entry;
+
+		if (e->coupled_len.addr_slot != coupled_entries[i].addr_slot ||
+		    e->coupled_len.len_slot != coupled_entries[i].len_slot) {
+			fprintf(stderr, "arg coupling: %s\n", e->name);
+			BUG("arg coupling: an entry lost its coupled length, or names other slots");
+		}
+		for (compat = 0; compat < 2; compat++) {
+			unsigned long fits = 1000 / (compat ?
+				coupled_entries[i].compat_elem :
+				coupled_entries[i].elem);
+			unsigned int cuts = 0;
+
+			if (coupled_len_after(i, compat, buf, fits) != fits) {
+				fprintf(stderr, "arg coupling: %s\n", e->name);
+				BUG("arg coupling: a coupled length within its buffer was cut");
+			}
+			for (n = 0; n < 64; n++) {
+				unsigned long len = coupled_len_after(i, compat, buf,
+								      fits + 1);
+
+				if (len == fits)
+					cuts++;
+				else if (len != fits + 1)
+					BUG("arg coupling: a coupled length was cut to another length");
+			}
+			if (cuts == 0) {
+				fprintf(stderr, "arg coupling: %s compat=%u\n",
+					e->name, compat);
+				BUG("arg coupling: a coupled length past its buffer was never cut");
+			}
+		}
+
+		memset(&rec, 0, sizeof(rec));
+		rec.entry = coupled_entries[i].entry;
+		*slot_of(coupled_entries[i].len_slot) = 1;
+		if (validate_arg_coupling(&rec, rec.entry) != -1)
+			BUG("arg coupling: a NULL buffer with a coupled length was passed");
+		*slot_of(coupled_entries[i].len_slot) = 0;
+		if (validate_arg_coupling(&rec, rec.entry) != 0)
+			BUG("arg coupling: a NULL buffer with no length was refused");
+	}
+	fake_untrack_regions();
+}
+
 /* What the kernel will be given for the count, after the validator. */
 static unsigned long count_after(struct syscallentry *entry, unsigned int slot,
 				 unsigned long buf, unsigned long count)
@@ -4428,11 +4557,22 @@ static void mincore_len_held_to_vec(struct syscallentry *entry)
 	unsigned int i;
 
 	for (i = 0; i < MM_DRAWS; i++) {
+		unsigned long drawn;
+
 		mrec = mm_call(entry);
 		mrec->do32bit = (i % 10) == 0;
 		entry->sanitise(mrec);
+		/* len counts the mapping's bytes, vec one byte a page: vec
+		 * lying a byte from the end of a tracked region says nothing
+		 * about len. */
+		drawn = mrec->a2;
+		fake_untrack_regions();
+		fake_track_region(mrec->a3, 1);
 		if (validate_arg_coupling(mrec, mrec->entry) != 0)
 			BUG("mincore: a call the sanitiser built was refused");
+		fake_untrack_regions();
+		if (mrec->a2 != drawn)
+			BUG("mincore: the len the sanitiser drew was cut");
 		mrec->retval = (unsigned long) -1L;
 		entry->post(mrec);
 	}
@@ -7040,6 +7180,8 @@ void arg_coupling_self_check(void)
 	bump_cursor_off_shared_childdata();
 	count_slot_checked_at_table_init();
 	count_held_inside_buffer();
+	coupled_len_checked_at_table_init();
+	coupled_len_held_to_buffer();
 	vet_final_asked_first();
 	vet_final_from_the_dispatched_entry();
 	epoll_wait_events_held();

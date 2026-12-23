@@ -104,6 +104,11 @@ struct syscallentry syscall_kexec_load = {
 	.name = "kexec_load",
 	.num_args = 4,
 	.argtype = { [1] = ARG_LEN, [2] = ARG_ADDRESS, [3] = ARG_LIST },
+	/* nr_segments counts struct kexec_segment, four words of a compat
+	 * call's 32 bits (struct compat_kexec_segment). */
+	.coupled_len = { .addr_slot = 3, .len_slot = 2,
+			 .elem_size = sizeof(struct kexec_segment),
+			 .compat_elem_size = 4 * sizeof(uint32_t) },
 	.argname = { [0] = "entry", [1] = "nr_segments", [2] = "segments", [3] = "flags" },
 	.arg_params[3].list = ARGLIST(kexec_load_flags),
 	.group = GROUP_PROCESS,

@@ -60,6 +60,13 @@ literals `tables/` copies into shared memory.
    A count whose buffer the sanitiser made of a pool mapping is held to how
    far the mapping runs from that buffer by the entry's `.vet_final` hook
    instead (`socket/recv.c`).
+   A buffer whose length or count the kernel takes from some other slot is
+   declared in `.coupled_len` (the two slots, the bytes per counted unit,
+   a compat call's too): `validate_arg_coupling()` refuses a NULL buffer
+   with a length and cuts a length past the buffer's tracked region three
+   times in four (`fs/stat/statfs.c`, `aio/io_submit.c`, `cred/getgroups.c`).
+   A length that sizes a different buffer than the one in the slot beside
+   it (mincore's, mbind's, recvfrom's) declares nothing.
    A rule the sanitiser's vetting rests on, which a rewrite after it
    (chain substitution, a RedQueen pin) could undo, goes in `.vet_final`:
    `validate_arg_coupling()` runs it once on the slots the kernel is about

@@ -2121,6 +2121,15 @@ LDFLAGS		+= -Wl,--wrap=looks_like_corrupted_ptr \
 # and to the values a kernel write leaves over one.
 FAKE_SRCS	+= corrupt_ptr_shape_test.c
 
+# syscalls/hardware/pciconfig_read.c, pciconfig_write.c and
+# syscalls/kexec/kexec_load.c, kexec_file_load.c bring the rest of the
+# entries that declare a coupled length, which arg_coupling_test.c holds to
+# a buffer in a region it tracks.
+PARENT_SRCS	+= $(TOP)/syscalls/hardware/pciconfig_read.c \
+		   $(TOP)/syscalls/hardware/pciconfig_write.c \
+		   $(TOP)/syscalls/kexec/kexec_load.c \
+		   $(TOP)/syscalls/kexec/kexec_file_load.c
+
 # map_walk_test.c holds map_walk_size(), the extent the walkers take, and
 # the read walker, both of the mm/fault-read.c linked above, to a file it
 # cuts under a mapping.

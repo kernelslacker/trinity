@@ -22,6 +22,7 @@ struct syscallentry syscall_kexec_file_load = {
 	.name = "kexec_file_load",
 	.num_args = 5,
 	.argtype = { [0] = ARG_FD, [1] = ARG_FD, [2] = ARG_LEN, [3] = ARG_ADDRESS, [4] = ARG_LIST },
+	.coupled_len = { .addr_slot = 4, .len_slot = 3, .elem_size = 1 },
 	.argname = { [0] = "kernel_fd", [1] = "initrd_fd", [2] = "cmdline_len", [3] = "cmdline_ptr", [4] = "flags" },
 	.arg_params[4].list = ARGLIST(kexec_file_load_flags),
 	.group = GROUP_PROCESS,

@@ -348,6 +348,10 @@ struct syscallentry syscall_io_submit = {
 	.name = "io_submit",
 	.num_args = 3,
 	.argtype = { [0] = ARG_AIO_CTX, [1] = ARG_LEN, [2] = ARG_ADDRESS },
+	/* nr counts iocb pointers, a compat call's 32 bits wide. */
+	.coupled_len = { .addr_slot = 3, .len_slot = 2,
+			 .elem_size = sizeof(struct iocb *),
+			 .compat_elem_size = sizeof(uint32_t) },
 	.argname = { [0] = "ctx_id", [1] = "nr", [2] = "iocbpp" },
 	.rettype = RET_NUM_BYTES,
 	.flags = NEED_ALARM | REEXEC_SANITISE_OK,

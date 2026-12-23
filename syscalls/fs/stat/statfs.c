@@ -511,6 +511,7 @@ struct syscallentry syscall_statfs64 = {
 	.name = "statfs64",
 	.num_args = 3,
 	.argtype = { [0] = ARG_PATHNAME, [1] = ARG_LEN, [2] = ARG_NON_NULL_ADDRESS },
+	.coupled_len = { .addr_slot = 3, .len_slot = 2, .elem_size = 1 },
 	.argname = { [0] = "pathname", [1] = "sz", [2] = "buf" },
 	.sanitise = sanitise_statfs64,
 #ifdef SYS_statfs64

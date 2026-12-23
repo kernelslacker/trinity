@@ -53,72 +53,24 @@ static void write_arg_slot(struct syscallrecord *rec, unsigned int slot,
 }
 
 /*
- * Locate the sole (address, length) coupled pair whose length was not
- * already capped at arg-generation time.  gen_arg_len() caps a length
- * by shared_region_size_for(base) ONLY when the ARG_ADDRESS immediately
- * precedes the ARG_LEN, so pairs the syscall lays out with the length
- * in some other slot survive into dispatch uncapped.
- *
- * All three constraints below are load-bearing:
- *   - exactly one ARG_ADDRESS(-family) slot: multiple bases leave the
- *     pairing ambiguous, and a wrong pairing would corrupt an unrelated
- *     arg's length.
- *   - exactly one ARG_LEN slot: same argument in reverse.
- *   - len slot is not the slot immediately after the addr slot: the
- *     adjacent case is already handled by gen_arg_len().
- * Slots are 1-based.
- */
-static bool find_coupled_addr_len(const struct syscallentry *entry,
-				  unsigned int *addr_slot_out,
-				  unsigned int *len_slot_out)
-{
-	unsigned int addr_slot = 0, len_slot = 0;
-	unsigned int nargs = entry->num_args;
-	unsigned int i;
-
-	if (nargs > 6)
-		nargs = 6;
-
-	for (i = 0; i < nargs; i++) {
-		enum argtype t = entry->argtype[i];
-
-		if (t == ARG_ADDRESS || t == ARG_NON_NULL_ADDRESS) {
-			if (addr_slot != 0)
-				return false;
-			addr_slot = i + 1;
-		} else if (t == ARG_LEN) {
-			if (len_slot != 0)
-				return false;
-			len_slot = i + 1;
-		}
-	}
-	if (addr_slot == 0 || len_slot == 0)
-		return false;
-	if (len_slot == addr_slot + 1)
-		return false;
-
-	*addr_slot_out = addr_slot;
-	*len_slot_out = len_slot;
-	return true;
-}
-
-/*
- * Apply the DOA / over-extent rules to one (address, length) pair.
- * Returns -1 for the DOA shape (NULL base with a positive length) so
- * the caller can synthesise the shared early-EINVAL reject; returns 0
- * for the over-extent shape after either clamping the length or
- * skipping the clamp (each bumps its own disposition counter).  A base
+ * Apply the DOA / over-extent rules to the (address, length) pair the
+ * entry declares (coupled_len).  Returns -1 for the DOA shape (NULL base
+ * with a positive length) so the caller can synthesise the shared
+ * early-EINVAL reject; returns 0 for the over-extent shape, a length of
+ * more units than fit between the base and the end of its tracked
+ * region, after either cutting the length to the units that fit or
+ * skipping the cut (each bumps its own disposition counter).  A base
  * that is not inside any tracked shared region (shared_region_size_for
- * returns 0) is left alone -- the size-agnostic case is the documented
- * fallback in gen_arg_len(), applied here on the same signal.
+ * returns 0) is left alone, the size-agnostic case.
  */
 static int reconcile_addr_len(struct syscallrecord *rec,
-			      unsigned int addr_slot,
-			      unsigned int len_slot)
+			      const struct syscallentry *entry)
 {
-	unsigned long addr = get_argval(rec, addr_slot);
+	unsigned int len_slot = entry->coupled_len.len_slot;
+	unsigned long addr = get_argval(rec, entry->coupled_len.addr_slot);
 	unsigned long len = get_argval(rec, len_slot);
-	unsigned long extent;
+	unsigned long elem = entry->coupled_len.elem_size;
+	unsigned long fits;
 
 	if (addr == 0) {
 		if (len == 0)
@@ -126,15 +78,17 @@ static int reconcile_addr_len(struct syscallrecord *rec,
 		return -1;
 	}
 
-	extent = shared_region_size_for(addr);
-	if (extent == 0 || len <= extent)
+	if (rec->do32bit && entry->coupled_len.compat_elem_size != 0)
+		elem = entry->coupled_len.compat_elem_size;
+	fits = shared_region_size_for(addr) / elem;
+	if (fits == 0 || len <= fits)
 		return 0;
 
 	if (ONE_IN(ARG_COUPLING_REPAIR_SKIP_ONE_IN)) {
 		arg_coupling_bump(STATS_FIELD_ARG_CONSTRAINT_KEPT_INCOHERENT);
 		return 0;
 	}
-	write_arg_slot(rec, len_slot, extent);
+	write_arg_slot(rec, len_slot, fits);
 	arg_coupling_bump(STATS_FIELD_ARG_CONSTRAINT_REPAIRED);
 	return 0;
 }
@@ -293,8 +247,6 @@ static void hold_count_inside_buffer(struct syscallrecord *rec,
 int validate_arg_coupling(struct syscallrecord *rec,
 			  const struct syscallentry *entry)
 {
-	unsigned int addr_slot, len_slot;
-
 	if (rec == NULL || entry == NULL || entry->name == NULL)
 		return 0;
 
@@ -313,22 +265,19 @@ int validate_arg_coupling(struct syscallrecord *rec,
 		hold_count_inside_buffer(rec, entry);
 
 	/*
-	 * Non-adjacent (address, length) coupled pair: gen_arg_len()
-	 * only caps a length by the writable extent when the ARG_ADDRESS
-	 * immediately precedes the ARG_LEN, so any syscall whose length
-	 * slot the kernel accepts elsewhere in the record survives into
-	 * dispatch uncapped.  DOA rejects take the return -1 path;
-	 * over-extent shapes are probabilistically clamped in place so
-	 * the syscall walks real kernel code rather than copy-faulting
-	 * at import.
+	 * A buffer and the length of it the entry declares in another slot
+	 * (coupled_len): generation draws the two apart, so DOA shapes take
+	 * the return -1 path and over-extent ones are probabilistically cut
+	 * in place, so the syscall walks real kernel code rather than
+	 * copy-faulting at import.
 	 */
-	if (find_coupled_addr_len(entry, &addr_slot, &len_slot)) {
-		if (reconcile_addr_len(rec, addr_slot, len_slot) < 0) {
-			outputerr("arg-coupling: %s rejected: a%u=NULL but a%u=%lu\n",
-				  entry->name, addr_slot, len_slot,
-				  get_argval(rec, len_slot));
-			return -1;
-		}
+	if (entry->coupled_len.addr_slot != 0 &&
+	    reconcile_addr_len(rec, entry) < 0) {
+		outputerr("arg-coupling: %s rejected: a%u=NULL but a%u=%lu\n",
+			  entry->name, entry->coupled_len.addr_slot,
+			  entry->coupled_len.len_slot,
+			  get_argval(rec, entry->coupled_len.len_slot));
+		return -1;
 	}
 
 	/*

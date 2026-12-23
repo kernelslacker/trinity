@@ -269,6 +269,39 @@ static void check_buf_count_slot(struct syscallentry *entry)
 	}
 }
 
+/*
+ * validate_arg_coupling() holds the length in coupled_len.len_slot to the
+ * buffer in coupled_len.addr_slot, so both slots have to exist and differ,
+ * the buffer's hold an address, and a counted unit take some bytes.
+ */
+static void check_coupled_len(struct syscallentry *entry)
+{
+	unsigned int addr_slot, len_slot;
+	enum argtype t;
+
+	if (entry == NULL || (entry->coupled_len.addr_slot == 0 &&
+			      entry->coupled_len.len_slot == 0))
+		return;
+
+	addr_slot = entry->coupled_len.addr_slot;
+	len_slot = entry->coupled_len.len_slot;
+	if (addr_slot == 0 || len_slot == 0 || addr_slot == len_slot ||
+	    addr_slot > entry->num_args || len_slot > entry->num_args ||
+	    entry->coupled_len.elem_size == 0) {
+		outputerr("%s: coupled_len names slots %u and %u with unit %u, but num_args=%u\n",
+			  entry->name, addr_slot, len_slot,
+			  entry->coupled_len.elem_size, entry->num_args);
+		exit(EXIT_FAILURE);
+	}
+
+	t = entry->argtype[addr_slot - 1];
+	if (t != ARG_ADDRESS && t != ARG_NON_NULL_ADDRESS) {
+		outputerr("%s: coupled_len's buffer slot %u is not an address argtype (%d)\n",
+			  entry->name, addr_slot, t);
+		exit(EXIT_FAILURE);
+	}
+}
+
 static void sanity_check(const struct syscalltable *table, unsigned int nr)
 {
 	unsigned int i;
@@ -278,6 +311,7 @@ static void sanity_check(const struct syscalltable *table, unsigned int nr)
 		check_no_slots_past_num_args(table[i].entry);
 		check_sanitiser_owned_mask(table[i].entry);
 		check_buf_count_slot(table[i].entry);
+		check_coupled_len(table[i].entry);
 	}
 }
 

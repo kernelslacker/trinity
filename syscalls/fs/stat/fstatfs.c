@@ -429,6 +429,7 @@ struct syscallentry syscall_fstatfs64 = {
 	.name = "fstatfs64",
 	.num_args = 3,
 	.argtype = { [0] = ARG_FD, [1] = ARG_LEN, [2] = ARG_NON_NULL_ADDRESS },
+	.coupled_len = { .addr_slot = 3, .len_slot = 2, .elem_size = 1 },
 	.argname = { [0] = "fd", [1] = "sz", [2] = "buf" },
 	.sanitise = sanitise_fstatfs64,
 #ifdef SYS_fstatfs64

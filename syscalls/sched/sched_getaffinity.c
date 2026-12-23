@@ -225,6 +225,7 @@ struct syscallentry syscall_sched_getaffinity = {
 	.group = GROUP_SCHED,
 	.num_args = 3,
 	.argtype = { [0] = ARG_PID, [1] = ARG_LEN, [2] = ARG_ADDRESS },
+	.coupled_len = { .addr_slot = 3, .len_slot = 2, .elem_size = 1 },
 	.argname = { [0] = "pid", [1] = "len", [2] = "user_mask_ptr" },
 	.sanitise = sanitise_sched_getaffinity,
 	/* sanitise_sched_getaffinity() points the mask at a pool buffer, or

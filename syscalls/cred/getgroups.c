@@ -249,6 +249,8 @@ struct syscallentry syscall_getgroups = {
 	.name = "getgroups",
 	.num_args = 2,
 	.argtype = { [0] = ARG_LEN, [1] = ARG_ADDRESS },
+	.coupled_len = { .addr_slot = 2, .len_slot = 1,
+			 .elem_size = sizeof(gid_t) },
 	.argname = { [0] = "gidsetsize", [1] = "grouplist" },
 	.sanitise = sanitise_getgroups,
 	.rettype = RET_BORING,
@@ -269,6 +271,9 @@ struct syscallentry syscall_getgroups16 = {
 	.name = "getgroups16",
 	.num_args = 2,
 	.argtype = { [0] = ARG_LEN, [1] = ARG_ADDRESS },
+	/* The kernel's old_gid_t, 16 bits. */
+	.coupled_len = { .addr_slot = 2, .len_slot = 1,
+			 .elem_size = sizeof(uint16_t) },
 	.argname = { [0] = "gidsetsize", [1] = "grouplist" },
 	.sanitise = sanitise_getgroups_common,
 	.rettype = RET_BORING,

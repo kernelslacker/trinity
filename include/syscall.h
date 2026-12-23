@@ -639,6 +639,25 @@ struct syscallentry {
 	bool is_pkey_mprotect;
 
 	/*
+	 * A buffer whose length or count the kernel takes from another slot,
+	 * which validate_arg_coupling() holds together: a NULL buffer with a
+	 * non-zero length is refused, and a length running past the tracked
+	 * region the buffer lies in is cut to it, three times in four.
+	 * 1-based slots; elem_size is the bytes one counted unit takes, 1 for
+	 * a byte count, and compat_elem_size the same for a compat call, 0
+	 * when it is elem_size.  Zero slots for every other entry: a length
+	 * another argument's sanitiser sized (mincore's, mbind's and
+	 * recvfrom's, which name a buffer they do not size) is that
+	 * sanitiser's and its .vet_final's to hold.
+	 */
+	struct {
+		uint8_t addr_slot;
+		uint8_t len_slot;
+		uint8_t elem_size;
+		uint8_t compat_elem_size;
+	} coupled_len;
+
+	/*
 	 * Write-once at copy_syscall_table() time; points at this entry's
 	 * slot in the parallel RW syscall_runtime array.  All
 	 * runtime-mutable per-entry state (activation back-indices,

@@ -89,11 +89,10 @@ struct mincore_post_state {
  * than repaired, each slot read once, as the kernel reads it: the low 32
  * bits for a compat call.  A pass leaves the snapshot the bytes that len
  * has the kernel fill, all the post handler's untouched-buffer check may
- * look at: none for a len of 0.  The address and length rule after the
- * hook can still shorten len, and the kernel then fills fewer, but a vec
- * filled in part never matches the poison, so the check stays quiet.
- * Shape, then ownership, then magic, as post_state_claim_owned() orders
- * them.
+ * look at: none for a len of 0.  No rule after the hook changes len:
+ * len counts the mapping's bytes, not vec's, so it declares no coupled
+ * length.  Shape, then ownership, then magic, as post_state_claim_owned()
+ * orders them.
  */
 static int vet_final_mincore(struct syscallrecord *rec,
 			     const struct syscallentry *entry __unused__)
