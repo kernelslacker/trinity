@@ -78,9 +78,13 @@ static const char *const returns_fd[] = {
  * only the claim case calls them, with get_objhead() and
  * find_local_object_by_fd() hooked in fake_objects.c; their for_each_obj
  * walks run through objects/registry.c.  The pidfd group's info sanitiser
- * asks for set_rand_bitmask(), which genl_ops_test.c fakes, and the perf
- * group's for a bpf prog fd, which fake_fds.c fakes.
+ * asks for set_rand_bitmask(), which genl_ops_test.c fakes, the perf
+ * group's for a bpf prog fd, which fake_fds.c fakes, and the iommufd
+ * group's map-file sanitiser for a random fd, which fake_stubs.c answers
+ * with -1 while groups_publish_only_fd_cmds() walks the groups.
  */
+extern bool fake_random_fd_empty;	/* fake_stubs.c */
+
 u64 rand64(void)
 {
 	return rnd_u64();
@@ -107,6 +111,7 @@ static void groups_publish_only_fd_cmds(void)
 	int round;
 
 	groups = fake_ioctl_groups(&ngroups);
+	fake_random_fd_empty = true;
 	for (g = 0; g < ngroups; g++) {
 		const struct ioctl_group *grp = groups[g];
 
@@ -134,6 +139,7 @@ static void groups_publish_only_fd_cmds(void)
 				published++;
 		}
 	}
+	fake_random_fd_empty = false;
 	if (wrong != 0)
 		BUG("ioctl rettype: a group published the wrong return type");
 	if (published == 0)

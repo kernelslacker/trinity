@@ -1180,6 +1180,12 @@ FAKE_SRCS	+= ioctl_hw_claim_test.c
 PARENT_SRCS	+= $(TOP)/ioctls/ioctl-claim.c
 FAKE_SRCS	+= ioctl_claim_test.c
 
+# ioctls/iommufd.c brings the iommufd group, whose structs for the commands
+# that refuse a stray flag or reserved word iommufd_args_test.c holds to a
+# model of the handlers' checks.
+PARENT_SRCS	+= $(TOP)/ioctls/iommufd.c
+FAKE_SRCS	+= iommufd_args_test.c
+
 # syscalls/sched/sched_setattr.c brings syscall_sched_setattr, whose
 # utilization clamps sched_setattr_test.c holds to what uclamp_validate()
 # takes.

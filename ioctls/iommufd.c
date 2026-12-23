@@ -82,6 +82,27 @@ static const struct ioctl iommufd_ioctls[] = {
 #define IOMMUFD_FUZZ_MAX_QUEUE_INDEX	8
 #define IOMMUFD_FUZZ_MAX_VEVENTQ_DEPTH	256
 
+/*
+ * The flags and reserved words of a command are checked before any lookup,
+ * and anything but the command's own bits, or a reserved word that is not
+ * zero, is refused with -EOPNOTSUPP (iommufd_ioas_alloc_ioctl(),
+ * iommufd_ioas_map() and the rest).  The structs below start zeroed and take
+ * only the flags their command defines; one call in eight trips the refusal
+ * instead, with a nonzero byte in a reserved word the command checks, or a
+ * flag bit above every one these commands define (bit 3 is the highest).
+ */
+static void iommufd_trip_reject(__u32 *flags, void *reserved,
+				size_t reserved_len)
+{
+	if (!ONE_IN(8))
+		return;
+	if (reserved_len != 0 && (flags == NULL || RAND_BOOL()))
+		((unsigned char *)reserved)[rnd_modulo_u32(reserved_len)] =
+			1 + rnd_modulo_u32(255);
+	else
+		*flags |= 1U << (4 + rnd_modulo_u32(28));
+}
+
 static void sanitise_iommufd_destroy(struct syscallrecord *rec)
 {
 	struct iommu_destroy *d;
@@ -105,8 +126,9 @@ static void sanitise_iommufd_ioas_alloc(struct syscallrecord *rec)
 	if (a == NULL)
 		return;
 
-	generate_rand_bytes((unsigned char *)a, sizeof(*a));
+	memset(a, 0, sizeof(*a));
 	a->size = sizeof(*a);
+	iommufd_trip_reject(&a->flags, NULL, 0);
 
 	rec->a3 = (unsigned long)a;
 }
@@ -129,7 +151,7 @@ static void sanitise_iommufd_ioas_map(struct syscallrecord *rec)
 		return;
 	generate_rand_bytes((unsigned char *)ua, length);
 
-	generate_rand_bytes((unsigned char *)m, sizeof(*m));
+	memset(m, 0, sizeof(*m));
 	m->size = sizeof(*m);
 	m->flags = IOMMU_IOAS_MAP_READABLE | IOMMU_IOAS_MAP_WRITEABLE;
 	if (ONE_IN(4))
@@ -139,6 +161,7 @@ static void sanitise_iommufd_ioas_map(struct syscallrecord *rec)
 	m->length = length;
 	m->iova = rnd_modulo_u64(IOMMUFD_FUZZ_IOVA_LIMIT)
 		& ~(IOMMUFD_FUZZ_PAGE_SIZE - 1);
+	iommufd_trip_reject(&m->flags, &m->__reserved, sizeof(m->__reserved));
 
 	rec->a3 = (unsigned long)m;
 }
@@ -186,11 +209,12 @@ static void sanitise_iommufd_ioas_iova_ranges(struct syscallrecord *rec)
 		return;
 	generate_rand_bytes((unsigned char *)ranges, buf_sz);
 
-	generate_rand_bytes((unsigned char *)r, sizeof(*r));
+	memset(r, 0, sizeof(*r));
 	r->size = sizeof(*r);
 	r->ioas_id = rnd_modulo_u32(IOMMUFD_FUZZ_MAX_ID);
 	r->num_iovas = num_iovas;
 	r->allowed_iovas = (__u64)(unsigned long)ranges;
+	iommufd_trip_reject(NULL, &r->__reserved, sizeof(r->__reserved));
 
 	rec->a3 = (unsigned long)r;
 }
@@ -203,7 +227,7 @@ static void sanitise_iommufd_hwpt_alloc(struct syscallrecord *rec)
 	if (a == NULL)
 		return;
 
-	generate_rand_bytes((unsigned char *)a, sizeof(*a));
+	memset(a, 0, sizeof(*a));
 	a->size = sizeof(*a);
 	a->dev_id = rnd_modulo_u32(IOMMUFD_FUZZ_MAX_ID);
 	a->pt_id = rnd_modulo_u32(IOMMUFD_FUZZ_MAX_ID);
@@ -215,10 +239,13 @@ static void sanitise_iommufd_hwpt_alloc(struct syscallrecord *rec)
 	if (RAND_BOOL())
 		a->flags |= IOMMU_HWPT_ALLOC_PASID;
 #endif
-	if (RAND_BOOL()) {
+	/* iommufd_hwpt_paging_alloc() refuses a fault queue on a nesting
+	 * parent. */
+	if (!(a->flags & IOMMU_HWPT_ALLOC_NEST_PARENT) && RAND_BOOL()) {
 		a->flags |= IOMMU_HWPT_FAULT_ID_VALID;
 		a->fault_id = rnd_modulo_u32(IOMMUFD_FUZZ_MAX_ID);
 	}
+	iommufd_trip_reject(&a->flags, &a->__reserved, sizeof(a->__reserved));
 	a->data_type = rnd_modulo_u32(IOMMUFD_FUZZ_HWPT_DATA_MAX);
 	if (a->data_type != IOMMU_HWPT_DATA_NONE) {
 		void *data;
@@ -258,11 +285,12 @@ static void sanitise_iommufd_ioas_allow_iovas(struct syscallrecord *rec)
 		return;
 	generate_rand_bytes((unsigned char *)ranges, buf_sz);
 
-	generate_rand_bytes((unsigned char *)a, sizeof(*a));
+	memset(a, 0, sizeof(*a));
 	a->size = sizeof(*a);
 	a->ioas_id = rnd_modulo_u32(IOMMUFD_FUZZ_MAX_ID);
 	a->num_iovas = num_iovas;
 	a->allowed_iovas = (__u64)(unsigned long)ranges;
+	iommufd_trip_reject(NULL, &a->__reserved, sizeof(a->__reserved));
 
 	rec->a3 = (unsigned long)a;
 }
@@ -303,11 +331,13 @@ static void sanitise_iommufd_hwpt_set_dirty_tracking(struct syscallrecord *rec)
 	if (s == NULL)
 		return;
 
-	generate_rand_bytes((unsigned char *)s, sizeof(*s));
+	memset(s, 0, sizeof(*s));
 	s->size = sizeof(*s);
 	s->hwpt_id = rnd_modulo_u32(IOMMUFD_FUZZ_MAX_ID);
 	if (RAND_BOOL())
 		s->flags |= IOMMU_HWPT_DIRTY_TRACKING_ENABLE;
+	/* The handler checks the flags alone, not the reserved word. */
+	iommufd_trip_reject(&s->flags, NULL, 0);
 
 	rec->a3 = (unsigned long)s;
 }
@@ -335,11 +365,12 @@ static void sanitise_iommufd_hwpt_get_dirty_bitmap(struct syscallrecord *rec)
 		return;
 	generate_rand_bytes((unsigned char *)bitmap, IOMMUFD_FUZZ_PAGE_SIZE);
 
-	generate_rand_bytes((unsigned char *)g, sizeof(*g));
+	memset(g, 0, sizeof(*g));
 	g->size = sizeof(*g);
 	g->hwpt_id = rnd_modulo_u32(IOMMUFD_FUZZ_MAX_ID);
 	if (RAND_BOOL())
 		g->flags |= IOMMU_HWPT_GET_DIRTY_BITMAP_NO_CLEAR;
+	iommufd_trip_reject(&g->flags, &g->__reserved, sizeof(g->__reserved));
 	g->iova = rnd_modulo_u64(IOMMUFD_FUZZ_IOVA_LIMIT)
 		& ~(IOMMUFD_FUZZ_PAGE_SIZE - 1);
 	g->length = length;
@@ -376,13 +407,14 @@ static void sanitise_iommufd_hwpt_invalidate(struct syscallrecord *rec)
 		return;
 	generate_rand_bytes((unsigned char *)entries, buf_sz);
 
-	generate_rand_bytes((unsigned char *)i, sizeof(*i));
+	memset(i, 0, sizeof(*i));
 	i->size = sizeof(*i);
 	i->hwpt_id = rnd_modulo_u32(IOMMUFD_FUZZ_MAX_ID);
 	i->data_uptr = (__u64)(unsigned long)entries;
 	i->data_type = rnd_modulo_u32(IOMMUFD_FUZZ_HWPT_INV_TYPE_MAX);
 	i->entry_len = entry_len;
 	i->entry_num = entry_num;
+	iommufd_trip_reject(NULL, &i->__reserved, sizeof(i->__reserved));
 
 	rec->a3 = (unsigned long)i;
 }
@@ -403,7 +435,7 @@ static void sanitise_iommufd_get_hw_info(struct syscallrecord *rec)
 	if (data == NULL)
 		return;
 
-	generate_rand_bytes((unsigned char *)h, sizeof(*h));
+	memset(h, 0, sizeof(*h));
 	h->size = sizeof(*h);
 	h->dev_id = rnd_modulo_u32(IOMMUFD_FUZZ_MAX_ID);
 	h->data_len = data_len;
@@ -415,6 +447,7 @@ static void sanitise_iommufd_get_hw_info(struct syscallrecord *rec)
 			rnd_modulo_u32(IOMMUFD_FUZZ_HW_INFO_TYPE_MAX);
 	}
 #endif
+	iommufd_trip_reject(&h->flags, &h->__reserved, sizeof(h->__reserved));
 
 	rec->a3 = (unsigned long)h;
 }
@@ -741,6 +774,7 @@ static const char *const iommufd_devs[] = {
 };
 
 static const struct ioctl_group iommufd_grp = {
+	.name = "iommufd",
 	.devtype = DEV_MISC,
 	.devs = iommufd_devs,
 	.devs_cnt = ARRAY_SIZE(iommufd_devs),
