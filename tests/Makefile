@@ -1609,6 +1609,11 @@ FAKE_SRCS	+= unblocker_test.c
 PARENT_SRCS	+= $(TOP)/syscalls/x86/modify_ldt.c
 FAKE_SRCS	+= modify_ldt_test.c
 
+# syscalls/x86/x86_64/arch_prctl.c brings arch_prctl's sanitiser and
+# .vet_final, which arg_coupling_test.c runs; it compiles to nothing off
+# x86, as does the test.
+PARENT_SRCS	+= $(TOP)/syscalls/x86/x86_64/arch_prctl.c
+
 # fds/seccomp_notif.c brings the seccomp-notif provider, whose filter
 # seccomp_notif_test.c catches through landlock_test.c's syscall() seam
 # and runs; it compiles to nothing without USE_SECCOMP, as the test does.

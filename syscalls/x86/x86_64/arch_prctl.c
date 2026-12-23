@@ -331,6 +331,28 @@ out_release:
 	post_state_release(rec, snap);
 }
 
+/*
+ * The sanitiser keeps the code to arch_prctl_codes[], but a rewrite after
+ * it can name another: chain substitution hands the code slot a number,
+ * and the setter codes set REEXEC_OK, so a RedQueen pin can land any case
+ * constant of do_arch_prctl_64(), all of which KCOV's switch tracing hands
+ * it, ARCH_SET_FS among them, after which the child's next TLS access
+ * faults.  The kernel reads the code as an int.
+ */
+static int vet_final_arch_prctl(struct syscallrecord *rec,
+				const struct syscallentry *entry)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(arch_prctl_codes); i++) {
+		if ((int) arch_prctl_codes[i] == (int) rec->a1)
+			return 0;
+	}
+	outputerr("arg-coupling: %s rejected: code %#x is not one the sanitiser draws\n",
+		  entry->name, (unsigned int) rec->a1);
+	return -1;
+}
+
 struct syscallentry syscall_arch_prctl = {
 	.name = "arch_prctl",
 	.num_args = 2,
@@ -338,6 +360,7 @@ struct syscallentry syscall_arch_prctl = {
 	.argname = { [0] = "code", [1] = "addr" },
 	.arg_params[0].list = ARGLIST(arch_prctl_codes),
 	.sanitise = sanitise_arch_prctl,
+	.vet_final = vet_final_arch_prctl,
 	.post = post_arch_prctl,
 	.rettype = RET_BORING,
 	.group = GROUP_PROCESS,

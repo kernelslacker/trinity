@@ -11,8 +11,10 @@
  * too, a madvise or process_madvise never installs guard pages, a
  * process_madvise advises no pool page, an mseal seals only a mapping its
  * sanitiser made for it, and a move_pages count or a sendmmsg or
- * recvmmsg vlen stays inside the arrays its sanitiser built, and a prctl
- * reaches neither state its sanitiser keeps out.
+ * recvmmsg vlen stays inside the arrays its sanitiser built, a prctl
+ * reaches neither state its sanitiser keeps out nor an arg2 off the pin of
+ * an option that breaks the child, and an arch_prctl names only a code its
+ * sanitiser draws.
  */
 
 #include <errno.h>
@@ -58,6 +60,9 @@
 #include "syscall.h"			/* struct syscallrecord */
 #include "syscalls/syscalls.h"		/* syscall_read, syscall_pread64 */
 #include "kernel/prctl.h"		/* PR_SET_MDWE, PR_FUTEX_HASH */
+#ifdef __x86_64__
+#include <asm/prctl.h>			/* ARCH_SET_FS, ARCH_SET_CPUID */
+#endif
 #include "utils-macros.h"		/* ARRAY_SIZE */
 #include "utils-mem.h"			/* range_overlaps_image */
 #include "valresult.h"			/* valresult_alloc */
@@ -6956,6 +6961,53 @@ static void prctl_pins_held(void)
 	fake_pid_draws = false;
 }
 
+#ifdef __x86_64__
+/* arch_prctl's sanitiser keeps the code to arch_prctl_codes[]; a rewrite
+ * after it onto ARCH_SET_FS, ARCH_SET_GS or ARCH_SET_CPUID, which leave
+ * the child's next TLS access or cpuid faulting, is refused, read as the
+ * kernel's int, and a code from the list passes however its upper bits
+ * read. */
+static void arch_prctl_codes_held(void)
+{
+	static const struct {
+		unsigned long code;
+		bool refused;
+	} cases[] = {
+		{ ARCH_SET_FS, true },
+		{ ARCH_SET_GS, true },
+		{ ARCH_SET_CPUID, true },
+		{ (1UL << 32) | ARCH_SET_FS, true },
+		{ ARCH_GET_FS, false },
+		{ (1UL << 32) | ARCH_GET_FS, false },
+	};
+	struct syscallrecord call;
+	unsigned int i;
+
+	for (i = 0; i < 2000; i++) {
+		memset(&call, 0, sizeof(call));
+		call.entry = &syscall_arch_prctl;
+		call.a1 = ARCH_SET_FS;
+		syscall_arch_prctl.sanitise(&call);
+		if (validate_arg_coupling(&call, call.entry) != 0)
+			BUG("arch_prctl: a call the sanitiser drew was refused");
+		free((void *) call.post_state);
+	}
+
+	for (i = 0; i < ARRAY_SIZE(cases); i++) {
+		memset(&call, 0, sizeof(call));
+		call.entry = &syscall_arch_prctl;
+		call.a1 = cases[i].code;
+		if ((validate_arg_coupling(&call, call.entry) != 0) !=
+		    cases[i].refused) {
+			fprintf(stderr, "arch_prctl: code %#lx\n", cases[i].code);
+			BUG(cases[i].refused ?
+			    "arch_prctl: a code rewritten off the sanitiser's list was passed" :
+			    "arch_prctl: a code from the sanitiser's list was refused");
+		}
+	}
+}
+#endif
+
 void arg_coupling_self_check(void);
 void arg_coupling_self_check(void)
 {
@@ -7036,6 +7088,9 @@ void arg_coupling_self_check(void)
 	prctl_irreversible_states_held();
 	prctl_pdeathsig_stays_sigkill();
 	prctl_pins_held();
+#ifdef __x86_64__
+	arch_prctl_codes_held();
+#endif
 #ifdef ARCH_IS_BIARCH
 	ipc_compat_buffers_reachable();
 	ipc_compat_layouts();
