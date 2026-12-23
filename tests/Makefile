@@ -1465,6 +1465,12 @@ FAKE_SRCS	+= keyctl_test.c
 PARENT_SRCS	+= $(TOP)/syscalls/process/setrlimit.c
 FAKE_SRCS	+= prlimit_test.c
 
+# syscalls/sched/setpriority.c and ioprio_set.c bring the two priority
+# setters, whose sanitisers and .vet_final user_priority_test.c runs.
+PARENT_SRCS	+= $(TOP)/syscalls/sched/setpriority.c \
+		   $(TOP)/syscalls/sched/ioprio_set.c
+FAKE_SRCS	+= user_priority_test.c
+
 # syscalls/signal/sigaction.c brings rt_sigaction's sanitiser, whose act
 # rt_sigaction_test.c reads at the kernel's offsets for each ABI.
 PARENT_SRCS	+= $(TOP)/syscalls/signal/sigaction.c

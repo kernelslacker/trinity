@@ -7,6 +7,7 @@
 #include "random.h"
 #include "rnd.h"
 #include "sanitise.h"
+#include "trinity.h"
 
 #ifndef IOPRIO_NR_LEVELS
 #define IOPRIO_NR_LEVELS	8
@@ -49,8 +50,15 @@
 #define IOPRIO_HINT_DEV_DURATION_LIMIT_7	7
 #endif
 
+/*
+ * No IOPRIO_WHO_USER: ioprio_set() (block/ioprio.c) applies it to every
+ * task of the uid, the operator's whole account in a non-root run (a lane
+ * child's uid 0 maps back to the same kuid) and every nobody process in a
+ * root run, and a same-uid caller may pick IOPRIO_CLASS_IDLE without a
+ * capability.  ioprio_get keeps it.
+ */
 static unsigned long ioprio_who[] = {
-	IOPRIO_WHO_PROCESS, IOPRIO_WHO_PGRP, IOPRIO_WHO_USER,
+	IOPRIO_WHO_PROCESS, IOPRIO_WHO_PGRP,
 };
 
 /*
@@ -168,8 +176,8 @@ static void sanitise_ioprio_set(struct syscallrecord *rec)
 	 * ioprio_who[] and rec->a2 (who) via ARG_PID.  Refine:
 	 *
 	 *   ~50% IOPRIO_WHO_PROCESS, who left to ARG_PID (self/child).
-	 *   ~30% IOPRIO_WHO_PGRP / IOPRIO_WHO_USER targeting our own
-	 *        pgrp / uid so the lookup actually finds a task we own.
+	 *   ~30% IOPRIO_WHO_PGRP targeting our own pgrp so the lookup
+	 *        actually finds a task we own.
 	 *   ~20% leave the framework's pick alone for the random tail.
 	 */
 	{
@@ -179,15 +187,24 @@ static void sanitise_ioprio_set(struct syscallrecord *rec)
 			rec->a1 = IOPRIO_WHO_PROCESS;
 			/* a2 (ARG_PID) already biased self/child by get_pid(). */
 		} else if (who_bucket < 8) {
-			if (RAND_BOOL()) {
-				rec->a1 = IOPRIO_WHO_PGRP;
-				rec->a2 = (unsigned long) getpgrp();
-			} else {
-				rec->a1 = IOPRIO_WHO_USER;
-				rec->a2 = (unsigned long) getuid();
-			}
+			rec->a1 = IOPRIO_WHO_PGRP;
+			rec->a2 = (unsigned long) getpgrp();
 		}
 	}
+}
+
+/*
+ * Chain substitution and a RedQueen pin can rewrite the which slot after
+ * the sanitiser: refuse IOPRIO_WHO_USER, read as the kernel's int.
+ */
+static int vet_final_ioprio_set(struct syscallrecord *rec,
+				const struct syscallentry *entry)
+{
+	if ((int) rec->a1 != IOPRIO_WHO_USER)
+		return 0;
+	outputerr("arg-coupling: %s rejected: IOPRIO_WHO_USER sets the I/O priority of every task of the uid\n",
+		  entry->name);
+	return -1;
 }
 
 struct syscallentry syscall_ioprio_set = {
@@ -197,6 +214,7 @@ struct syscallentry syscall_ioprio_set = {
 	.argname = { [0] = "which", [1] = "who", [2] = "ioprio" },
 	.arg_params[0].list = ARGLIST(ioprio_who),
 	.sanitise = sanitise_ioprio_set,
+	.vet_final = vet_final_ioprio_set,
 	.rettype = RET_ZERO_SUCCESS,
 	.group = GROUP_SCHED,
 	.flags = REEXEC_SANITISE_OK,

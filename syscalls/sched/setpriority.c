@@ -13,8 +13,16 @@
 #include "trinity.h"
 #include "pids.h"
 
+/*
+ * No PRIO_USER: setpriority() (kernel/sys.c) applies it to every task of
+ * the uid, the operator's whole account in a non-root run (a lane
+ * child's uid 0 maps back to the same kuid) and every nobody process in
+ * a root run, and a same-uid caller may raise a nice value without a
+ * capability, which it cannot lower back without CAP_SYS_NICE or room
+ * under RLIMIT_NICE.  getpriority keeps it.
+ */
 static unsigned long setpriority_which[] = {
-	PRIO_PROCESS, PRIO_PGRP, PRIO_USER,
+	PRIO_PROCESS, PRIO_PGRP,
 };
 
 /*
@@ -26,7 +34,6 @@ static unsigned long setpriority_which[] = {
  *
  *   PRIO_PROCESS -> 0 or our own pid (always live).
  *   PRIO_PGRP    -> 0 or our own pgrp.
- *   PRIO_USER    -> 0 or our own uid.
  *
  * niceval stays in -20..19 most of the time so the can_nice() /
  * security_task_setnice() check runs against a clamped value; a small
@@ -51,12 +58,6 @@ static void sanitise_setpriority(struct syscallrecord *rec)
 				rec->a2 = 0;
 			else
 				rec->a2 = (unsigned long) getpgrp();
-			break;
-		case PRIO_USER:
-			if (RAND_BOOL())
-				rec->a2 = 0;
-			else
-				rec->a2 = (unsigned long) getuid();
 			break;
 		default:
 			/* framework pick fell outside the curated list (rare). */
@@ -135,6 +136,21 @@ static void post_setpriority(struct syscallrecord *rec)
 	}
 }
 
+/*
+ * Chain substitution and a RedQueen pin can rewrite the which slot after
+ * the sanitiser, turning a PRIO_PROCESS call built with who 0 into one
+ * for the uid: refuse PRIO_USER, read as the kernel's int.
+ */
+static int vet_final_setpriority(struct syscallrecord *rec,
+				 const struct syscallentry *entry)
+{
+	if ((int) rec->a1 != PRIO_USER)
+		return 0;
+	outputerr("arg-coupling: %s rejected: PRIO_USER sets the nice value of every task of the uid\n",
+		  entry->name);
+	return -1;
+}
+
 struct syscallentry syscall_setpriority = {
 	.name = "setpriority",
 	.num_args = 3,
@@ -142,6 +158,7 @@ struct syscallentry syscall_setpriority = {
 	.argname = { [0] = "which", [1] = "who", [2] = "niceval" },
 	.arg_params[0].list = ARGLIST(setpriority_which),
 	.sanitise = sanitise_setpriority,
+	.vet_final = vet_final_setpriority,
 	.post = post_setpriority,
 	.group = GROUP_SCHED,
 	.rettype = RET_ZERO_SUCCESS,
