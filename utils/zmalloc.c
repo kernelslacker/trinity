@@ -40,8 +40,7 @@ done:
  * __zmalloc() must be used at sites whose allocations are released
  * via direct free() (process-lifetime / per-child tables / error-path
  * fallbacks); registering those would leave stale entries in the ring
- * that a fuzzed value can match against -- the bug Option B of the
- * 2026-05-19 alloc-tracking audit narrows the tracker to avoid.
+ * that a fuzzed value can match against.
  */
 void * __zmalloc_tracked(size_t size, const char *func)
 {

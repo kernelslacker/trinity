@@ -82,12 +82,10 @@ static bool is_fd_type(enum objecttype type)
  * captures still name the real caller of add_object() rather than
  * this helper's frame.
  *
- * is_fd / fd are hoisted by add_object() from a single is_fd_type()
- * + fd_from_object() pair at function entry and threaded through to
- * here (and onward into the grow / publish helpers) so the same
- * inputs aren't re-resolved 3-4x per fd-returning syscall.  Pure
- * CSE -- the obj's fd union member is not written by any add_object
- * path, so any later re-read would return identical bytes.
+ * is_fd / fd are add_object()'s one is_fd_type() / fd_from_object()
+ * resolution, passed on to here and to the grow / publish helpers:
+ * no add_object() path writes the obj's fd member, so they stay
+ * current throughout.
  *
  * Returns true if the obj was rejected (release_obj already
  * called -- add_object() must return immediately); false if

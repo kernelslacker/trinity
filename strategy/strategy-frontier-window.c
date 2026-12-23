@@ -24,11 +24,11 @@ static unsigned long frontier_rotate_nr(unsigned int nr, unsigned int abi,
 	unsigned int ctx;
 	bool cool_this_nr = false;
 
-	/* F4(X) per-nr cooldown predicate.  Reuses the F3 per-syscall
-	 * LIVE-regime miss-streak (frontier_live_miss_streak_per_syscall
+	/* Per-nr cooldown predicate on the per-syscall LIVE-regime miss
+	 * streak (frontier_live_miss_streak_per_syscall
 	 * -- bumped strictly after a zero-edge LIVE-regime pick at the
 	 * random_syscall_step attribution path, reset on any productive
-	 * event via the existing frontier_record_new_edge() /
+	 * event via the frontier_record_new_edge() /
 	 * frontier_record_transition_edge() hooks): when the streak has
 	 * crossed FRONTIER_LIVE_MISS_COOLDOWN this nr is a wall-mover
 	 * candidate, and the halving step below drives its cached sum
@@ -74,8 +74,8 @@ static unsigned long frontier_rotate_nr(unsigned int nr, unsigned int abi,
 			&shm->frontier_history[nr][ctx][abi][next],
 			0U, __ATOMIC_RELAXED);
 
-		/* F4(X) halves the ring itself, not just the cached
-		 * sum: the sum is the ring's, and a sum halved alone
+		/* The cooldown halves the ring itself, not just the
+		 * cached sum: the sum is the ring's, and a sum halved alone
 		 * has later rotations subtract slots it no longer
 		 * holds, clamping it to zero and wiping fresh edges.
 		 * Each live slot gives up half of what it held when

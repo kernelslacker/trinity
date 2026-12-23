@@ -711,12 +711,8 @@ void child_process(struct childdata *child, int childno)
 			set_seed(child);
 		}
 
-		/* Two back-to-back callsites below (periodic_work and the
-		 * iter-start clock_gettime refresh) share the same 16-iter
-		 * cadence.  Compute the predicate once and reuse, mirroring
-		 * the use_dedicated_op / have_kcov hoists at the top of
-		 * child_process(); saves 1 mask + 1 compare + 1 branch on
-		 * every iter, not just the 5% alt-op path. */
+		/* periodic_work and the iter-start clock refresh below share
+		 * the 16-iter cadence. */
 		const bool tick16 = ((child->op_nr & 15) == 0);
 
 		if (tick16) {
@@ -769,14 +765,8 @@ void child_process(struct childdata *child, int childno)
 		const enum child_op_type op = child->op_type;
 		const bool valid_op = ((int) op >= 0 && op < NR_CHILD_OP_TYPES);
 
-		/* The alt-op predicate is read three times below (alarm arm,
-		 * watch_taint compute, alarm disarm + op_count bump) and the
-		 * op_type field cannot change inside the iter body once
-		 * stamped above.  Hoist into a single bool, mirroring the
-		 * tick16 / use_dedicated_op / have_kcov hoists already in
-		 * this loop; saves 2 loads + 2 compares per iter.  Folded in
-		 * valid_op so a corrupted op_type both stays out of dispatch
-		 * and out of the alt-op-only stats paths below. */
+		/* Folds in valid_op, so a corrupted op_type stays out of both
+		 * dispatch and the alt-op-only stats paths below. */
 		const bool is_alt_op = valid_op && (op != CHILD_OP_SYSCALL);
 
 		/* SHADOW-ONLY topology-pair latch.
