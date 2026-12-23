@@ -293,36 +293,47 @@ void sanity_check_tables(void)
 	sanity_check(syscalls, max_nr_syscalls);
 }
 
+/*
+ * Split the @32 or @64 a -c or -x name may end in off the name.  *arg_name
+ * is the bare name: @arg itself when it has no suffix, else a copy for
+ * clear_check_user_specified_arch() to free.  A suffix narrows
+ * *only_64bit and *only_32bit to its width, and both are left alone without
+ * one.  The uniarch caller passes NULL for both, as it has one table, and
+ * gets the suffix stripped and its width ignored.  An empty name or any
+ * other suffix exits.  A comma is no suffix: apply_syscall_csv() has already
+ * split a list at its commas.
+ */
 void check_user_specified_arch(const char *arg, char **arg_name, bool *only_64bit, bool *only_32bit)
 {
-	//Check if the arch is specified
-	const char *arg_arch = strstr(arg,",");
+	const char *at = strchr(arg, '@');
+	bool is32;
 
-	if (arg_arch  != NULL) {
-		unsigned long size = 0;
-
-		size = (unsigned long)arg_arch - (unsigned long)arg;
-		*arg_name = malloc(size + 1);
-		if (*arg_name == NULL)
-			exit(EXIT_FAILURE);
-		(*arg_name)[size] = 0;
-		memcpy(*arg_name, arg, size);
-
-		//identify architecture
-		if ((only_64bit != NULL) && (only_32bit != NULL)) {
-			if ((strcmp(arg_arch + 1, "64") == 0)) {
-				*only_64bit = true;
-				*only_32bit = false;
-			} else if ((strcmp(arg_arch + 1,"32") == 0)) {
-				*only_64bit = false;
-				*only_32bit = true;
-			} else {
-				outputerr("Unknown bit width (%s). Choose 32, or 64.\n", arg);
-				exit(EXIT_FAILURE);
-			}
-		}
-	} else {
+	if (at == NULL) {
 		*arg_name = (char*)arg;//castaway const.
+		return;
+	}
+
+	if (at == arg) {
+		outputerr("Empty syscall name in (%s).\n", arg);
+		exit(EXIT_FAILURE);
+	}
+
+	if (strcmp(at + 1, "32") == 0) {
+		is32 = true;
+	} else if (strcmp(at + 1, "64") == 0) {
+		is32 = false;
+	} else {
+		outputerr("Unknown bit width (%s). Choose 32, or 64.\n", arg);
+		exit(EXIT_FAILURE);
+	}
+
+	*arg_name = strndup(arg, (size_t)(at - arg));
+	if (*arg_name == NULL)
+		exit(EXIT_FAILURE);
+
+	if (only_64bit != NULL && only_32bit != NULL) {
+		*only_64bit = !is32;
+		*only_32bit = is32;
 	}
 }
 

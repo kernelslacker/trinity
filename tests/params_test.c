@@ -2,9 +2,10 @@
  * The command line (main/params/): every option the getopt tables name
  * is claimed by a parser, the values the scalar options take and refuse,
  * the --epoch-timeout/--max-runtime interlock, -C against the child
- * budgets, and the defaults the clamp_default_*() helpers derive.  Each
- * case runs in a forked child, since the parser exits on bad input and
- * keeps state of its own (getopt's, and the epoch-timeout latch).
+ * budgets, the @32 and @64 a -c or -x name may end in, and the defaults the
+ * clamp_default_*() helpers derive.  Each case runs in a forked child,
+ * since the parser exits on bad input and keeps state of its own
+ * (getopt's, and the epoch-timeout latch).
  */
 
 #include <errno.h>
@@ -36,6 +37,7 @@
 #include "taint.h"		/* process_taint_arg */
 #include "trinity.h"		/* progname, max_files_rlimit, MAX_LOGLEVEL */
 #include "utils.h"		/* waitpid_eintr */
+#include "utils-macros.h"	/* ARRAY_SIZE */
 
 /* ---------- What parse_args() reaches that test-bin does not link ---- */
 
@@ -86,15 +88,6 @@ void toggle_syscall_biarch(const char *arg, bool state)
 	(void)state;
 }
 
-void toggle_syscall_n(int calln, bool state, const char *arg,
-		      const char *arg_name)
-{
-	(void)calln;
-	(void)state;
-	(void)arg;
-	(void)arg_name;
-}
-
 /* ---------- exit() in a case's child ---------------------------------- */
 
 /*
@@ -138,10 +131,30 @@ struct outcome {
 	unsigned char verbosity;
 	unsigned long writer_watch_addr;
 	enum race_customer_id race_customer;
+	char syscall_name[16];	/* what check_user_specified_arch() left */
+	bool name_is_arg;
+	bool only_64bit;
+	bool only_32bit;
+	unsigned int nr_toggled;	/* what a -c or -x list toggled */
+	char toggled[4][16];
 };
 
 static struct outcome *out;	/* MAP_SHARED: the child fills it in */
 static char err[4096];		/* what the child wrote to stderr */
+
+/* What a -c or -x list reaches in a uniarch table: "+name" for a syscall
+ * it enables, "-name" for one it excludes, in order. */
+void toggle_syscall_n(int calln, bool state, const char *arg,
+		      const char *arg_name)
+{
+	(void)calln;
+	(void)arg;
+	if (out->nr_toggled < ARRAY_SIZE(out->toggled))
+		snprintf(out->toggled[out->nr_toggled],
+			 sizeof(out->toggled[0]), "%c%s",
+			 state ? '+' : '-', arg_name);
+	out->nr_toggled++;
+}
 
 /* parse_args()'s arguments after argv[0], and the limits it runs under
  * (RLIM_INFINITY for none). */
@@ -350,6 +363,119 @@ static void params_fail(const char *what, unsigned int line)
 		if (!(cond)) \
 			params_fail(#cond, __LINE__); \
 	} while (0)
+
+/* ---------- The syscall names -c and -x take -------------------------- */
+
+static struct syscallentry fake_read = { .name = "read" };
+static struct syscallentry fake_write = { .name = "write" };
+static const struct syscalltable fake_table[] = {
+	{ .entry = &fake_read }, { .entry = &fake_write },
+};
+
+static const char *case_name;
+static bool case_uniarch;
+static int case_opt;
+
+/* check_user_specified_arch() on case_name, as the biarch caller asks it,
+ * both widths allowed to start with, or as the uniarch one, with no width
+ * to narrow. */
+static void call_split_name(void)
+{
+	char *name = NULL;
+	bool only_64bit = true;
+	bool only_32bit = true;
+
+	if (case_uniarch)
+		check_user_specified_arch(case_name, &name, NULL, NULL);
+	else
+		check_user_specified_arch(case_name, &name, &only_64bit,
+					  &only_32bit);
+	snprintf(out->syscall_name, sizeof(out->syscall_name), "%s", name);
+	out->name_is_arg = name == case_name;
+	out->only_64bit = only_64bit;
+	out->only_32bit = only_32bit;
+	clear_check_user_specified_arch(case_name, &name);
+}
+
+/* -c or -x, case_opt, over a uniarch table of read and write. */
+static void call_select(void)
+{
+	biarch = false;
+	syscalls = fake_table;
+	max_nr_syscalls = ARRAY_SIZE(fake_table);
+	if (!parse_selection_options(case_opt, NULL, (char *)case_name))
+		_exit(126);
+}
+
+/* @name goes through check_user_specified_arch() and comes back. */
+static bool splits(const char *name, bool uniarch)
+{
+	case_name = name;
+	case_uniarch = uniarch;
+	return run_case(call_split_name) == 0 && out->returned;
+}
+
+/* ...or is refused with EXIT_FAILURE, saying @why. */
+static bool split_refused(const char *name, bool uniarch, const char *why)
+{
+	case_name = name;
+	case_uniarch = uniarch;
+	return run_case(call_split_name) == EXIT_FAILURE &&
+	       strstr(err, why) != NULL;
+}
+
+/* The -c or -x list @list reaches the table. */
+static bool selects(int opt, const char *list)
+{
+	case_opt = opt;
+	case_name = list;
+	return run_case(call_select) == 0 && out->returned;
+}
+
+static void check_syscall_name_widths(void)
+{
+	/* A bare name comes back whole, with both widths allowed. */
+	PARAMS_CHECK(splits("read", false) &&
+		     strcmp(out->syscall_name, "read") == 0 &&
+		     out->name_is_arg && out->only_64bit && out->only_32bit);
+
+	/* A suffix narrows to its width, and the name loses it. */
+	PARAMS_CHECK(splits("read@32", false) &&
+		     strcmp(out->syscall_name, "read") == 0 &&
+		     !out->name_is_arg && out->only_32bit && !out->only_64bit);
+	PARAMS_CHECK(splits("read@64", false) &&
+		     strcmp(out->syscall_name, "read") == 0 &&
+		     !out->name_is_arg && out->only_64bit && !out->only_32bit);
+
+	/* The uniarch caller has the suffix stripped and its width ignored. */
+	PARAMS_CHECK(splits("read@32", true) &&
+		     strcmp(out->syscall_name, "read") == 0);
+	PARAMS_CHECK(splits("read@64", true) &&
+		     strcmp(out->syscall_name, "read") == 0);
+
+	/* apply_syscall_csv() has split a list at its commas, so one never
+	 * reaches here as a suffix: it is part of a name no table holds. */
+	PARAMS_CHECK(splits("read,32", false) &&
+		     strcmp(out->syscall_name, "read,32") == 0 &&
+		     out->name_is_arg && out->only_64bit && out->only_32bit);
+
+	/* Anything else after the @, or no name before it, is refused. */
+	PARAMS_CHECK(split_refused("read@16", false, "Unknown bit width"));
+	PARAMS_CHECK(split_refused("read@", false, "Unknown bit width"));
+	PARAMS_CHECK(split_refused("read@32@64", false, "Unknown bit width"));
+	PARAMS_CHECK(split_refused("read@16", true, "Unknown bit width"));
+	PARAMS_CHECK(split_refused("@32", false, "Empty syscall name"));
+	PARAMS_CHECK(split_refused("@32", true, "Empty syscall name"));
+
+	/* A list is split at its commas and each name its own suffix. */
+	PARAMS_CHECK(selects('c', "read@32,write@64,read") &&
+		     out->nr_toggled == 3 &&
+		     strcmp(out->toggled[0], "+read") == 0 &&
+		     strcmp(out->toggled[1], "+write") == 0 &&
+		     strcmp(out->toggled[2], "+read") == 0);
+	PARAMS_CHECK(selects('x', "write@64") && out->nr_toggled == 1 &&
+		     strcmp(out->toggled[0], "-write") == 0);
+}
 
 /* ---------- The option tables ----------------------------------------- */
 
@@ -705,6 +831,7 @@ void params_self_check(void)
 	check_taint_notice();
 	check_children_cap();
 	check_line_shape();
+	check_syscall_name_widths();
 	check_clamped_defaults();
 
 	munmap(out, sizeof(*out));

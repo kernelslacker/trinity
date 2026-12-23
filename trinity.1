@@ -71,7 +71,8 @@ Enable debug
 
 .TP
 \fI\-\-exclude \-x\fP
-Don't call a specific syscall
+Don't call a specific syscall, named as for \-c, with the same optional @32 or
+@64.
 
 .TP
 \fI\-\-enable\-fds or \-\-disable\-fds\fp
@@ -123,7 +124,7 @@ Path to victim files.
 .TP
 \fI\-c# @\fP
 Target specific syscall, takes syscall name as parameter and optionally 32 or
-64 as bit\-width. Default is both.
+64 as bit\-width, after an @ (read@32). Default is both.
 
 .TP
 \fI\-N#\fP
