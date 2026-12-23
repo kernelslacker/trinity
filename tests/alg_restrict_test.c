@@ -150,6 +150,12 @@ ssize_t __wrap_recvmsg(int fd, struct msghdr *msg, int flags)
 	return -1;
 }
 
+/*
+ * A setsockopt() another suite answers: it sets this while it runs the code
+ * that makes the call, and the hook returns 0 or -errno for it.
+ */
+int (*fake_setsockopt)(int fd, int level, int optname);
+
 int __real_setsockopt(int fd, int level, int optname, const void *optval,
 		      socklen_t optlen);
 int __wrap_setsockopt(int fd, int level, int optname, const void *optval,
@@ -157,6 +163,15 @@ int __wrap_setsockopt(int fd, int level, int optname, const void *optval,
 int __wrap_setsockopt(int fd, int level, int optname, const void *optval,
 		      socklen_t optlen)
 {
+	if (fake_setsockopt != NULL) {
+		int ret = fake_setsockopt(fd, level, optname);
+
+		if (ret < 0) {
+			errno = -ret;
+			return -1;
+		}
+		return ret;
+	}
 	if (!capture_bind)
 		return __real_setsockopt(fd, level, optname, optval, optlen);
 	if (level == SOL_ALG && optname == ALG_SET_KEY) {

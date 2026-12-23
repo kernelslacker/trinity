@@ -4,6 +4,9 @@
  * ticks.  Every probe is built to fail on a cap-dropped child and never
  * retries the privileged action.  The bpf, mount and capget probes use
  * bare syscall(__NR_*) so --exclude=<syscall> cannot skip the oracle.
+ * Once a seccomp filter of the child's own is in (seccomp_own_filter), it
+ * can fail a probe with its ERRNO data or ENOSYS, so only a success counts:
+ * no action bpf_gen_seccomp() builds is an ERRNO of 0, the one forgery.
  */
 
 #include <errno.h>
@@ -23,6 +26,7 @@
 #endif
 
 #include "child-internal.h"
+#include "net.h"	/* seccomp_own_filter */
 #include "random.h"
 #include "shm.h"
 #include "trinity.h"
@@ -147,8 +151,8 @@ static void capdrop_probe_bpf(void)
 	}
 
 	/* ENOSYS = no BPF in this kernel; not a cap-drop regression. */
-	if (saved_errno == ENOSYS || saved_errno == EPERM ||
-	    saved_errno == EACCES)
+	if (seccomp_own_filter || saved_errno == ENOSYS ||
+	    saved_errno == EPERM || saved_errno == EACCES)
 		return;
 
 	output(0,
@@ -186,7 +190,8 @@ static void capdrop_probe_mount(void)
 		return;
 	}
 
-	if (saved_errno == EPERM || saved_errno == EACCES)
+	if (seccomp_own_filter || saved_errno == EPERM ||
+	    saved_errno == EACCES)
 		return;
 
 	output(0,
@@ -232,7 +237,8 @@ static void capdrop_probe_net_admin(void)
 		return;
 	}
 
-	if (saved_errno == EPERM || saved_errno == EACCES)
+	if (seccomp_own_filter || saved_errno == EPERM ||
+	    saved_errno == EACCES)
 		return;
 
 	output(0,

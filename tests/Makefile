@@ -1465,6 +1465,12 @@ FAKE_SRCS	+= keyctl_test.c
 PARENT_SRCS	+= $(TOP)/syscalls/process/setrlimit.c
 FAKE_SRCS	+= prlimit_test.c
 
+# child/child-capdrop-oracle.c brings the cap-drop oracle, whose probes
+# capdrop_oracle_test.c answers through landlock_test.c's syscall() seam
+# and alg_restrict_test.c's setsockopt() one.
+PARENT_SRCS	+= $(TOP)/child/child-capdrop-oracle.c
+FAKE_SRCS	+= capdrop_oracle_test.c
+
 # syscalls/sched/setpriority.c and ioprio_set.c bring the two priority
 # setters, whose sanitisers and .vet_final user_priority_test.c runs.
 PARENT_SRCS	+= $(TOP)/syscalls/sched/setpriority.c \

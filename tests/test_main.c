@@ -152,6 +152,7 @@ void futex_self_check(void);
 void keyctl_self_check(void);
 void prlimit_self_check(void);
 void user_priority_self_check(void);
+void capdrop_oracle_self_check(void);
 void rt_sigaction_self_check(void);
 void sigaltstack_self_check(void);
 void chain_bias_self_check(void);
@@ -946,6 +947,11 @@ int main(int argc, char **argv)
 	printf("  user_priority_self_check ... ");
 	fflush(stdout);
 	user_priority_self_check();
+	printf("OK\n");
+
+	printf("  capdrop_oracle_self_check ... ");
+	fflush(stdout);
+	capdrop_oracle_self_check();
 	printf("OK\n");
 
 	printf("  rt_sigaction_self_check ... ");
