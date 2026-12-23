@@ -294,10 +294,26 @@ void vt_sanitise_tioc(struct syscallrecord *rec)
 		break;
 #endif
 
+	/*
+	 * tiocsetd() hands the int to tty_set_ldisc(), whose tty_ldisc_get()
+	 * answers -EINVAL outside N_TTY to NR_LDISCS - 1, which a random int
+	 * is almost never in.  Name a discipline the kernel has seven times
+	 * in eight, and keep a random number for the refusal.
+	 */
+	case TIOCSETD: {
+		int *p = get_writable_struct(sizeof(int));
+
+		if (p) {
+			*p = ONE_IN(8) ? (int) rnd_u32() :
+					 (int) RAND_ARRAY(n_ldisc_vals);
+			rec->a3 = (unsigned long) p;
+		}
+		break;
+	}
+
 	case TIOCSPTLCK:
 	case TIOCSSOFTCAR:
 	case TIOCPKT:
-	case TIOCSETD:
 	case FIONBIO:
 	case FIOASYNC:
 	case TIOCMIWAIT: {

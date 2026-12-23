@@ -1,13 +1,18 @@
 /*
- * Self-check for the vt group's termio and TIOCSIG args (ioctls/vt-tioc.c),
- * held to what the tty layer reads: TCGETA and the TCSETA family copy a
- * struct termio (user_termio_to_kernel_termios(), drivers/tty/tty_ioctl.c),
- * and TIOCSIG takes its signal as the arg value, which pty_signal()
- * (drivers/tty/pty.c) sends to the other side's foreground process group.
+ * Self-check for the vt group's termio, TIOCSIG and TIOCSETD args
+ * (ioctls/vt-tioc.c), held to what the tty layer reads: TCGETA and the
+ * TCSETA family copy a struct termio (user_termio_to_kernel_termios(),
+ * drivers/tty/tty_ioctl.c), TIOCSIG takes its signal as the arg value, which
+ * pty_signal() (drivers/tty/pty.c) sends to the other side's foreground
+ * process group, and TIOCSETD hands the int behind its arg to
+ * tty_set_ldisc(), whose tty_ldisc_get() answers -EINVAL to a number
+ * outside N_TTY to NR_LDISCS - 1.
  */
 
 #include <signal.h>
+#include <stdio.h>
 #include <string.h>
+#include <linux/tty.h>		/* N_TTY, NR_LDISCS */
 #include <sys/ioctl.h>		/* struct termio, TC* and TIOC* */
 #include <termios.h>		/* CREAD */
 
@@ -83,6 +88,37 @@ static void tiocsig_sends_a_signal_children_ignore(void)
 		BUG("vt: TIOCSIG does not send both SIGINT and SIGTSTP");
 }
 
+/* The discipline TIOCSETD's int names is one the kernel has seven calls in
+ * eight, and the eighth is random, to keep the refusal live.  The valid
+ * ones are drawn from the whole of the table, not from a few of it. */
+static void tiocsetd_names_a_discipline(void)
+{
+	unsigned int i, valid = 0;
+	unsigned long long seen = 0;
+
+	for (i = 0; i < ROUNDS; i++) {
+		unsigned long arg = vt_arg(TIOCSETD);
+		int disc;
+
+		if (arg == FAKE_IOCTL_JUNK_ARG ||
+		    !range_in_writable_pool(arg, sizeof(disc)))
+			BUG("vt: TIOCSETD's arg is not a pointer to an int");
+		memcpy(&disc, (const void *) arg, sizeof(disc));
+		if (disc >= N_TTY && disc < NR_LDISCS) {
+			valid++;
+			seen |= 1ULL << disc;
+		}
+	}
+	if (valid < ROUNDS * 84 / 100 || valid > ROUNDS * 91 / 100) {
+		fprintf(stderr, "vt: %u of %d TIOCSETD draws name a discipline\n",
+			valid, ROUNDS);
+		BUG("vt: TIOCSETD does not name a discipline the kernel has seven times in eight");
+	}
+	/* N_TTY to N_HCI are sixteen numbers every header has. */
+	if (__builtin_popcountll(seen) < 16)
+		BUG("vt: TIOCSETD draws few of the disciplines");
+}
+
 void vt_ioctl_self_check(void);
 void vt_ioctl_self_check(void)
 {
@@ -93,4 +129,5 @@ void vt_ioctl_self_check(void)
 		writable_pool_init();
 	termio_sets_read_a_termio();
 	tiocsig_sends_a_signal_children_ignore();
+	tiocsetd_names_a_discipline();
 }
