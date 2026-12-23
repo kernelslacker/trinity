@@ -1605,6 +1605,55 @@ static void mtd_emulated_devices_are_named_by_sysfs(void)
 	rmdir(dir);
 }
 
+/*
+ * mtdchar_ioctl() reads an int for OTPSELECT and takes MTD_OTP_OFF,
+ * MTD_OTP_FACTORY or MTD_OTP_USER, anything else being -EINVAL, and it
+ * copies up to 4096 bytes of region info to the arg of OTPGETREGIONINFO,
+ * though the request encodes one struct otp_info, so the buffer has to
+ * hold them.
+ */
+#define MTDCHAR_OTP_INFO_MAX	4096
+
+static void mtd_otp_requests_take_what_the_kernel_reads(void)
+{
+	static struct syscallrecord rec;
+	const struct ioctl_group *grp = fake_ioctl_group("mtd");
+	unsigned int seen[MTD_OTP_USER + 1] = { 0 };
+	unsigned int i;
+
+	if (grp == NULL)
+		BUG("ioctl args: the mtd group is not linked");
+
+	for (i = 0; i < ROUNDS; i++) {
+		int mode;
+
+		memset(&rec, 0, sizeof(rec));
+		fake_ioctl_request = OTPSELECT;
+		grp->sanitise(grp, &rec);
+		if (rec.a3 == FAKE_IOCTL_JUNK_ARG)
+			BUG("ioctl args: OTPSELECT got no int");
+		memcpy(&mode, (const void *) rec.a3, sizeof(mode));
+		if (mode < MTD_OTP_OFF || mode > MTD_OTP_USER)
+			BUG("ioctl args: OTPSELECT names a mode the kernel refuses");
+		seen[mode]++;
+	}
+	for (i = 0; i < ARRAY_SIZE(seen); i++) {
+		if (seen[i] == 0) {
+			fprintf(stderr, "mode %u\n", i);
+			BUG("ioctl args: OTPSELECT never draws an OTP mode");
+		}
+	}
+
+	for (i = 0; i < ROUNDS; i++) {
+		memset(&rec, 0, sizeof(rec));
+		fake_ioctl_request = OTPGETREGIONINFO;
+		grp->sanitise(grp, &rec);
+		if (rec.a3 == FAKE_IOCTL_JUNK_ARG ||
+		    reserved_after((const void *) rec.a3) < MTDCHAR_OTP_INFO_MAX)
+			BUG("ioctl args: OTPGETREGIONINFO gets less than the 4096 bytes the kernel copies out");
+	}
+}
+
 void ioctl_args_self_check(void);
 void ioctl_args_self_check(void)
 {
@@ -1637,4 +1686,5 @@ void ioctl_args_self_check(void)
 	epoll_params_pass_the_checks();
 	mtd_writes_go_only_to_an_emulated_device();
 	mtd_emulated_devices_are_named_by_sysfs();
+	mtd_otp_requests_take_what_the_kernel_reads();
 }

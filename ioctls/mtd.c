@@ -136,6 +136,9 @@ static bool mtd_fd_emulated(int fd)
 	       mtd_dev_is_emulated("/sys/class/mtd", st.st_rdev);
 }
 
+/* The bytes mtdchar_ioctl() copies out for OTPGETREGIONINFO at most. */
+#define MTD_OTP_REGION_INFO_MAX	4096
+
 static void sanitise_erase_info_user(struct syscallrecord *rec)
 {
 	struct erase_info_user *eiu;
@@ -333,10 +336,21 @@ static void mtd_sanitise(const struct ioctl_group *grp, struct syscallrecord *re
 		sanitise_region_info_user(rec);
 		break;
 
-	case OTPGETREGIONINFO:
 	case OTPLOCK:
 		sanitise_otp_info(rec);
 		break;
+
+	case OTPGETREGIONINFO: {
+		/* mtdchar_ioctl() copies up to 4096 bytes of region info out,
+		 * whatever size the request encodes. */
+		void *info = get_writable_struct(MTD_OTP_REGION_INFO_MAX);
+
+		if (info) {
+			memset(info, 0, MTD_OTP_REGION_INFO_MAX);
+			rec->a3 = (unsigned long) info;
+		}
+		break;
+	}
 
 #ifdef MEMWRITE
 	case MEMWRITE:
@@ -393,11 +407,20 @@ static void mtd_sanitise(const struct ioctl_group *grp, struct syscallrecord *re
 	}
 
 	case MEMGETREGIONCOUNT:
-	case OTPSELECT:
 	case OTPGETREGIONCOUNT: {
 		int *p = (int *) get_writable_struct(sizeof(int));
 		if (p)
 			rec->a3 = (unsigned long) p;
+		break;
+	}
+
+	case OTPSELECT: {
+		int *mode = (int *) get_writable_struct(sizeof(int));
+
+		if (mode) {
+			*mode = rnd_modulo_u32(MTD_OTP_USER + 1);
+			rec->a3 = (unsigned long) mode;
+		}
 		break;
 	}
 
