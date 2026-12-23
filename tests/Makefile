@@ -904,6 +904,15 @@ PARENT_SRCS	+= $(TOP)/fds/sparse-files.c \
 		   $(TOP)/fds/pagecache.c
 FAKE_SRCS	+= planted_name_test.c
 
+# fds/scratch_block.c brings the scratch block pool's provider, which
+# registers itself at load time.  scratch_block_test.c runs its root's
+# create and a slot's image over a tmp dir of its own, with a symlink and
+# another uid's dir under the root's name; the loop and mount steps are
+# not reached.  Same section-per-function treatment as the parent TUs
+# above.
+PARENT_SRCS	+= $(TOP)/fds/scratch_block.c
+FAKE_SRCS	+= scratch_block_test.c
+
 # syscalls/fs/lseek.c and llseek.c bring syscall_lseek and syscall_llseek,
 # whose sanitisers seek_sanitise_test.c runs over a fake sparse-file pool
 # holding one file.  Same section-per-function treatment as the parent TUs

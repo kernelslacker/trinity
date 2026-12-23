@@ -40,8 +40,9 @@
 #define DEEP_LEVELS	(PATH_MAX / (DEEP_NAME_LEN + 1) + 2)
 
 /* geteuid() stand-in: the real call unless a case sets a uid other than
- * ours, under which a canary/ we made is another uid's. */
-static uid_t fake_euid = (uid_t) -1;
+ * ours, under which a canary/ we made is another uid's.  scratch_block_test.c
+ * sets it for the scratch-block/ it makes. */
+uid_t fake_euid = (uid_t) -1;
 
 uid_t __real_geteuid(void);
 uid_t __wrap_geteuid(void);

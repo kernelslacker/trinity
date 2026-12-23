@@ -55,11 +55,14 @@
  * statics rather than in shm so child wild-writes cannot redirect
  * teardown into an attacker-chosen path (mirror
  * utils/self_cgroup_setup.c's cg_workload, cg_workload_fd handling).
+ * Every step under the scratch root goes through scratch_root_fd, not
+ * scratch_root_abs, which only names the mount points children see.
  * The published view children read lives in
  * shm->isolation.scratch_block[]; teardown reads only scratch_owned[],
  * the parent's record of the scratch_owned_count entries it published.
  */
 static char scratch_root_abs[PATH_MAX];
+static int scratch_root_fd = -1;
 static int loopctl_fd = -1;
 static bool scratch_block_atexit_armed;
 static struct scratch_block_entry scratch_owned[SCRATCH_BLOCK_MAX];
@@ -114,20 +117,47 @@ static bool run_mkfs_ext4(const char *dev_path)
  * change_tmp_dir() left us in) and capture its absolute path so the
  * atexit teardown can re-resolve paths even if a child's fuzzed
  * chdir() raced.  Children never run cleanup, but defense-in-depth.
+ *
+ * tmp/ is 0777 without the sticky bit, so anyone can have left a symlink
+ * under the name, or rename the directory aside later and plant one, and
+ * a root parent would create, mount on and unlink files wherever it
+ * leads.  The root is taken only as a directory the euid owns, opened
+ * without following a symlink, and every later step goes through that
+ * fd: a rename after this point moves what the name leads to, not what
+ * the fd holds.
  */
-static bool scratch_root_create(void)
+bool scratch_root_create(void);
+bool scratch_root_create(void)
 {
 	char cwd[PATH_MAX];
+	struct stat st;
 
 	if (mkdir(SCRATCH_ROOT_BASENAME, 0755) != 0 && errno != EEXIST)
 		return false;
+
+	if (scratch_root_fd >= 0)
+		close(scratch_root_fd);
+	scratch_root_fd = open(SCRATCH_ROOT_BASENAME,
+			       O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (scratch_root_fd < 0 || fstat(scratch_root_fd, &st) != 0 ||
+	    st.st_uid != geteuid()) {
+		output(0, "scratch_block: %s is not a directory we own\n",
+		       SCRATCH_ROOT_BASENAME);
+		goto fail;
+	}
 	if (getcwd(cwd, sizeof(cwd)) == NULL)
-		return false;
+		goto fail;
 	if ((size_t)snprintf(scratch_root_abs, sizeof(scratch_root_abs),
 			     "%s/%s", cwd, SCRATCH_ROOT_BASENAME) >=
 	    sizeof(scratch_root_abs))
-		return false;
+		goto fail;
 	return true;
+
+fail:
+	if (scratch_root_fd >= 0)
+		close(scratch_root_fd);
+	scratch_root_fd = -1;
+	return false;
 }
 
 /*
@@ -159,12 +189,25 @@ static bool scratch_format_path(char *out, size_t len,
 static void scratch_entry_release(unsigned int idx)
 {
 	struct scratch_block_entry *own = &scratch_owned[idx];
+	char name[16];
 
 	if (own->mount_path[0] != '\0') {
-		/* MNT_DETACH so a still-busy mount unmounts asynchronously
-		 * instead of failing the teardown chain. */
-		(void)umount2(own->mount_path, MNT_DETACH);
-		(void)rmdir(own->mount_path);
+		char mnt_proc[32];
+		int mnt_fd;
+
+		snprintf(name, sizeof(name), "mnt%u", idx);
+		mnt_fd = openat(scratch_root_fd, name,
+				O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+		if (mnt_fd >= 0) {
+			snprintf(mnt_proc, sizeof(mnt_proc), "/proc/self/fd/%d",
+				 mnt_fd);
+			/* MNT_DETACH so a still-busy mount unmounts
+			 * asynchronously instead of failing the teardown
+			 * chain. */
+			(void)umount2(mnt_proc, MNT_DETACH);
+			close(mnt_fd);
+		}
+		(void)unlinkat(scratch_root_fd, name, AT_REMOVEDIR);
 		own->mount_path[0] = '\0';
 	}
 	if (own->loop_fd >= 0) {
@@ -173,11 +216,8 @@ static void scratch_entry_release(unsigned int idx)
 		own->loop_fd = -1;
 	}
 	if (own->loop_num >= 0) {
-		char img_path[PATH_MAX];
-
-		if (scratch_format_path(img_path, sizeof(img_path),
-					"img%u", idx))
-			(void)unlink(img_path);
+		snprintf(name, sizeof(name), "img%u", idx);
+		(void)unlinkat(scratch_root_fd, name, 0);
 		own->loop_num = -1;
 	}
 	own->dev_path[0] = '\0';
@@ -219,6 +259,10 @@ static void scratch_block_atexit_cleanup(void)
 	}
 	if (scratch_root_abs[0] != '\0')
 		(void)rmdir(scratch_root_abs);
+	if (scratch_root_fd >= 0) {
+		close(scratch_root_fd);
+		scratch_root_fd = -1;
+	}
 
 	shm->isolation.scratch_block_count = 0;
 }
@@ -241,27 +285,33 @@ static void scratch_block_atexit_cleanup(void)
  * Populates *out on success and any partial-loop-without-mount path.
  * Returns true if the parent now owns a loop fd it must tear down.
  */
-static bool scratch_make_loop(unsigned int idx, struct scratch_block_entry *out)
+bool scratch_make_loop(unsigned int idx, struct scratch_block_entry *out);
+bool scratch_make_loop(unsigned int idx, struct scratch_block_entry *out)
 {
-	char img_path[PATH_MAX];
+	char img_name[16];
+	char mnt_name[16];
+	char mnt_proc[32];
 	char mount_path[PATH_MAX];
 	char dev_path[32];
 	int img_fd;
 	int loop_fd;
 	int loop_num;
+	int mnt_fd;
 	int n;
 	off_t size;
 	unsigned int shift;
 	struct loop_config cfg;
 
-	if (!scratch_format_path(img_path, sizeof(img_path), "img%u", idx))
-		return false;
+	snprintf(img_name, sizeof(img_name), "img%u", idx);
+	snprintf(mnt_name, sizeof(mnt_name), "mnt%u", idx);
 	if (!scratch_format_path(mount_path, sizeof(mount_path),
 				 "mnt%u", idx))
 		return false;
 
-	(void)unlink(img_path);
-	img_fd = open(img_path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+	(void)unlinkat(scratch_root_fd, img_name, 0);
+	img_fd = openat(scratch_root_fd, img_name,
+			O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+			0600);
 	if (img_fd < 0)
 		return false;
 
@@ -271,7 +321,7 @@ static bool scratch_make_loop(unsigned int idx, struct scratch_block_entry *out)
 	size = (off_t)1 << shift;
 	if (ftruncate(img_fd, size) < 0) {
 		close(img_fd);
-		(void)unlink(img_path);
+		(void)unlinkat(scratch_root_fd, img_name, 0);
 		return false;
 	}
 
@@ -280,14 +330,14 @@ static bool scratch_make_loop(unsigned int idx, struct scratch_block_entry *out)
 		output(0, "scratch_block: LOOP_CTL_GET_FREE failed: %s\n",
 		       strerror(errno));
 		close(img_fd);
-		(void)unlink(img_path);
+		(void)unlinkat(scratch_root_fd, img_name, 0);
 		return false;
 	}
 
 	n = snprintf(dev_path, sizeof(dev_path), "/dev/loop%d", loop_num);
 	if (n < 0 || (size_t)n >= sizeof(dev_path)) {
 		close(img_fd);
-		(void)unlink(img_path);
+		(void)unlinkat(scratch_root_fd, img_name, 0);
 		return false;
 	}
 
@@ -296,7 +346,7 @@ static bool scratch_make_loop(unsigned int idx, struct scratch_block_entry *out)
 		output(0, "scratch_block: open(%s) failed: %s\n",
 		       dev_path, strerror(errno));
 		close(img_fd);
-		(void)unlink(img_path);
+		(void)unlinkat(scratch_root_fd, img_name, 0);
 		return false;
 	}
 
@@ -318,7 +368,7 @@ static bool scratch_make_loop(unsigned int idx, struct scratch_block_entry *out)
 			       dev_path, strerror(errno));
 			close(loop_fd);
 			close(img_fd);
-			(void)unlink(img_path);
+			(void)unlinkat(scratch_root_fd, img_name, 0);
 			return false;
 		}
 		/* LOOP_SET_FD binds with an all-zero loop_info64, so
@@ -341,21 +391,32 @@ static bool scratch_make_loop(unsigned int idx, struct scratch_block_entry *out)
 	memcpy(out->dev_path, dev_path, sizeof(out->dev_path));
 	out->mount_path[0] = '\0';
 
-	if (mkdir(mount_path, 0755) != 0 && errno != EEXIST)
+	if (mkdirat(scratch_root_fd, mnt_name, 0755) != 0 && errno != EEXIST)
 		return true;
+
+	/* The mount goes onto this handle, not onto the name: a symlink
+	 * left or planted under it fails the open instead of aiming the
+	 * mount at its target. */
+	mnt_fd = openat(scratch_root_fd, mnt_name,
+			O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (mnt_fd < 0) {
+		(void)unlinkat(scratch_root_fd, mnt_name, AT_REMOVEDIR);
+		return true;
+	}
+	snprintf(mnt_proc, sizeof(mnt_proc), "/proc/self/fd/%d", mnt_fd);
 
 	if (!run_mkfs_ext4(dev_path)) {
 		output(0, "scratch_block: mkfs.ext4 unavailable for %s; pool entry kept loop-only\n",
 		       dev_path);
-		(void)rmdir(mount_path);
-		return true;
+		(void)unlinkat(scratch_root_fd, mnt_name, AT_REMOVEDIR);
+		goto out;
 	}
 
-	if (mount(dev_path, mount_path, "ext4", 0, NULL) != 0) {
+	if (mount(dev_path, mnt_proc, "ext4", 0, NULL) != 0) {
 		output(0, "scratch_block: mount(%s ext4 -> %s) failed: %s; pool entry kept loop-only\n",
 		       dev_path, mount_path, strerror(errno));
-		(void)rmdir(mount_path);
-		return true;
+		(void)unlinkat(scratch_root_fd, mnt_name, AT_REMOVEDIR);
+		goto out;
 	}
 
 	n = snprintf(out->mount_path, sizeof(out->mount_path),
@@ -364,10 +425,12 @@ static bool scratch_make_loop(unsigned int idx, struct scratch_block_entry *out)
 		/* Cannot record the mount path -- unmount so atexit
 		 * teardown doesn't leak a mount the published entry
 		 * doesn't name. */
-		(void)umount2(mount_path, MNT_DETACH);
-		(void)rmdir(mount_path);
+		(void)umount2(mnt_proc, MNT_DETACH);
+		(void)unlinkat(scratch_root_fd, mnt_name, AT_REMOVEDIR);
 		out->mount_path[0] = '\0';
 	}
+out:
+	close(mnt_fd);
 	return true;
 }
 
@@ -456,6 +519,8 @@ static int init_scratch_block(void)
 		}
 		(void)rmdir(scratch_root_abs);
 		scratch_root_abs[0] = '\0';
+		close(scratch_root_fd);
+		scratch_root_fd = -1;
 		return false;
 	}
 
