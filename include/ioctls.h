@@ -76,6 +76,15 @@ void register_ioctl_group(const struct ioctl_group *);
 
 const struct ioctl_group *find_ioctl_group(int fd);
 
+/* The groups of @groups, @ngroups of them, that claim @fd, which @st
+ * describes: the index of each in @matches, and how many.  A group claims it
+ * when its fd_test says so, and the first group whose device list names the
+ * fd's device node does too, the type and the name as the kernel lists them,
+ * unless an fd_test has claimed that group already. */
+int ioctl_group_claims(const struct ioctl_group *const *groups, int ngroups,
+		       int fd, const struct stat *st,
+		       int matches[IOCTL_GROUPS_MAX]);
+
 const struct ioctl_group *get_random_ioctl_group(void);
 
 /* Like get_random_ioctl_group(), among the groups that set fd_class and

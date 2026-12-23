@@ -1,10 +1,8 @@
 /* trinity ioctl() support routines */
 
 #include <linux/ioctl.h>
-#include <string.h>
 
 #include "efault_cache.h"
-#include "files.h"
 #include "ioctls.h"
 #include "rnd.h"
 #include "sanitise.h"
@@ -40,56 +38,18 @@ void register_ioctl_group(const struct ioctl_group *grp)
 
 const struct ioctl_group *find_ioctl_group(int fd)
 {
-	const char *devname;
 	struct stat stbuf;
 	int matches[IOCTL_GROUPS_MAX];
-	int i;
-	size_t j;
-	int matchcount = 0;
+	int matchcount;
 
 	if (fstat(fd, &stbuf) < 0)
 		return NULL;
 
-	/* Collect every fd_test-equipped group that claims this fd. */
-	for (i = 0; i < grps_cnt; ++i) {
-		if (grps[i]->fd_test) {
-			if (grps[i]->fd_test(fd, &stbuf) == 0)
-				matches[matchcount++] = i;
-		}
-	}
-
-	if (matchcount > 0)
-		return grps[matches[rnd_modulo_u32(matchcount)]];
-
-	/* We don't have an fd_test, so try matching on type & devname */
-	if (stbuf.st_rdev == 0)
+	matchcount = ioctl_group_claims(grps, grps_cnt, fd, &stbuf, matches);
+	if (matchcount == 0)
 		return NULL;
 
-	devname = map_dev(stbuf.st_rdev, stbuf.st_mode);
-	if (!devname)
-		return NULL;
-
-	for (i = 0; i < grps_cnt; ++i) {
-		switch (grps[i]->devtype) {
-		case DEV_MISC:
-			/* fall through. misc devices are char devices. */
-		case DEV_CHAR:
-			if (!S_ISCHR(stbuf.st_mode))
-				continue;
-			break;
-		case DEV_BLOCK:
-			if (!S_ISBLK(stbuf.st_mode))
-				continue;
-			break;
-		default: break;
-		}
-
-		for (j=0; j < grps[i]->devs_cnt; ++j)
-			if (strcmp(devname, grps[i]->devs[j]) == 0)
-				return grps[i];
-	}
-
-	return NULL;
+	return grps[matches[rnd_modulo_u32(matchcount)]];
 }
 
 const struct ioctl_group *get_random_ioctl_group(void)

@@ -1160,6 +1160,12 @@ PARENT_SRCS	+= $(TOP)/ioctls/gpio.c
 PARENT_SRCS	+= $(TOP)/ioctls/cec.c
 FAKE_SRCS	+= ioctl_hw_claim_test.c
 
+# ioctls/ioctl-claim.c brings ioctl_group_claims(), which ioctl_claim_test.c
+# runs over groups of its own and /dev/null, named by the host's
+# /proc/devices through the map_dev() linked below.
+PARENT_SRCS	+= $(TOP)/ioctls/ioctl-claim.c
+FAKE_SRCS	+= ioctl_claim_test.c
+
 # syscalls/sched/sched_setattr.c brings syscall_sched_setattr, whose
 # utilization clamps sched_setattr_test.c holds to what uclamp_validate()
 # takes.
