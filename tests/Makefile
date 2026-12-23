@@ -1245,6 +1245,12 @@ FAKE_SRCS	+= lane_socket_test.c \
 PARENT_SRCS	+= $(TOP)/fds/sockets-pick.c
 FAKE_SRCS	+= socket_pick_test.c
 
+# fds/sockets-probe.c brings the startup probe of the socket families, which
+# sockets_probe_test.c runs against a model of the kernel's families behind
+# the socket() seam of fake_net.c.
+PARENT_SRCS	+= $(TOP)/fds/sockets-probe.c
+FAKE_SRCS	+= sockets_probe_test.c
+
 # fds/fds-pick.c brings get_random_fd(), whose draw of a protected number
 # fd_pick_test.c holds to a retry and, once the budget is spent, to -1.
 PARENT_SRCS	+= $(TOP)/fds/fds-pick.c

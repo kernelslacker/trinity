@@ -34,10 +34,26 @@ int (*fake_netlink_socket)(int type, int protocol);
  */
 int (*fake_vsock_socket)(int type, int protocol);
 
+/*
+ * What a socket() of any domain returns while a test has set this, a model
+ * of the kernel's families, which sockets_probe_test.c hands the startup
+ * probe; unset, the call goes on to the seams below.
+ */
+int (*fake_any_socket)(int domain, int type, int protocol);
+
+/* net/domains.c is not linked: the probe's log line names no family. */
+const char *get_domain_name(unsigned int domain)
+{
+	(void)domain;
+	return NULL;
+}
+
 int __real_socket(int domain, int type, int protocol);
 int __wrap_socket(int domain, int type, int protocol);
 int __wrap_socket(int domain, int type, int protocol)
 {
+	if (fake_any_socket != NULL)
+		return fake_any_socket(domain, type, protocol);
 	if (domain == AF_VSOCK && fake_vsock_socket != NULL)
 		return fake_vsock_socket(type, protocol);
 	if (domain != AF_NETLINK)

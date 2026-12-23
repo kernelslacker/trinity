@@ -23,11 +23,16 @@
  * CONFIG_X25 / CONFIG_TIPC / CONFIG_PHONET / CONFIG_ATM / CONFIG_NFC /
  * CONFIG_INFINIBAND / CONFIG_SMC etc. burns one random-syscall slot per
  * cycle on a guaranteed-EAFNOSUPPORT call.  Only mark when both
- * SOCK_STREAM and SOCK_DGRAM probes return EAFNOSUPPORT or
- * EPROTONOSUPPORT — anything else (EACCES, EPERM, success) means the
- * family is reachable and policy / type mismatches are not our concern
- * here.  The per-family code stays in tree; users on a kernel with the
- * family present probe-pass and fuzz normally.
+ * SOCK_STREAM and SOCK_DGRAM probes return EAFNOSUPPORT, which is the
+ * kernel saying it has no such family: EPROTONOSUPPORT only says the
+ * family refused protocol 0 (can_create() has none, CAN_RAW being 1, and
+ * rxrpc_create() takes no protocol but PF_INET and PF_INET6 when
+ * CONFIG_AF_RXRPC_IPV6 is set), and a family whose triplets all fail is
+ * latched later, by auto_disable_empty_pf_pools().  Anything else
+ * (EACCES, EPERM, success) means the family is reachable and policy / type
+ * mismatches are not our concern here.  The per-family code stays in
+ * tree; users on a kernel with the family present probe-pass and fuzz
+ * normally.
  */
 void probe_unsupported_pf_families(void)
 {
@@ -53,8 +58,7 @@ void probe_unsupported_pf_families(void)
 		}
 		e_dgram = errno;
 
-		if ((e_stream != EAFNOSUPPORT && e_stream != EPROTONOSUPPORT) ||
-		    (e_dgram != EAFNOSUPPORT && e_dgram != EPROTONOSUPPORT))
+		if (e_stream != EAFNOSUPPORT || e_dgram != EAFNOSUPPORT)
 			continue;
 
 		no_domains[pf] = true;

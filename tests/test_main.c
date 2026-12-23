@@ -141,6 +141,7 @@ void scratch_block_self_check(void);
 void ioctl_hw_claim_self_check(void);
 void ioctl_claim_self_check(void);
 void fd_pick_self_check(void);
+void sockets_probe_self_check(void);
 void writer_watch_self_check(void);
 void sentinel_self_check(void);
 void perf_attr_self_check(void);
@@ -902,6 +903,11 @@ int main(int argc, char **argv)
 	printf("  fd_pick_self_check ... ");
 	fflush(stdout);
 	fd_pick_self_check();
+	printf("OK\n");
+
+	printf("  sockets_probe_self_check ... ");
+	fflush(stdout);
+	sockets_probe_self_check();
 	printf("OK\n");
 
 	printf("  writer_watch_self_check ... ");
