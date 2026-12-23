@@ -349,6 +349,14 @@ static void sockname_recheck(struct syscallrecord *rec,
 		return;
 	if (first_len == 0 || first_len > sizeof(struct sockaddr_storage))
 		return;
+	/*
+	 * move_addr_to_user() copies min(*addrlen, klen) bytes but writes
+	 * back the whole klen (net/socket.c), so past the capacity the call
+	 * advertised, which the kernel read as an int from the length word's
+	 * low bytes, the buffer holds trinity's own stale bytes.
+	 */
+	if (first_len > (socklen_t) snap->vrb.cap)
+		return;
 
 	memset(&first_addr, 0, sizeof(first_addr));
 	if (!post_snapshot_or_skip(&first_addr,

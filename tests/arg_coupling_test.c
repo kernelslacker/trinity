@@ -1015,6 +1015,10 @@ struct valresult_buf __real_valresult_alloc(size_t initial_cap,
 struct valresult_buf __wrap_valresult_alloc(size_t initial_cap,
 					    enum valresult_shape shape);
 
+/* The shape every value-result length takes when a test sets one,
+ * sockname_recall_test.c's short capacities. */
+int fake_valresult_shape = -1;
+
 /* recvfrom's value-result length goes back through deferred free, which takes
  * only a chunk the alloc-track holds, and the zmalloc_tracked() of this
  * binary registers none: left alone it turns it away and it leaks.  It is
@@ -1022,7 +1026,11 @@ struct valresult_buf __wrap_valresult_alloc(size_t initial_cap,
 struct valresult_buf __wrap_valresult_alloc(size_t initial_cap,
 					    enum valresult_shape shape)
 {
-	struct valresult_buf vrb = __real_valresult_alloc(initial_cap, shape);
+	struct valresult_buf vrb;
+
+	if (fake_valresult_shape >= 0)
+		shape = (enum valresult_shape) fake_valresult_shape;
+	vrb = __real_valresult_alloc(initial_cap, shape);
 
 	deferred_alloc_track(vrb.len_io, sizeof(*vrb.len_io));
 	return vrb;
