@@ -45,6 +45,10 @@
 #                               task-filter=1 silently disarms this injector;
 #                               kernel sets filtered internally via devname_write)
 #
+# Every filter is read back before its injector gets a probability: one that
+# did not take would leave the injector firing on every task, or every netdev,
+# of the host, so that injector is skipped.
+#
 # INHERITANCE:
 #   task->make_it_fail is copied through dup_task_struct() so writing 1 to the
 #   trinity parent's /proc/<pid>/make-it-fail scopes injection to its entire
@@ -113,17 +117,39 @@ if [[ -z "${DEBUGFS}" ]] && [[ -d /sys/kernel/debug/failslab ]]; then
 fi
 [[ -n "${DEBUGFS}" ]] || die "debugfs not found or not mounted — cannot arm fault injectors"
 
+# Returns non-zero when nothing was written, after saying why.  The callers
+# whose attribute is only a tuning knob go on regardless; a filter goes
+# through write_filter().
 write_attr() {
     local file="$1" value="$2"
     if [[ -n "${DRY_RUN}" ]]; then
         echo "[dry-run] echo ${value} > ${file}"
-        return
+        return 0
     fi
     if [[ ! -e "${file}" ]]; then
         echo "  SKIP (absent): ${file}" >&2
-        return
+        return 1
     fi
-    echo "${value}" > "${file}" || { echo "  WARN: failed to write ${value} to ${file}" >&2; return; }
+    echo "${value}" > "${file}" || { echo "  WARN: failed to write ${value} to ${file}" >&2; return 1; }
+}
+
+# Write a filter attribute and read it back for equality.  A filter that did
+# not take leaves its injector unscoped, firing on every task or netdev of
+# the host, so the caller must not give the injector a probability.  The
+# kernel prints a bool attribute as Y or N.  Under --dry-run nothing is
+# written to read back.
+write_filter() {
+    local file="$1" value="$2" got
+    write_attr "${file}" "${value}" || return 1
+    if [[ -n "${DRY_RUN}" ]]; then
+        return 0
+    fi
+    got=$(cat "${file}" 2>/dev/null) || return 1
+    case "${got}" in
+        Y|y) got=1 ;;
+        N|n) got=0 ;;
+    esac
+    [[ "${got}" == "${value}" ]]
 }
 
 # The link kind (IFLA_INFO_KIND) of an interface when it is dummy or veth,
@@ -198,12 +224,31 @@ confirm_prob_armed() {
 # Order matters for fail_skb_realloc: devname BEFORE probability so
 # the injector is never briefly armed without a device filter.
 arm_common() {
-    local inj="$1"
-    local d="${DEBUGFS}/${inj}"
-    write_attr "${d}/interval"  1
-    write_attr "${d}/times"    -1
-    write_attr "${d}/space"     0
-    write_attr "${d}/verbose"   2
+    local d="${DEBUGFS}/$1" kv
+    for kv in interval=1 times=-1 space=0 verbose=2; do
+        write_attr "${d}/${kv%%=*}" "${kv#*=}" || true
+    done
+}
+
+# Arm a task-filtered injector: the task filter first and read back, then
+# the attributes it needs beyond the common ones (name value ...), the
+# probability last.  Without a confirmed filter the probability stays as
+# it was, for the injector would fire in every task of the host.  Returns 0
+# when the injector holds a non-zero probability.
+arm_task_filtered() {
+    local inj="$1" d="${DEBUGFS}/$1"
+    shift
+    arm_common "${inj}"
+    if ! write_filter "${d}/task-filter" 1; then
+        echo "  ${inj}: WARN: task-filter did not take — skipping" >&2
+        return 1
+    fi
+    while [[ $# -ge 2 ]]; do
+        write_attr "${d}/$1" "$2" || true
+        shift 2
+    done
+    write_attr "${d}/probability" "${PROB}" || true
+    confirm_prob_armed "${d}"
 }
 
 # --- failslab ---------------------------------------------------------------
@@ -212,12 +257,8 @@ arm_common() {
 _inj=failslab
 if [[ -d "${DEBUGFS}/${_inj}" ]]; then
     echo "  ${_inj}: task-filter=1 ignore-gfp-wait=0 prob=${PROB}"
-    arm_common "${_inj}"
-    write_attr "${DEBUGFS}/${_inj}/task-filter"      1
-    write_attr "${DEBUGFS}/${_inj}/ignore-gfp-wait"  0
-    write_attr "${DEBUGFS}/${_inj}/probability"      "${PROB}"
     # Confirm write succeeded by reading probability back.
-    if confirm_prob_armed "${DEBUGFS}/${_inj}"; then
+    if arm_task_filtered "${_inj}" ignore-gfp-wait 0; then
         _failslab_armed=1
         _arm_count=$(( _arm_count + 1 ))
     fi
@@ -226,26 +267,20 @@ else
 fi
 
 # --- fail_page_alloc ---------------------------------------------------------
+# Disarm all four should_fail_alloc_page() short-circuits
+# (mm/fail_page_alloc.c:30-38):
+#   min-order=0        : kernel default 1 exempts order-0 allocs (line 30)
+#   ignore-gfp-wait=0  : maps to ignore_gfp_reclaim; default 1 exempts
+#                        GFP_RECLAIM/GFP_WAIT callers (line 38)
+#   ignore-gfp-highmem=0: default true exempts __GFP_HIGHMEM allocs
+#                        (line 35), silently dropping anonymous page-faults
+#                        and page-cache fills on x86_64
+#   __GFP_NOFAIL       : no trinity allocation path sets NOFAIL, so
+#                        that check (line 32) needs no knob adjustment
 _inj=fail_page_alloc
 if [[ -d "${DEBUGFS}/${_inj}" ]]; then
     echo "  ${_inj}: task-filter=1 ignore-gfp-wait=0 ignore-gfp-highmem=0 prob=${PROB}"
-    arm_common "${_inj}"
-    write_attr "${DEBUGFS}/${_inj}/task-filter"       1
-    # Disarm all four should_fail_alloc_page() short-circuits
-    # (mm/fail_page_alloc.c:30-38):
-    #   min-order=0        : kernel default 1 exempts order-0 allocs (line 30)
-    #   ignore-gfp-wait=0  : maps to ignore_gfp_reclaim; default 1 exempts
-    #                        GFP_RECLAIM/GFP_WAIT callers (line 38)
-    #   ignore-gfp-highmem=0: default true exempts __GFP_HIGHMEM allocs
-    #                        (line 35), silently dropping anonymous page-faults
-    #                        and page-cache fills on x86_64
-    #   __GFP_NOFAIL       : no trinity allocation path sets NOFAIL, so
-    #                        that check (line 32) needs no knob adjustment
-    write_attr "${DEBUGFS}/${_inj}/min-order"         0
-    write_attr "${DEBUGFS}/${_inj}/ignore-gfp-wait"   0
-    write_attr "${DEBUGFS}/${_inj}/ignore-gfp-highmem" 0
-    write_attr "${DEBUGFS}/${_inj}/probability"       "${PROB}"
-    if confirm_prob_armed "${DEBUGFS}/${_inj}"; then
+    if arm_task_filtered "${_inj}" min-order 0 ignore-gfp-wait 0 ignore-gfp-highmem 0; then
         _fail_page_alloc_armed=1
         _arm_count=$(( _arm_count + 1 ))
     fi
@@ -257,10 +292,7 @@ fi
 _inj=fail_usercopy
 if [[ -d "${DEBUGFS}/${_inj}" ]]; then
     echo "  ${_inj}: task-filter=1 prob=${PROB}"
-    arm_common "${_inj}"
-    write_attr "${DEBUGFS}/${_inj}/task-filter"  1
-    write_attr "${DEBUGFS}/${_inj}/probability"  "${PROB}"
-    if confirm_prob_armed "${DEBUGFS}/${_inj}"; then
+    if arm_task_filtered "${_inj}"; then
         _fail_usercopy_armed=1
         _arm_count=$(( _arm_count + 1 ))
     fi
@@ -272,10 +304,7 @@ fi
 _inj=fail_futex
 if [[ -d "${DEBUGFS}/${_inj}" ]]; then
     echo "  ${_inj}: task-filter=1 prob=${PROB}"
-    arm_common "${_inj}"
-    write_attr "${DEBUGFS}/${_inj}/task-filter"  1
-    write_attr "${DEBUGFS}/${_inj}/probability"  "${PROB}"
-    if confirm_prob_armed "${DEBUGFS}/${_inj}"; then
+    if arm_task_filtered "${_inj}"; then
         _fail_futex_armed=1
         _arm_count=$(( _arm_count + 1 ))
     fi
@@ -296,10 +325,7 @@ fi
 _inj=fail_sunrpc
 if [[ -d "${DEBUGFS}/${_inj}" ]]; then
     echo "  ${_inj}: task-filter=1 prob=${PROB}  [client transmit only; nfsd paths never fire]"
-    arm_common "${_inj}"
-    write_attr "${DEBUGFS}/${_inj}/task-filter"  1
-    write_attr "${DEBUGFS}/${_inj}/probability"  "${PROB}"
-    if confirm_prob_armed "${DEBUGFS}/${_inj}"; then
+    if arm_task_filtered "${_inj}"; then
         _fail_sunrpc_armed=1
         _arm_count=$(( _arm_count + 1 ))
     fi
@@ -309,47 +335,57 @@ fi
 
 # --- fail_skb_realloc --------------------------------------------------------
 # Runs in softirq/NAPI context: in_task()=false.  Applying task-filter=1
-# would silently disarm the injector (lib/fault-inject.c:149 short-circuits on
+# would silently disarm the injector (lib/fault-inject.c short-circuits on
 # task_filter when !in_task()).  Use devname scoping ONLY.
 # devname MUST be written BEFORE probability or the injector
 # arms briefly against every netdev on the host.
 # The kernel sets filtered internally via devname_write(); there is no
 # userspace-writable filtered file in debugfs.
+# Returns 0 when the injector holds a non-zero probability.
+arm_skb_realloc() {
+    local inj=fail_skb_realloc d netdev cur_prob
+    d="${DEBUGFS}/${inj}"
+    netdev=$(resolve_netdev)
+    if [[ -z "${netdev}" ]]; then
+        echo "  ${inj}: WARN: no dummy or veth network interface found — skipping (set TRINITY_NETDEV or --netdev)" >&2
+        return 1
+    fi
+    echo "  ${inj}: devname=${netdev} prob=${PROB}  [NO task-filter: softirq context; filtered set by kernel via devname]"
+    arm_common "${inj}"
+    # devname_write() calls reset_settings() which clears 'filtered'
+    # before copying the new interface name; between the clear and the
+    # restore, should_fail_net_realloc_skb() runs with no filter active.
+    # On a fresh arm probability is 0 so the window is harmless.  On a
+    # re-arm probability is already live, so the devname write itself
+    # opens a window against every netdev on the host including the
+    # SSH management NIC.  Zero probability before touching devname so
+    # the reset_settings() race is always benign, then restore it after
+    # the devname readback confirms the filter is live.
+    if [[ -z "${DRY_RUN}" ]]; then
+        cur_prob=$(cat "${d}/probability" 2>/dev/null || echo 0)
+        if [[ "${cur_prob}" -gt 0 ]] 2>/dev/null &&
+           ! write_attr "${d}/probability" 0; then
+            echo "  ${inj}: WARN: could not zero the live probability — skipping" >&2
+            return 1
+        fi
+    fi
+    # Device filter BEFORE probability — order is load-bearing.  Confirm
+    # devname holds the name written, not merely some name, before arming
+    # probability.  Under --dry-run write_filter writes nothing and answers
+    # yes (same policy as confirm_prob_armed(): the injector is compiled in).
+    if ! write_filter "${d}/devname" "${netdev}"; then
+        echo "  ${inj}: WARN: devname write did not take — skipping" >&2
+        return 1
+    fi
+    write_attr "${d}/probability" "${PROB}" || true
+    confirm_prob_armed "${d}"
+}
+
 _inj=fail_skb_realloc
 if [[ -d "${DEBUGFS}/${_inj}" ]]; then
-    _netdev=$(resolve_netdev)
-    if [[ -z "${_netdev}" ]]; then
-        echo "  ${_inj}: WARN: no dummy or veth network interface found — skipping (set TRINITY_NETDEV or --netdev)" >&2
-    else
-        echo "  ${_inj}: devname=${_netdev} prob=${PROB}  [NO task-filter: softirq context; filtered set by kernel via devname]"
-        arm_common "${_inj}"
-        # devname_write() calls reset_settings() which clears 'filtered'
-        # before copying the new interface name; between the clear and the
-        # restore, should_fail_net_realloc_skb() runs with no filter active.
-        # On a fresh arm probability is 0 so the window is harmless.  On a
-        # re-arm probability is already live, so the devname write itself
-        # opens a window against every netdev on the host including the
-        # SSH management NIC.  Zero probability before touching devname so
-        # the reset_settings() race is always benign, then restore it after
-        # the devname readback confirms the filter is live.
-        if [[ -z "${DRY_RUN}" ]] && { _cur_prob=$(cat "${DEBUGFS}/${_inj}/probability" 2>/dev/null || echo 0); [[ "${_cur_prob}" -gt 0 ]] 2>/dev/null; }; then
-            write_attr "${DEBUGFS}/${_inj}/probability" 0
-        fi
-        # Device filter BEFORE probability — order is load-bearing.
-        write_attr "${DEBUGFS}/${_inj}/devname"     "${_netdev}"
-        # Confirm devname was accepted before arming probability.
-        # Under --dry-run write_attr is a no-op; the readback will be empty
-        # even when the injector is compiled in.  Short-circuit to directory
-        # presence (same policy as confirm_prob_armed()).
-        if [[ -n "${DRY_RUN}" ]] || { _dn_read=$(cat "${DEBUGFS}/${_inj}/devname" 2>/dev/null || true); [[ -n "${_dn_read}" ]]; }; then
-            write_attr "${DEBUGFS}/${_inj}/probability" "${PROB}"
-            if confirm_prob_armed "${DEBUGFS}/${_inj}"; then
-                _fail_skb_realloc_armed=1
-                _arm_count=$(( _arm_count + 1 ))
-            fi
-        else
-            echo "  ${_inj}: WARN: devname write did not take — skipping" >&2
-        fi  # devname readback guard
+    if arm_skb_realloc; then
+        _fail_skb_realloc_armed=1
+        _arm_count=$(( _arm_count + 1 ))
     fi
 else
     echo "  ${_inj}: not present — skipping" >&2
@@ -366,8 +402,14 @@ if [[ -n "${TARGET_PID}" ]]; then
     _mif="/proc/${TARGET_PID}/make-it-fail"
     if [[ -e "${_mif}" ]]; then
         echo "setup-fault-injectors: arming make-it-fail for PID ${TARGET_PID}"
-        write_attr "${_mif}" 1
-        make_it_fail_pid="${TARGET_PID}"
+        # Recorded only once it reads back as 1: the state file's pid is
+        # what teardown clears again, and a write that failed leaves the
+        # task-filtered injectors inert for the run.
+        if write_filter "${_mif}" 1; then
+            make_it_fail_pid="${TARGET_PID}"
+        else
+            echo "  WARN: make-it-fail for PID ${TARGET_PID} did not take — the task-filtered injectors are inert" >&2
+        fi
     else
         echo "  WARN: /proc/${TARGET_PID}/make-it-fail not found (PID gone?)" >&2
     fi
