@@ -600,8 +600,6 @@ void __cold kcov_cmp_stats_periodic_dump(void)
 
 	kcov_cmp_render_hyp_probe_class_hist_block(elapsed);
 
-	kcov_cmp_render_hyp_per_hypothesis_aggregates_block(elapsed);
-
 	/*
 	 * Standalone grep-friendly cumulative lines for counters whose only
 	 * stat output above is delta-gated (skipped at zero) and whose bare
