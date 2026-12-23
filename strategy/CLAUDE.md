@@ -55,7 +55,7 @@ rescue, anti-prior bias, frontier-weighted picking) to break the fleet out of st
   `frontier_satcool_spare()`, and reads `plateau_anti_prior_accept()` / `plateau_rescue_bias_active_for()`.
 - `random_syscall/dispatch-step.c` — calls `maybe_rotate_strategy()` once per dispatch step;
   `classify_random_rescue()` is invoked from the rescue-attribution block
-  (`random_syscall/per-syscall-edges.c:344`) after a plateau-forced call lands a new edge.
+  (`random_syscall/per-syscall-edges.c:344`) after a plateau-forced RANDOM pick lands a new edge.
 - `kcov/plateau.c` — `kcov_plateau_check()` calls `strategy_plateau_response()` on the plateau
   rising edge (arms the hypothesis-entry snapshot, forces an immediate rotation) and reads
   `strategy_plateau_hypothesis_current/name()` for its own stats line.

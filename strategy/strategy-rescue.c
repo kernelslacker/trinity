@@ -1,8 +1,9 @@
 /*
- * Random-rescue classifier.  A "rescue" is a SR_PLATEAU_FORCE intervention
- * call (always STRATEGY_RANDOM) that lands new edges on a syscall the picker
- * had been ignoring; this module attributes each rescue to a class so the
- * orchestrator can amplify the most productive intervention shape.
+ * Random-rescue classifier.  A "rescue" is a call the RANDOM arm picked in
+ * a SR_PLATEAU_FORCE window that lands new edges; the caller leaves out the
+ * frontier and heuristic arms an intervention can force, and chain steps.
+ * This module attributes each rescue to a class so the orchestrator can
+ * amplify the most productive intervention shape.
  */
 
 #include "child.h"		/* struct childdata */

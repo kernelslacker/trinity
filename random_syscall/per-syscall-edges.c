@@ -273,8 +273,9 @@ void account_per_syscall_new_edges(struct childdata *child,
  *   - explorer/bandit pool split    -- per-strategy edge attribution
  *                                       for the bandit arms, skipped
  *                                       for explorer-pool children
- *   - random-rescue classification  -- only meaningful under
- *                                       SR_PLATEAU_FORCE windows */
+ *   - random-rescue classification  -- only meaningful for RANDOM
+ *                                       picks in SR_PLATEAU_FORCE
+ *                                       windows */
 void account_pc_edge_only(struct childdata *child,
 				 struct syscallrecord *rec,
 				 unsigned long new_edge_count,
@@ -332,18 +333,24 @@ void account_pc_edge_only(struct childdata *child,
 
 		/* Random-rescue classification.  Only meaningful when
 		 * the current window is a SR_PLATEAU_FORCE intervention
-		 * -- the classifier exists to explain why a forced
-		 * RANDOM rescue produced the edge a structured picker
-		 * missed.  Reading current_selection_reason rather than
-		 * stamping it at pick-time is fine here: the
-		 * intervention windows are long (~100 sec at 10K
-		 * iter/sec) and a child whose syscall straddled a
-		 * rotation boundary is rare enough that misattributing
-		 * a handful of rescues per rotation is below the
-		 * noise floor on the per-class counts.  The orchestrator
-		 * reads the cumulative distribution at the next
-		 * rotation boundary to decide which class to amplify. */
-		if (__atomic_load_n(&shm->current_selection_reason,
+		 * and the RANDOM arm picked the call -- the classifier
+		 * exists to explain why a forced RANDOM rescue produced
+		 * the edge a structured picker missed.  An intervention
+		 * can force the frontier or heuristic arm instead, whose
+		 * wins would feed back into the class that amplified
+		 * them, and replay and biased chain steps
+		 * (strategy_at_pick -1) are no arm's.  Reading
+		 * current_selection_reason rather than stamping it at
+		 * pick-time is fine here: the intervention windows are
+		 * long (~100 sec at 10K iter/sec) and a child whose
+		 * syscall straddled a rotation boundary is rare enough
+		 * that misattributing a handful of rescues per rotation
+		 * is below the noise floor on the per-class counts.  The
+		 * orchestrator reads the cumulative distribution at the
+		 * next rotation boundary to decide which class to
+		 * amplify. */
+		if (strat == STRATEGY_RANDOM &&
+		    __atomic_load_n(&shm->current_selection_reason,
 				    __ATOMIC_RELAXED) ==
 		    SR_PLATEAU_FORCE) {
 			enum random_rescue_class rrc =

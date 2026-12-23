@@ -1854,7 +1854,8 @@ PARENT_SRCS	+= $(TOP)/random_syscall/per-syscall-edges.c
 FAKE_SRCS	+= abi_byte_test.c
 
 # strategy/strategy-rescue.c brings classify_random_rescue(), which
-# random_rescue_test.c runs.
+# random_rescue_test.c runs directly and through account_pc_edge_only() in
+# random_syscall/per-syscall-edges.c, linked above.
 PARENT_SRCS	+= $(TOP)/strategy/strategy-rescue.c
 FAKE_SRCS	+= random_rescue_test.c
 

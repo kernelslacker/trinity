@@ -733,9 +733,9 @@ void frontier_window_advance(void);
  * exactly the cold-syscall rescues this classifier exists to surface.
  *
  * Only meaningful when shm->current_selection_reason == SR_PLATEAU_FORCE
- * AND the call produced new edges -- the caller is responsible for both
- * gates.  Returns RRC_UNKNOWN if no class matched (a falling-through
- * rescue from the catch-all bucket).
+ * AND the RANDOM arm picked the call AND it produced new edges -- the
+ * caller is responsible for all three gates.  Returns RRC_UNKNOWN if no
+ * class matched (a falling-through rescue from the catch-all bucket).
  */
 struct childdata;
 struct syscallrecord;
