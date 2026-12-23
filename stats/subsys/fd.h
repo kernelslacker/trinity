@@ -20,7 +20,9 @@ struct fd_stats {
 	 * differed from the parent-private canary taken at init time,
 	 * whatever the value.  Indicates the pointer was overwritten after
 	 * init; the drain still reads the canary's ring.  Defense-in-depth
-	 * against D-state zombie write-after-reap. */
+	 * against D-state zombie write-after-reap.  Counted once per
+	 * overwrite, not once per drain that sees it: a latch per slot holds
+	 * until the pointer is right again. */
 	unsigned long event_ring_overwritten;
 
 	/* fd_event_drain() rejected a child-supplied event whose payload

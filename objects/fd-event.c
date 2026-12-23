@@ -277,8 +277,21 @@ unsigned int fd_event_drain(struct fd_event_ring *ring)
  */
 void fd_event_drain_all(void)
 {
+	/*
+	 * Per-slot latch of a childdata ring pointer that differs from its
+	 * canary, parent-private like the canary.  The pointer stays wrong
+	 * until the ring is reset at respawn or the epoch reset, so without
+	 * the latch one scribble would log and count on every drain for the
+	 * rest of the run in a quarantined slot, and the counter would count
+	 * ticks.
+	 */
+	static bool *ring_pointer_latched;
 	unsigned int i;
 	unsigned int total = 0;
+
+	if (ring_pointer_latched == NULL)
+		ring_pointer_latched = zmalloc(max_children *
+					       sizeof(*ring_pointer_latched));
 
 	for_each_child(i) {
 		struct childdata *child;
@@ -301,10 +314,12 @@ void fd_event_drain_all(void)
 		 * D-state zombie waking after its slot was recycled can leave
 		 * anything in it.  The canary is parent-private, so a live
 		 * pointer that differs from it was overwritten after init;
-		 * count and report that, then drain the real ring as usual.
+		 * count and report that once per overwrite, then drain the real
+		 * ring as usual.
 		 */
 		live = __atomic_load_n(&child->fd_event_ring, __ATOMIC_ACQUIRE);
-		if (live != ring) {
+		if (spsc_ring_ptr_overwritten(&ring_pointer_latched[i], live,
+					      ring)) {
 			output(0, "fd_event: child[%u] ring pointer %p overwritten (expected %p)\n",
 			       i, live, ring);
 			__atomic_add_fetch(&shm->stats.fd.event_ring_overwritten, 1,
