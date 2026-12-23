@@ -1,12 +1,13 @@
 /*
- * Self-check for the limits prlimit64 may change
- * (syscalls/process/prlimit64.c): check_prlimit_permission() asks only for
- * a uid/gid match, so only this process and its siblings take new limits,
- * and never a fragile one; the parent and every other pid get a pure read.
- * The sanitiser builds the call that way, and validate_arg_coupling()
- * holds a rewrite after it (chain substitution, a RedQueen pin) to it,
- * reading the pid as the kernel's pid_t and the resource as its unsigned
- * int.
+ * Self-check for the limits prlimit64 and setrlimit may change
+ * (syscalls/process/prlimit64.c, setrlimit.c): check_prlimit_permission()
+ * asks only for a uid/gid match, so only this process and its siblings
+ * take new limits, and never a fragile one; the parent and every other pid
+ * get a pure read, and setrlimit, always on this process, never sets a
+ * fragile limit.  The sanitisers build the calls that way, and
+ * validate_arg_coupling() holds a rewrite after them (chain substitution,
+ * a RedQueen pin) to it, reading the pid as the kernel's pid_t and the
+ * resource as its unsigned int.
  */
 
 #include <stdbool.h>
@@ -20,7 +21,7 @@
 #include "pids.h"		/* mypid, mainpid, pids, EMPTY_PIDSLOT */
 #include "sanitise.h"		/* get_writable_address */
 #include "syscall.h"		/* struct syscallrecord */
-#include "syscalls/syscalls.h"	/* syscall_prlimit64 */
+#include "syscalls/syscalls.h"	/* syscall_prlimit64, syscall_setrlimit */
 #include "utils-macros.h"	/* ARRAY_SIZE */
 
 #include "kernel/resource.h"
@@ -152,6 +153,50 @@ static void prlimit64_rewrites_held(void)
 	}
 }
 
+/* setrlimit's calls all pass, and a rewrite onto a fragile resource is
+ * refused. */
+static void setrlimit_rewrites_held(void)
+{
+	static struct rlimit limit = { 0, 0 };
+	const struct {
+		unsigned long resource;
+		bool refused;
+	} cases[] = {
+		{ RLIMIT_FSIZE, false },
+		{ RLIMIT_CORE, false },
+		{ RLIMIT_NOFILE, true },
+		{ RLIMIT_MEMLOCK, true },
+		{ (1UL << 32) | RLIMIT_CPU, true },
+	};
+	unsigned int i;
+
+	for (i = 0; i < 2000; i++) {
+		struct syscallrecord rec;
+
+		memset(&rec, 0, sizeof(rec));
+		rec.a1 = RLIMIT_CPU;
+		syscall_setrlimit.sanitise(&rec);
+		if (validate_arg_coupling(&rec, &syscall_setrlimit) != 0)
+			BUG("setrlimit: a call the sanitiser built was refused");
+	}
+
+	for (i = 0; i < ARRAY_SIZE(cases); i++) {
+		struct syscallrecord rec;
+
+		memset(&rec, 0, sizeof(rec));
+		rec.a1 = cases[i].resource;
+		rec.a2 = (unsigned long) &limit;
+		if ((validate_arg_coupling(&rec, &syscall_setrlimit) != 0) !=
+		    cases[i].refused) {
+			fprintf(stderr, "setrlimit: resource %#lx\n",
+				cases[i].resource);
+			BUG(cases[i].refused ?
+			    "setrlimit: a rewrite onto a fragile resource was passed" :
+			    "setrlimit: a rewrite onto a resource the harness runs under was refused");
+		}
+	}
+}
+
 void prlimit_self_check(void);
 void prlimit_self_check(void)
 {
@@ -159,4 +204,5 @@ void prlimit_self_check(void)
 	prlimit64_sanitiser_sets_only_own_limits();
 	prlimit64_rewrites_held();
 	real_fleet();
+	setrlimit_rewrites_held();
 }

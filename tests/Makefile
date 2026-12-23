@@ -1460,7 +1460,9 @@ FAKE_SRCS	+= keyctl_test.c
 
 # prlimit_test.c runs the sanitiser and .vet_final of the
 # syscalls/process/prlimit64.c linked above against a fleet of its own in
-# pids[], with mainpid pointed elsewhere.
+# pids[], with mainpid pointed elsewhere, and those of setrlimit, which
+# syscalls/process/setrlimit.c brings.
+PARENT_SRCS	+= $(TOP)/syscalls/process/setrlimit.c
 FAKE_SRCS	+= prlimit_test.c
 
 # syscalls/signal/sigaction.c brings rt_sigaction's sanitiser, whose act

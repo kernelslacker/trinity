@@ -7,6 +7,7 @@
 #include "rlimit-safe.h"
 #include "rnd.h"
 #include "sanitise.h"
+#include "trinity.h"
 #include "utils.h"
 
 #include "kernel/resource.h"
@@ -105,6 +106,24 @@ static void sanitise_setrlimit(struct syscallrecord *rec)
 	avoid_shared_buffer_inout(&rec->a2, sizeof(*rlim));
 }
 
+/*
+ * The sanitiser keeps the fragile resources off this process, the only
+ * one setrlimit reaches, but a rewrite after it can put one back: chain
+ * substitution hands the resource slot a number, and the entry is
+ * REEXEC_SANITISE_OK, so a RedQueen pin can land there too, and a failed
+ * buffer draw leaves the generic pick in place.  The kernel reads the
+ * resource as an unsigned int.
+ */
+static int vet_final_setrlimit(struct syscallrecord *rec,
+			       const struct syscallentry *entry)
+{
+	if (!resource_is_fragile((unsigned int) rec->a1))
+		return 0;
+	outputerr("arg-coupling: %s rejected: a new limit on resource %u, which the harness cannot run under\n",
+		  entry->name, (unsigned int) rec->a1);
+	return -1;
+}
+
 struct syscallentry syscall_setrlimit = {
 	.name = "setrlimit",
 	.num_args = 2,
@@ -114,5 +133,6 @@ struct syscallentry syscall_setrlimit = {
 	.rettype = RET_ZERO_SUCCESS,
 	.group = GROUP_PROCESS,
 	.sanitise = sanitise_setrlimit,
+	.vet_final = vet_final_setrlimit,
 	.flags = REEXEC_SANITISE_OK,
 };
