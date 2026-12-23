@@ -271,16 +271,11 @@ struct stats_s {
 	/* procfs_writer accounting.  See stats/subsys/procfs_writer.h. */
 	struct procfs_writer_stats procfs_writer __attribute__((aligned(64)));
 
-	/* netlink message generator: NLA_F_NESTED containers emitted/accepted.
+	/* netlink message generator: NLA_F_NESTED containers emitted.
 	 * netlink_nested_attrs_emitted is bumped for every nested-attr
 	 * container written into the message buffer, regardless of whether
-	 * the kernel accepts the message.  netlink_nested_attrs_accepted is
-	 * bumped by the rtnl ACK oracle each time a sampled NETLINK_ROUTE
-	 * message returns a positive ACK (err->error == 0).  If accepted <<
-	 * emitted the kernel is silently discarding most of the nested-attr
-	 * traffic.  See net/netlink/rtnl-ack-oracle.c for oracle details. */
+	 * the kernel accepts the message. */
 	unsigned long netlink_nested_attrs_emitted;
-	unsigned long netlink_nested_attrs_accepted;
 	/* build_nested_attrs: exact-width attr skipped because buffer clamp
 	 * would have truncated it to fewer bytes than aw->width requires.
 	 * A persistent non-zero rate with a low netlink_nested_attr_built_width

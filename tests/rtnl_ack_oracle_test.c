@@ -152,18 +152,16 @@ static void send_dgram(int fd, size_t len)
 /* Drain @fd and hold every counter's step to @want's. */
 static void expect_drain(int fd, int send_ok,
 			 const struct rtnl_ack_oracle_stats *want,
-			 unsigned long want_nested, const char *msg)
+			 const char *msg)
 {
 	struct rtnl_ack_oracle_stats before = shm->stats.rtnl_ack_oracle;
-	unsigned long nested = shm->stats.netlink_nested_attrs_accepted;
 	const unsigned long *now = (const unsigned long *) &shm->stats.rtnl_ack_oracle;
 	const unsigned long *was = (const unsigned long *) &before;
 	const unsigned long *w = (const unsigned long *) want;
-	bool ok;
+	bool ok = true;
 	unsigned int i;
 
 	rtnl_oracle_drain(fd, send_ok);
-	ok = shm->stats.netlink_nested_attrs_accepted - nested == want_nested;
 	for (i = 0; i < STAT_WORDS; i++) {
 		if (now[i] - was[i] != w[i]) {
 			fprintf(stderr, "\n    rtnl_ack_oracle word %u stepped %lu, want %lu",
@@ -208,37 +206,37 @@ static void check_drain(void)
 
 	len = put_ack(0, 0, 1);
 	send_dgram(fds[0], len);
-	expect_drain(fds[1], 1, &(struct rtnl_ack_oracle_stats){ 0 }, 0,
+	expect_drain(fds[1], 1, &(struct rtnl_ack_oracle_stats){ 0 },
 		     "rtnl oracle: a drain with no probe counted something");
 	if (recv(fds[1], dgram, sizeof(dgram), MSG_DONTWAIT) != (ssize_t) len)
 		BUG("rtnl oracle: a drain with no probe read the socket");
 
 	arm(RTM_NEWLINK, 2);
-	expect_drain(fds[1], 0, &(struct rtnl_ack_oracle_stats){ .send_fail = 1 }, 0,
+	expect_drain(fds[1], 0, &(struct rtnl_ack_oracle_stats){ .send_fail = 1 },
 		     "rtnl oracle: a send that failed is not counted as one");
 	arm(RTM_NEWLINK, 3);
-	expect_drain(fds[1], 1, &(struct rtnl_ack_oracle_stats){ .no_reply_clean = 1 }, 0,
+	expect_drain(fds[1], 1, &(struct rtnl_ack_oracle_stats){ .no_reply_clean = 1 },
 		     "rtnl oracle: an empty queue is not a clean no-reply");
 	arm(RTM_NEWLINK, 4);
 	expect_drain(-1, 1, &(struct rtnl_ack_oracle_stats){
-			.recv_error = 1, .no_reply_clean = 1 }, 0,
+			.recv_error = 1, .no_reply_clean = 1 },
 		     "rtnl oracle: a recv that failed is not counted");
 
 	arm(RTM_NEWROUTE, 5);
 	send_dgram(fds[0], put_ack(0, 0, 5));
 	expect_drain(fds[1], 1, &(struct rtnl_ack_oracle_stats){
-			.accepted = 1, .type_accepted_per_group[ROUTE_GROUP] = 1 }, 1,
+			.accepted = 1, .type_accepted_per_group[ROUTE_GROUP] = 1 },
 		     "rtnl oracle: an accepted request is not counted for its group");
 	for (i = 0; i < ARRAY_SIZE(refusals); i++) {
 		arm(RTM_NEWLINK, 6);
 		send_dgram(fds[0], put_ack(0, refusals[i].error, 6));
-		expect_drain(fds[1], 1, &refusals[i].want, 0,
+		expect_drain(fds[1], 1, &refusals[i].want,
 			     "rtnl oracle: a refusal is binned under another errno");
 	}
 	for (i = 0; i < ARRAY_SIZE(ungrouped); i++) {
 		arm(ungrouped[i], 7);
 		send_dgram(fds[0], put_ack(0, 0, 7));
-		expect_drain(fds[1], 1, &(struct rtnl_ack_oracle_stats){ .accepted = 1 }, 1,
+		expect_drain(fds[1], 1, &(struct rtnl_ack_oracle_stats){ .accepted = 1 },
 			     "rtnl oracle: a type outside the RTM groups is counted in one");
 	}
 
@@ -252,7 +250,7 @@ static void check_drain(void)
 	send_dgram(fds[0], len);
 	expect_drain(fds[1], 1, &(struct rtnl_ack_oracle_stats){
 			.stale_done = 1, .stale_other = 1, .stale_foreign_ack = 1,
-			.eperm = 1 }, 0,
+			.eperm = 1 },
 		     "rtnl oracle: what a datagram packs ahead of the ACK is miscounted");
 
 	/* A datagram too short for a header, then one whose header claims
@@ -264,7 +262,7 @@ static void check_drain(void)
 	send_dgram(fds[0], put_ack(0, 0, 9));
 	expect_drain(fds[1], 1, &(struct rtnl_ack_oracle_stats){
 			.stale_undersized = 1, .stale_unparsed = 1, .accepted = 1,
-			.type_accepted_per_group[LINK_GROUP] = 1 }, 1,
+			.type_accepted_per_group[LINK_GROUP] = 1 },
 		     "rtnl oracle: a datagram it cannot parse is miscounted");
 
 	/* A datagram past the receive buffer, the ACK first in it. */
@@ -273,13 +271,13 @@ static void check_drain(void)
 	send_dgram(fds[0], put_msg(len, RTM_NEWLINK, 5000 - len));
 	expect_drain(fds[1], 1, &(struct rtnl_ack_oracle_stats){
 			.stale_truncated = 1, .accepted = 1,
-			.type_accepted_per_group[LINK_GROUP] = 1 }, 1,
+			.type_accepted_per_group[LINK_GROUP] = 1 },
 		     "rtnl oracle: a clipped datagram is miscounted");
 
 	/* An ACK cut short is a framing failure, not a missing reply. */
 	arm(RTM_NEWLINK, 11);
 	send_dgram(fds[0], put_msg(0, NLMSG_ERROR, NLMSG_HDRLEN + 4));
-	expect_drain(fds[1], 1, &(struct rtnl_ack_oracle_stats){ .bad_framing = 1 }, 0,
+	expect_drain(fds[1], 1, &(struct rtnl_ack_oracle_stats){ .bad_framing = 1 },
 		     "rtnl oracle: a cut-short ACK is not a framing failure");
 
 	/* The drain reads up to RTNL_ACK_ORACLE_DRAIN_MAX (8) datagrams: a
@@ -289,7 +287,7 @@ static void check_drain(void)
 	for (i = 0; i < 7; i++)
 		send_dgram(fds[0], put_msg(0, RTM_NEWLINK, NLMSG_HDRLEN));
 	expect_drain(fds[1], 1, &(struct rtnl_ack_oracle_stats){
-			.stale_other = 7, .no_reply_clean = 1 }, 0,
+			.stale_other = 7, .no_reply_clean = 1 },
 		     "rtnl oracle: a queue that empties inside the budget is miscounted");
 	arm(RTM_NEWLINK, 13);
 	for (i = 0; i < 8; i++)
@@ -297,7 +295,7 @@ static void check_drain(void)
 	len = put_ack(0, 0, 13);
 	send_dgram(fds[0], len);
 	expect_drain(fds[1], 1, &(struct rtnl_ack_oracle_stats){
-			.stale_other = 8, .no_reply_exhausted = 1 }, 0,
+			.stale_other = 8, .no_reply_exhausted = 1 },
 		     "rtnl oracle: a drain past its budget is miscounted");
 	if (recv(fds[1], dgram, sizeof(dgram), MSG_DONTWAIT) != (ssize_t) len)
 		BUG("rtnl oracle: a drain read past its budget");

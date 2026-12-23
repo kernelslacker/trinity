@@ -1,9 +1,7 @@
 /*
  * Sampled ACK oracle for the NETLINK_ROUTE fuzz path.
  *
- * netlink_nested_attrs_emitted counts nested-attr containers written into
- * generated messages whether the kernel accepted or discarded them.  For
- * 1-in-N messages the oracle has the kernel send an NLMSG_ERROR reply,
+ * For 1-in-N messages the oracle has the kernel send an NLMSG_ERROR reply,
  * drains it after the real sendmsg, and bins the verdict into the
  * rtnl_ack_oracle stats, accepted counts per RTM group.
  */
@@ -152,8 +150,6 @@ static void rtnl_oracle_bin_verdict(int e)
 
 	if (e == 0) {
 		__atomic_add_fetch(&shm->stats.rtnl_ack_oracle.accepted,
-				   1, __ATOMIC_RELAXED);
-		__atomic_add_fetch(&shm->stats.netlink_nested_attrs_accepted,
 				   1, __ATOMIC_RELAXED);
 		if (grp >= 0)
 			__atomic_add_fetch(
