@@ -66,12 +66,17 @@ void kcov_cmp_sum_hyp_counters_per_syscall(unsigned int nr, bool do32,
  * columns answer the t75 question directly: does the typed store
  * predict better-converting picks than the flat pool on the same
  * syscalls the flat pool is most active on.
+ *
+ * The hyp columns are sums over the live pool, not running totals: a slot
+ * reused for a new hypothesis is memset (cmp_hints/hyp-pool.c) and takes
+ * its credits with it, so a sum can fall.  They are therefore shown as
+ * they stand, with no window delta, which would drop the credits of any
+ * window in which a slot was reused.
  */
 void kcov_cmp_render_oldpool_per_syscall_topn(void)
 {
 	static unsigned long prev_per_nr_injected[MAX_NR_SYSCALL][2];
 	static unsigned long prev_per_nr_pc_wins[MAX_NR_SYSCALL][2];
-	static uint64_t prev_per_nr_hyp_pc_wins[MAX_NR_SYSCALL][2];
 
 	unsigned int top_id[10];
 	unsigned long top_injected[10];
@@ -79,7 +84,6 @@ void kcov_cmp_render_oldpool_per_syscall_topn(void)
 	unsigned long top_pc_wins_cum[10];
 	unsigned long top_injected_cum[10];
 	uint64_t top_hyp_pc_wins_cum[10];
-	uint64_t top_hyp_pc_wins_delta[10];
 	uint64_t top_hyp_consumed_cum[10];
 	uint64_t top_hyp_misses_cum[10];
 	unsigned int top_count = 0;
@@ -106,7 +110,6 @@ void kcov_cmp_render_oldpool_per_syscall_topn(void)
 	memset(top_pc_wins_cum, 0, sizeof(top_pc_wins_cum));
 	memset(top_injected_cum, 0, sizeof(top_injected_cum));
 	memset(top_hyp_pc_wins_cum, 0, sizeof(top_hyp_pc_wins_cum));
-	memset(top_hyp_pc_wins_delta, 0, sizeof(top_hyp_pc_wins_delta));
 	memset(top_hyp_consumed_cum, 0, sizeof(top_hyp_consumed_cum));
 	memset(top_hyp_misses_cum, 0, sizeof(top_hyp_misses_cum));
 
@@ -123,7 +126,6 @@ void kcov_cmp_render_oldpool_per_syscall_topn(void)
 			uint64_t cur_hyp_misses_nr = 0;
 			unsigned long delta_injected;
 			unsigned long delta_pc_wins;
-			uint64_t delta_hyp_pc_wins_nr;
 
 			kcov_cmp_sum_hyp_counters_per_syscall(i, arch,
 							      &cur_hyp_pc_wins_nr,
@@ -134,12 +136,9 @@ void kcov_cmp_render_oldpool_per_syscall_topn(void)
 				cur_injected - prev_per_nr_injected[i][arch] : 0;
 			delta_pc_wins  = (cur_pc_wins  > prev_per_nr_pc_wins[i][arch])  ?
 				cur_pc_wins  - prev_per_nr_pc_wins[i][arch]  : 0;
-			delta_hyp_pc_wins_nr = (cur_hyp_pc_wins_nr > prev_per_nr_hyp_pc_wins[i][arch]) ?
-				cur_hyp_pc_wins_nr - prev_per_nr_hyp_pc_wins[i][arch] : 0;
 
 			prev_per_nr_injected[i][arch]    = cur_injected;
 			prev_per_nr_pc_wins[i][arch]     = cur_pc_wins;
-			prev_per_nr_hyp_pc_wins[i][arch] = cur_hyp_pc_wins_nr;
 
 			if (delta_injected == 0)
 				continue;
@@ -151,7 +150,6 @@ void kcov_cmp_render_oldpool_per_syscall_topn(void)
 					top_pc_wins_cum[j]       = top_pc_wins_cum[j - 1];
 					top_injected_cum[j]      = top_injected_cum[j - 1];
 					top_hyp_pc_wins_cum[j]   = top_hyp_pc_wins_cum[j - 1];
-					top_hyp_pc_wins_delta[j] = top_hyp_pc_wins_delta[j - 1];
 					top_hyp_consumed_cum[j]  = top_hyp_consumed_cum[j - 1];
 					top_hyp_misses_cum[j]    = top_hyp_misses_cum[j - 1];
 					top_id[j]                = top_id[j - 1];
@@ -163,7 +161,6 @@ void kcov_cmp_render_oldpool_per_syscall_topn(void)
 				top_pc_wins_cum[j]       = cur_pc_wins;
 				top_injected_cum[j]      = cur_injected;
 				top_hyp_pc_wins_cum[j]   = cur_hyp_pc_wins_nr;
-				top_hyp_pc_wins_delta[j] = delta_hyp_pc_wins_nr;
 				top_hyp_consumed_cum[j]  = cur_hyp_consumed_nr;
 				top_hyp_misses_cum[j]    = cur_hyp_misses_nr;
 				top_id[j]                = arch * MAX_NR_SYSCALL + i;
@@ -176,23 +173,22 @@ void kcov_cmp_render_oldpool_per_syscall_topn(void)
 	if (top_count == 0)
 		return;
 
-	stats_log_write("KCOV CMP per-syscall old-pool vs shadow-hyp pc-wins (top by injected delta):\n");
-	stats_log_write("  %-24s %-9s %10s %10s %8s %10s %10s %10s %10s\n",
+	stats_log_write("KCOV CMP per-syscall old-pool vs shadow-hyp pc-wins (top by injected delta; hyp columns sum the live pool):\n");
+	stats_log_write("  %-24s %-9s %10s %10s %8s %10s %10s %10s\n",
 			"syscall", "arch", "inj+", "old-pc+", "old-pc%",
-			"hyp-pc+", "hyp-pc-tot", "consume", "miss");
+			"hyp-pc", "hyp-cons", "hyp-miss");
 	for (j = 0; j < top_count; j++) {
 		bool do32 = top_id[j] >= MAX_NR_SYSCALL;
 		unsigned int pct = top_injected_cum[j] ?
 			(unsigned int)((top_pc_wins_cum[j] * 100UL) /
 				       top_injected_cum[j]) : 0;
 
-		stats_log_write("  %-24s [arch=%s] %10lu %10lu %7u%% %10lu %10lu %10lu %10lu\n",
+		stats_log_write("  %-24s [arch=%s] %10lu %10lu %7u%% %10lu %10lu %10lu\n",
 				print_syscall_name(top_id[j] % MAX_NR_SYSCALL, do32),
 				do32 ? "32" : "64",
 				top_injected[j],
 				top_pc_wins[j],
 				pct,
-				(unsigned long)top_hyp_pc_wins_delta[j],
 				(unsigned long)top_hyp_pc_wins_cum[j],
 				(unsigned long)top_hyp_consumed_cum[j],
 				(unsigned long)top_hyp_misses_cum[j]);

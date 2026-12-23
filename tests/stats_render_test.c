@@ -599,11 +599,17 @@ static void scenario_cmp_rich_abi(void)
 }
 
 static const char want_oldpool_abi[] =
-	"KCOV CMP per-syscall old-pool vs shadow-hyp pc-wins (top by injected delta):\n"
-	"  syscall                  arch            inj+    old-pc+  old-pc%    hyp-pc+ hyp-pc-tot    consume       miss\n"
-	"  compat                   [arch=32]         60         30      50%          3          3          9          5\n"
-	"  native                   [arch=64]         40         10      25%          2          2          6          4\n"
-	"  compat_only              [arch=32]         20          0       0%          0          0          0          0\n";
+	"KCOV CMP per-syscall old-pool vs shadow-hyp pc-wins (top by injected delta; hyp columns sum the live pool):\n"
+	"  syscall                  arch            inj+    old-pc+  old-pc%     hyp-pc   hyp-cons   hyp-miss\n"
+	"  compat                   [arch=32]         60         30      50%          3          9          5\n"
+	"  native                   [arch=64]         40         10      25%          2          6          4\n"
+	"  compat_only              [arch=32]         20          0       0%          0          0          0\n";
+
+/* The second window, after the compat pool's one slot was reused. */
+static const char want_oldpool_reused[] =
+	"KCOV CMP per-syscall old-pool vs shadow-hyp pc-wins (top by injected delta; hyp columns sum the live pool):\n"
+	"  syscall                  arch            inj+    old-pc+  old-pc%     hyp-pc   hyp-cons   hyp-miss\n"
+	"  compat                   [arch=32]         10          3      47%          1          4          2\n";
 
 /* One hypothesis in syscall ABI_NR's pool of table @do32. */
 static void set_hyp(bool do32, uint64_t pc_wins, uint64_t consumed,
@@ -635,6 +641,16 @@ static void scenario_oldpool_abi(void)
 	abi_rows(kcov_cmp_oldpool_vs_shadow_block_render,
 		 "the old-pool rows of both tables", "want_oldpool_abi",
 		 want_oldpool_abi);
+
+	/* A slot reused for a new hypothesis is zeroed, so the pool's sums
+	 * fall.  They are shown as they stand: a window delta would clamp
+	 * to zero and drop the credits. */
+	ps->per_syscall_cmp_injected[ABI_NR][1] = 70;
+	ps->per_syscall_cmp_hint_pc_wins[ABI_NR][1] = 33;
+	set_hyp(true, 1, 4, 2);
+	abi_rows(kcov_cmp_oldpool_vs_shadow_block_render,
+		 "the old-pool rows after a slot was reused",
+		 "want_oldpool_reused", want_oldpool_reused);
 }
 
 static const char want_top_syscalls_abi[] =
