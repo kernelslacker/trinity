@@ -155,3 +155,65 @@ struct syscallentry syscall_fanotify_mark = {
 	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
 	.group = GROUP_VFS_IO,
 };
+
+/*
+ * The i386 entry takes the mask as two 32-bit halves, low first
+ * (SYSCALL32_DEFINE6 with SC_ARG64(mask)), compat and native i386 alike.
+ * Every mask bit the native sanitiser draws lies in the low half.
+ */
+static void sanitise_ia32_fanotify_mark(struct syscallrecord *rec)
+{
+	uint64_t mask;
+
+	sanitise_fanotify_mark(rec);
+	mask = rec->a3;
+	rec->a3 = (uint32_t) mask;
+	rec->a4 = (uint32_t) (mask >> 32);
+}
+
+/*
+ * The REMOVE that mirrors an ia32 ADD, as post_fanotify_mark() makes it
+ * for a native one, in the post handler's own ABI: a 64-bit build hands
+ * its entry the mask whole, an i386 build its entry the halves.
+ */
+static void post_ia32_fanotify_mark(struct syscallrecord *rec)
+{
+#ifdef SYS_fanotify_mark
+	unsigned long flags;
+
+	if ((long) rec->retval != 0)
+		return;
+	if (!(rec->a2 & FAN_MARK_ADD))
+		return;
+
+	flags = (rec->a2 & ~(unsigned long)FAN_MARK_ADD) | FAN_MARK_REMOVE;
+#ifdef __i386__
+	syscall(SYS_fanotify_mark, rec->a1, flags, rec->a3, rec->a4,
+		rec->a5, rec->a6);
+#else
+	syscall(SYS_fanotify_mark, rec->a1, flags,
+		(uint64_t) rec->a4 << 32 | (uint32_t) rec->a3, rec->a5, rec->a6);
+#endif
+#else
+	(void) rec;
+#endif
+}
+
+/*
+ * The i386 table's fanotify_mark: fanotify_fd, flags, mask_lo, mask_hi,
+ * dfd, pathname.
+ */
+struct syscallentry syscall_ia32_fanotify_mark = {
+	.name = "fanotify_mark",
+	.num_args = 6,
+	.argtype = { [0] = ARG_FD_FANOTIFY, [1] = ARG_OP, [2] = ARG_LIST, [4] = ARG_FD, [5] = ARG_PATHNAME },
+	.argname = { [0] = "fanotify_fd", [1] = "flags", [2] = "mask_lo", [3] = "mask_hi",
+		     [4] = "dfd", [5] = "pathname" },
+	.arg_params[1].list = ARGLIST(fanotify_mark_flags),
+	.arg_params[2].list = ARGLIST(fanotify_mark_mask),
+	.sanitise = sanitise_ia32_fanotify_mark,
+	.post = post_ia32_fanotify_mark,
+	.rettype = RET_ZERO_SUCCESS,
+	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
+	.group = GROUP_VFS_IO,
+};

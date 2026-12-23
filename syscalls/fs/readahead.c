@@ -17,7 +17,8 @@
  * to exercise the round-up to page granularity inside the readahead
  * code path.  Keep a small random-shape bucket for reject coverage.
  */
-static void sanitise_readahead(struct syscallrecord *rec)
+static void readahead_draw(struct syscallrecord *rec, loff_t *offp,
+			   unsigned long long *countp)
 {
 	struct stat st;
 	unsigned long long size;
@@ -91,8 +92,31 @@ random:
 	count = (unsigned long long) rand64();
 
 out:
+	*offp = off;
+	*countp = count;
+}
+
+static void sanitise_readahead(struct syscallrecord *rec)
+{
+	loff_t off;
+	unsigned long long count;
+
+	readahead_draw(rec, &off, &count);
 	rec->a2 = (unsigned long) off;
 	rec->a3 = (unsigned long) count;
+}
+
+/* ia32_readahead() (arch/x86/kernel/sys_ia32.c) takes the offset as
+ * 32-bit halves, low first, and the count as its 32-bit size_t. */
+static void sanitise_ia32_readahead(struct syscallrecord *rec)
+{
+	loff_t off;
+	unsigned long long count;
+
+	readahead_draw(rec, &off, &count);
+	rec->a2 = (uint32_t) off;
+	rec->a3 = (uint32_t) ((uint64_t) off >> 32);
+	rec->a4 = (uint32_t) count;
 }
 
 struct syscallentry syscall_readahead = {
@@ -101,6 +125,21 @@ struct syscallentry syscall_readahead = {
 	.argtype = { [0] = ARG_FD, [2] = ARG_LEN },
 	.argname = { [0] = "fd", [1] = "offset", [2] = "count" },
 	.sanitise = sanitise_readahead,
+	.rettype = RET_ZERO_SUCCESS,
+	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
+	.group = GROUP_VFS_IO,
+};
+
+/*
+ * The i386 table's readahead, sys_ia32_readahead(int fd,
+ * unsigned int off_lo, unsigned int off_hi, size_t count).
+ */
+struct syscallentry syscall_ia32_readahead = {
+	.name = "readahead",
+	.num_args = 4,
+	.argtype = { [0] = ARG_FD, [3] = ARG_LEN },
+	.argname = { [0] = "fd", [1] = "off_lo", [2] = "off_hi", [3] = "count" },
+	.sanitise = sanitise_ia32_readahead,
 	.rettype = RET_ZERO_SUCCESS,
 	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
 	.group = GROUP_VFS_IO,

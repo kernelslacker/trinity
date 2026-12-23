@@ -2163,6 +2163,17 @@ FAKE_SRCS	+= map_walk_test.c
 # leaves.
 FAKE_SRCS	+= user_va_ceiling_test.c
 
+# The descriptors of fallocate, readahead, fadvise64, fadvise64_64,
+# sync_file_range and fanotify_mark the i386 table names, whose sanitisers
+# ia32_split64_test.c holds to the kernel's split of each 64-bit argument
+# and whose fanotify_mark post handler it catches the REMOVE of through
+# landlock_test.c's syscall() hook.  fallocate.c is linked above.
+PARENT_SRCS	+= $(TOP)/syscalls/fs/readahead.c \
+		   $(TOP)/syscalls/fs/fadvise64.c \
+		   $(TOP)/syscalls/fs/sync/sync_file_range.c \
+		   $(TOP)/syscalls/fsnotify/fanotify_mark.c
+FAKE_SRCS	+= ia32_split64_test.c
+
 # spsc_ring_test.c checks the spsc-ring primitive rejects a zero or
 # non-power-of-two slot count gracefully, with the ring and slots
 # untouched, and that a valid ring round-trips.

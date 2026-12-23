@@ -107,18 +107,25 @@ static unsigned int pick_flags(void)
 	}
 }
 
-static void sanitise_sync_file_range(struct syscallrecord *rec)
+/* The fd in a1, biased toward the page cache, and a range against it. */
+static void sync_file_range_draw(struct syscallrecord *rec, loff_t *off,
+				 loff_t *nbytes)
 {
-	loff_t off, nbytes;
-	unsigned int flags;
-
 	if (rnd_modulo_u32(100) < 25) {
 		int fd = get_rand_pagecache_fd();
 		if (fd >= 0)
 			rec->a1 = fd;
 	}
 
-	pick_range((int) rec->a1, &off, &nbytes);
+	pick_range((int) rec->a1, off, nbytes);
+}
+
+static void sanitise_sync_file_range(struct syscallrecord *rec)
+{
+	loff_t off, nbytes;
+	unsigned int flags;
+
+	sync_file_range_draw(rec, &off, &nbytes);
 	flags = pick_flags();
 
 	if (!current_entry_is_sync_file_range2()) {
@@ -138,6 +145,37 @@ struct syscallentry syscall_sync_file_range = {
 	.sanitise = sanitise_sync_file_range,
 	.argtype = { [0] = ARG_FD, [2] = ARG_LEN },
 	.argname = { [0] = "fd", [1] = "offset", [2] = "nbytes", [3] = "flags" },
+	.rettype = RET_ZERO_SUCCESS,
+	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
+	.group = GROUP_VFS_SYNC,
+};
+
+/* ia32_sync_file_range() (arch/x86/kernel/sys_ia32.c) takes offset and
+ * nbytes as 32-bit halves, low first. */
+static void sanitise_ia32_sync_file_range(struct syscallrecord *rec)
+{
+	loff_t off, nbytes;
+
+	sync_file_range_draw(rec, &off, &nbytes);
+	rec->a2 = (uint32_t) off;
+	rec->a3 = (uint32_t) ((uint64_t) off >> 32);
+	rec->a4 = (uint32_t) nbytes;
+	rec->a5 = (uint32_t) ((uint64_t) nbytes >> 32);
+	rec->a6 = pick_flags();
+}
+
+/*
+ * The i386 table's sync_file_range, sys_ia32_sync_file_range(int fd,
+ * unsigned int off_low, unsigned int off_hi, unsigned int n_low,
+ * unsigned int n_hi, int flags).
+ */
+struct syscallentry syscall_ia32_sync_file_range = {
+	.name = "sync_file_range",
+	.num_args = 6,
+	.sanitise = sanitise_ia32_sync_file_range,
+	.argtype = { [0] = ARG_FD, [3] = ARG_LEN },
+	.argname = { [0] = "fd", [1] = "off_low", [2] = "off_hi", [3] = "n_low",
+		     [4] = "n_hi", [5] = "flags" },
 	.rettype = RET_ZERO_SUCCESS,
 	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
 	.group = GROUP_VFS_SYNC,

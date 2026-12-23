@@ -113,7 +113,15 @@ literals `tables/` copies into shared memory.
    `struct compat_flock64`.  A buffer a sanitiser points a slot at comes
    from the call's pool, never a static or per-thread variable, whose
    address a compat call, reading the slot's low 32 bits, cannot reach
-   (`concurrency/futex.c`).
+   (`concurrency/futex.c`).  A 64-bit argument the i386 entry takes as
+   two 32-bit halves, low first (the `ia32_*` wrappers in
+   arch/x86/kernel/sys_ia32.c, a `SC_ARG64` parameter), gets an i386
+   table descriptor of its own with a slot per half, whose sanitiser
+   splits what the native draw gives (`fs/fallocate.c`'s
+   `syscall_ia32_fallocate`, and readahead's, fadvise64's,
+   fadvise64_64's, sync_file_range's and fanotify_mark's beside their
+   native ones); each such slot is listed in
+   `scripts/check-static/syscall-table-numbers.baseline`.
 3. **`.post`/`.cleanup` split for allocation lifetime, not for logic.**
    `.post` runs for every record in `state == AFTER` — an errno'd failure and
    `--dry-run`'s synthesized `-1`/`ENOSYS` included; the dispatcher skips it

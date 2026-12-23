@@ -79,20 +79,53 @@ random:
 	*len = (unsigned long long) rand64();
 }
 
-static void sanitise_fadvise64(struct syscallrecord *rec)
+/* The fd in a1, biased toward the page cache, and a range against it. */
+static void fadvise_draw(struct syscallrecord *rec, loff_t *off,
+			 unsigned long long *len)
 {
-	loff_t off;
-	unsigned long long len;
-
 	if (rnd_modulo_u32(100) < 25) {
 		int fd = get_rand_pagecache_fd();
 		if (fd >= 0)
 			rec->a1 = fd;
 	}
 
-	pick_range((int) rec->a1, &off, &len);
+	pick_range((int) rec->a1, off, len);
+}
+
+static void sanitise_fadvise64(struct syscallrecord *rec)
+{
+	loff_t off;
+	unsigned long long len;
+
+	fadvise_draw(rec, &off, &len);
 	rec->a2 = (unsigned long) off;
 	rec->a3 = (unsigned long) len;
+}
+
+/* ia32_fadvise64() (arch/x86/kernel/sys_ia32.c) takes the offset as
+ * 32-bit halves, low first, and len as its 32-bit size_t. */
+static void sanitise_ia32_fadvise64(struct syscallrecord *rec)
+{
+	loff_t off;
+	unsigned long long len;
+
+	fadvise_draw(rec, &off, &len);
+	rec->a2 = (uint32_t) off;
+	rec->a3 = (uint32_t) ((uint64_t) off >> 32);
+	rec->a4 = (uint32_t) len;
+}
+
+/* ia32_fadvise64_64() takes offset and len as 32-bit halves, low first. */
+static void sanitise_ia32_fadvise64_64(struct syscallrecord *rec)
+{
+	loff_t off;
+	unsigned long long len;
+
+	fadvise_draw(rec, &off, &len);
+	rec->a2 = (uint32_t) off;
+	rec->a3 = (uint32_t) ((uint64_t) off >> 32);
+	rec->a4 = (uint32_t) len;
+	rec->a5 = (uint32_t) (len >> 32);
 }
 
 static unsigned long fadvise_flags[] = {
@@ -111,6 +144,38 @@ struct syscallentry syscall_fadvise64 = {
 	.argname = { [0] = "fd", [1] = "offset", [2] = "len", [3] = "advice" },
 	.arg_params[3].list = ARGLIST(fadvise_flags),
 	.sanitise = sanitise_fadvise64,
+	.rettype = RET_ZERO_SUCCESS,
+	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
+	.group = GROUP_VFS_IO,
+};
+
+/*
+ * The i386 table's two, sys_ia32_fadvise64(int fd, unsigned int offset_lo,
+ * unsigned int offset_hi, size_t len, int advice) and
+ * sys_ia32_fadvise64_64(int fd, __u32 offset_low, __u32 offset_high,
+ * __u32 len_low, __u32 len_high, int advice).
+ */
+struct syscallentry syscall_ia32_fadvise64 = {
+	.name = "fadvise64",
+	.num_args = 5,
+	.argtype = { [0] = ARG_FD, [3] = ARG_LEN, [4] = ARG_OP },
+	.argname = { [0] = "fd", [1] = "offset_lo", [2] = "offset_hi", [3] = "len",
+		     [4] = "advice" },
+	.arg_params[4].list = ARGLIST(fadvise_flags),
+	.sanitise = sanitise_ia32_fadvise64,
+	.rettype = RET_ZERO_SUCCESS,
+	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
+	.group = GROUP_VFS_IO,
+};
+
+struct syscallentry syscall_ia32_fadvise64_64 = {
+	.name = "fadvise64_64",
+	.num_args = 6,
+	.argtype = { [0] = ARG_FD, [3] = ARG_LEN, [5] = ARG_OP },
+	.argname = { [0] = "fd", [1] = "offset_low", [2] = "offset_high",
+		     [3] = "len_low", [4] = "len_high", [5] = "advice" },
+	.arg_params[5].list = ARGLIST(fadvise_flags),
+	.sanitise = sanitise_ia32_fadvise64_64,
 	.rettype = RET_ZERO_SUCCESS,
 	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
 	.group = GROUP_VFS_IO,

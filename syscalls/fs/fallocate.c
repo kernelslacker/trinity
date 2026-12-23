@@ -80,7 +80,13 @@ static const unsigned long fallocate_extra_bits[] = {
 	0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000,
 };
 
-static void sanitise_fallocate(struct syscallrecord *rec)
+/*
+ * The mode, offset and len of one call, for either slot layout: the
+ * native one, or the halves ia32_fallocate() takes.  Biases the fd in
+ * a1 as well.
+ */
+static unsigned long fallocate_draw(struct syscallrecord *rec,
+				    int64_t *offsetp, int64_t *lenp)
 {
 	uint32_t pick = rnd_modulo_u32(100);
 	unsigned long mode;
@@ -95,7 +101,6 @@ static void sanitise_fallocate(struct syscallrecord *rec)
 		mode = set_rand_bitmask(ARRAY_SIZE(fallocate_modes),
 					fallocate_modes);
 	}
-	rec->a2 = mode;
 
 	offset = RAND_RANGE(0ULL, 1ULL << 30);	/* [0, 1 GB] */
 	len = RAND_RANGE(1ULL, 64ULL << 20);	/* [1, 64 MB] */
@@ -118,8 +123,8 @@ static void sanitise_fallocate(struct syscallrecord *rec)
 	if (len > INT64_MAX - offset)
 		len = INT64_MAX - offset;
 
-	rec->a3 = (unsigned long) offset;
-	rec->a4 = (unsigned long) len;
+	*offsetp = offset;
+	*lenp = len;
 
 	/*
 	 * Bias the fd toward the writable pagecache pool 25% of the time
@@ -142,6 +147,29 @@ static void sanitise_fallocate(struct syscallrecord *rec)
 	 * extend it to multi-GB and turn the next SIGABRT-handler bug-log
 	 * drain into a host-swamping write. */
 	reroll_protected_fd_arg(&rec->a1);
+	return mode;
+}
+
+static void sanitise_fallocate(struct syscallrecord *rec)
+{
+	int64_t offset, len;
+
+	rec->a2 = fallocate_draw(rec, &offset, &len);
+	rec->a3 = (unsigned long) offset;
+	rec->a4 = (unsigned long) len;
+}
+
+/* ia32_fallocate() (arch/x86/kernel/sys_ia32.c) takes offset and len as
+ * 32-bit halves, low first. */
+static void sanitise_ia32_fallocate(struct syscallrecord *rec)
+{
+	int64_t offset, len;
+
+	rec->a2 = fallocate_draw(rec, &offset, &len);
+	rec->a3 = (uint32_t) offset;
+	rec->a4 = (uint32_t) ((uint64_t) offset >> 32);
+	rec->a5 = (uint32_t) len;
+	rec->a6 = (uint32_t) ((uint64_t) len >> 32);
 }
 
 /*
@@ -194,6 +222,27 @@ struct syscallentry syscall_fallocate = {
 	.post = post_fallocate,
 	/* fd (a1) and mode (a2): the mappings invalidated are those of the
 	 * file the kernel cut. */
+	.arg_snapshot_mask = (1u << 0) | (1u << 1),
+	.rettype = RET_ZERO_SUCCESS,
+	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
+	.group = GROUP_VFS_IO,
+};
+
+/*
+ * The i386 table's fallocate, sys_ia32_fallocate(int fd, int mode,
+ * unsigned int offset_lo, unsigned int offset_hi, unsigned int len_lo,
+ * unsigned int len_hi).  fd and mode sit where the native call has them,
+ * so the post handler and its snapshot serve both.
+ */
+struct syscallentry syscall_ia32_fallocate = {
+	.name = "fallocate",
+	.num_args = 6,
+	.argtype = { [0] = ARG_FD, [1] = ARG_LIST, [2] = ARG_LEN, [4] = ARG_LEN },
+	.argname = { [0] = "fd", [1] = "mode", [2] = "offset_lo", [3] = "offset_hi",
+		     [4] = "len_lo", [5] = "len_hi" },
+	.arg_params[1].list = ARGLIST(fallocate_modes),
+	.sanitise = sanitise_ia32_fallocate,
+	.post = post_fallocate,
 	.arg_snapshot_mask = (1u << 0) | (1u << 1),
 	.rettype = RET_ZERO_SUCCESS,
 	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
