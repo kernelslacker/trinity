@@ -1978,6 +1978,10 @@ FAKE_SRCS	+= random_rescue_test.c
 # event ring the alarm path reaches faked.
 FAKE_SRCS	+= syscall_alarm_test.c
 
+# noisy_sample_test.c runs a sampled call through do_syscall() and closes
+# its window the way dispatch_step() does once kcov_collect() is done.
+FAKE_SRCS	+= noisy_sample_test.c
+
 # main/reap-watchdog.c brings check_children_progressing(), whose eviction
 # of a stuck call's fds watchdog_evict_test.c holds to the arguments
 # __do_syscall() stamped as inherited from the pool; dup_pool_test.c's

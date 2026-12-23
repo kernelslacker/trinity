@@ -1104,6 +1104,11 @@ struct childdata;
 void do_syscall(struct syscallrecord *rec, struct syscallentry *entry,
 		struct kcov_child *kc, struct childdata *child);
 
+/* Close the --frontier-noise-sample window do_syscall() opened for a
+ * sampled call; dispatch_step() calls it once kcov_collect() is done.
+ * A no-op when no window is open. */
+void syscall_noisy_sample_finish(void);
+
 /*
  * Uniform-random syscall picker.  Public so any future strategy with a
  * "no usable signal here" branch can delegate to the canonical

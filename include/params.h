@@ -289,9 +289,10 @@ extern unsigned int kcov_trace_size;
 
 /*
  * --frontier-noise-sample=N: SHADOW-ONLY per-syscall clean-vs-noisy
- * attribution sampler.  When N > 0, every Nth per-syscall enable/disable
- * bracket in dispatch/syscall-exec.c snapshots the shared edges_found counter
- * before enable and after disable, records the delta into
+ * attribution sampler.  When N > 0, every Nth syscall dispatch
+ * snapshots the shared edges_found counter before the kcov enable in
+ * dispatch/syscall-exec.c and again once dispatch_step()'s kcov_collect()
+ * has folded the call's own trace in, records the delta into
  * kcov_shm->per_syscall.per_syscall_edges_noisy[nr][do32], and bumps
  * per_syscall_noisy_samples[nr][do32] so a reader can scale the sampled sum
  * back up by N to estimate the full-population global-delta denominator.

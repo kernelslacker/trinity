@@ -199,8 +199,23 @@ static void stamp_inherited_fd(int fd, unsigned int slot, void *ctx)
  * the _begin helper short-circuits before touching the shared
  * edges_found counter, so the default build issues zero new hot-path
  * loads on the syscall dispatch path.
+ *
+ * The window opens before the kcov enable and closes in
+ * syscall_noisy_sample_finish(), which dispatch_step() calls once
+ * kcov_collect() has folded the call's own trace into bucket_seen[]:
+ * edges_found moves only there, so a window closed at kcov_disable()
+ * would hold what siblings found and never the call's own edges.
+ * noisy_window carries the open window across, per child like the
+ * counter.
  */
 static unsigned int noisy_sample_ctr;
+
+static struct {
+	bool open;
+	bool do32;
+	unsigned int nr;
+	unsigned long before;
+} noisy_window;
 
 static inline bool syscall_noisy_sample_begin(unsigned long *before_out)
 {
@@ -219,23 +234,30 @@ static inline bool syscall_noisy_sample_begin(unsigned long *before_out)
 	return true;
 }
 
-static inline void syscall_noisy_sample_end(unsigned int nr, bool do32,
-					    unsigned long before)
+void syscall_noisy_sample_finish(void)
 {
 	unsigned long after;
 	unsigned long delta;
+
+	if (!noisy_window.open)
+		return;
+	noisy_window.open = false;
+	if (kcov_shm == NULL)
+		return;
 
 	after = __atomic_load_n(&kcov_shm->coverage.edges_found, __ATOMIC_RELAXED);
 	/* Guard the unsigned subtraction: RELAXED loads of a concurrently-
 	 * incremented atomic can invert in principle, and a wrap-underflow
 	 * would attribute a colossal delta to this syscall.  Clamp to zero
 	 * on the pathological ordering. */
-	delta = (after >= before) ? (after - before) : 0UL;
+	delta = (after >= noisy_window.before) ? (after - noisy_window.before) : 0UL;
 
-	__atomic_fetch_add(&kcov_shm->per_syscall.per_syscall_edges_noisy[nr][do32], delta,
-			   __ATOMIC_RELAXED);
-	__atomic_fetch_add(&kcov_shm->per_syscall.per_syscall_noisy_samples[nr][do32], 1UL,
-			   __ATOMIC_RELAXED);
+	__atomic_fetch_add(
+		&kcov_shm->per_syscall.per_syscall_edges_noisy[noisy_window.nr][noisy_window.do32],
+		delta, __ATOMIC_RELAXED);
+	__atomic_fetch_add(
+		&kcov_shm->per_syscall.per_syscall_noisy_samples[noisy_window.nr][noisy_window.do32],
+		1UL, __ATOMIC_RELAXED);
 }
 
 /*
@@ -563,23 +585,26 @@ void __do_syscall(struct syscallrecord *rec, struct syscallentry *entry,
 	 * population mix instead of per-call mode toggling. */
 	/* SHADOW-only Phase-1 per-syscall clean-vs-noisy attribution sampler.
 	 * When frontier_noise_sample > 0 and the counter has ticked over,
-	 * snapshot edges_found immediately before kcov_enable_* and again
-	 * after kcov_disable so the delta captures the global new-edge
-	 * accrual across this syscall's enable/disable window (the "noisy"
-	 * global-attribution denominator complementary to per_syscall_edges'
-	 * per-thread clean numerator).  Gated on nr < MAX_NR_SYSCALL to
-	 * match the per_syscall_edges_noisy[] array bound and skip childop-
-	 * base nr values.  The sample_begin helper short-circuits at N==0,
-	 * kcov_shm==NULL, or when the child-local counter has not yet
-	 * ticked to N, so the default build issues zero new edges_found
-	 * loads.  The nr checked here is the one the end helper indexes
-	 * with: the syscall can rewrite rec, which is shared memory. */
-	unsigned long noisy_before = 0;
-	bool noisy_sampled = false;
-	unsigned int noisy_nr = rec->nr;
-
-	if (noisy_nr < MAX_NR_SYSCALL)
-		noisy_sampled = syscall_noisy_sample_begin(&noisy_before);
+	 * snapshot edges_found immediately before kcov_enable_*; the
+	 * window closes in syscall_noisy_sample_finish() once
+	 * kcov_collect() has run, so the delta captures the global new-edge
+	 * accrual across this syscall's window, its own edges included (the
+	 * "noisy" global-attribution denominator complementary to
+	 * per_syscall_edges' per-thread clean numerator).  Gated on
+	 * nr < MAX_NR_SYSCALL to match the per_syscall_edges_noisy[] array
+	 * bound and skip childop-base nr values.  The sample_begin helper
+	 * short-circuits at N==0, kcov_shm==NULL, or when the child-local
+	 * counter has not yet ticked to N, so the default build issues zero
+	 * new edges_found loads.  The nr and do32 checked here are the ones
+	 * the close indexes with: the syscall can rewrite rec, which is
+	 * shared memory. */
+	noisy_window.open = false;
+	if (rec->nr < MAX_NR_SYSCALL &&
+	    syscall_noisy_sample_begin(&noisy_window.before)) {
+		noisy_window.nr = rec->nr;
+		noisy_window.do32 = rec->do32bit;
+		noisy_window.open = true;
+	}
 
 	/* Mark kernel entry committed.  Both early-return paths above
 	 * (validate_arg_coupling reject and --dry-run) return before
@@ -614,9 +639,6 @@ void __do_syscall(struct syscallrecord *rec, struct syscallentry *entry,
 		saved_errno = errno;
 		kcov_disable(kc);
 	}
-
-	if (noisy_sampled)
-		syscall_noisy_sample_end(noisy_nr, rec->do32bit, noisy_before);
 
 	if (fault_armed)
 		tally_fault_injection(child, ret, saved_errno);

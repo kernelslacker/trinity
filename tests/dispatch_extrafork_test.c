@@ -624,7 +624,8 @@ static void selftest_seal_failure(void)
 }
 
 /* The read() writes a number past every table over rec->nr, which is
- * shared memory: the sampler must not index with it. */
+ * shared memory: the sampler must not index with it when dispatch_step()
+ * closes the window after the collect. */
 static void selftest_noisy_sample_nr(void)
 {
 	struct syscallentry entry = { .name = "probe", .num_args = 3 };
@@ -645,6 +646,7 @@ static void selftest_noisy_sample_nr(void)
 	rec->a3 = sizeof(rec->nr);
 	frontier_noise_sample = 1;
 	do_syscall(rec, &entry, &child->kcov, child);
+	syscall_noisy_sample_finish();
 	frontier_noise_sample = 0;
 
 	if (rec->retval != sizeof(rec->nr) || rec->nr != stray)

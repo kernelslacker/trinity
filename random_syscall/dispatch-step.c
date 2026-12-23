@@ -709,6 +709,10 @@ bool dispatch_step(struct childdata *child, struct syscallentry *entry,
 		account_reexec_ab_cohort(child, new_cmp);
 	}
 
+	/* After the collect, so the noisy-edge window holds the call's own
+	 * new edges with its siblings'. */
+	syscall_noisy_sample_finish();
+
 	account_per_syscall_new_edges(child, rec, new_edge_count);
 
 	/* Surface this step's new-coverage signal to the chain executor

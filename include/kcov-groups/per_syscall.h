@@ -72,12 +72,14 @@ unsigned long per_syscall_calls_prior[MAX_NR_SYSCALL][2];
  * scoring code reads it.
  *
  *   per_syscall_edges_noisy[nr]     Sum of edges_found deltas across
- *                                   the sampled windows for this nr.
- *                                   Bumped from dispatch/syscall-exec.c
- *                                   around the syscall's enable/
- *                                   disable pair only on the 1-in-N
- *                                   sampled call (see
- *                                   frontier_noise_sample in
+ *                                   the sampled windows for this nr,
+ *                                   each from just before the kcov
+ *                                   enable to just after kcov_collect()
+ *                                   has folded the call's own trace in.
+ *                                   Opened in dispatch/syscall-exec.c
+ *                                   and closed from dispatch_step()
+ *                                   only on the 1-in-N sampled call
+ *                                   (see frontier_noise_sample in
  *                                   include/params.h).
  *   per_syscall_noisy_samples[nr]   Count of windows actually
  *                                   sampled for this nr; the
