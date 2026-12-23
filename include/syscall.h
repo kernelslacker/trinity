@@ -968,9 +968,11 @@ struct syscalltable {
 #define NEEDS_ROOT		(1<<9)
 /*
  * KCOV_REMOTE_HEAVY: this syscall does most of its interesting kernel
- * work via deferred contexts (kthreads, workqueues, softirqs, io_uring
- * SQ workers, netlink async delivery, mount/cgroup workqueues, namespace
- * setup helpers) that are only visible through KCOV_REMOTE_ENABLE.  When
+ * work in a deferred context only KCOV_REMOTE_ENABLE sees.  That is
+ * kernel code annotated with kcov_remote_start_common() -- io_uring's SQ
+ * poll and io-wq workers, vhost workers, and the bluetooth, mac80211 and
+ * nfc receive paths; other kthreads, workqueues and softirqs are not
+ * traced at all (see KCOV_SUBSYSTEM_COMMON).  When
  * the random-syscall dispatcher decides whether to enter remote mode for
  * the upcoming call it picks the heavier 1-in-KCOV_REMOTE_RATIO_HEAVY
  * sample rate for syscalls flagged here, instead of the default

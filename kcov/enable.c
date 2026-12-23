@@ -107,6 +107,11 @@ void kcov_enable_trace(struct kcov_child *kc)
 	if (kc == NULL || !kc->active)
 		return;
 
+	/* A local enable: the collect reads remote_mode to book this
+	 * call, and a childop bracket would otherwise inherit the remote
+	 * decision the child's previous syscall left in it. */
+	kc->remote_mode = false;
+
 #ifdef CONFIG_GUARD_SHARED
 	/*
 	 * On-fault diagnostic.  The trace_buf[0]=0 reset below is

@@ -218,30 +218,36 @@
 #define KCOV_COVJUMP_RATE_CAP_CALLS	50000UL
 #define KCOV_COVJUMP_RECENT_N		4
 
-/* KCOV remote coverage handle construction.
- * KCOV_SUBSYSTEM_COMMON covers softirqs and threaded IRQ handlers. */
+/* KCOV remote coverage handle construction.  KCOV_SUBSYSTEM_COMMON makes
+ * the common handle, which collects only from kernel code that hands it
+ * on and annotates itself with kcov_remote_start_common(): io_uring's
+ * io-wq and SQ poll workers, vhost workers, usbip's vhci receive, and the
+ * bluetooth, mac80211 and nfc receive paths through the skb's handle.
+ * Workqueues and softirqs in general, and the IP, bridge, tunnel and
+ * xfrm receive paths, carry no annotation. */
 #define KCOV_SUBSYSTEM_COMMON	(0x00ULL << 56)
 
 /* Fraction of syscalls that use remote mode instead of per-thread mode.
  * 1 in KCOV_REMOTE_RATIO syscalls will use KCOV_REMOTE_ENABLE.  This is
  * the default rate for syscalls that do most of their kernel work on the
  * calling task: remote sampling is comparatively expensive (extra
- * KCOV_REMOTE_ENABLE/disable round-trip plus a softirq/threaded-IRQ
- * coverage merge) and a 1-in-10 trickle is enough to keep softirq-only
- * edges from going completely cold. */
+ * KCOV_REMOTE_ENABLE/disable round-trip plus the merge of what the
+ * annotated remote sections collected) and a 1-in-10 trickle is enough
+ * to keep the edges only those sections reach from going completely
+ * cold. */
 #define KCOV_REMOTE_RATIO 10
 
 /* Heavier sampling rate for syscalls flagged with KCOV_REMOTE_HEAVY in
- * their per-syscall flags (see include/syscall.h).  These are the calls
- * whose interesting kernel work is scheduled onto kthreads / workqueues
- * / softirqs and is therefore *only* visible through the remote KCOV
- * handle: netlink async delivery, io_uring SQ/IO workers, BPF attach
- * paths, mount workqueues, cgroup migration, namespace setup, etc.  At
- * the default 1-in-10 rate those deferred-work edges are persistently
- * under-sampled and stay cold long after the synchronous syscall
- * surface has saturated, so flagged syscalls bump to 1-in-2.  Cost is
- * ~5x more remote enables on those specific calls, not a fleet-wide
- * regression. */
+ * their per-syscall flags (see include/syscall.h).  These are meant to be
+ * the calls whose interesting kernel work runs in a section only the
+ * remote handle sees -- one annotated with kcov_remote_start_common(),
+ * such as io_uring's SQ poll and io-wq workers (see
+ * KCOV_SUBSYSTEM_COMMON above); deferred work elsewhere is not traced
+ * at all, remote or local.  At the default 1-in-10 rate those edges are
+ * persistently under-sampled and stay cold long after the synchronous
+ * syscall surface has saturated, so flagged syscalls bump to 1-in-2.
+ * Cost is ~5x more remote enables on those specific calls, not a
+ * fleet-wide regression. */
 #define KCOV_REMOTE_RATIO_HEAVY 2
 
 /* Adaptive remote-KCOV mode predicate constants.  The static policy

@@ -55,19 +55,12 @@ static bool extrafork_note_do32;
 
 /*
  * What __do_syscall() and do_extrafork() reach that the test binary does
- * not link.  None of it matters to the calls made here; kcov_note_extrafork()
- * also counts.
+ * not link, or that is counted here: kcov_note_extrafork() is wrapped.
  */
-void kcov_enable_trace(struct kcov_child *kc) { (void)kc; }
-void kcov_enable_cmp(struct kcov_child *kc) { (void)kc; }
-void kcov_enable_remote(struct kcov_child *kc, unsigned int id,
-			unsigned int nr, bool do32)
-{
-	(void)kc; (void)id; (void)nr; (void)do32;
-}
-void kcov_disable(struct kcov_child *kc) { (void)kc; }
-
-void kcov_note_extrafork(struct kcov_child *kc, unsigned int nr, bool do32)
+void __wrap_kcov_note_extrafork(struct kcov_child *kc, unsigned int nr,
+				bool do32);
+void __wrap_kcov_note_extrafork(struct kcov_child *kc, unsigned int nr,
+				bool do32)
 {
 	(void)kc; (void)nr;
 	extrafork_notes++;

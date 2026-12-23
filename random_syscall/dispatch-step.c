@@ -135,20 +135,18 @@ classify_strategy_return_class(const struct syscallrecord *rec)
 
 /*
  * PC mode: per-child kcov fd collects edge coverage, optionally
- * via KCOV_REMOTE_ENABLE to also pick up softirq / threaded-irq /
- * kthread coverage triggered by this syscall.  CMP mode: per-child
- * cmp fd collects comparison-operand records that feed the
+ * via KCOV_REMOTE_ENABLE to also pick up the remote sections this
+ * syscall hands its common handle to (kernel code annotated with
+ * kcov_remote_start_common(), see KCOV_SUBSYSTEM_COMMON).  CMP mode:
+ * per-child cmp fd collects comparison-operand records that feed the
  * cmp_hints pool.  Mode is fixed at child init; remote_mode is
  * only meaningful in PC mode (KCOV_REMOTE_ENABLE applies to the PC
  * fd, not the cmp fd).
  *
- * Sample rate is per-syscall: calls whose interesting kernel work
- * is deferred to kthreads / workqueues / softirqs (netlink async
- * delivery, io_uring workers, BPF attach, mount workqueues, cgroup
- * migration, namespace setup) are flagged with KCOV_REMOTE_HEAVY
- * and sampled at the heavier 1-in-KCOV_REMOTE_RATIO_HEAVY rate so
- * those deferred-work edges don't get stuck cold; everything else
- * uses the default 1-in-KCOV_REMOTE_RATIO trickle.
+ * Sample rate is per-syscall: calls flagged KCOV_REMOTE_HEAVY are
+ * sampled at the heavier 1-in-KCOV_REMOTE_RATIO_HEAVY rate so the
+ * edges only those remote sections reach don't get stuck cold;
+ * everything else uses the default 1-in-KCOV_REMOTE_RATIO trickle.
  */
 static void decide_remote_mode(struct childdata *child,
 			       struct syscallentry *entry,

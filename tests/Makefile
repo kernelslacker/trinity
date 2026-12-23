@@ -1982,6 +1982,14 @@ FAKE_SRCS	+= syscall_alarm_test.c
 # its window the way dispatch_step() does once kcov_collect() is done.
 FAKE_SRCS	+= noisy_sample_test.c
 
+# kcov/enable.c and kcov/collect.c bring the KCOV enables, the childop
+# bracket and the collect, which kcov_enable_test.c runs against scripted
+# ioctl answers, faking the fd recovery and diagnostics they reach.
+# dispatch_extrafork_test.c counts kcov_note_extrafork() through a wrap.
+PARENT_SRCS	+= $(TOP)/kcov/enable.c $(TOP)/kcov/collect.c
+FAKE_SRCS	+= kcov_enable_test.c
+LDFLAGS		+= -Wl,--wrap=kcov_note_extrafork
+
 # main/reap-watchdog.c brings check_children_progressing(), whose eviction
 # of a stuck call's fds watchdog_evict_test.c holds to the arguments
 # __do_syscall() stamped as inherited from the pool; dup_pool_test.c's

@@ -36,19 +36,9 @@ extern bool (*fake_syscall)(long number, const unsigned long a[6], long *ret);	/
 static unsigned int rxkad_tokens, rxkad_tix_max, rxkad_overclaim, rxkad_accepted;
 static unsigned int rxgk_tokens, rxgk_key_max, rxgk_token_max, rxgk_past;
 
-/* kcov/enable.c is not linked: no comparison is collected.  The
- * consume resolver childop_consume_test.c checks is, and is shadow-only,
- * so every field commits its draw. */
-void childop_cmp_reset(struct kcov_child *kc)
-{
-	(void) kc;
-}
-
-void childop_cmp_collect(struct kcov_child *kc, unsigned int nr)
-{
-	(void) kc;
-	(void) nr;
-}
+/* No KCOV bracket is open, so trinity_cmp_syscall() collects no
+ * comparison, and the consume resolver is shadow-only, so every field
+ * commits its draw. */
 
 static uint32_t be32(const uint8_t *p)
 {
