@@ -6912,6 +6912,50 @@ static void prctl_pdeathsig_stays_sigkill(void)
 	fake_pid_draws = false;
 }
 
+/* PR_SET_PDEATHSIG, PR_SET_TSC, PR_SET_SYSCALL_USER_DISPATCH and
+ * PR_SET_SHADOW_STACK_STATUS each break the child with any arg2 but the
+ * one the sanitiser pins, and the four set REEXEC_OK, so a RedQueen pin of
+ * a constant the kernel compares arg2 against lands there; chain
+ * substitution can rewrite arg2 or the option.  The pinned call passes;
+ * arg2 off its pin, however its upper bits read, is refused, and so is
+ * another option's draw rewritten onto one of the four. */
+static void prctl_pins_held(void)
+{
+	static const struct {
+		int option;
+		unsigned long bad;
+	} pins[] = {
+		{ PR_SET_PDEATHSIG, 0 },
+		{ PR_SET_TSC, PR_TSC_SIGSEGV },
+		{ PR_SET_SYSCALL_USER_DISPATCH, 1 },
+		{ PR_SET_SHADOW_STACK_STATUS, 1 },
+	};
+	static struct syscallrecord call;
+	unsigned int i;
+
+	fake_pid_draws = true;
+	for (i = 0; i < ARRAY_SIZE(pins); i++) {
+		prctl_drawn(&call, pins[i].option, false);
+		if (validate_arg_coupling(&call, call.entry) != 0)
+			BUG("prctl: a pinned call the sanitiser drew was refused");
+		call.a2 = pins[i].bad;
+		if (validate_arg_coupling(&call, call.entry) == 0)
+			BUG("prctl: arg2 rewritten off its pin was passed");
+		call.a2 = (1UL << 32) | pins[i].bad;
+		if (validate_arg_coupling(&call, call.entry) == 0)
+			BUG("prctl: arg2 rewritten off its pin, upper bits set, was passed");
+		free((void *) call.post_state);
+
+		prctl_drawn(&call, PR_GET_DUMPABLE, false);
+		call.a1 = (unsigned long) pins[i].option;
+		call.a2 = pins[i].bad;
+		if (validate_arg_coupling(&call, call.entry) == 0)
+			BUG("prctl: an option rewritten onto a pinned one, off its pin, was passed");
+		free((void *) call.post_state);
+	}
+	fake_pid_draws = false;
+}
+
 void arg_coupling_self_check(void);
 void arg_coupling_self_check(void)
 {
@@ -6991,6 +7035,7 @@ void arg_coupling_self_check(void)
 	msgsnd_draws_only_ipc_nowait();
 	prctl_irreversible_states_held();
 	prctl_pdeathsig_stays_sigkill();
+	prctl_pins_held();
 #ifdef ARCH_IS_BIARCH
 	ipc_compat_buffers_reachable();
 	ipc_compat_layouts();

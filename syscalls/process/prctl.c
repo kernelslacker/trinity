@@ -5,6 +5,7 @@
 
 #include <linux/const.h>
 #include <linux/filter.h>
+#include <signal.h>
 #include <sys/prctl.h>
 #include <string.h>
 
@@ -338,8 +339,15 @@ static void sanitise_prctl(struct syscallrecord *rec)
  * anywhere else it could move brk, and to a PR_SET_VMA acting on pages
  * only within the range its draw named, since anywhere else it could
  * label a private mapping or clear an allocator's label, both of which
- * heap_bounds_init() reads.  The kernel reads the option, and
- * PR_SET_MM's sub-op, as an int and the slot count as an unsigned int.
+ * heap_bounds_init() reads.  Four options break the child with any arg2
+ * but the one their sanitise arm pins, so a rewrite of arg2, or of the
+ * option onto one of them, is held to the pin: PR_SET_PDEATHSIG to
+ * SIGKILL, PR_SET_TSC to PR_TSC_ENABLE, PR_SET_SYSCALL_USER_DISPATCH to
+ * PR_SYS_DISPATCH_OFF and PR_SET_SHADOW_STACK_STATUS to 0; all four set
+ * REEXEC_OK, so a RedQueen pin of a constant the kernel compares arg2
+ * against (set_tsc_mode() and its siblings) lands exactly there.  The
+ * kernel reads the option, and PR_SET_MM's sub-op, as an int and the
+ * slot count as an unsigned int; arg2 is held to its pin whole.
  */
 static int vet_final_prctl(struct syscallrecord *rec,
 			   const struct syscallentry *entry)
@@ -357,6 +365,27 @@ static int vet_final_prctl(struct syscallrecord *rec,
 	}
 	if (i == NR_PRCTL_OPTS)
 		goto refuse;
+
+	switch (option) {
+	case PR_SET_PDEATHSIG:
+		if (rec->a2 != SIGKILL)
+			goto refuse;
+		break;
+	case PR_SET_TSC:
+		if (rec->a2 != PR_TSC_ENABLE)
+			goto refuse;
+		break;
+	case PR_SET_SYSCALL_USER_DISPATCH:
+		if (rec->a2 != PR_SYS_DISPATCH_OFF)
+			goto refuse;
+		break;
+	case PR_SET_SHADOW_STACK_STATUS:
+		if (rec->a2 != 0)
+			goto refuse;
+		break;
+	default:
+		break;
+	}
 
 	global_hash = option == PR_FUTEX_HASH &&
 		      rec->a2 == PR_FUTEX_HASH_SET_SLOTS &&
