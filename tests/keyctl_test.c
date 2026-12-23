@@ -7,6 +7,8 @@
  * keyring a slot names for every holder of it never names one that
  * processes outside the run hold, the session keyring included until
  * join_own_session_keyring() has given the process one of its own.
+ * add_key's post handler arms an expiry on a key it linked into a user
+ * keyring, which it reads off the ring id the kernel was handed.
  */
 
 #include <errno.h>
@@ -24,13 +26,14 @@
 #include "objects.h"		/* struct objhead */
 #include "sanitise.h"		/* iovec_entry_base, iovec_entry_len */
 #include "syscall.h"		/* struct syscallrecord */
-#include "syscalls/syscalls.h"	/* syscall_keyctl */
+#include "syscalls/syscalls.h"	/* syscall_keyctl, syscall_add_key */
 #include "utils-macros.h"	/* ARRAY_SIZE */
 
 extern struct childdata *fake_this_child;	/* fake_shm.c */
 extern bool fake_lane_active;	/* lane_socket_test.c */
 extern bool (*fake_syscall)(long number, const unsigned long a[6],
 			    long *ret);	/* landlock_test.c */
+extern bool stomps_expected;	/* post_oracle_test.c */
 
 /* keyctl on i386. */
 #define NR_KEYCTL_32	288
@@ -254,6 +257,71 @@ static void session_keyring_named_once_own(void)
 		BUG("keyctl: a REVOKE of the process's own session keyring was refused");
 }
 
+/* The serial and timeout of the KEYCTL_SET_TIMEOUT the stand-in caught. */
+static unsigned int timeouts;
+static unsigned long timeout_serial;
+
+static bool catch_set_timeout(long number, const unsigned long a[6],
+			      long *ret)
+{
+	if (number != __NR_keyctl || a[0] != KEYCTL_SET_TIMEOUT)
+		return false;
+	timeouts++;
+	timeout_serial = a[1];
+	*ret = 0;
+	return true;
+}
+
+/* A key add_key links into the user or user-session keyring outlives the
+ * child, so the post handler arms an expiry on it.  It reads the ring id
+ * the kernel was handed, as the kernel does, a key_serial_t: a pinned
+ * 0xfffffffc names the user keyring, and so does a slot a sibling
+ * rewrote after the call to name the thread keyring. */
+static void add_key_expires_keys_on_user_keyrings(void)
+{
+	static const struct {
+		const char *name;
+		unsigned long kernel_ring, live_ring;
+		bool expires;
+	} cases[] = {
+		{ "user", USER_RING, USER_RING, true },
+		{ "user, 32 bits", 0xfffffffcUL, 0xfffffffcUL, true },
+		{ "user session",
+		  (unsigned long) KEY_SPEC_USER_SESSION_KEYRING,
+		  (unsigned long) KEY_SPEC_USER_SESSION_KEYRING, true },
+		{ "user, rewritten after the call", USER_RING, THREAD_RING, true },
+		{ "thread", THREAD_RING, THREAD_RING, false },
+		{ "session", (unsigned long) KEY_SPEC_SESSION_KEYRING,
+		  (unsigned long) KEY_SPEC_SESSION_KEYRING, false },
+	};
+	const int serial = 0x2468;
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(cases); i++) {
+		struct syscallrecord rec;
+
+		memset(&rec, 0, sizeof(rec));
+		rec.a5 = cases[i].live_ring;
+		rec.arg_shadow[4] = cases[i].kernel_ring;
+		rec.arg_snapshot_mask = syscall_add_key.arg_snapshot_mask;
+		rec.retval = (unsigned long) serial;
+		timeouts = 0;
+		timeout_serial = 0;
+		fake_syscall = catch_set_timeout;
+		stomps_expected = cases[i].live_ring != cases[i].kernel_ring;
+		syscall_add_key.post(&rec);
+		stomps_expected = false;
+		fake_syscall = NULL;
+		if ((timeouts == 1 && timeout_serial == (unsigned long) serial) !=
+		    cases[i].expires) {
+			fprintf(stderr, "add_key: %s\n", cases[i].name);
+			BUG(cases[i].expires ?
+			    "add_key: a key linked into a user keyring got no expiry" :
+			    "add_key: a key on a keyring that dies with the child got an expiry");
+		}
+	}
+}
+
 void keyctl_self_check(void);
 void keyctl_self_check(void)
 {
@@ -309,6 +377,7 @@ void keyctl_self_check(void)
 	destructive_slots_skip_shared_keyrings(false, false);
 	destructive_slots_skip_shared_keyrings(true, false);
 	rewrites_kept_off_shared_keyrings();
+	add_key_expires_keys_on_user_keyrings();
 	/* Last: the process keeps the session keyring it joins. */
 	session_keyring_named_once_own();
 }

@@ -416,7 +416,8 @@ static void post_add_key(struct syscallrecord *rec)
 	if (ret <= 0 || ret > INT32_MAX)
 		return;
 
-	switch ((long) rec->a5) {
+	/* The kernel reads the ring id as a key_serial_t. */
+	switch ((int32_t) get_arg_snapshot(rec, 5)) {
 	case KEY_SPEC_USER_KEYRING:
 	case KEY_SPEC_USER_SESSION_KEYRING:
 		syscall(SYS_keyctl, KEYCTL_SET_TIMEOUT,
@@ -452,6 +453,9 @@ struct syscallentry syscall_add_key = {
 	.ret_objtype = OBJ_KEY_SERIAL,
 	.sanitise = sanitise_add_key,
 	.post = post_add_key,
+	/* ringid (a5): post_add_key arms the expiry on the keyring the
+	 * kernel linked the key into, not one a sibling wrote there after. */
+	.arg_snapshot_mask = (1u << 4),
 	.group = GROUP_IPC,
 	.flags = REEXEC_SANITISE_OK,
 };

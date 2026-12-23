@@ -1452,7 +1452,10 @@ FAKE_SRCS	+= futex_test.c
 LDFLAGS		+= -Wl,--wrap=setpriority
 
 # keyctl_test.c runs the sanitiser of the syscalls/keyctl/keyctl.c linked
-# above with no key serial or watch queue pool.
+# above with no key serial or watch queue pool.  syscalls/keyctl/add_key.c
+# brings add_key's post handler, which the same test drives with the
+# keyctl() it makes caught by landlock_test.c's syscall() stand-in.
+PARENT_SRCS	+= $(TOP)/syscalls/keyctl/add_key.c
 FAKE_SRCS	+= keyctl_test.c
 
 # syscalls/signal/sigaction.c brings rt_sigaction's sanitiser, whose act
