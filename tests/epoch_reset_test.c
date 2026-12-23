@@ -5,7 +5,9 @@
  * boundary proves its task is gone.  Forked children held in pause()
  * stand in for tasks the kernel has not released.  The reset must also
  * disarm fork_children()'s spawn-stall deadline and zero the running
- * count.
+ * count, and reseed every window-start snapshot a strategy rotation
+ * reseeds, so the first window of the epoch is credited only what its arm
+ * earns after the reset.
  */
 
 #include <signal.h>
@@ -17,9 +19,12 @@
 
 #include "child.h"		/* struct childdata */
 #include "debug.h"		/* BUG */
+#include "kcov.h"		/* kcov_shm */
 #include "main-internal.h"
 #include "pids.h"
 #include "shm.h"
+#include "stats.h"
+#include "strategy.h"		/* STRATEGY_RANDOM */
 #include "trinity.h"		/* reset_epoch_state */
 #include "utils.h"		/* waitpid_eintr */
 
@@ -427,6 +432,78 @@ static void stop_at_boundary_survives(void)
 	fake_parent_reset();
 }
 
+/*
+ * A strategy rotation reseeds every window-start snapshot from the counters
+ * of the arm it switches to.  The reset starts the epoch's first window for
+ * the arm that is current across the boundary, so it reseeds them all as
+ * well: each snapshot starts stale, as the unclosed tail of the epoch that
+ * ended leaves it, and must come out at its arm's counter.  Left behind, a
+ * snapshot credits the new epoch's first window with that tail.
+ */
+static void reset_reseeds_every_window_start(void)
+{
+	const int arm = STRATEGY_RANDOM;
+	struct transition_edge_stats *te = &shm->stats.transition_edge;
+	struct kcov_shared *kcov = calloc(1, sizeof(*kcov));
+	const int saved_arm = __atomic_load_n(&shm->current_strategy,
+					      __ATOMIC_RELAXED);
+	const struct transition_edge_stats saved_te = *te;
+
+	if (kcov == NULL)
+		BUG("epoch reset: no kcov shared state");
+	fake_parent_reset();
+	kcov_shm = kcov;
+	__atomic_store_n(&shm->current_strategy, arm, __ATOMIC_RELAXED);
+	shm->pc_edge_calls_by_strategy[arm] = 101;
+	shm->pc_edge_count_by_strategy[arm] = 102;
+	shm->bandit_cmp_new_constants[arm] = 103;
+	te->calls_by_strategy[arm] = 104;
+	te->count_by_strategy[arm] = 105;
+	kcov->kmsg.kmsg_warn_fires = 106;
+
+	shm->pc_edge_calls_at_window_start = 1;
+	shm->pc_edge_count_at_window_start = 1;
+	shm->bandit_cmp_at_window_start = 1;
+	te->calls_at_window_start = 1;
+	te->count_at_window_start = 1;
+	shm->kmsg_warn_fires_at_window_start = 1;
+
+	reset_at_boundary();
+
+	if (shm->pc_edge_calls_at_window_start != 101 ||
+	    shm->pc_edge_count_at_window_start != 102 ||
+	    shm->bandit_cmp_at_window_start != 103)
+		BUG("epoch reset: the edge and CMP window starts were not reseeded");
+	if (te->calls_at_window_start != 104 ||
+	    te->count_at_window_start != 105)
+		BUG("epoch reset: the transition window starts were not reseeded");
+	if (shm->kmsg_warn_fires_at_window_start != 106)
+		BUG("epoch reset: the WARN window start was not reseeded");
+
+	/* A current_strategy no arm has is a wild write: the reseed takes
+	 * the default arm's counters, and reads none past the arrays. */
+	__atomic_store_n(&shm->current_strategy, NR_STRATEGIES + 3,
+			 __ATOMIC_RELAXED);
+	shm->pc_edge_calls_by_strategy[STRATEGY_HEURISTIC] = 201;
+	shm->pc_edge_calls_at_window_start = 1;
+	reset_at_boundary();
+	if (shm->pc_edge_calls_at_window_start != 201)
+		BUG("epoch reset: a wild current_strategy was not read as the default arm");
+
+	__atomic_store_n(&shm->current_strategy, saved_arm, __ATOMIC_RELAXED);
+	shm->pc_edge_calls_by_strategy[STRATEGY_HEURISTIC] = 0;
+	shm->pc_edge_calls_by_strategy[arm] = 0;
+	shm->pc_edge_count_by_strategy[arm] = 0;
+	shm->bandit_cmp_new_constants[arm] = 0;
+	*te = saved_te;
+	shm->pc_edge_calls_at_window_start = 0;
+	shm->pc_edge_count_at_window_start = 0;
+	shm->bandit_cmp_at_window_start = 0;
+	shm->kmsg_warn_fires_at_window_start = 0;
+	kcov_shm = NULL;
+	free(kcov);
+}
+
 void epoch_reset_self_check(void);
 void epoch_reset_self_check(void)
 {
@@ -443,4 +520,5 @@ void epoch_reset_self_check(void)
 	stall_deadline_cleared();
 	running_mirror_zeroed();
 	scribbled_ring_pointers_healed();
+	reset_reseeds_every_window_start();
 }

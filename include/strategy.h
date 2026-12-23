@@ -607,6 +607,17 @@ int select_next_strategy(int prev,
 const char *strategy_selection_reason_name(enum strategy_selection_reason r);
 
 /*
+ * Reseed every *_at_window_start snapshot -- PC-edge calls and count,
+ * CMP novelty, transition calls and count, WARN fires -- from the
+ * cumulative counters of @arm, so the window that opens next is credited
+ * only what @arm earns from here.  maybe_rotate_strategy() calls it for the
+ * arm it switches to, before publishing the switch, and reset_epoch_state()
+ * for the arm that is current across an epoch boundary.  @arm must be below
+ * NR_STRATEGIES.
+ */
+void reseed_window_start(int arm);
+
+/*
  * Coverage-plateau response: invoked by kcov_plateau_check() on the
  * rising-edge transition into PLATEAU state.  Resets
  * shm->syscalls_at_last_switch to 0 so the next maybe_rotate_strategy

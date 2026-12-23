@@ -1966,6 +1966,12 @@ FAKE_SRCS	+= netlink_fallback_test.c
 PARENT_SRCS	+= $(TOP)/utils/self_cgroup_delegation.c
 FAKE_SRCS	+= self_cgroup_delegation_test.c
 
+# random_syscall/strategy-rotate.c brings reseed_window_start(), which
+# reset_epoch_state() calls, and which epoch_reset_test.c holds to every
+# window-start snapshot.  Same section-per-function treatment as the parent
+# TUs above, so the rotation handler in the file stays out of the link.
+PARENT_SRCS	+= $(TOP)/random_syscall/strategy-rotate.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

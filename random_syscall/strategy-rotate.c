@@ -170,17 +170,25 @@ static void close_window(int prev, enum strategy_selection_reason prev_reason,
 }
 
 /* Reseed every *_at_window_start snapshot from the next strategy's
- * cumulative counters, before the switch is published. */
-static void reseed_window_start(int next)
+ * cumulative counters, before the switch is published.  The epoch reset
+ * calls it for the arm that is current across the boundary, so a window
+ * opened either way is credited only what its arm earns after it. */
+void reseed_window_start(int next)
 {
+	/* pc_edge_calls_by_strategy[next] snapshot for the next call-count
+	 * delta */
 	__atomic_store_n(&shm->pc_edge_calls_at_window_start,
 			 __atomic_load_n(&shm->pc_edge_calls_by_strategy[next],
 					 __ATOMIC_RELAXED),
 			 __ATOMIC_RELAXED);
+	/* pc_edge_count_by_strategy[next] snapshot for the next
+	 * bucket-count delta */
 	__atomic_store_n(&shm->pc_edge_count_at_window_start,
 			 __atomic_load_n(&shm->pc_edge_count_by_strategy[next],
 					 __ATOMIC_RELAXED),
 			 __ATOMIC_RELAXED);
+	/* bandit_cmp_new_constants[next] snapshot for the next cmp-novelty
+	 * delta */
 	__atomic_store_n(&shm->bandit_cmp_at_window_start,
 			 __atomic_load_n(&shm->bandit_cmp_new_constants[next],
 					 __ATOMIC_RELAXED),

@@ -775,12 +775,14 @@ bool reset_epoch_state(void)
 	 * and intentionally NOT reset.
 	 *
 	 * The *_at_window_start fields are reseeded from the matching
-	 * *_by_strategy[current_strategy] cumulative counters, mirroring the
-	 * reseed performed at the end of maybe_rotate_strategy() when an arm
-	 * rotates.  Zeroing them instead would make the first window after
-	 * the epoch reset compute its delta as (cumulative - 0), absorbing
-	 * every reward earned in prior epochs and biasing UCB / EMA state for
-	 * the first arm to close a window in the new epoch.
+	 * *_by_strategy[current_strategy] cumulative counters by
+	 * reseed_window_start(), the reseed maybe_rotate_strategy() performs
+	 * when an arm rotates, so no term of the first window's reward
+	 * carries the previous epoch's unclosed tail.  Zeroing them instead
+	 * would make the first window after the epoch reset compute its delta
+	 * as (cumulative - 0), absorbing every reward earned in prior epochs
+	 * and biasing UCB / EMA state for the first arm to close a window in
+	 * the new epoch.
 	 *
 	 * Bandit arm state (bandit_pulls, bandit_reward_calls, ...) is
 	 * intentionally NOT reset -- warm-start across epochs is the desired
@@ -797,27 +799,7 @@ bool reset_epoch_state(void)
 		if (cur < 0 || cur >= NR_STRATEGIES)
 			cur = STRATEGY_HEURISTIC;
 
-		/* pc_edge_calls_by_strategy[cur] snapshot for next
-		 * call-count delta */
-		__atomic_store_n(&shm->pc_edge_calls_at_window_start,
-				 __atomic_load_n(
-					 &shm->pc_edge_calls_by_strategy[cur],
-					 __ATOMIC_RELAXED),
-				 __ATOMIC_RELAXED);
-		/* pc_edge_count_by_strategy[cur] snapshot for next
-		 * bucket-count delta */
-		__atomic_store_n(&shm->pc_edge_count_at_window_start,
-				 __atomic_load_n(
-					 &shm->pc_edge_count_by_strategy[cur],
-					 __ATOMIC_RELAXED),
-				 __ATOMIC_RELAXED);
-		/* bandit_cmp_new_constants[cur] snapshot for next
-		 * cmp-novelty delta */
-		__atomic_store_n(&shm->bandit_cmp_at_window_start,
-				 __atomic_load_n(
-					 &shm->bandit_cmp_new_constants[cur],
-					 __ATOMIC_RELAXED),
-				 __ATOMIC_RELAXED);
+		reseed_window_start(cur);
 	}
 	for_each_child(i) {
 		__atomic_store_n(&pids[i], EMPTY_PIDSLOT, __ATOMIC_RELAXED);
