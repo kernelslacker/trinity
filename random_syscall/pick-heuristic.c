@@ -130,24 +130,6 @@ static void frseq_group_pin_shadow(struct childdata *child)
 			__atomic_fetch_add(
 				&shm->stats.frontier.discriminator.frseq_would_skip,
 				1UL, __ATOMIC_RELAXED);
-			/* Per-group bucket keys on
-			 * child->last_group (which pin is
-			 * being released).  Dominated by
-			 * GROUP_PROCESS (=5) when the
-			 * pathology fires; should be ~0 on
-			 * GROUP_NET / GROUP_VFS / GROUP_IO_
-			 * URING / etc. -- the stateful-
-			 * sequence groups whose locality
-			 * the bias exists to protect.  The
-			 * bound check is defensive; group
-			 * is a u8 in syscallentry and the
-			 * source values are <= GROUP_XATTR =
-			 * 11 < NR_GROUPS = 12. */
-			if (child->last_group < NR_GROUPS) {
-				__atomic_fetch_add(
-					&shm->stats.frontier.discriminator.frseq_would_skip_per_group[child->last_group],
-					1UL, __ATOMIC_RELAXED);
-			}
 			/* COMBINED live pin release would
 			 * sit here gated on antilock_mode ==
 			 * COMBINED; intentionally NOT wired

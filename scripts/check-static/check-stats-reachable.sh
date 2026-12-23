@@ -405,10 +405,11 @@ fi
 #
 # Categories:
 #
-#   * Per-syscall / per-group arrays walked by dedicated topN emitters
-#     (`.*_per_syscall`, `.*_per_group`) -- the walker sits in
-#     stats/stats.c / stats/dump/*.c and passes the array pointer
-#     rather than spelling the field, so no ref pattern catches them.
+#   * Per-syscall / per-group arrays walked by dedicated emitters,
+#     each named: the walker reads the array through a local pointer
+#     rather than spelling the field, so no ref pattern catches it.
+#     A pattern over every *_per_syscall / *_per_group name would pass
+#     a dead array too.
 #
 #   * Multi-dim shadow histories (`.*_history`) whose raw arrays are
 #     consumed via reservoir-style summaries, not row-emitted.
@@ -433,13 +434,18 @@ fi
 # ---------------------------------------------------------------------
 ALLOWLIST_PATTERNS=(
 	# --- flat ---
-	'.*_per_syscall'
-	'.*_per_group'
 	'genl_family_calls_.*'
 
-	# --- nested: per-slot / walker-emitted arrays and shadow histories ---
-	'[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*_per_syscall'
-	'[a-zA-Z_][a-zA-Z0-9_]*\.[a-zA-Z_][a-zA-Z0-9_]*_per_group'
+	# --- nested: arrays a walker emits through a local pointer, which
+	# the consumer-read scan cannot see, and shadow histories ---
+	# stats/periodic/top-syscalls.c walks fp->X[nr][abi] for these:
+	'frontier\.per_syscall\.last_productive_window_per_syscall'
+	'frontier\.per_syscall\.live_misses_per_syscall'
+	'frontier\.per_syscall\.live_picks_per_syscall'
+	'frontier\.per_syscall\.productive_wins_per_syscall'
+	'frontier\.per_syscall\.silent_picks_per_syscall'
+	# stats/dump/subsystems.c walks o->type_accepted_per_group[]:
+	'rtnl_ack_oracle\.type_accepted_per_group'
 	'[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*\.[a-zA-Z_][a-zA-Z0-9_]*_history'
 
 	# --- nested: ORACLE_ANOMALY_ROW bespoke emit ---

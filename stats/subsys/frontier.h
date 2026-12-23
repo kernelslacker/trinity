@@ -744,16 +744,6 @@ struct frontier_discriminator_stats {
 	 *      against frontier_frseq_candidates is the projected
 	 *      release rate; ratio against the heuristic-arm pick
 	 *      total is the projected reclaim share.
-	 *  frontier_frseq_would_skip_per_group[NR_GROUPS]
-	 *      Cumulative per-group: bumped at the gate keyed on the
-	 *      child->last_group value (which pin is being released)
-	 *      at the would_skip event.  Confirms the demote mass
-	 *      concentrates on GROUP_PROCESS (=5) and is ~0 on the
-	 *      stateful-sequence groups (GROUP_NET / GROUP_VFS /
-	 *      GROUP_IO_URING) before any live flip; if the
-	 *      stateful-sequence groups show meaningful release mass
-	 *      the predicate is mis-targeting and COMBINED MUST NOT be
-	 *      promoted.
 	 *
 	 * Observability only in this commit: the predicate-evaluation
 	 * block is added inside the group_bias gate (random_syscall/pick-heuristic.c
@@ -766,7 +756,6 @@ struct frontier_discriminator_stats {
 	 * frontier_satcool_* counters above use. */
 	unsigned long frseq_candidates;
 	unsigned long frseq_would_skip;
-	unsigned long frseq_would_skip_per_group[NR_GROUPS];
 };
 
 struct frontier_plateau_stats {

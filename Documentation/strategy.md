@@ -378,9 +378,9 @@ edge-less known-setup calls between a `socket()` / `openat()` and the
 rare trigger; that spare additionally lives in the `pin_warm`
 fd-liveness path); a `GROUP_PROCESS` pure-getter pin advances the
 watermark NEVER, so after `MIN_STREAK + COV_WINDOW` picks it goes
-stale regardless of how generous `COV_WINDOW` is.  Sweepable from the
-SHADOW_ONLY `frontier_frseq_would_skip_per_group[]` readout once
-that runs.
+stale regardless of how generous `COV_WINDOW` is.  The SHADOW_ONLY
+`frontier_frseq_candidates` / `frontier_frseq_would_skip` pair in the
+stats dump is the readout to sweep it against.
 
 ## Cost-pool one-shot selector (cost_pool_selector_mode)
 
