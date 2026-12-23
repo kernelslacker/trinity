@@ -355,6 +355,10 @@ static int contain(struct gc_fork_state *st, struct race_ctx *ctx)
 		bool placed;
 
 		(void)sched_setscheduler(0, SCHED_OTHER, &param);
+		/* The slack after the policy, which an RT one would
+		 * make the kernel ignore: the caller set it before the
+		 * fork, and every timed wait here leans on it. */
+		(void)prctl(PR_SET_TIMERSLACK, GC_TIMER_SLACK_NS, 0, 0, 0);
 		(void)personality(PER_LINUX);
 		(void)umask(0022);
 		(void)munlockall();

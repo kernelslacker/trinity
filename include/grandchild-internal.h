@@ -26,6 +26,10 @@
 #define GC_JOIN_GRACE_MS	50ULL
 #define GC_BUDGET_WAIT_MS	500ULL
 
+/* The kernel's default timer slack (init_task's), which the op runs
+ * at on both sides of the fork. */
+#define GC_TIMER_SLACK_NS	50000UL
+
 struct gc_fork_state {
 	const struct race_customer_ops *customer;
 	struct grandchild_report *report;

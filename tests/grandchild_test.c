@@ -30,6 +30,7 @@
 #include "debug.h"
 #include "fake_parent.h"
 #include "grandchild.h"
+#include "grandchild-internal.h"	/* GC_TIMER_SLACK_NS */
 #include "race-internal.h"
 #include "shm.h"
 #include "utils.h"
@@ -299,6 +300,54 @@ static void check_kill_and_counters(void)
 	GC_CHECK(result.signo == SIGABRT);
 	GC_CHECK(result.report.counters[RC_MM_FAULTS] == 7);
 	GC_CHECK(result.report.ready);
+}
+
+/* The fork's slack as contain() left it, then its default, which the
+ * fork took from the caller's slack at the fork; raw calls, as glibc's
+ * prctl() hands the value back as an int. */
+static enum race_body_result body_sleep_slack(struct race_ctx *ctx)
+{
+	unsigned int i;
+
+	ctx->report->ready = 1;
+	if (syscall(SYS_prctl, PR_GET_TIMERSLACK, 0, 0, 0, 0) !=
+	    (long)GC_TIMER_SLACK_NS)
+		return RACE_BODY_PROLOGUE_FAILED;
+	(void)prctl(PR_SET_TIMERSLACK, 0, 0, 0, 0);
+	if (syscall(SYS_prctl, PR_GET_TIMERSLACK, 0, 0, 0, 0) !=
+	    (long)GC_TIMER_SLACK_NS)
+		return RACE_BODY_PROLOGUE_FAILED;
+	for (i = 0; i < 5; i++)
+		race_sleep_ms(1);
+	return RACE_BODY_OK;
+}
+TEST_OPS(ops_slack, body_sleep_slack);
+
+/* A slack a fuzzed /proc/self/timerslack_ns write left on the caller. */
+#define FUZZED_SLACK_NS	(1UL << 62)
+
+static int slack_parent(void *arg)
+{
+	struct grandchild_result result;
+
+	(void)arg;
+	if (prctl(PR_SET_TIMERSLACK, FUZZED_SLACK_NS, 0, 0, 0) != 0)
+		return 2;
+	if (run_body(&ops_slack, NULL, 2000, &result) != GRANDCHILD_CLEAN)
+		return 1;
+	return syscall(SYS_prctl, PR_GET_TIMERSLACK, 0, 0, 0, 0) ==
+		(long)FUZZED_SLACK_NS ? 0 : 3;
+}
+
+/* The op runs its fork and its own waits at the kernel's default slack
+ * whatever the caller's, and hands the caller its slack back. */
+static void check_timer_slack(void)
+{
+	int ret = in_intermediate(slack_parent, NULL);
+
+	if (ret != 0)
+		fprintf(stderr, "grandchild: slack parent exit %d\n", ret);
+	GC_CHECK(ret == 0);
 }
 
 struct group_stamp {
@@ -642,6 +691,7 @@ void grandchild_self_check(void)
 	grandchild_capture_affinity();
 	check_containment();
 	check_kill_and_counters();
+	check_timer_slack();
 	check_group_cleanup();
 	check_dead_parent();
 	check_abandoned_and_cap();

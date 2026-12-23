@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
@@ -591,11 +592,11 @@ static enum grandchild_outcome denial(const struct grandchild_options *opts,
 	return outcome;
 }
 
-enum grandchild_outcome grandchild_run(struct childdata *child,
-				       const struct race_customer_ops *customer,
-				       uint64_t seed,
-				       const struct grandchild_options *opts,
-				       struct grandchild_result *result)
+static enum grandchild_outcome grandchild_run_op(struct childdata *child,
+						const struct race_customer_ops *customer,
+						uint64_t seed,
+						const struct grandchild_options *opts,
+						struct grandchild_result *result)
 {
 	struct gc_fork_state st;
 	struct gc_slot slot = { 0, 0, false };
@@ -787,4 +788,28 @@ enum grandchild_outcome grandchild_run(struct childdata *child,
 	slot_release(&slot);
 	stamp_child(child, customer, seed, pid, false);
 	return result->outcome;
+}
+
+/*
+ * A fuzzed timer slack -- procfs-writer reaches /proc/self/timerslack_ns
+ * with values up to 2^64-1 -- stretches every sleep and poll timeout the
+ * op bounds its waits with, and the fork would take it as its default
+ * slack too.  Run the op at the kernel's default and hand the child its
+ * own slack back.  The raw call reads it whole, where glibc's prctl()
+ * returns an int; a value in the top 4095 reads as -1, which restores
+ * as ULONG_MAX, as unbounded as what it stands for.
+ */
+enum grandchild_outcome grandchild_run(struct childdata *child,
+				       const struct race_customer_ops *customer,
+				       uint64_t seed,
+				       const struct grandchild_options *opts,
+				       struct grandchild_result *result)
+{
+	long slack = syscall(SYS_prctl, PR_GET_TIMERSLACK, 0, 0, 0, 0);
+	enum grandchild_outcome outcome;
+
+	(void)prctl(PR_SET_TIMERSLACK, GC_TIMER_SLACK_NS, 0, 0, 0);
+	outcome = grandchild_run_op(child, customer, seed, opts, result);
+	(void)prctl(PR_SET_TIMERSLACK, (unsigned long)slack, 0, 0, 0);
+	return outcome;
 }
