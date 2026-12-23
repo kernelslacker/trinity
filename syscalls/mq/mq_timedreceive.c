@@ -54,8 +54,16 @@ static void sanitise_mq_timedreceive(struct syscallrecord *rec)
 	 */
 	rec->post_state = 0;
 
-	/* Provide a receive buffer. */
-	len = 1 + (rnd_modulo_u32(8192));
+	/*
+	 * Provide a receive buffer.  do_mq_timedreceive() refuses a length
+	 * below the queue's mq_msgsize with -EMSGSIZE, 8192 for the pool's
+	 * queues (fds/mq.c), and nothing else drains them, so most draws ask
+	 * for 8 to 64 KiB; a short one now and then keeps the refusal drawn.
+	 */
+	if (ONE_IN(8))
+		len = 1 + rnd_modulo_u32(8191);
+	else
+		len = RAND_RANGE(8192U, 65536U);
 	msg = (char *) get_writable_address(len);
 
 	/* Writable priority output. */

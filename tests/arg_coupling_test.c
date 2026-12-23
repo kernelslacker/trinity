@@ -221,6 +221,29 @@ static struct {
 	{ &syscall_listxattrat, 5 },
 };
 
+/* do_mq_timedreceive() refuses a receive length below the queue's
+ * mq_msgsize, 8192 for the pool's queues: most of the lengths the sanitiser
+ * draws reach that, none past 64 KiB, and a short one still turns up. */
+static void mq_receive_length_fits_queue(void)
+{
+	unsigned int i, fits = 0, short_ones = 0;
+
+	for (i = 0; i < 4000; i++) {
+		memset(&rec, 0, sizeof(rec));
+		syscall_mq_timedreceive.sanitise(&rec);
+		if (rec.a3 > 65536)
+			BUG("mq_timedreceive: a receive length past 64 KiB");
+		if (rec.a3 >= 8192)
+			fits++;
+		else if (rec.a3 != 0)
+			short_ones++;
+		rec.retval = (unsigned long) -1L;
+		syscall_mq_timedreceive.post(&rec);
+	}
+	if (fits * 4 < 4000 * 3 || short_ones == 0)
+		BUG("mq_timedreceive: the receive length does not mostly reach the queue's message size");
+}
+
 /* buf_count_slot is checked at startup: a slot that cannot have a buffer
  * before it, or one that holds no address, would aim the rule at the wrong
  * argument.  The real entries that set it pass. */
@@ -7396,6 +7419,7 @@ void arg_coupling_self_check(void)
 	call_buffers_follow_abi();
 	bump_cursor_off_shared_childdata();
 	count_slot_checked_at_table_init();
+	mq_receive_length_fits_queue();
 	count_held_inside_buffer();
 	coupled_len_checked_at_table_init();
 	coupled_len_held_to_buffer();
