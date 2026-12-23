@@ -6829,7 +6829,9 @@ unsigned long __wrap_seed_aio_ctx_if_empty(void)
 	return 0;
 }
 
+/* The iocbs io_submit's post handler pools, and the ctx of the last. */
 static unsigned int iocbs_pooled;
+static unsigned long iocb_pooled_ctx;
 static struct object iocb_obj;
 
 static struct object *iocb_object(void)
@@ -6841,10 +6843,11 @@ static struct object *iocb_object(void)
 static bool count_iocb(struct object *obj, enum obj_scope scope,
 		       enum objecttype type)
 {
-	(void) obj;
 	(void) scope;
-	if (type == OBJ_AIO_IOCB)
-		iocbs_pooled++;
+	if (type != OBJ_AIO_IOCB)
+		return true;
+	iocbs_pooled++;
+	iocb_pooled_ctx = obj->aio_iocb_obj.ctx;
 	return true;
 }
 
@@ -6867,6 +6870,10 @@ static void io_submit_iocbpp_follows_abi(bool compat)
 		syscall_io_submit.sanitise(r);
 		if (r->a2 >= 2)
 			break;
+		/* A failed call's post handler frees what the sanitiser left
+		 * it. */
+		r->retval = -1UL;
+		syscall_io_submit.post(r);
 	}
 	fake_random_fd = -1;
 	if (tries == 1000)
@@ -6880,6 +6887,7 @@ static void io_submit_iocbpp_follows_abi(bool compat)
 			BUG("io_submit: an iocbpp entry read at the call's width names no iocb");
 	}
 
+	r->arg_shadow[0] = r->a1;
 	r->arg_shadow[1] = r->a2;
 	r->arg_snapshot_mask = syscall_io_submit.arg_snapshot_mask;
 	r->retval = r->a2;
@@ -6891,6 +6899,105 @@ static void io_submit_iocbpp_follows_abi(bool compat)
 	fake_add_object = NULL;
 	if (iocbs_pooled != r->a2)
 		BUG("io_submit: the post handler did not pool every iocb the kernel took");
+	close(fd);
+	fake_this_child = NULL;
+}
+
+extern const void *snapshot_refused;	/* post_oracle_test.c */
+extern unsigned int stomps;		/* post_oracle_test.c */
+extern bool stomps_expected;		/* post_oracle_test.c */
+
+/* io_submit's sanitiser run until it builds a batch of at most @most
+ * iocbs with room for two more entries after it in the pool it came from,
+ * the writable pool or, for a compat call, the low one: a span that short
+ * ends in the pool it starts in. */
+static struct syscallrecord *io_submit_batch(bool compat, size_t ptr_size,
+					     unsigned long most)
+{
+	struct syscallrecord *r;
+	unsigned int tries;
+
+	for (tries = 0; tries < 1000; tries++) {
+		r = child_call(&syscall_io_submit, compat);
+		syscall_io_submit.sanitise(r);
+		if (r->a2 != 0 && r->a2 <= most &&
+		    starts_in_call_pools(r->a3 + (r->a2 + 2) * ptr_size - 1))
+			return r;
+		r->retval = -1UL;
+		syscall_io_submit.post(r);
+	}
+	BUG("io_submit: the sanitiser never built a batch");
+	return NULL;
+}
+
+/* io_submit's post handler walks its own snapshot of the iocb array the
+ * sanitiser built, not rec->a3: only as many entries as it built, since a
+ * rewritten nr lets the kernel take entries past them, copied out only
+ * when they can be proved readable, and pooled under the ctx the kernel
+ * was handed, whatever a sibling has left in the slot since. */
+static void io_submit_post_walks_its_snapshot(bool compat)
+{
+	const size_t ptr_size = compat ? sizeof(uint32_t) : sizeof(struct iocb *);
+	const unsigned long ctx = 0x7f2a0000c000UL;
+	struct syscallrecord *r;
+	unsigned long built, i;
+	int fd = open("/dev/null", O_RDWR);
+
+	if (fd < 0)
+		BUG("io_submit: no fd to build iocbs on");
+	fake_random_fd = fd;
+	fake_alloc_object = iocb_object;
+	fake_add_object = count_iocb;
+
+	/* Two entries past the built ones, naming the first iocb again, for
+	 * a kernel handed a larger nr to take: at most four in all, as many
+	 * as a batch can hold. */
+	r = io_submit_batch(compat, ptr_size, 2);
+	built = r->a2;
+	for (i = built; i < built + 2; i++)
+		memcpy((char *) r->a3 + i * ptr_size, (char *) r->a3, ptr_size);
+	r->a1 = ctx;
+	r->a2 = built + 2;
+	r->arg_shadow[0] = r->a1;
+	r->arg_shadow[1] = r->a2;
+	r->arg_snapshot_mask = syscall_io_submit.arg_snapshot_mask;
+	r->retval = built + 2;
+	iocbs_pooled = 0;
+	syscall_io_submit.post(r);
+	if (iocbs_pooled != built)
+		BUG("io_submit: the post handler pooled iocbs past the ones the sanitiser built");
+
+	/* A sibling stomps ctx_id after the call. */
+	r = io_submit_batch(compat, ptr_size, ULONG_MAX);
+	r->arg_shadow[0] = ctx;
+	r->a1 = ctx + 0x2000;
+	r->arg_shadow[1] = r->a2;
+	r->arg_snapshot_mask = syscall_io_submit.arg_snapshot_mask;
+	r->retval = r->a2;
+	iocbs_pooled = 0;
+	iocb_pooled_ctx = 0;
+	stomps_expected = true;
+	syscall_io_submit.post(r);
+	stomps_expected = false;
+	if (iocbs_pooled != r->a2 || iocb_pooled_ctx != ctx)
+		BUG("io_submit: an iocb was pooled under another ctx than the kernel was handed");
+
+	/* The array is not provably readable. */
+	r = io_submit_batch(compat, ptr_size, ULONG_MAX);
+	r->arg_shadow[0] = r->a1;
+	r->arg_shadow[1] = r->a2;
+	r->arg_snapshot_mask = syscall_io_submit.arg_snapshot_mask;
+	r->retval = r->a2;
+	iocbs_pooled = 0;
+	snapshot_refused = (const void *) r->a3;
+	syscall_io_submit.post(r);
+	snapshot_refused = NULL;
+	if (iocbs_pooled != 0)
+		BUG("io_submit: the post handler read an iocb array it could not prove readable");
+
+	fake_alloc_object = NULL;
+	fake_add_object = NULL;
+	fake_random_fd = -1;
 	close(fd);
 	fake_this_child = NULL;
 }
@@ -6934,6 +7041,8 @@ static void io_submit_iocbs_skip_protected_fds(bool compat)
 		syscall_io_submit.sanitise(r);
 		if (r->a2 != 0)
 			BUG("io_submit: an iocb was queued with only protected fds to draw");
+		r->retval = -1UL;
+		syscall_io_submit.post(r);
 	}
 	fake_random_fd = -1;
 
@@ -6952,6 +7061,8 @@ static void io_submit_iocbs_skip_protected_fds(bool compat)
 			if (p == 0 || ((struct iocb *) p)->aio_fildes != (__u32) fd)
 				BUG("io_submit: an iocb names a protected fd");
 		}
+		r->retval = -1UL;
+		syscall_io_submit.post(r);
 	}
 	fake_random_fd_draw = NULL;
 	close(fd);
@@ -7165,9 +7276,11 @@ void arg_coupling_self_check(void)
 	process_madvise_guard_install_held();
 	process_madvise_advises_no_pool_page();
 	io_submit_iocbpp_follows_abi(false);
+	io_submit_post_walks_its_snapshot(false);
 	io_submit_iocbs_skip_protected_fds(false);
 #ifdef ARCH_IS_BIARCH
 	io_submit_iocbpp_follows_abi(true);
+	io_submit_post_walks_its_snapshot(true);
 	io_submit_iocbs_skip_protected_fds(true);
 	compat_iovec_pool_held_low();
 	compat_msghdr_scrub_walks_compat_entries();

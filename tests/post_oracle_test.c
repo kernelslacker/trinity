@@ -118,12 +118,14 @@ void __wrap_arg_shadow_stomp_bump(struct syscallrecord *rec,
 }
 
 /* Copies unless a case says the buffer is not one the real helper would
- * prove readable. */
+ * prove readable: every buffer, or the one at snapshot_refused, which
+ * arg_coupling_test.c's io_submit case sets. */
 static bool snapshot_readable = true;
+const void *snapshot_refused;
 
 bool post_snapshot_or_skip(void *dst, const void *src, size_t len)
 {
-	if (!snapshot_readable || src == NULL)
+	if (!snapshot_readable || src == NULL || src == snapshot_refused)
 		return false;
 	memcpy(dst, src, len);
 	return true;

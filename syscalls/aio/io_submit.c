@@ -14,6 +14,22 @@
 #include "shm.h"
 #include "utils.h"
 
+/* The most iocbs one call's batch holds. */
+#define IO_SUBMIT_MAX_NR	4
+
+/*
+ * The iocb pointer array the sanitiser built and how many entries it
+ * holds, for the post handler to walk instead of rec->a3 and rec->a2: a
+ * sibling can stomp either slot after the call, and chain substitution
+ * can rewrite nr, letting the kernel take entries past the built ones.
+ */
+#define IO_SUBMIT_POST_STATE_MAGIC	0x494F5355424D4954UL	/* "IOSUBMIT" */
+struct io_submit_post_state {
+	unsigned long magic;
+	unsigned long iocbpp;
+	unsigned int nr;
+};
+
 static int iocb_cmds[] = {
 	IOCB_CMD_PREAD, IOCB_CMD_PWRITE,
 	IOCB_CMD_PREADV, IOCB_CMD_PWRITEV,
@@ -96,6 +112,7 @@ static void sanitise_io_submit(struct syscallrecord *rec)
 	/* The iocb pointers, compat_uptr_t entries for a compat call, whose
 	 * kernel reads them at that width (fs/aio.c). */
 	size_t ptr_size = rec->do32bit ? sizeof(uint32_t) : sizeof(struct iocb *);
+	struct io_submit_post_state *snap;
 	void *iocbpp;
 	struct iocb *iocbs;
 	char *buf;
@@ -115,7 +132,7 @@ static void sanitise_io_submit(struct syscallrecord *rec)
 	if (ctx != 0)
 		rec->a1 = ctx;
 
-	nr = 1 + (rnd_modulo_u32(4));
+	nr = 1 + rnd_modulo_u32(IO_SUBMIT_MAX_NR);
 	iocbs = (struct iocb *) get_writable_address(nr * sizeof(*iocbs));
 	if (iocbs == NULL)
 		return;
@@ -268,40 +285,56 @@ static void sanitise_io_submit(struct syscallrecord *rec)
 	rec->a3 = (unsigned long) iocbpp;
 	avoid_shared_buffer_inout(&rec->a3, nr * ptr_size);
 
-	/*
-	 * Snapshot the post-relocation iocbpp address so the post handler
-	 * can walk the iocbs even if a sibling-syscall scribble lands on
-	 * rec->a3 between syscall return and post execution.  Matches the
-	 * io_setup pattern around its ctxp out-pointer.
-	 */
-	rec->post_state = rec->a3;
+	/* The post-relocation array, which is the one the kernel reads. */
+	snap = zmalloc_tracked(sizeof(*snap));
+	snap->magic = IO_SUBMIT_POST_STATE_MAGIC;
+	snap->iocbpp = rec->a3;
+	snap->nr = nr;
+	post_state_install(rec, snap);
 }
 
 static void post_io_submit(struct syscallrecord *rec)
 {
-	void *iocbpp;
+	struct io_submit_post_state *snap;
+	union {
+		uint32_t compat[IO_SUBMIT_MAX_NR];
+		struct iocb *native[IO_SUBMIT_MAX_NR];
+	} iocbpp;
 	long ret = (long) rec->retval;
-	long i;
+	unsigned long ctx;
+	long i, n;
+
+	snap = post_state_claim_owned(rec, IO_SUBMIT_POST_STATE_MAGIC, __func__);
 
 	if (ret == -1L)
-		return;
+		goto out_release;
 	if (ret < 0 || ret > (long) get_arg_snapshot(rec, 2)) {
 		post_handler_corrupt_ptr_bump(rec, NULL);
-		return;
+		goto out_release;
 	}
 	if (ret == 0)
-		return;
+		goto out_release;
 
 	__atomic_add_fetch(&shm->stats.aio.submitted, (unsigned long) ret,
 			   __ATOMIC_RELAXED);
 
-	iocbpp = (void *) rec->post_state;
-	if (iocbpp == NULL)
+	if (snap == NULL)
 		return;
-	if (looks_like_corrupted_ptr(rec, iocbpp)) {
-		rec->post_state = 0;
-		return;
-	}
+
+	/*
+	 * Only the iocbs the sanitiser built are ours to pool; the clamp to
+	 * IO_SUBMIT_MAX_NR bounds the copy into iocbpp.  The entries live in
+	 * a call buffer pool, where a sibling munmap can take them away, so
+	 * they are copied out under post_snapshot_or_skip() before the walk.
+	 */
+	n = min(ret, (long) snap->nr);
+	if (n > IO_SUBMIT_MAX_NR)
+		n = IO_SUBMIT_MAX_NR;
+	if (!post_snapshot_or_skip(&iocbpp, (const void *) snap->iocbpp,
+				   n * (rec->do32bit ? sizeof(uint32_t) :
+						       sizeof(struct iocb *))))
+		goto out_release;
+	ctx = get_arg_snapshot(rec, 1);
 
 	/*
 	 * Publish the (ctx, aio_data) cookie for every iocb the kernel
@@ -311,10 +344,10 @@ static void post_io_submit(struct syscallrecord *rec)
 	 * guarantees the first `ret` iocbs were the ones queued, and
 	 * those beyond it never reached io_submit_one().
 	 */
-	for (i = 0; i < ret; i++) {
+	for (i = 0; i < n; i++) {
 		struct iocb *iocb = rec->do32bit ?
-			(struct iocb *) (unsigned long) ((uint32_t *) iocbpp)[i] :
-			((struct iocb **) iocbpp)[i];
+			(struct iocb *) (unsigned long) iocbpp.compat[i] :
+			iocbpp.native[i];
 		struct object *obj;
 		__u64 aio_data;
 
@@ -338,10 +371,13 @@ static void post_io_submit(struct syscallrecord *rec)
 			continue;
 
 		obj = alloc_object();
-		obj->aio_iocb_obj.ctx = rec->a1;
+		obj->aio_iocb_obj.ctx = ctx;
 		obj->aio_iocb_obj.aio_data = aio_data;
 		add_object(obj, OBJ_LOCAL, OBJ_AIO_IOCB);
 	}
+
+out_release:
+	post_state_release(rec, snap);
 }
 
 struct syscallentry syscall_io_submit = {
@@ -358,5 +394,8 @@ struct syscallentry syscall_io_submit = {
 	.group = GROUP_VFS_IO,
 	.sanitise = sanitise_io_submit,
 	.post = post_io_submit,
-	.arg_snapshot_mask = (1u << 1),
+	/* ctx_id (a1), which chain substitution can rewrite after the
+	 * sanitiser, names the context the iocbs went to; nr (a2) bounds the
+	 * return. */
+	.arg_snapshot_mask = (1u << 0) | (1u << 1),
 };
