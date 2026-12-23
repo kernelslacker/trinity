@@ -48,12 +48,13 @@ unsigned long last_edge_at[MAX_NR_SYSCALL][2];
  * Used to compute per-interval growth rate of the call-count signal
  * above. */
 unsigned long per_syscall_edges_previous[MAX_NR_SYSCALL][2];
-/* Warm-loaded priors from the previous session's bitmap save.
+/* Warm-loaded priors: the earlier sessions' totals, which each
+ * bitmap save carries forward with that run's counts added.
  * Never bumped during this run -- frozen at warm-start.  Empty
  * (all-zero) on cold-start or when the priors blob in the bitmap
- * file failed its CRC check.  Consumers treat these as soft
- * priors -- current-run evidence in per_syscall_edges[] /
- * per_syscall_calls[] overrides them as soon as it accumulates. */
+ * file failed its CRC check.  Consumers add them to the current
+ * run's per_syscall_edges[] / per_syscall_calls[] as cross-session
+ * evidence. */
 unsigned long per_syscall_edges_prior[MAX_NR_SYSCALL][2];
 unsigned long per_syscall_calls_prior[MAX_NR_SYSCALL][2];
 /* Per-syscall SHADOW-ONLY clean-vs-noisy attribution counters.  The

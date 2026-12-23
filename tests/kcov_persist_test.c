@@ -713,6 +713,95 @@ static unsigned int count_of(const char *hay, const char *needle)
 	return n;
 }
 
+/* This run's counts for the sample slots, as a session accumulates them. */
+static void set_run_counts(void)
+{
+	unsigned int i, dim;
+
+	for (i = 0; i < ARRAY_SIZE(sample_nr); i++) {
+		for (dim = 0; dim < 2; dim++) {
+			kcov_shm->per_syscall.per_syscall_edges[sample_nr[i]][0][dim] =
+				EDGES_OF(sample_nr[i], dim);
+			kcov_shm->per_syscall.per_syscall_calls[sample_nr[i]][0][dim] =
+				CALLS_OF(sample_nr[i], dim);
+		}
+	}
+}
+
+/* Whether every sample slot's priors are @rounds sessions of counts. */
+static bool priors_are(unsigned long rounds)
+{
+	unsigned int i, dim;
+
+	for (i = 0; i < ARRAY_SIZE(sample_nr); i++) {
+		for (dim = 0; dim < 2; dim++) {
+			unsigned int nr = sample_nr[i];
+
+			if (kcov_shm->per_syscall.per_syscall_edges_prior[nr][dim] !=
+				    rounds * EDGES_OF(nr, dim) ||
+			    kcov_shm->per_syscall.per_syscall_calls_prior[nr][dim] !=
+				    rounds * CALLS_OF(nr, dim))
+				return false;
+		}
+	}
+	return true;
+}
+
+/* A save of a fresh run whose load came from @path, with this run's
+ * counts on top of the priors the load set beside them. */
+static void save_after_load(const char *path)
+{
+	reset_state();
+	if (!kcov_bitmap_load_file(path))
+		BUG("kcov persist: cannot reload the priors cache");
+	set_run_counts();
+	good_save(path);
+}
+
+/*
+ * The priors are every earlier session's evidence: each save adds this
+ * run's counts to the priors its load set beside them, so a short run
+ * cannot replace a long one's.  A sum past ULONG_MAX saturates.
+ */
+static void check_prior_accumulation(const char *dir)
+{
+	char path[PATH_MAX];
+	unsigned int nr = sample_nr[0];
+
+	snprintf(path, sizeof(path), "%s/priors", dir);
+	reset_state();
+	fill_state();
+	good_save(path);
+
+	save_after_load(path);
+	reset_state();
+	if (!kcov_bitmap_load_file(path))
+		BUG("kcov persist: cannot reload the priors cache");
+	expect(priors_are(2), "prior accumulation",
+	       "a save replaced the priors with one run's counts");
+
+	save_after_load(path);
+	reset_state();
+	if (!kcov_bitmap_load_file(path))
+		BUG("kcov persist: cannot reload the priors cache");
+	expect(priors_are(3), "prior accumulation",
+	       "a second save-load round lost a session");
+
+	kcov_shm->per_syscall.per_syscall_edges_prior[nr][1] = ULONG_MAX - 5;
+	kcov_shm->per_syscall.per_syscall_calls_prior[nr][1] = ULONG_MAX - 5;
+	set_run_counts();
+	good_save(path);
+	reset_state();
+	if (!kcov_bitmap_load_file(path))
+		BUG("kcov persist: cannot reload the priors cache");
+	expect(kcov_shm->per_syscall.per_syscall_edges_prior[nr][1] == ULONG_MAX &&
+	       kcov_shm->per_syscall.per_syscall_calls_prior[nr][1] == ULONG_MAX,
+	       "prior accumulation", "a prior past ULONG_MAX wrapped");
+
+	if (unlink(path) != 0)
+		BUG("kcov persist: cannot remove the priors cache");
+}
+
 /* A refusal says how the bitmap moved since the last good save, once for
  * a run of refusals: bits cleared (and where), and bits gained. */
 static void check_refusal_forensics(const char *dir)
@@ -865,6 +954,7 @@ void kcov_persist_self_check(void)
 
 	for (i = 0; i < ARRAY_SIZE(scenarios); i++)
 		run_scenario(&scenarios[i], img, variant);
+	check_prior_accumulation(dir);
 	check_save_failures(dir);
 	check_refusal_forensics(dir);
 	check_refusal_negative_delta(dir);

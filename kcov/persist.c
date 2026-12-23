@@ -528,7 +528,11 @@ struct kcov_bitmap_blobs {
 
 /* The priors keep per_syscall_edges / per_syscall_calls' ABI dim
  * ([nr][do32?1:0]), the shape of the _prior arrays they load into: a
- * biarch build's two tables give one number to different syscalls. */
+ * biarch build's two tables give one number to different syscalls.
+ * Each slot packs this run's count on top of the prior the load put
+ * beside it, so the blob carries every earlier session's evidence
+ * and a short run cannot replace a long one's; a sum past ULONG_MAX
+ * saturates rather than wrapping to a small count. */
 static void kcov_bitmap_pack_priors(unsigned char *priors_blob,
 				    size_t one_array_size)
 {
@@ -549,8 +553,14 @@ static void kcov_bitmap_pack_priors(unsigned char *priors_blob,
 				edges_sum += kcov_shm->per_syscall.per_syscall_edges[i][ctx][abi];
 				calls_sum += kcov_shm->per_syscall.per_syscall_calls[i][ctx][abi];
 			}
-			p_edges[i][abi] = edges_sum;
-			p_calls[i][abi] = calls_sum;
+			if (__builtin_add_overflow(edges_sum,
+					kcov_shm->per_syscall.per_syscall_edges_prior[i][abi],
+					&p_edges[i][abi]))
+				p_edges[i][abi] = ULONG_MAX;
+			if (__builtin_add_overflow(calls_sum,
+					kcov_shm->per_syscall.per_syscall_calls_prior[i][abi],
+					&p_calls[i][abi]))
+				p_calls[i][abi] = ULONG_MAX;
 		}
 	}
 }
