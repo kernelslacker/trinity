@@ -379,13 +379,14 @@
  * 4-bit bitfields and KCOV_RECOVERY_MAX must stay <= 15. */
 #define KCOV_RECOVERY_MAX 3
 
-/* Exit status used by kcov_enable_trace / kcov_enable_remote when the
- * per-slot recovery budget is exhausted (or kcov_recover_fd() itself
- * fails) and the child has to bail so the reaper can hand it a fresh
- * init_child slot.  Must be non-zero so reap_entry_is_fast_die() in
- * main/loop.c treats the reap as a fast-die candidate — a fork→exit(0)→
- * respawn loop would otherwise slip past the circuit breaker, because
- * the breaker only counts exit_status > 0.  Must also be >=
+/* Exit status used by the kcov enable loops when the per-slot recovery
+ * budget is exhausted, kcov_recover_fd() itself fails, or the kernel
+ * refuses a rebuilt fd with EBUSY, and the child has to bail so the
+ * reaper can hand it a fresh init_child slot.  Must be non-zero so
+ * reap_entry_is_fast_die() in main/loop.c treats the reap as a fast-die
+ * candidate — a fork→exit(0)→respawn loop would otherwise slip past
+ * the circuit breaker, because the breaker only counts
+ * exit_status > 0.  Must also be >=
  * NUM_EXIT_REASONS so decode_exit() in bail_fast_die_loop() does not
  * mislabel the ring-dump line as one of the named fleet-terminator
  * reasons (the [1, NUM_EXIT_REASONS) range belongs to enum

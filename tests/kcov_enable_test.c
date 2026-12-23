@@ -1,25 +1,29 @@
 /*
  * Self-check for the kcov enable and collect paths (kcov/enable.c,
  * kcov/collect.c), with the kernel's answers to the KCOV ioctls scripted
- * through the test binary's ioctl hook: a childop bracket enables local
- * tracing, so its collect books local coverage whatever remote decision
- * the child's previous syscall left behind.
+ * through the test binary's ioctl hook.
  */
 
+#include <errno.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "child.h"
 #include "debug.h"		/* BUG */
 #include "kcov.h"
-#include "kcov-internal.h"	/* KCOV_ENABLE, KCOV_DISABLE */
+#include "kcov-internal.h"	/* KCOV_ENABLE, KCOV_DISABLE, KCOV_REMOTE_ENABLE */
+#include "utils.h"		/* waitpid_eintr */
 
 extern int (*fake_ioctl_hook)(int fd, unsigned long request,
 			      void *arg);	/* procfs_self_test.c */
 
-/* kcov/diag.c, kcov/lifecycle.c and cmp_hints/pool.c are not linked: no
- * enable here fails with EBADF, and no bracket runs in CMP mode. */
+/* kcov/diag.c, kcov/lifecycle.c and cmp_hints/pool.c are not linked: a
+ * failed enable's diagnostics go nowhere, and no bracket runs in CMP
+ * mode. */
 void kcov_diag_record(int *errno_slot, unsigned int *count_slot, int err)
 {
 	(void) errno_slot;
@@ -40,12 +44,18 @@ void kcov_child_flush_stats(struct childdata *child)
 	BUG("kcov enable: a child's local stats were flushed");
 }
 
+#define FAKE_KCOV_FD	1000
+#define REBUILT_KCOV_FD	1001
+
+/* The rebuild opened, initialised and mapped a fresh fd; the buffer the
+ * case set up stands in for the new mapping. */
 bool kcov_recover_fd(struct kcov_child *kc, bool is_cmp)
 {
-	(void) kc;
-	(void) is_cmp;
-	BUG("kcov enable: a recovery was attempted");
-	return false;
+	if (is_cmp)
+		kc->cmp_fd = REBUILT_KCOV_FD;
+	else
+		kc->fd = REBUILT_KCOV_FD;
+	return true;
 }
 
 void cmp_hints_childop_insert(unsigned int nr, bool do32,
@@ -60,7 +70,6 @@ void cmp_hints_childop_insert(unsigned int nr, bool do32,
 	BUG("kcov enable: a childop harvest reached the pool");
 }
 
-#define FAKE_KCOV_FD	1000
 #define OP		3
 
 /* Every enable and disable on the fake fd succeeds. */
@@ -111,6 +120,106 @@ static void bracket_books_local_after_remote(void)
 	free(kc.dedup);
 }
 
+/* What an enable on the child's own fd gets: EBADF once a fuzzed call
+ * closed it, or EBUSY.  The rebuilt fd always gets EBUSY, as the closed
+ * fd's enable still holds the task. */
+static int own_fd_errno;
+
+static int task_still_traced(int fd, unsigned long request, void *arg)
+{
+	(void) arg;
+	if (request != KCOV_ENABLE && request != KCOV_REMOTE_ENABLE)
+		BUG("kcov enable: an unscripted ioctl");
+	if (fd == FAKE_KCOV_FD)
+		errno = own_fd_errno;
+	else if (fd == REBUILT_KCOV_FD)
+		errno = EBUSY;
+	else
+		BUG("kcov enable: an ioctl on an unknown fd");
+	return -1;
+}
+
+enum enable_loop { LOOP_PC, LOOP_CMP, LOOP_REMOTE, NR_ENABLE_LOOPS };
+
+static const char * const loop_names[NR_ENABLE_LOOPS] = {
+	"PC", "CMP", "remote fallback",
+};
+
+/* Exit statuses for a loop that returned: with the coverage it could not
+ * enable turned off, or still on. */
+#define DEMOTED	1
+#define KEPT	2
+
+/* Runs one enable loop in a child, as the loop may exit it. */
+static int enable_in_child(enum enable_loop loop, int first_errno)
+{
+	int status;
+	pid_t pid = fork();
+
+	if (pid < 0)
+		BUG("kcov enable: fork failed");
+	if (pid == 0) {
+		struct kcov_child kc;
+
+		memset(&kc, 0, sizeof(kc));
+		kc.active = true;
+		kc.mode = KCOV_MODE_PC;
+		kc.fd = FAKE_KCOV_FD;
+		kc.trace_buf = trace;
+		kc.cmp_fd = -1;
+		own_fd_errno = first_errno;
+		switch (loop) {
+		case LOOP_PC:
+			kcov_enable_trace(&kc);
+			_exit(kc.active ? KEPT : DEMOTED);
+		case LOOP_CMP:
+			kc.mode = KCOV_MODE_CMP;
+			kc.cmp_capable = true;
+			kc.cmp_fd = FAKE_KCOV_FD;
+			kc.cmp_trace_buf = trace;
+			kcov_enable_cmp(&kc);
+			_exit(kc.cmp_capable ? KEPT : DEMOTED);
+		case LOOP_REMOTE:
+			kc.remote_capable = true;
+			kc.remote_mode = true;
+			kcov_enable_remote(&kc, 0, 0, false);
+			_exit(kc.active ? KEPT : DEMOTED);
+		case NR_ENABLE_LOOPS:
+			break;
+		}
+		_exit(KEPT);
+	}
+	if (waitpid_eintr(pid, &status, 0) != pid)
+		BUG("kcov enable: lost the enable's child");
+	if (!WIFEXITED(status))
+		BUG("kcov enable: the enable's child died on a signal");
+	return WEXITSTATUS(status);
+}
+
+/* A fuzzed call closed the kcov fd while it was enabled, so the kernel
+ * refuses every fd the child rebuilds for as long as it lives, and each
+ * loop must exit it for a respawn.  An EBUSY on the child's own fd turns
+ * its coverage off and leaves it running. */
+static void refused_rebuild_exits(void)
+{
+	unsigned int loop;
+
+	fake_ioctl_hook = task_still_traced;
+	for (loop = 0; loop < NR_ENABLE_LOOPS; loop++) {
+		if (enable_in_child(loop, EBADF) !=
+		    KCOV_RECOVERY_EXHAUSTED_EXIT_CODE) {
+			fprintf(stderr, "\n    kcov enable: %s enable",
+				loop_names[loop]);
+			BUG("kcov enable: a refused rebuild left the child running");
+		}
+		if (enable_in_child(loop, EBUSY) != DEMOTED) {
+			fprintf(stderr, "\n    kcov enable: %s enable",
+				loop_names[loop]);
+			BUG("kcov enable: an EBUSY on the child's own fd did not just demote it");
+		}
+	}
+}
+
 void kcov_enable_self_check(void);
 void kcov_enable_self_check(void)
 {
@@ -122,6 +231,7 @@ void kcov_enable_self_check(void)
 	fake_ioctl_hook = kcov_ioctls_succeed;
 
 	bracket_books_local_after_remote();
+	refused_rebuild_exits();
 
 	fake_ioctl_hook = NULL;
 	free(kcov_shm);

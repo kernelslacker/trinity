@@ -93,15 +93,17 @@ void kcov_enable_trace(struct kcov_child *kc)
 	 * volatile under CONFIG_GUARD_SHARED because the sigsetjmp/
 	 * longjmp pair inserted below crosses this scope; ISO C 7.13.2.1
 	 * only guarantees post-longjmp values for objects of volatile-
-	 * qualified type, and gcc -Wclobbered would otherwise flag it.
+	 * qualified type, and gcc -Wclobbered would otherwise flag them.
 	 * Cost is one stack reload per ioctl loop iteration, well below
-	 * the cost of the ioctl itself.  Plain unsigned int in the no-
-	 * guard build keeps the byte image unchanged.
+	 * the cost of the ioctl itself.  Plain types in the no-guard
+	 * build keep the byte image unchanged.
 	 */
 #ifdef CONFIG_GUARD_SHARED
 	volatile unsigned int retries = 0;
+	volatile bool recovered = false;
 #else
 	unsigned int retries = 0;
+	bool recovered = false;
 #endif
 
 	if (kc == NULL || !kc->active)
@@ -162,8 +164,9 @@ void kcov_enable_trace(struct kcov_child *kc)
 			 * budget instead of papering it over.  On successful
 			 * recovery, re-zero trace_buf[0] (the new mapping
 			 * starts uninitialised) and retry the ioctl on the
-			 * fresh fd.  On cap exhaustion or failed recovery,
-			 * mark the slot dead and _exit() with
+			 * fresh fd.  On cap exhaustion, failed recovery or
+			 * a rebuilt fd the kernel refuses (below), mark the
+			 * slot dead and _exit() with
 			 * KCOV_RECOVERY_EXHAUSTED_EXIT_CODE so the parent's
 			 * reaper hands us a clean init_child slot rather
 			 * than leaving this child silently degraded.  The
@@ -176,12 +179,21 @@ void kcov_enable_trace(struct kcov_child *kc)
 			    kcov_recover_fd(kc, false)) {
 				__atomic_store_n(&kc->trace_buf[0], 0,
 					__ATOMIC_RELAXED);
+				recovered = true;
 				continue;
 			}
 			kc->active = false;
 			_exit(KCOV_RECOVERY_EXHAUSTED_EXIT_CODE);
 		}
 		kc->active = false;
+		/* A rebuilt fd saves the child only if the closed one was
+		 * not enabled.  An fd closed mid-syscall leaves its enable
+		 * holding the task: KCOV_ENABLE took a reference that only
+		 * KCOV_DISABLE on the closed file or task exit drops, so
+		 * the kernel refuses every rebuilt fd with EBUSY for the
+		 * rest of this child's life. */
+		if (errno == EBUSY && recovered)
+			_exit(KCOV_RECOVERY_EXHAUSTED_EXIT_CODE);
 		break;
 	}
 }
@@ -189,6 +201,7 @@ void kcov_enable_trace(struct kcov_child *kc)
 void kcov_enable_cmp(struct kcov_child *kc)
 {
 	unsigned int retries = 0;
+	bool recovered = false;
 
 	if (kc == NULL || !kc->cmp_capable)
 		return;
@@ -211,13 +224,14 @@ void kcov_enable_cmp(struct kcov_child *kc)
 		 * a fuzzed close/dup/close_range; try to rebuild the cmp
 		 * fd up to KCOV_RECOVERY_MAX times before giving up.
 		 * Mirrors the PC-side recovery in kcov_enable_trace() --
-		 * same _exit(KCOV_RECOVERY_EXHAUSTED_EXIT_CODE) bail so
-		 * the reaper's fast-die circuit breaker treats CMP-side
-		 * exhaustion identically to PC-side.  Non-EBADF errors
-		 * retain the pre-existing demote-and-continue semantics:
-		 * the cmp-not-supported / cmp-broken-by-the-kernel case
-		 * is not a slot-replacement symptom, PC tracing on the
-		 * other fd remains valid, so just stop attempting CMP. */
+		 * same _exit(KCOV_RECOVERY_EXHAUSTED_EXIT_CODE) bail,
+		 * also for the EBUSY on a rebuilt fd, so the reaper's
+		 * fast-die circuit breaker treats CMP-side exhaustion
+		 * identically to PC-side.  Other errors demote and
+		 * continue: the cmp-not-supported / cmp-broken-by-the-
+		 * kernel case is not a slot-replacement symptom, so just
+		 * stop attempting CMP, which leaves a CMP-mode child
+		 * without coverage, as it never enables the PC fd. */
 		kcov_diag_record(&kcov_shm->cmp_diag.runtime_enable_errno,
 			&kcov_shm->cmp_diag.runtime_enable_count, errno);
 		if (errno == EBADF) {
@@ -226,8 +240,13 @@ void kcov_enable_cmp(struct kcov_child *kc)
 			    kcov_recover_fd(kc, true)) {
 				__atomic_store_n(&kc->cmp_trace_buf[0], 0,
 					__ATOMIC_RELAXED);
+				recovered = true;
 				continue;
 			}
+			kc->active = false;
+			_exit(KCOV_RECOVERY_EXHAUSTED_EXIT_CODE);
+		}
+		if (errno == EBUSY && recovered) {
 			kc->active = false;
 			_exit(KCOV_RECOVERY_EXHAUSTED_EXIT_CODE);
 		}
@@ -243,6 +262,7 @@ void kcov_enable_remote(struct kcov_child *kc, unsigned int child_id,
 	struct kcov_remote_arg arg = {0};
 	unsigned int retries = 0;
 	bool remote_failed = false;
+	bool recovered = false;
 
 	if (kc == NULL || !kc->active || !kc->remote_capable)
 		return;
@@ -298,14 +318,14 @@ void kcov_enable_remote(struct kcov_child *kc, unsigned int child_id,
 		kcov_diag_record(
 			&kcov_shm->pc_diag.pc_enable_errno,
 			&kcov_shm->pc_diag.pc_enable_count, errno);
-		/* Same recover-or-die logic as kcov_enable_trace: an EBADF
-		 * on this branch means the close-race chain killed the PC
-		 * fd between the initial remote enable and this fallback.
-		 * The remote-enable arm above does not trigger recovery --
-		 * its failure flips remote_capable=false and demotes the
-		 * child to PC-only, and the PC-only retries (which land
-		 * here when EBADF strikes them too) own the fd-rebuild
-		 * budget. */
+		/* Same recover-or-die logic as kcov_enable_trace, EBUSY on
+		 * a rebuilt fd included: an EBADF on this branch means the
+		 * close-race chain killed the PC fd between the initial
+		 * remote enable and this fallback.  The remote-enable arm
+		 * above does not trigger recovery -- its failure flips
+		 * remote_capable=false and demotes the child to PC-only,
+		 * and the PC-only retries (which land here when EBADF
+		 * strikes them too) own the fd-rebuild budget. */
 		if (errno == EBADF) {
 			kcov_latch_first_ebadf(kc, this_child());
 
@@ -314,12 +334,15 @@ void kcov_enable_remote(struct kcov_child *kc, unsigned int child_id,
 			    kcov_recover_fd(kc, false)) {
 				__atomic_store_n(&kc->trace_buf[0], 0,
 					__ATOMIC_RELAXED);
+				recovered = true;
 				continue;
 			}
 			kc->active = false;
 			_exit(KCOV_RECOVERY_EXHAUSTED_EXIT_CODE);
 		}
 		kc->active = false;
+		if (errno == EBUSY && recovered)
+			_exit(KCOV_RECOVERY_EXHAUSTED_EXIT_CODE);
 		return;
 	}
 	__atomic_fetch_add(&kcov_shm->pc_diag.remote_fallback_to_pc,
