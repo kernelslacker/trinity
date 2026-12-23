@@ -131,7 +131,7 @@ static struct object *pool_alloc_object(void)
 	return obj;
 }
 
-static void pool_add_object(struct object *obj, enum obj_scope scope,
+static bool pool_add_object(struct object *obj, enum obj_scope scope,
 			    enum objecttype type)
 {
 	struct objhead *head = pool_head(scope, type);
@@ -140,6 +140,7 @@ static void pool_add_object(struct object *obj, enum obj_scope scope,
 		BUG("map name: a clone was added to no pool, or to a full one");
 	obj->obj_type = type;
 	head->array[head->num_entries++] = obj;
+	return true;
 }
 
 static void pools_arm(void)
@@ -394,12 +395,13 @@ static struct object *fd_obj_alloc(void)
 	return &fd_obj;
 }
 
-static void keep_fd_mapped(struct object *obj, enum obj_scope scope,
+static bool keep_fd_mapped(struct object *obj, enum obj_scope scope,
 			   enum objecttype type)
 {
 	(void) scope;
 	(void) type;
 	fd_mapped = obj;
+	return true;
 }
 
 /*

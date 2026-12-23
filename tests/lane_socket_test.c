@@ -72,7 +72,7 @@ static struct object *no_object(void)
 
 /* Files the object as the real add_object() does, its type and slot
  * version stamped. */
-static void pool_add_object(struct object *obj, enum obj_scope scope,
+static bool pool_add_object(struct object *obj, enum obj_scope scope,
 			    enum objecttype type)
 {
 	if (scope != OBJ_LOCAL || type != OBJ_FD_SOCKET)
@@ -82,6 +82,7 @@ static void pool_add_object(struct object *obj, enum obj_scope scope,
 	obj->obj_type = type;
 	obj->slot_version = ++last_slot_version;
 	local_sockets.array[local_sockets.num_entries++] = obj;
+	return true;
 }
 
 /* What find_local_object_by_fd() finds: the pooled socket under @fd. */
@@ -119,15 +120,16 @@ static void pool_retire_by_fd(int fd)
 	}
 }
 
-/* An add_object() whose prune destroys the object it has just filed: the
- * destructor closes the socket, and the object goes back zeroed. */
-static void dropping_add_object(struct object *obj, enum obj_scope scope,
+/* An add_object() that keeps no object: the destructor closes the socket,
+ * and the object goes back zeroed. */
+static bool dropping_add_object(struct object *obj, enum obj_scope scope,
 				enum objecttype type)
 {
 	if (scope != OBJ_LOCAL || type != OBJ_FD_SOCKET)
 		BUG("lane socket: a socket went to another pool");
 	close(obj->sockinfo.fd);
 	free(obj);
+	return false;
 }
 
 /* A netlink socket already in the child's pool that it did not open in

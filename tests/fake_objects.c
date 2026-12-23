@@ -17,13 +17,14 @@
 #include "fake_objects.h"
 #include "name-pool.h"
 #include "objects.h"
+#include "objects-internal.h"
 #include "prop_ring.h"
 #include "sanitise.h"
 
 struct object *(*fake_find_local_object_by_fd)(enum objecttype type, int fd);
 struct objhead *(*fake_get_objhead)(enum obj_scope scope, enum objecttype type);
 struct object *(*fake_alloc_object)(void);
-void (*fake_add_object)(struct object *obj, enum obj_scope scope,
+bool (*fake_add_object)(struct object *obj, enum obj_scope scope,
 			enum objecttype type);
 void (*fake_prop_ring_push_scalar)(unsigned int nr, long scalar_val,
 				   enum scalar_kind kind);
@@ -38,33 +39,59 @@ struct object *__wrap_alloc_object(void)
 	return __real_alloc_object();
 }
 
-/* The real add_object() is not linked: unhooked, this is the fake below. */
-void __real_add_object(struct object *obj, enum obj_scope scope,
+/* The real add_object() of objects/registry-lifecycle.c, unless a test
+ * hooks it. */
+bool __real_add_object(struct object *obj, enum obj_scope scope,
 		       enum objecttype type);
-void __wrap_add_object(struct object *obj, enum obj_scope scope,
+bool __wrap_add_object(struct object *obj, enum obj_scope scope,
 		       enum objecttype type);
-void __wrap_add_object(struct object *obj, enum obj_scope scope,
+bool __wrap_add_object(struct object *obj, enum obj_scope scope,
 		       enum objecttype type)
 {
 	if (fake_add_object != NULL)
-		fake_add_object(obj, scope, type);
-	else
-		__real_add_object(obj, scope, type);
+		return fake_add_object(obj, scope, type);
+	return __real_add_object(obj, scope, type);
 }
 
-void add_object(struct object *obj, enum obj_scope scope, enum objecttype type)
+/* The fd hashes of objects/fdhash.c and objects/local.c are not linked,
+ * the lookups beside them being fakes of the tests' own: a pool a test
+ * builds keeps no index by fd, and the parent's has room, unless a test
+ * says it is full. */
+bool fake_fd_hash_full;
+
+bool fd_hash_insert(int fd, struct object *obj, enum objecttype type)
 {
-	(void)obj; (void)scope; (void)type;
-	fprintf(stderr, "fake add_object called unexpectedly\n");
-	abort();
+	(void)fd; (void)obj; (void)type;
+	return !fake_fd_hash_full;
+}
+
+void fd_hash_remove(int fd)
+{
+	(void)fd;
+}
+
+void local_fd_hash_insert(struct objhead *head, int fd, struct object *obj)
+{
+	(void)head; (void)fd; (void)obj;
+}
+
+void local_fd_hash_remove(struct objhead *head, int fd)
+{
+	(void)head; (void)fd;
 }
 
 /* The real set_object_fd() of objects/dispatch.c, linked for
- * fd_from_object(), is not meant to be reached. */
+ * fd_from_object(), is not meant to be reached, unless a test that runs
+ * the real publish_resource() says it is. */
+bool fake_set_object_fd_real;
+void __real_set_object_fd(struct object *obj, enum objecttype type, int fd);
 void __wrap_set_object_fd(struct object *obj, enum objecttype type, int fd);
 void __wrap_set_object_fd(struct object *obj, enum objecttype type, int fd)
 {
-	(void)obj; (void)type; (void)fd;
+	if (fake_set_object_fd_real) {
+		__real_set_object_fd(obj, type, fd);
+		return;
+	}
 	fprintf(stderr, "fake set_object_fd called unexpectedly\n");
 	abort();
 }

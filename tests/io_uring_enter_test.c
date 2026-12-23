@@ -153,12 +153,13 @@ static struct object *alloc_hook(void)
 	return &objs[nr_objs++];
 }
 
-static void add_hook(struct object *obj, enum obj_scope scope,
+static bool add_hook(struct object *obj, enum obj_scope scope,
 		     enum objecttype type)
 {
 	(void) obj;
 	if (scope != OBJ_GLOBAL || type != OBJ_FD_IO_URING)
 		BUG("io_uring_enter: the provider pooled into another pool");
+	return true;
 }
 
 /* Run the provider's init as open_fds() does, against the model; its

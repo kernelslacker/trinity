@@ -217,7 +217,7 @@ LDFLAGS		+= -Wl,--wrap=get_objhead
 # mm/maps-lifecycle.c would otherwise take their objects from, and put them
 # into, the object registry.  fake_objects.c wraps both; a test sets
 # fake_alloc_object or fake_add_object to take the call, and unset the
-# calls go to the real alloc_object() and to the fake add_object().
+# calls go to the real alloc_object() and add_object().
 LDFLAGS		+= -Wl,--wrap=alloc_object -Wl,--wrap=add_object
 
 # The byte generators of rand/random-page.c: the netlink builders and the
@@ -299,9 +299,9 @@ LDFLAGS		+= -Wl,--wrap=ctime_marks_change -Wl,--wrap=stat_mnt_id
 
 # publish_resource() hook: syscalls/landlock/landlock_create_ruleset.c is
 # linked for its post handler, which publishes the new ruleset's fd, and
-# dup_pool_test.c defines a stand-in that fills a pool of its own.
+# dup_pool_test.c hooks a stand-in that fills a pool of its own.
 # landlock_test.c wraps the call so it can see what the ruleset holds at the
-# moment it is published; unhooked, the call goes on to the stand-in.
+# moment it is published; unhooked, the call goes on to the real one.
 LDFLAGS		+= -Wl,--wrap=publish_resource
 
 # seed_timerid_if_empty() stand-in: syscalls/timer/timer_create.c is linked,
@@ -1372,6 +1372,20 @@ PARENT_SRCS	+= $(TOP)/objects/registry-pick.c \
 		   $(TOP)/objects/objpool-arena.c \
 		   $(TOP)/mm/maps-lifecycle.c
 FAKE_SRCS	+= objpool_reader_test.c
+
+# objects/registry-lifecycle.c and registry-pool.c bring the real
+# add_object(), its publish and prune, and lib/publish_resource.c the
+# wrapper that files an object through it; add_object_test.c runs both
+# over a pool of its own.  The fd hashes they reach are fakes of
+# fake_objects.c.  dup_pool_test.c's destroy_object() takes the calls
+# the other tests make through a wrap, and its publish_resource() the
+# ones of the publish_resource() wrap above through its hook, which
+# leaves the real functions to this test.
+PARENT_SRCS	+= $(TOP)/objects/registry-lifecycle.c \
+		   $(TOP)/objects/registry-pool.c \
+		   $(TOP)/lib/publish_resource.c
+FAKE_SRCS	+= add_object_test.c
+LDFLAGS		+= -Wl,--wrap=destroy_object
 
 # maps_name_test.c runs map_destructor(), map_destructor_shared(), mmap_fd()
 # and the pool clones of the mm/maps-lifecycle.c linked above over fake

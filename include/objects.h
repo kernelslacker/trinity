@@ -507,7 +507,7 @@ void __for_each_obj_init(struct objhead *head,
 			if (((obj) = _FEO_STATE.array_snap[(idx)]) != NULL)
 
 struct object * alloc_object(void) __must_check;
-void add_object(struct object *obj, enum obj_scope scope, enum objecttype type);
+bool add_object(struct object *obj, enum obj_scope scope, enum objecttype type);
 void destroy_object(struct object *obj, enum obj_scope scope, enum objecttype type);
 void destroy_global_objects(void);
 
@@ -597,7 +597,7 @@ bool objpool_check(const struct object *obj, enum objecttype expected);
 bool objects_empty(enum objecttype type);
 bool objects_pool_empty(enum obj_scope scope, enum objecttype type);
 struct objhead * get_objhead(enum obj_scope scope, enum objecttype type) __must_check;
-void prune_objects(void);
+void prune_objects(const struct object *keep);
 int fd_from_object(struct object *obj, enum objecttype type);
 void set_object_fd(struct object *obj, enum objecttype type, int fd);
 

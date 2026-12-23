@@ -82,12 +82,13 @@ static struct object *alloc_hook(void)
 	return &objs[nr_objs++];
 }
 
-static void add_hook(struct object *obj, enum obj_scope scope,
+static bool add_hook(struct object *obj, enum obj_scope scope,
 		     enum objecttype type)
 {
 	(void)obj;
 	(void)scope;
 	(void)type;
+	return true;
 }
 
 static void expect(bool ok, const char *what, unsigned long got)

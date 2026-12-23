@@ -180,10 +180,13 @@ static bool add_object_validate(struct object *obj, enum obj_scope scope,
  * fd_hash_insert() reject means the parent's global fd_hash is
  * full -- we roll back the just-published slot (drop num_entries
  * back, NULL the array slot), close the fd that would otherwise
- * leak, release_obj() the inbound obj, and return internally.  No
+ * leak, release_obj() the inbound obj, and return false.  No
  * further work follows the publish in the caller.
+ *
+ * Returns true when obj is in the pool on return: neither prune
+ * below takes the obj it has just filed.
  */
-static void add_object_publish(struct object *obj, enum obj_scope scope,
+static bool add_object_publish(struct object *obj, enum obj_scope scope,
 			       enum objecttype type, struct objhead *head,
 			       bool is_fd, int fd)
 {
@@ -276,7 +279,7 @@ static void add_object_publish(struct object *obj, enum obj_scope scope,
 			if (fd >= 0)
 				close(fd);
 			release_obj(obj, scope, type);
-			return;
+			return false;
 		}
 
 		/* Per-provider outstanding-fd gauge: bump on successful
@@ -294,7 +297,7 @@ static void add_object_publish(struct object *obj, enum obj_scope scope,
 	/* if we just added something to a child list, check
 	 * to see if we need to do some pruning. */
 	if (scope == OBJ_LOCAL)
-		prune_objects();
+		prune_objects(obj);
 
 	/*
 	 * Hard-cap prune for OBJ_GLOBAL: if this insert pushed the per-type
@@ -302,11 +305,12 @@ static void add_object_publish(struct object *obj, enum obj_scope scope,
 	 * the steady-state size at the cap.  Eviction is random-index
 	 * rather than LRU because OBJ_GLOBAL pools have no per-entry
 	 * timestamp -- they're populated pre-fork in one burst and read
-	 * (never aged) thereafter.  Picks may land on the just-inserted
-	 * obj at idx num_entries-1 with probability 1/(cap+1); that
-	 * degenerates to a no-op insert which is harmless.  destroy_object()
-	 * routes through __destroy_object() and so handles destructor +
-	 * fd_hash unhook + slot swap-with-last for the evicted entry.
+	 * (never aged) thereafter.  The victim is drawn from the entries
+	 * below the just-inserted obj, which sits at idx num_entries-1, so
+	 * the obj add_object() reports as pooled is never the one evicted.
+	 * destroy_object() routes through __destroy_object() and so handles
+	 * destructor + fd_hash unhook + slot swap-with-last for the evicted
+	 * entry.
 	 *
 	 * Pre-fork only: the OBJ_GLOBAL post-fork guard in
 	 * add_object_validate() sends every post-fork child's OBJ_GLOBAL
@@ -316,7 +320,7 @@ static void add_object_publish(struct object *obj, enum obj_scope scope,
 	 * (non-locked) destroy path.
 	 */
 	if (scope == OBJ_GLOBAL && head->num_entries > OBJ_GLOBAL_MAX) {
-		unsigned int victim_idx = rnd_modulo_u32(head->num_entries);
+		unsigned int victim_idx = rnd_modulo_u32(head->num_entries - 1);
 		struct object *victim = head->array[victim_idx];
 
 		if (victim != NULL) {
@@ -330,9 +334,19 @@ static void add_object_publish(struct object *obj, enum obj_scope scope,
 			destroy_object(victim, OBJ_GLOBAL, type);
 		}
 	}
+
+	return true;
 }
 
 /*
+ * Files obj in the pool for @scope and @type and returns true, or turns
+ * it away -- release_obj() has zeroed it by then -- and returns false:
+ * an fd outside [0, FD_NR_MAX), an OBJ_GLOBAL add after fork, no pool
+ * for @type, a pool whose array cannot grow, an OBJ_GLOBAL fd the
+ * parent's hash has no room for.  What it returns true for is still
+ * pooled when it returns: neither prune that follows a publish takes the
+ * obj just filed.
+ *
  * Marked noinline so __builtin_return_address(0) captured at entry
  * -- and threaded into add_object_validate() as caller_pc, where
  * the verbose trace and the bad-fd outputerr / post-handler
@@ -342,7 +356,7 @@ static void add_object_publish(struct object *obj, enum obj_scope scope,
  * captured; losing it to inlining defeats the diagnostic.
  */
 __attribute__((noinline))
-void add_object(struct object *obj, enum obj_scope scope, enum objecttype type)
+bool add_object(struct object *obj, enum obj_scope scope, enum objecttype type)
 {
 	void *caller_pc = __builtin_return_address(0);
 	bool is_fd = is_fd_type(type);
@@ -350,7 +364,7 @@ void add_object(struct object *obj, enum obj_scope scope, enum objecttype type)
 	struct objhead *head;
 
 	if (add_object_validate(obj, scope, type, caller_pc, is_fd, fd))
-		return;
+		return false;
 
 	/*
 	 * Resolve the per-pool objhead once and thread it through the
@@ -364,13 +378,13 @@ void add_object(struct object *obj, enum obj_scope scope, enum objecttype type)
 	head = get_objhead(scope, type);
 	if (head == NULL) {
 		release_obj(obj, scope, type);
-		return;
+		return false;
 	}
 
 	if (add_object_grow_capacity(obj, scope, type, head, is_fd, fd))
-		return;
+		return false;
 
-	add_object_publish(obj, scope, type, head, is_fd, fd);
+	return add_object_publish(obj, scope, type, head, is_fd, fd);
 }
 
 /*
@@ -522,7 +536,8 @@ void destroy_objects(enum objecttype type, enum obj_scope scope)
 	deferred_free_enqueue(oldarray);
 }
 
-static void __prune_objects(struct childdata *child, enum objecttype type, enum obj_scope scope)
+static void __prune_objects(struct childdata *child, enum objecttype type,
+			    enum obj_scope scope, const struct object *keep)
 {
 	struct objhead *head;
 	unsigned int n, expected_kills, i;
@@ -553,7 +568,8 @@ static void __prune_objects(struct childdata *child, enum objecttype type, enum 
 	 * visited (~expected_kills/n, ~10%) mostly finds the object the
 	 * swap moved in from the tail and destroys that, which serves as
 	 * well as any other victim; only one past the shrunken count finds
-	 * NULL.
+	 * NULL.  @keep, the obj add_object() has just filed, is passed
+	 * over: its caller is about to hand it on as pooled.
 	 */
 	n = head->num_entries;
 
@@ -565,14 +581,14 @@ static void __prune_objects(struct childdata *child, enum objecttype type, enum 
 		unsigned int idx = rnd_modulo_u32(n);
 		struct object *obj = array[idx];
 
-		if (obj == NULL)
+		if (obj == NULL || obj == keep)
 			continue;
 
 		destroy_object(obj, scope, type);
 	}
 }
 
-void prune_objects(void)
+void prune_objects(const struct object *keep)
 {
 	struct childdata *child;
 	unsigned int i;
@@ -593,8 +609,8 @@ void prune_objects(void)
 		return;
 
 	for (i = 0; i < MAX_OBJECT_TYPES; i++) {
-		__prune_objects(child, i, OBJ_LOCAL);
+		__prune_objects(child, i, OBJ_LOCAL, keep);
 		// For now, we're only pruning local objects.
-		// __prune_objects(child, i, OBJ_GLOBAL);
+		// __prune_objects(child, i, OBJ_GLOBAL, keep);
 	}
 }

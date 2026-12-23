@@ -211,7 +211,10 @@ struct object *publish_resource(enum objecttype type, unsigned long id,
 	publish_resource_stamp_primary(obj, type, id);
 	publish_resource_stamp_metadata(obj, type, m);
 
-	add_object(obj, OBJ_LOCAL, type);
+	/* A refused object was never published: no pool holds it, and no
+	 * handle reached the type graph. */
+	if (!add_object(obj, OBJ_LOCAL, type))
+		return NULL;
 
 	/*
 	 * Feed the resource type-graph observer.  Cheap RELAXED updates

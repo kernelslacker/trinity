@@ -141,13 +141,14 @@ static void give_back(struct object *obj)
 
 /* Pools a testfile in file_head, as add_object() does, unless it is the
  * one to give back. */
-static void add_hook(struct object *obj, enum obj_scope scope,
+static bool add_hook(struct object *obj, enum obj_scope scope,
 		     enum objecttype type)
 {
 	(void)scope;
 	if (type == OBJ_FD_TESTFILE && give_back_next) {
 		give_back_next = false;
 		give_back(obj);
+		return false;
 	} else if (type == OBJ_FD_TESTFILE && nr_files < ARRAY_SIZE(files)) {
 		files[nr_files++] = obj;
 		file_head.num_entries = nr_files;
@@ -155,6 +156,7 @@ static void add_hook(struct object *obj, enum obj_scope scope,
 		maps[nr_maps++] = obj;
 	else
 		BUG("testfile pool: init added an unexpected object");
+	return true;
 }
 
 /* Run the provider's init hook as a root run's open_fds() does, against

@@ -77,13 +77,15 @@ struct object;
  *   - OBJ_SYSV_SEM/MSG   — (int)@id is the sem/msq id
  *
  * Returns the published object on success so callers that need to
- * patch a not-covered field can chase it.  Returns NULL on
- * alloc_object() failure or when @type is not routed by the wrapper
- * (mmap, watch_queue, aio_iocb, futex/sysv_shm and the dev_template,
- * sparse-file, pagecache, canary and scratch_block pools — these carry
- * pool-specific allocations that the unified shape cannot represent).
- * On failure the caller still owns @id; the wrapper performs no
- * cleanup of the kernel handle.
+ * patch a not-covered field can chase it; it is in its pool, and the
+ * prune that follows the add leaves it there.  Returns NULL on
+ * alloc_object() failure, when add_object() turns the object away (an
+ * fd outside [0, FD_NR_MAX), no pool for @type), or when @type is not
+ * routed by the wrapper (mmap, watch_queue, aio_iocb, futex/sysv_shm
+ * and the dev_template, sparse-file, pagecache, canary and
+ * scratch_block pools — these carry pool-specific allocations that the
+ * unified shape cannot represent).  On failure the caller still owns
+ * @id; the wrapper performs no cleanup of the kernel handle.
  */
 struct object *publish_resource(enum objecttype type, unsigned long id,
 				const struct resource_meta *meta);

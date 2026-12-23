@@ -38,12 +38,13 @@ static struct object *calloc_object(void)
 }
 
 /* The pool's contents are not under test, only that building it returns. */
-static void drop_object(struct object *obj, enum obj_scope scope,
+static bool drop_object(struct object *obj, enum obj_scope scope,
 			enum objecttype type)
 {
 	(void) obj;
 	(void) scope;
 	(void) type;
+	return false;
 }
 
 static unsigned long vm_size_bytes(void)

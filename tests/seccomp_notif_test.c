@@ -81,12 +81,13 @@ static struct object *object_for_init(void)
 	return &pool[pool_used++];
 }
 
-static void keep_published(struct object *obj, enum obj_scope scope,
+static bool keep_published(struct object *obj, enum obj_scope scope,
 			   enum objecttype type)
 {
 	(void) scope;
 	obj->obj_type = type;
 	published[published_n++] = obj;
+	return true;
 }
 
 /* Run the caught filter over @d, with the loads, jumps and returns it is

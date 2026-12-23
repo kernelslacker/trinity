@@ -35,7 +35,7 @@ static struct object *alloc_hook(void)
 }
 
 /* A pooled fd must be a signalfd, which the test closes again. */
-static void add_hook(struct object *obj, enum obj_scope scope,
+static bool add_hook(struct object *obj, enum obj_scope scope,
 		     enum objecttype type)
 {
 	char path[64], target[PATH_MAX];
@@ -52,6 +52,7 @@ static void add_hook(struct object *obj, enum obj_scope scope,
 		BUG("signalfd: the provider pooled an fd that is no signalfd");
 	close(obj->signalfdobj.fd);
 	pooled++;
+	return true;
 }
 
 void signalfd_pool_self_check(void);

@@ -73,12 +73,13 @@ static struct object *alloc_hook(void)
 	return &objs[nr_objs++];
 }
 
-static void add_hook(struct object *obj, enum obj_scope scope,
+static bool add_hook(struct object *obj, enum obj_scope scope,
 		     enum objecttype type)
 {
 	(void) obj;
 	if (scope != OBJ_LOCAL || type != OBJ_FD_USERFAULTFD)
 		BUG("userfaultfd arm: an fd went into another pool");
+	return true;
 }
 
 /* Arm ARMS uffds through the child-init hook, which makes four a call,

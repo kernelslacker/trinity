@@ -194,12 +194,13 @@ static struct object *object_for_init(void)
 	return &pool[pool_used++];
 }
 
-static void drop_published(struct object *obj, enum obj_scope scope,
+static bool drop_published(struct object *obj, enum obj_scope scope,
 			   enum objecttype type)
 {
 	(void) obj;
 	(void) scope;
 	(void) type;
+	return false;
 }
 
 void watch_queue_self_check(void);

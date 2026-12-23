@@ -78,6 +78,9 @@ extern bool stomps_expected;		/* post_oracle_test.c */
 extern bool (*fake_syscall)(long number, const unsigned long a[6],
 			    long *ret);	/* landlock_test.c */
 extern const struct ioctl_group *fake_linked_ioctl_group;	/* ioctl_sanitise_test.c */
+extern struct object *(*fake_publish_resource)(enum objecttype type,
+					       unsigned long id,
+					       const struct resource_meta *meta);	/* landlock_test.c */
 
 /* Numbers no fd table in the test holds, so the post handlers' fstat()
  * oracle finds nothing to compare. */
@@ -212,8 +215,11 @@ static struct object *fake_lookup(int fd)
 	return NULL;
 }
 
-struct object *publish_resource(enum objecttype type, unsigned long id,
-				const struct resource_meta *meta)
+/* The publish_resource() of these cases, hooked through landlock_test.c's
+ * wrap while they run: the object goes into the fake pool. */
+static struct object *pool_publish_resource(enum objecttype type,
+					    unsigned long id,
+					    const struct resource_meta *meta)
 {
 	unsigned int i;
 
@@ -429,8 +435,10 @@ enum objecttype fake_destroyed_type;
  * nothing unless a test says the destructor does: that is the real one's
  * to run, and a handler that closed the number itself would show as a
  * closed fd. */
-void destroy_object(struct object *obj, enum obj_scope scope,
-		    enum objecttype type)
+void __wrap_destroy_object(struct object *obj, enum obj_scope scope,
+			   enum objecttype type);
+void __wrap_destroy_object(struct object *obj, enum obj_scope scope,
+			   enum objecttype type)
 {
 	unsigned int i;
 
@@ -4871,6 +4879,7 @@ void dup_pool_self_check(void)
 	fake_find_object_by_fd = fake_lookup;
 	fake_find_local_object_by_fd = fake_find_local;
 	fake_get_objhead = fake_pool_head;
+	fake_publish_resource = pool_publish_resource;
 
 	copy_joins_the_sources_pool();
 	old_object_is_retired();
@@ -4977,6 +4986,7 @@ void dup_pool_self_check(void)
 		ioctl_fds_are_all_pooled_or_closed();
 	}
 
+	fake_publish_resource = NULL;
 	fake_get_objhead = NULL;
 	fake_find_local_object_by_fd = NULL;
 	fake_find_object_by_fd = NULL;

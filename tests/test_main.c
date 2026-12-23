@@ -132,6 +132,7 @@ void tun_ioctl_self_check(void);
 void vt_ioctl_self_check(void);
 void mount_pool_self_check(void);
 void bpf_gen_self_check(void);
+void add_object_self_check(void);
 void objpool_reader_self_check(void);
 void sanitiser_owned_mask_pool_self_check(void);
 void canary_path_self_check(void);
@@ -862,6 +863,13 @@ int main(int argc, char **argv)
 	printf("  bpf_gen_self_check ... ");
 	fflush(stdout);
 	bpf_gen_self_check();
+	printf("OK\n");
+
+	/* Before objpool_reader_self_check(), which leaves no room in the
+	 * objpool arena. */
+	printf("  add_object_self_check ... ");
+	fflush(stdout);
+	add_object_self_check();
 	printf("OK\n");
 
 	printf("  objpool_reader_self_check ... ");

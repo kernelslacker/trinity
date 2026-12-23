@@ -495,7 +495,7 @@ static struct object *alloc_hook(void)
 	return &objs[nr_objs++];
 }
 
-static void add_hook(struct object *obj, enum obj_scope scope,
+static bool add_hook(struct object *obj, enum obj_scope scope,
 		     enum objecttype type)
 {
 	struct fake_ruleset *rs = find_ruleset(obj->landlockobj.fd);
@@ -505,6 +505,7 @@ static void add_hook(struct object *obj, enum obj_scope scope,
 	published++;
 	if (rs != NULL)
 		at_publish = *rs;
+	return true;
 }
 
 /* Run the landlock provider's init hook as open_fds() does, against fake hooks. */

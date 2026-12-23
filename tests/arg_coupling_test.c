@@ -625,12 +625,13 @@ static struct object *pool_obj_alloc(void)
 	return &pool_obj;
 }
 
-static void pool_obj_add(struct object *obj, enum obj_scope scope,
+static bool pool_obj_add(struct object *obj, enum obj_scope scope,
 			 enum objecttype type)
 {
 	(void) obj;
 	(void) scope;
 	(void) type;
+	return true;
 }
 
 /* Have post_mmap() record what an mmap() of @flags over @fd made @len bytes
@@ -6696,13 +6697,14 @@ static struct object *iocb_object(void)
 	return &iocb_obj;
 }
 
-static void count_iocb(struct object *obj, enum obj_scope scope,
+static bool count_iocb(struct object *obj, enum obj_scope scope,
 		       enum objecttype type)
 {
 	(void) obj;
 	(void) scope;
 	if (type == OBJ_AIO_IOCB)
 		iocbs_pooled++;
+	return true;
 }
 
 /* io_submit's iocbpp is the array the kernel reads the iocb pointers

@@ -50,12 +50,13 @@ static struct object *alloc_hook(void)
 	return &objs[nr_objs++];
 }
 
-static void add_hook(struct object *obj, enum obj_scope scope,
+static bool add_hook(struct object *obj, enum obj_scope scope,
 		     enum objecttype type)
 {
 	(void)scope;
 	(void)type;
 	added[nr_added++] = obj;
+	return true;
 }
 
 /* Whether any fd of this process sits on @victim. */
