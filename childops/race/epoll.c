@@ -194,7 +194,7 @@ static void epoll_producer(struct race_thread *t, unsigned int round)
 
 		__atomic_store_n(&st->gen[slot], 0, __ATOMIC_RELEASE);
 		c.calls += 2;
-		(void)read(st->causal[slot], &value, sizeof(value));
+		(void)!read(st->causal[slot], &value, sizeof(value));
 		value = 1;
 		if (write(st->causal[slot], &value, sizeof(value)) ==
 		    (ssize_t)sizeof(value))
@@ -213,23 +213,23 @@ static void epoll_producer(struct race_thread *t, unsigned int round)
 			slot = splitmix64_below(&t->rnd, EPOLL_CAUSAL);
 			if (__atomic_load_n(&st->gen[slot], __ATOMIC_ACQUIRE) ==
 			    round + 1)
-				(void)write(st->causal[slot], &value,
+				(void)!write(st->causal[slot], &value,
 					    sizeof(value));
 			else
 				c.calls--;
 		} else if (arm < 10) {
-			(void)write(st->churn[splitmix64_below(&t->rnd,
+			(void)!write(st->churn[splitmix64_below(&t->rnd,
 							       EPOLL_CHURN)],
 				    &value, sizeof(value));
 		} else if (arm < 13) {
-			(void)write(st->pair[1], "x", 1);
+			(void)!write(st->pair[1], "x", 1);
 		} else if (arm == 13) {
 			/* Nonblocking, and rare against a reader
 			 * taking 64 bytes a round; a full pipe is an
 			 * EAGAIN here and data for the reader. */
-			(void)write(st->pipefd[1], "x", 1);
+			(void)!write(st->pipefd[1], "x", 1);
 		} else {
-			(void)write(st->churn[splitmix64_below(&t->rnd,
+			(void)!write(st->churn[splitmix64_below(&t->rnd,
 							       EPOLL_CHURN)],
 				    &value, sizeof(value));
 		}
@@ -307,7 +307,7 @@ static bool epoll_collect(struct race_thread *t, struct epoll_waiter *w,
 				w->causal++;
 				progress = true;
 				w->c.calls++;
-				(void)read(st->causal[slot], &value,
+				(void)!read(st->causal[slot], &value,
 					   sizeof(value));
 			}
 		} else if (tag >= EPOLL_TAG_CHURN &&
@@ -345,7 +345,7 @@ static void epoll_waiter(struct race_thread *t, unsigned int round)
 			 * otherwise wait on: a byte if the write end
 			 * is open, EOF already if it is not. */
 			w.c.calls++;
-			(void)write(st->pipefd[1], "x", 1);
+			(void)!write(st->pipefd[1], "x", 1);
 			break;
 		}
 		if (timeout > 2)
@@ -362,7 +362,7 @@ static void epoll_waiter(struct race_thread *t, unsigned int round)
 			 * nonblocking whatever churn left in the pipe. */
 			rescued = true;
 			w.c.calls++;
-			(void)write(st->pipefd[1], "x", 1);
+			(void)!write(st->pipefd[1], "x", 1);
 		}
 	}
 	/* Draining last: a slot made ready on an epfd the turn had not
@@ -518,7 +518,7 @@ static enum race_body_result epoll_prologue(struct race_ctx *ctx,
 		err = errno;
 		goto failed;
 	}
-	(void)read(st->causal[0], &value, sizeof(value));
+	(void)!read(st->causal[0], &value, sizeof(value));
 	value = 1;
 	if (write(st->causal[0], &value, sizeof(value)) !=
 		    (ssize_t)sizeof(value) ||
