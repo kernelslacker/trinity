@@ -544,8 +544,8 @@ void minicorpus_maybe_snapshot(void);
 #define MUT_ATTRIB_CANARY_INTERVAL_SEC		300UL
 
 /* Per-op tolerance for the wins-vs-trials inequality.  The win bump
- * is lexically nested under the trial bump in minicorpus.c, both
- * RELAXED, so a reader can observe a producer's wins[] increment
+ * is lexically nested under the trial bump in minicorpus-accounting.c,
+ * both RELAXED, so a reader can observe a producer's wins[] increment
  * before its matching trials[] increment becomes visible -- at most
  * one such in-flight pair per CPU thread per op.  512 sits well
  * above the realistic per-scan skew on the fleet's hottest hosts

@@ -49,23 +49,22 @@ void __cold minicorpus_mut_attrib_canary_check(void)
 		return;
 	last_check_mono = now;
 
-	/* Sample trials BEFORE wins for each pair so any in-flight
-	 * producer that bumps both between the two loads biases the
-	 * observed (wins - trials) DOWNWARD (the matching trial bump is
-	 * already in the trials sample, the matching win bump may not
-	 * be in the wins sample yet) and cannot manufacture a false
-	 * inversion.  The opposite order is the one with the per-CPU
-	 * skew window, hence the load order. */
+	/* Sample wins BEFORE trials for each pair: the producer bumps the
+	 * trial and then the win, so one that runs between the two loads
+	 * lands its trial in the trials sample while its win may miss the
+	 * wins sample, which biases (wins - trials) downward and cannot
+	 * manufacture an inversion.  The tolerance absorbs what RELAXED
+	 * ordering lets a weakly ordered CPU reorder. */
 	for (i = 0; i < MUT_NUM_OPS; i++) {
-		unsigned long t  = __atomic_load_n(&minicorpus_shm->mut_trials[i],
-						   __ATOMIC_RELAXED);
 		unsigned long w  = __atomic_load_n(&minicorpus_shm->mut_wins[i],
 						   __ATOMIC_RELAXED);
-		unsigned long st = __atomic_load_n(
-			&minicorpus_shm->mut_structured_trials[i],
-			__ATOMIC_RELAXED);
+		unsigned long t  = __atomic_load_n(&minicorpus_shm->mut_trials[i],
+						   __ATOMIC_RELAXED);
 		unsigned long sw = __atomic_load_n(
 			&minicorpus_shm->mut_structured_wins[i],
+			__ATOMIC_RELAXED);
+		unsigned long st = __atomic_load_n(
+			&minicorpus_shm->mut_structured_trials[i],
 			__ATOMIC_RELAXED);
 
 		if (w > t + MUT_ATTRIB_INVERSION_TOL) {
