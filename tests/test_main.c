@@ -187,6 +187,7 @@ void rand_bytes_self_check(void);
 void blob_corpus_test_self_check(void);
 void modify_ldt_self_check(void);
 void seccomp_notif_self_check(void);
+void watch_queue_self_check(void);
 void cred_class_self_check(void);
 void seek_sanitise_self_check(void);
 void mcast_catalog_self_check(void);
@@ -1136,6 +1137,11 @@ int main(int argc, char **argv)
 	printf("  seccomp_notif_self_check ... ");
 	fflush(stdout);
 	seccomp_notif_self_check();
+	printf("OK\n");
+
+	printf("  watch_queue_self_check ... ");
+	fflush(stdout);
+	watch_queue_self_check();
 	printf("OK\n");
 
 	printf("  cred_class_self_check ... ");

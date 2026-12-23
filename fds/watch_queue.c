@@ -1,6 +1,8 @@
 /* Watch-queue notification pipe FDs (pipe2(O_NOTIFICATION_PIPE)). */
 
 #include <errno.h>
+#include <string.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 #include <fcntl.h>
 
@@ -16,16 +18,79 @@
 #include "kernel/fcntl.h"
 #include "kernel/watch_queue.h"
 /*
- * Only the read end of an O_NOTIFICATION_PIPE pipe carries a watch_queue;
- * the write end is a normal pipe writer that the kernel uses to push
- * notification records.  We expose the read end as the OBJ_FD_WATCH_QUEUE
- * fd and keep the write end alive in peer_fd so the destructor can close
- * the pair atomically — closing the writer alone would race POLLHUP into
- * the read side and (more importantly) leak a write-end fd per regenerate
- * cycle.
+ * Userspace only reads an O_NOTIFICATION_PIPE pipe: the kernel posts the
+ * notification records itself (post_one_notification()), and write() on the
+ * other end fails with -EXDEV (pipe_write()).  We expose the read end as the
+ * OBJ_FD_WATCH_QUEUE fd and keep the write end alive in peer_fd so the
+ * destructor can close the pair atomically — closing the writer alone would
+ * race POLLHUP into the read side and (more importantly) leak a write-end fd
+ * per regenerate cycle.
  */
 
 #define WATCH_QUEUE_INIT_POOL		4
+
+/*
+ * struct watch_notification_filter, which <linux/watch_queue.h> cannot be
+ * included to give (see kernel/watch_queue.h), with room for the two
+ * filters this file asks for.
+ */
+struct wq_type_filter {
+	__u32 type;
+	__u32 info_filter;
+	__u32 info_mask;
+	__u32 subtype_filter[8];
+};
+
+struct wq_filter {
+	__u32 nr_filters;
+	__u32 reserved;
+	struct wq_type_filter filters[2];
+};
+
+/* WATCH_TYPE_META and WATCH_TYPE_KEY_NOTIFY, and the watch id of a
+ * notification's info word. */
+#define WQ_TYPE_META		0
+#define WQ_TYPE_KEY_NOTIFY	1
+#define WQ_INFO_ID		0x0000ff00
+
+/*
+ * A notification pipe has no notes to post a notification into until
+ * IOC_WATCH_QUEUE_SET_SIZE gives it some: with none allocated,
+ * post_one_notification() (kernel/watch_queue.c) takes its lost path every
+ * time, and a watch on it, KEYCTL_WATCH_KEY's say, never posts anything.
+ * watch_queue_set_size() takes 1 to 512 notes.  One pipe in four also gets a
+ * filter, of a type or two the kernel keeps and a subtype mask that lets
+ * some of the key notifications through; watch_queue_set_filter() refuses
+ * a reserved word that is not zero, an info_filter bit outside its
+ * info_mask, and an info_mask that reaches the record length.  Neither call
+ * is fatal when it fails: past the pipe-buffer limit an unprivileged user
+ * gets -EPERM for the size.
+ */
+static void arm_watch_queue(int fd)
+{
+	(void) ioctl(fd, IOC_WATCH_QUEUE_SET_SIZE,
+		     (unsigned long) RAND_RANGE(1, 512));
+
+	if (ONE_IN(4)) {
+		struct wq_filter f;
+		unsigned int i;
+
+		memset(&f, 0, sizeof(f));
+		f.nr_filters = 1 + RAND_BOOL();
+		for (i = 0; i < f.nr_filters; i++) {
+			f.filters[i].type = i == 0 ? WQ_TYPE_KEY_NOTIFY :
+						     WQ_TYPE_META;
+			if (RAND_BOOL()) {
+				f.filters[i].info_mask = WQ_INFO_ID;
+				f.filters[i].info_filter =
+					rnd_modulo_u32(256) << 8;
+			}
+			f.filters[i].subtype_filter[0] =
+				1 + rnd_modulo_u32(255);
+		}
+		(void) ioctl(fd, IOC_WATCH_QUEUE_SET_FILTER, &f);
+	}
+}
 
 static void watch_queue_destructor(struct object *obj)
 {
@@ -72,6 +137,7 @@ static int init_watch_queue_fds(void)
 			close(pipefd[1]);
 			return false;
 		}
+		arm_watch_queue(pipefd[0]);
 		obj->watch_queueobj.fd = pipefd[0];
 		obj->watch_queueobj.peer_fd = pipefd[1];
 		add_object(obj, OBJ_GLOBAL, OBJ_FD_WATCH_QUEUE);
@@ -122,11 +188,10 @@ static int get_rand_watch_queue_fd(void)
 /*
  * Periodic child-tick top-up.  See the block comment above
  * epoll_try_replenish() (fds/epoll.c) for the general contract.
- * Both ends go into the ring: only the read end carries the watch_queue, but closing the
- * write end EOFs the notification pipe, and add_object() from child
- * context is a no-op -- the ring is the only viable owner here.
- * Non-fatal on failure; kernels without CONFIG_WATCH_QUEUE just get
- * a no-op.
+ * Both ends go into the ring: closing the write end EOFs the
+ * notification pipe, and add_object() from child context is a no-op -- the
+ * ring is the only viable owner here.  Non-fatal on failure; kernels
+ * without CONFIG_WATCH_QUEUE just get a no-op.
  */
 static void watch_queue_try_replenish(unsigned int budget)
 {
@@ -154,6 +219,7 @@ static void watch_queue_try_replenish(unsigned int budget)
 		if (pipe2(pipefd, O_NOTIFICATION_PIPE | O_CLOEXEC) < 0)
 			return;
 
+		arm_watch_queue(pipefd[0]);
 		owned_fd_ring_record(&created_fds, pipefd[0]);
 		owned_fd_ring_record(&created_fds, pipefd[1]);
 

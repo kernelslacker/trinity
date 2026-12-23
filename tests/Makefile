@@ -286,6 +286,11 @@ LDFLAGS		+= -Wl,--wrap=syscall
 # The wrapper forwards every other request to the real ioctl().
 LDFLAGS		+= -Wl,--wrap=ioctl
 
+# pipe2() stand-in: watch_queue_test.c wraps it so that the provider's
+# notification pipes are ordinary ones, a kernel built without
+# CONFIG_WATCH_QUEUE refusing them.  The wrapper forwards every other call.
+LDFLAGS		+= -Wl,--wrap=pipe2
+
 # ctime-rule seams: ctime_rule_test.c wraps ctime_marks_change() and
 # stat_mnt_id() so that the oracles' tests can have the rule hold or fail,
 # and a kernel without unique mount ids answer as one with them, on any
@@ -1701,6 +1706,12 @@ PARENT_SRCS	+= $(TOP)/syscalls/x86/x86_64/arch_prctl.c
 # and runs; it compiles to nothing without USE_SECCOMP, as the test does.
 PARENT_SRCS	+= $(TOP)/fds/seccomp_notif.c
 FAKE_SRCS	+= seccomp_notif_test.c
+
+# fds/watch_queue.c brings the watch-queue provider, whose startup pool and
+# replenish hook watch_queue_test.c runs against a pipe2() that makes an
+# ordinary pipe and a model of the two notification-pipe ioctls.
+PARENT_SRCS	+= $(TOP)/fds/watch_queue.c
+FAKE_SRCS	+= watch_queue_test.c
 
 # child/cred_throttle.c brings cred_class_for_entry(), the credential
 # classification cred_class_test.c checks.
