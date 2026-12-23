@@ -1,17 +1,21 @@
 /*
- * Self-check for the end-of-run most-wedging syscalls top-N
- * (stats/dump/syscall.c).  A biarch build's two tables give one number to
- * different syscalls, so each row names one table's syscall with its own
- * ABI's wedges, and a compat syscall past the native table's end is
- * listed too.
+ * Self-check for the end-of-run most-wedging syscalls top-N and the
+ * per-syscall rows (stats/dump/syscall.c).  A biarch build's two tables
+ * give one number to different syscalls, so each row names one table's
+ * syscall with its own ABI's wedges, and a compat syscall past the native
+ * table's end is listed too.  A per-syscall row names the calls that found
+ * an edge, which are no count of edges, and the attempts per such call.
  */
 
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "arch.h"		/* biarch, ARCH_IS_BIARCH */
 #include "debug.h"		/* BUG */
+#include "kcov.h"
+#include "picker-context.h"	/* PICKER_CTX_INIT */
 #include "shm.h"
 #include "stats.h"
 #include "stats-internal.h"	/* dump_stats_top_wedging_syscalls */
@@ -38,6 +42,47 @@ static const char want[] =
 	"    native                   [arch=64] events=2 wedged=4.000s avg=2.000s\n"
 	"    compat                   [arch=32] events=3 wedged=1.000s avg=0.333s\n"
 	"    compat_only              [arch=32] events=1 wedged=0.500s avg=0.500s\n";
+
+/* Ten attempts at the native syscall found an edge in four calls, however
+ * many edges those found; its twin found none. */
+static const char want_native_row[] =
+	"native: (attempted:10. success:4. failures:6. edge calls=4 calls/edge call=2.50\n";
+static const char want_compat_row[] =
+	"compat: (attempted:3. success:3. failures:0. edge calls=0 calls/edge call=n/a\n";
+
+static struct syscall_runtime native_rt = {
+	.attempted = 10, .successes = 4, .failures = 6,
+};
+static struct syscall_runtime compat_rt = {
+	.attempted = 3, .successes = 3,
+};
+static struct syscall_runtime idle_rt;
+
+/* The per-syscall rows of the end-of-run tables. */
+static void check_edge_calls_rows(void)
+{
+	kcov_shm = calloc(1, sizeof(*kcov_shm));
+	if (kcov_shm == NULL)
+		BUG("per-syscall rows: calloc failed");
+	native_entry.rt = &native_rt;
+	compat_entry.rt = &compat_rt;
+	compat_only_entry.rt = &idle_rt;
+	kcov_shm->per_syscall.per_syscall_edges[NR][PICKER_CTX_INIT][0] = 4;
+
+	fake_output_log[0] = '\0';
+	dump_stats_per_syscall_tables();
+	if (strstr(fake_output_log, want_native_row) == NULL ||
+	    strstr(fake_output_log, want_compat_row) == NULL) {
+		fprintf(stderr, "\n    per-syscall rows printed:\n%s", fake_output_log);
+		BUG("per-syscall rows: edge calls are not labelled as calls");
+	}
+
+	free(kcov_shm);
+	kcov_shm = NULL;
+	native_entry.rt = NULL;
+	compat_entry.rt = NULL;
+	compat_only_entry.rt = NULL;
+}
 
 void wedge_topn_self_check(void);
 void wedge_topn_self_check(void)
@@ -69,6 +114,8 @@ void wedge_topn_self_check(void)
 		fprintf(stderr, "\n    wedge top-N printed:\n%s", fake_output_log);
 		BUG("wedge top-N: a row took its twin's wedges");
 	}
+
+	check_edge_calls_rows();
 
 	memset(w->count, 0, sizeof(w->count));
 	memset(w->total_us, 0, sizeof(w->total_us));

@@ -117,7 +117,7 @@ static void dump_entry(const struct syscalltable *table, unsigned int i,
 {
 	struct syscallentry *entry;
 	struct syscall_runtime *rt;
-	unsigned long edges = 0;
+	unsigned long edge_calls = 0;
 	bool have_kcov;
 	unsigned int j;
 
@@ -129,26 +129,28 @@ static void dump_entry(const struct syscalltable *table, unsigned int i,
 	if (rt->attempted == 0)
 		return;
 
-	/* KCOV cross-ref: distinct edges hit for this syscall and the
-	 * calls/edge ratio.  High attempted with low edges (large ratio)
-	 * flags cold syscalls that spin without exploring new coverage --
-	 * candidates for arg reshuffling or deprioritisation. */
+	/* KCOV cross-ref: the calls that found at least one new edge, and
+	 * the attempts per such call.  per_syscall_edges counts calls, not
+	 * edges: a call that found fifty edges counts once, so neither
+	 * figure is an edge count.  High attempted with few edge calls
+	 * (large ratio) flags cold syscalls that spin without exploring new
+	 * coverage -- candidates for arg reshuffling or deprioritisation. */
 	have_kcov = (kcov_shm != NULL && i < MAX_NR_SYSCALL);
 	if (have_kcov)
-		edges = per_syscall_edges_abi(i, do32);
+		edge_calls = per_syscall_edges_abi(i, do32);
 
-	if (have_kcov && edges > 0) {
+	if (have_kcov && edge_calls > 0) {
 		unsigned long ratio_x100 =
-			((unsigned long)rt->attempted * 100UL) / edges;
+			((unsigned long)rt->attempted * 100UL) / edge_calls;
 
-		output(0, "%s: (attempted:%u. success:%u. failures:%u. distinct edges=%lu calls/edge=%lu.%02lu\n",
+		output(0, "%s: (attempted:%u. success:%u. failures:%u. edge calls=%lu calls/edge call=%lu.%02lu\n",
 		       entry->name, rt->attempted, rt->successes,
-		       rt->failures, edges,
+		       rt->failures, edge_calls,
 		       ratio_x100 / 100, ratio_x100 % 100);
 	} else {
-		output(0, "%s: (attempted:%u. success:%u. failures:%u. distinct edges=%lu calls/edge=n/a\n",
+		output(0, "%s: (attempted:%u. success:%u. failures:%u. edge calls=%lu calls/edge call=n/a\n",
 		       entry->name, rt->attempted, rt->successes,
-		       rt->failures, edges);
+		       rt->failures, edge_calls);
 	}
 
 	for (j = 0; j <= NR_ERRNOS; j++) {
