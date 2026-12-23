@@ -28,7 +28,8 @@
  * builds against older uapi headers that predate a command still
  * compile.
  *
- * HIDIOCGRDESCSIZE and HIDIOCREVOKE encode a bare int; HIDIOCG /
+ * HIDIOCGRDESCSIZE and HIDIOCREVOKE encode a bare int, the second
+ * the value itself, which the table lists by value; HIDIOCG /
  * HIDIOCS{RAWNAME,RAWPHYS,RAWUNIQ,FEATURE,INPUT,OUTPUT} are
  * variable-length _IOC(...,len) forms whose _IOC_SIZE is a runtime
  * length that hidraw_sanitise() rewrites, not sizeof(struct).  All
@@ -81,7 +82,7 @@ static const struct ioctl hidraw_ioctls[] = {
 	IOCTL(HIDIOCGOUTPUT(0)),
 #endif
 #ifdef HIDIOCREVOKE
-	IOCTL(HIDIOCREVOKE),
+	IOCTL_VALUE(HIDIOCREVOKE, 0),
 #endif
 };
 

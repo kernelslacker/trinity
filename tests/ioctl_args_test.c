@@ -8,6 +8,7 @@
 
 #include <errno.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -848,6 +849,19 @@ static void evdev_requests_take_a_value(void)
 }
 
 /*
+ * hidraw_ioctl() refuses HIDIOCREVOKE with -EINVAL for a non-zero arg, which
+ * a pointer is.
+ */
+static void hidraw_revoke_takes_a_value(void)
+{
+	static const struct by_value cases[] = {
+		{ HIDIOCREVOKE, 0 },
+	};
+
+	requests_that_take_a_value("hidraw", cases, ARRAY_SIZE(cases));
+}
+
+/*
  * The kernel arms a uffd once, with the first UFFDIO_API that succeeds,
  * and nothing reads these fds: one armed without UFFD_FEATURE_SIGBUS
  * leaves a later fault on a range it registered asleep in
@@ -1284,6 +1298,7 @@ void ioctl_args_self_check(void)
 	uinput_bit_requests_take_a_value();
 	rtc_setters_take_a_value();
 	evdev_requests_take_a_value();
+	hidraw_revoke_takes_a_value();
 	userfaultfd_api_always_asks_sigbus();
 	socket_bridge_requests_name_one_bridge();
 	socket_tunnel_requests_name_their_device();
