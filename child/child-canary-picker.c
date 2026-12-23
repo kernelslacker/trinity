@@ -335,6 +335,15 @@ void canary_queue_tick(void)
 			edges, canary_ops[op].window_crashes);
 	}
 
+	/* A crash kills the child before op_fn returns, so an op that
+	 * crashes its children can hold its window open as long as a
+	 * wedged one, and the crash demote close_window_and_decide()
+	 * would reach first at the budget is already certain. */
+	if (canary_ops[op].window_crashes >= CANARY_CRASH_THRESHOLD) {
+		close_window_or_park(op);
+		return;
+	}
+
 	/* EARLY-BAIL on a structurally broken setup path.  An op whose
 	 * setup_ok stays at zero while setup_failures climbs past
 	 * CANARY_SETUP_BROKEN_FAILS is broken at the dispatch boundary

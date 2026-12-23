@@ -30,11 +30,6 @@
  * admit any op that actually exercises a non-trivial code path. */
 #define CANARY_EDGE_THRESHOLD		50UL
 
-/* SIGSEGV/SIGBUS/SIGILL/SIGABRT per window before we treat the op as
- * the cause of the crash and demote it.  1 is plausibly noise; 2 in
- * a 10k-iter window is a real correlation. */
-#define CANARY_CRASH_THRESHOLD		2U
-
 /* The counter judge, cross-multiplied at the close so no subtraction
  * of separately loaded counters can wrap.  No setup fraction of the
  * window: five host-refused customers of six leave one perfect

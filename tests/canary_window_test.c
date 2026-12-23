@@ -588,7 +588,8 @@ static void open_edge_window(void)
 }
 
 /* What closes an edge window short of its budget: op_fn returns that
- * stop for the wedge bound, from the window's open or its last return. */
+ * stop for the wedge bound, from the window's open or its last return,
+ * and children the op crashed, which end before op_fn returns at all. */
 static void check_edge_stall_tick(void)
 {
 	static struct canary_op_state saved_ops[NR_CHILD_OP_TYPES];
@@ -638,11 +639,32 @@ static void check_edge_stall_tick(void)
 		     canary_op_setup_broken[OP] &&
 		     logged("WEDGED: no op_fn return in 600s (every child"));
 
+	/* The second crash closes the window under the crash demote at
+	 * the next tick, returns or not; the first does not. */
+	open_edge_window();
+	s->window_crashes = 1;
+	canary_queue_tick();
+	CANARY_CHECK(s->state == CANARY_STATE_CANARYING);
+	s->window_crashes = 2;
+	canary_queue_tick();
+	CANARY_CHECK(s->state == CANARY_STATE_DEMOTED &&
+		     !canary_op_setup_broken[OP] && canary_slots_parked &&
+		     logged("demoted (reason: crash_threshold;"));
+
+	/* A counter window too: it would otherwise wait out its judged
+	 * runs or its wall bound. */
+	stage_tick(&(struct window){ .invocations = 3, .judged = 3,
+				     .crashes = 2, .counter_judged = true });
+	canary_queue_tick();
+	CANARY_CHECK(s->state == CANARY_STATE_DEMOTED &&
+		     logged("demoted (reason: crash_threshold;"));
+
 	fake_parent_reset();
 	memcpy(canary_ops, saved_ops, sizeof(saved_ops));
 	canary_window_iters = saved_window;
 	canary_queue_live = false;
 	canary_active_op_set = false;
+	fake_judge = CHILDOP_JUDGE_EDGES;
 }
 
 void canary_window_self_check(void);

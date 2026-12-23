@@ -47,6 +47,12 @@
  * canary_queue_summary().  Fixed at 5; spec verbatim. */
 #define CANARY_PROMOTION_RING_SIZE	5
 
+/* SIGSEGV/SIGBUS/SIGILL/SIGABRT per window before we treat the op as
+ * the cause of the crash and demote it.  1 is plausibly noise; 2 in
+ * a 10k-iter window is a real correlation.  The tick closes a window
+ * as soon as it gets there, and the close demotes on it first. */
+#define CANARY_CRASH_THRESHOLD		2U
+
 /* --------------------------------------------------------------------
  * Per-op queue state.  Parent-private; indexed by child_op_type enum.
  * Owned by child-canary-state.c; the picker, policy, report, and grace
