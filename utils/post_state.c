@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
+#include "child.h"
+#include "child-api.h"
 #include "debug.h"
 #include "deferred-free.h"
 #include "shm.h"
@@ -48,7 +50,10 @@
  * dispatches only after the call it repeats has run its .post and
  * .cleanup), so the typical working set is 0-1 entries; 64 slots leaves
  * ample headroom for collision tolerance and silent-drop on the rare
- * table-full case.
+ * table-full case.  An entry whose handler never released it -- a claim
+ * gate or a release that rejected, a .post the dispatcher skipped -- is
+ * stranded, and the next registration of a later dispatch reclaims it, so
+ * the strays of a long run do not fill the table.
  *
  * Hash: top bits of the pointer above glibc's 16-byte chunk
  * alignment.  Open addressing with linear probing for insert.  Lookup
@@ -104,9 +109,16 @@
  *                 entry stays in the table with released=true until a
  *                 future post_state_register() probe lands on the slot
  *                 and overwrites it.
+ *   dispatch    - the child's op_nr when the entry was written, 0 where
+ *                 there is no child.  A post_state lives for the one
+ *                 dispatch that made it, so a live entry of another
+ *                 dispatch is stranded: its handler can no longer
+ *                 release it, and a registration may take its slot.  The
+ *                 chunk it named stays leaked.
  */
 struct post_state_entry {
 	void *ptr;
+	unsigned long dispatch;
 	unsigned int syscall_nr;
 	bool do32bit;
 	bool released;
@@ -145,10 +157,15 @@ static struct post_state_entry *post_state_table_find(const void *p)
 }
 
 /*
- * Insert @p with the supplied tag.  Reuses slots that are empty or
- * carry a released==true entry (the chunk those described is gone, the
- * slot is a stale telemetry record).  An idempotent re-insert of @p at
- * a still-live slot is a no-op.  Table full → silently drop the
+ * Insert @p with the supplied tag.  @p's own entry comes first: one
+ * already live in this dispatch makes the call a no-op, and any other, a
+ * released one or one stranded by an earlier dispatch, is rewritten in
+ * place, since the address now names a new snap and the old tag would fail
+ * its release as another handler's.  Otherwise the first slot that is
+ * empty, released (the chunk it described is gone, the slot is a stale
+ * telemetry record) or stranded by an earlier dispatch (only one
+ * post_state is ever in flight, so its handler is past releasing it;
+ * its chunk stays leaked) takes @p.  Table full → silently drop the
  * registration; lookup will miss, the post handler will bail without
  * dereferencing, the chunk leaks until child exit (benign).
  */
@@ -156,28 +173,39 @@ static void post_state_register_full(void *p, unsigned int syscall_nr,
 				     bool do32bit, unsigned long magic,
 				     size_t size)
 {
+	struct childdata *child = this_child();
+	unsigned long dispatch = child != NULL ?
+		__atomic_load_n(&child->op_nr, __ATOMIC_RELAXED) : 0;
+	struct post_state_entry *e;
 	unsigned int idx;
 	unsigned int i;
 
 	if (p == NULL)
 		return;
 
+	e = post_state_table_find(p);
+	if (e != NULL && !e->released && e->dispatch == dispatch)
+		return;
+
 	idx = post_state_hash(p);
-	for (i = 0; i < POST_STATE_TABLE_SIZE; i++) {
-		if (post_state_table[idx].ptr == NULL ||
-		    post_state_table[idx].released) {
-			post_state_table[idx].ptr = p;
-			post_state_table[idx].syscall_nr = syscall_nr;
-			post_state_table[idx].do32bit = do32bit;
-			post_state_table[idx].released = false;
-			post_state_table[idx].magic = magic;
-			post_state_table[idx].size = size;
-			return;
-		}
-		if (post_state_table[idx].ptr == p)
-			return;
+	for (i = 0; e == NULL && i < POST_STATE_TABLE_SIZE; i++) {
+		struct post_state_entry *slot = &post_state_table[idx];
+
+		if (slot->ptr == NULL || slot->released ||
+		    slot->dispatch != dispatch)
+			e = slot;
 		idx = (idx + 1) & POST_STATE_TABLE_MASK;
 	}
+	if (e == NULL)
+		return;
+
+	e->ptr = p;
+	e->dispatch = dispatch;
+	e->syscall_nr = syscall_nr;
+	e->do32bit = do32bit;
+	e->released = false;
+	e->magic = magic;
+	e->size = size;
 }
 
 void post_state_register(void *p)

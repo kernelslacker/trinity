@@ -2106,6 +2106,19 @@ FAKE_SRCS	+= self_cgroup_delegation_test.c
 # TUs above, so the rotation handler in the file stays out of the link.
 PARENT_SRCS	+= $(TOP)/random_syscall/strategy-rotate.c
 
+# utils/post_state.c brings the post_state ownership table.  The suites that
+# run post handlers keep post_oracle_test.c's stand-in table, which owns
+# every pointer but the one a case disowns, so the five entry points are
+# wrapped to it and post_state_test.c reaches the real ones as __real_.
+# Same section-per-function treatment as the parent TUs above.
+PARENT_SRCS	+= $(TOP)/utils/post_state.c
+FAKE_SRCS	+= post_state_test.c
+LDFLAGS		+= -Wl,--wrap=post_state_register \
+		   -Wl,--wrap=post_state_is_owned \
+		   -Wl,--wrap=post_state_release \
+		   -Wl,--wrap=post_state_install_sized \
+		   -Wl,--wrap=post_state_claim_owned
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

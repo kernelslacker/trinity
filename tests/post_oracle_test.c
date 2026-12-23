@@ -130,20 +130,25 @@ bool post_snapshot_or_skip(void *dst, const void *src, size_t len)
 }
 
 /* A snapshot pointer a case says the ownership table does not hold; NULL
- * leaves every pointer owned. */
+ * leaves every pointer owned.  The table itself is utils/post_state.c's,
+ * linked for post_state_test.c, which reaches it as __real_; every other
+ * caller is wrapped to these. */
 const void *post_state_disowned;
 
-bool post_state_is_owned(const void *p)
+bool __wrap_post_state_is_owned(const void *p);
+bool __wrap_post_state_is_owned(const void *p)
 {
 	return post_state_disowned == NULL || p != post_state_disowned;
 }
 
-void post_state_register(void *p)
+void __wrap_post_state_register(void *p);
+void __wrap_post_state_register(void *p)
 {
 	(void) p;
 }
 
-void post_state_release(struct syscallrecord *rec, void *snap)
+void __wrap_post_state_release(struct syscallrecord *rec, void *snap);
+void __wrap_post_state_release(struct syscallrecord *rec, void *snap)
 {
 	if (rec->post_state == (unsigned long) snap)
 		rec->post_state = 0;
@@ -156,16 +161,21 @@ void post_state_release(struct syscallrecord *rec, void *snap)
 		free(snap);
 }
 
-void post_state_install_sized(struct syscallrecord *rec, void *snap,
-			      size_t size)
+void __wrap_post_state_install_sized(struct syscallrecord *rec, void *snap,
+				     size_t size);
+void __wrap_post_state_install_sized(struct syscallrecord *rec, void *snap,
+				     size_t size)
 {
 	(void) size;
 	rec->post_state = (unsigned long) snap;
 }
 
-void *post_state_claim_owned(struct syscallrecord *rec,
-			     unsigned long magic_expected,
-			     const char *handler_name)
+void *__wrap_post_state_claim_owned(struct syscallrecord *rec,
+				    unsigned long magic_expected,
+				    const char *handler_name);
+void *__wrap_post_state_claim_owned(struct syscallrecord *rec,
+				    unsigned long magic_expected,
+				    const char *handler_name)
 {
 	void *snap = (void *) rec->post_state;
 
