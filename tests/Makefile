@@ -1959,6 +1959,13 @@ FAKE_SRCS	+= spsc_ring_test.c
 # no dedicated suite and holds each to bounded output.
 FAKE_SRCS	+= netlink_fallback_test.c
 
+# utils/self_cgroup_delegation.c brings scope_can_delegate(), which
+# self_cgroup_delegation_test.c runs over directories holding the control
+# files it reads.  Same section-per-function treatment as the parent TUs
+# above.
+PARENT_SRCS	+= $(TOP)/utils/self_cgroup_delegation.c
+FAKE_SRCS	+= self_cgroup_delegation_test.c
+
 # Objects for REAL sources land under build/real/ (mirroring the
 # source path); fake objects land under build/.  The isolated layout
 # keeps this build orthogonal to the top-level Makefile's cache.

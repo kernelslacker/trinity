@@ -107,8 +107,9 @@ bool enable_memory_subtree(const char *container_path);
 /*
  * Decide whether the current scope is ours to carve a memory subtree out
  * of.  True only when the memory controller is available here, the
- * scope's subtree_control is writable, and the scope holds no process
- * other than trinity-main -- i.e. it is trinity's own systemd-run scope,
+ * scope's subtree_control is writable, the scope holds no process other
+ * than trinity-main, and no cgroup but the container the caller has just
+ * made hangs under it -- i.e. it is trinity's own systemd-run scope,
  * not a shared cgroup whose siblings we must not disturb.  Checked at
  * setup time, before fork_children(), so trinity-main is the only trinity
  * process that can be present.

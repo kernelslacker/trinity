@@ -50,10 +50,13 @@ Failures degrade gracefully:
 
 1. The split is only carved out of a scope that is trinity's alone
    (`scope_can_delegate()`: memory controller available, the scope's
-   `cgroup.subtree_control` writable, trinity-main its only process --
-   in practice trinity's own `systemd-run` scope).  If the scope
-   doesn't qualify, or any step of the split fails, the partial state
-   is unwound.  A kernel without `memory.oom.group` does not fail the
+   `cgroup.subtree_control` writable, trinity-main its only process and
+   the container trinity just made its only descendant, per
+   `cgroup.stat` -- in practice trinity's own `systemd-run` scope).  A
+   scope with another cgroup under it would hand that cgroup the memory
+   controller, and one whose descendants cannot be counted is not known
+   to be trinity's.  If the scope doesn't qualify, or any step of the
+   split fails, the partial state is unwound.  A kernel without `memory.oom.group` does not fail the
    split: the knob is best-effort and the cap then falls back to
    per-task OOM kills.
 2. If a wrapper already put a `memory.max` on the scope and the split

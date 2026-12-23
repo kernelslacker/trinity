@@ -85,8 +85,9 @@ bool enable_memory_subtree(const char *container_path)
 /*
  * Decide whether the current scope is ours to carve a memory subtree out
  * of.  True only when the memory controller is available here, the
- * scope's subtree_control is writable, and the scope holds no process
- * other than trinity-main -- i.e. it is trinity's own systemd-run scope,
+ * scope's subtree_control is writable, the scope holds no process other
+ * than trinity-main, and no cgroup but the container the caller has just
+ * made hangs under it -- i.e. it is trinity's own systemd-run scope,
  * not a shared cgroup whose siblings we must not disturb.  Checked at
  * setup time, before fork_children(), so trinity-main is the only trinity
  * process that can be present.
@@ -98,6 +99,7 @@ bool scope_can_delegate(const char *scope_path)
 	FILE *f;
 	bool has_memory = false;
 	bool solo = true;
+	long descendants = -1;
 	pid_t me = mypid();
 
 	if ((size_t)snprintf(path, sizeof(path), "%s/cgroup.controllers",
@@ -137,5 +139,26 @@ bool scope_can_delegate(const char *scope_path)
 		}
 	}
 	fclose(f);
-	return solo;
+	if (!solo)
+		return false;
+
+	/*
+	 * Child cgroups can sit beside member processes while no controller
+	 * is distributed, and +memory on the scope hands the controller to
+	 * every one of them.  The container is the one descendant the scope
+	 * may have; cgroup.stat counts the whole subtree, and a scope whose
+	 * count cannot be read is not known to be ours alone.
+	 */
+	if ((size_t)snprintf(path, sizeof(path), "%s/cgroup.stat",
+			     scope_path) >= sizeof(path))
+		return false;
+	f = fopen(path, "re");
+	if (f == NULL)
+		return false;
+	while (fgets(buf, sizeof(buf), f) != NULL) {
+		if (sscanf(buf, "nr_descendants %ld", &descendants) == 1)
+			break;
+	}
+	fclose(f);
+	return descendants == 1;
 }

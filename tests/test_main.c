@@ -231,6 +231,7 @@ void corrupt_ptr_shape_self_check(void);
 void corrupt_ptr_attr_self_check(void);
 void spsc_ring_self_check(void);
 void netlink_fallback_self_check(void);
+void self_cgroup_delegation_self_check(void);
 
 #define DEFAULT_TEST_SEED	0xa17e57ULL
 
@@ -1343,6 +1344,11 @@ int main(int argc, char **argv)
 	printf("  netlink_fallback_self_check ... ");
 	fflush(stdout);
 	netlink_fallback_self_check();
+	printf("OK\n");
+
+	printf("  self_cgroup_delegation_self_check ... ");
+	fflush(stdout);
+	self_cgroup_delegation_self_check();
 	printf("OK\n");
 
 	return 0;
