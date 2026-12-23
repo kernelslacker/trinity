@@ -14,9 +14,9 @@
 # fail_futex, fail_sunrpc) use task->make_it_fail for scoping.  Contrary to
 # an earlier version of this comment: task->make_it_fail IS inherited through
 # dup_task_struct() and has no clear-on-exit — it persists across exec and
-# remains set until explicitly written back to 0.  See
-# setup-fault-injectors.sh:337 (the authoritative note in this repo) and
-# include/linux/sched.h:1449, fs/proc/base.c:1425, lib/fault-inject.c:81
+# remains set until explicitly written back to 0.  See the make-it-fail
+# section of setup-fault-injectors.sh (the authoritative note in this repo)
+# and include/linux/sched.h:1449, fs/proc/base.c:1425, lib/fault-inject.c:81
 # (linux-linus upstream:0f23d56f17fd, v7.2-437).  This script explicitly clears the
 # flag via /proc/<pid>/make-it-fail before rewriting the state file.
 # fail_skb_realloc is NOT task-filtered (it uses a devname filter instead,
@@ -204,9 +204,10 @@ fi
 # Clear make-it-fail on the recorded trinity PID
 # ---------------------------------------------------------------------------
 # task->make_it_fail is inherited through dup_task_struct() and has no
-# clear-on-exit (see setup-fault-injectors.sh:337).  The flag must be written
-# back to 0 explicitly; the /proc entry disappears only when the task exits,
-# so guard on path existence before writing (the process may already be gone).
+# clear-on-exit (see the make-it-fail section of setup-fault-injectors.sh).
+# The flag must be written back to 0 explicitly; the /proc entry disappears
+# only when the task exits, so guard on path existence before writing (the
+# process may already be gone).
 # Also guard against PID reuse: if the state file carries a recorded
 # start-time we compare it before clearing; if it does not, emit a WARN and
 # clear anyway since we cannot verify process identity.
