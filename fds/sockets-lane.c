@@ -109,13 +109,12 @@ struct socketinfo *lane_netlink_socketinfo(struct socketinfo *si)
 	/* A local object still under the fresh number names a file that
 	 * is gone. */
 	remove_local_objects_by_fd(fd);
-	add_object(obj, OBJ_LOCAL, OBJ_FD_SOCKET);
-
-	/* add_object() can give obj back rather than pool it, so what was
-	 * kept is looked up again. */
-	obj = find_local_object_by_fd(OBJ_FD_SOCKET, fd);
-	if (obj == NULL)
+	/* add_object() can give obj back rather than pool it, which leaves
+	 * the fd with nobody. */
+	if (!add_object(obj, OBJ_LOCAL, OBJ_FD_SOCKET)) {
+		close(fd);
 		return si;
+	}
 	own_version[protocol] = obj->slot_version;
 	own_dev[protocol] = st.st_dev;
 	own_ino[protocol] = st.st_ino;

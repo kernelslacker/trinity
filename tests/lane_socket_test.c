@@ -24,8 +24,6 @@
 #include "objects.h"
 #include "socketinfo.h"
 
-extern struct object *(*fake_find_local_object_by_fd)(enum objecttype type,
-						       int fd);	/* fake_objects.c */
 extern int (*fake_netlink_socket)(int type, int protocol);	/* fake_net.c */
 extern void (*fake_remove_local_objects_by_fd)(int fd);	/* dup_pool_test.c */
 
@@ -85,7 +83,7 @@ static bool pool_add_object(struct object *obj, enum obj_scope scope,
 	return true;
 }
 
-/* What find_local_object_by_fd() finds: the pooled socket under @fd. */
+/* The pooled socket under @fd. */
 static struct object *pool_find_by_fd(enum objecttype type, int fd)
 {
 	unsigned int i;
@@ -120,14 +118,13 @@ static void pool_retire_by_fd(int fd)
 	}
 }
 
-/* An add_object() that keeps no object: the destructor closes the socket,
- * and the object goes back zeroed. */
-static bool dropping_add_object(struct object *obj, enum obj_scope scope,
+/* An add_object() that turns the object away: it goes back, and the socket
+ * it held stays open, as the real one leaves it. */
+static bool refusing_add_object(struct object *obj, enum obj_scope scope,
 				enum objecttype type)
 {
 	if (scope != OBJ_LOCAL || type != OBJ_FD_SOCKET)
 		BUG("lane socket: a socket went to another pool");
-	close(obj->sockinfo.fd);
 	free(obj);
 	return false;
 }
@@ -465,9 +462,9 @@ static void a_socket_with_no_object_is_closed(void)
 	socket_fd = -1;
 }
 
-/* A socket the pool did not keep is not sent on, and the next swap opens
- * another. */
-static void a_socket_the_pool_drops_is_not_sent_on(void)
+/* A socket the pool turned away is closed, not sent on, and the next swap
+ * opens another. */
+static void a_socket_the_pool_refuses_is_closed(void)
 {
 	struct socketinfo si = {
 		.triplet = { PF_NETLINK, SOCK_DGRAM, NETLINK_RDMA }, .fd = 100,
@@ -475,14 +472,19 @@ static void a_socket_the_pool_drops_is_not_sent_on(void)
 	unsigned int i;
 
 	reset();
-	fake_add_object = dropping_add_object;
+	fake_add_object = refusing_add_object;
 	for (i = 0; i < DRAWS && socket_calls < 2; i++) {
+		unsigned int calls = socket_calls;
+
 		if (lane_netlink_socketinfo(&si) != &si)
-			BUG("lane socket: swapped to a socket the pool dropped");
+			BUG("lane socket: swapped to a socket the pool refused");
+		if (socket_calls != calls &&
+		    (fcntl(socket_fd, F_GETFD) != -1 || errno != EBADF))
+			BUG("lane socket: a socket the pool refused was left open");
 	}
 	fake_add_object = pool_add_object;
 	if (socket_calls < 2)
-		BUG("lane socket: a dropped socket was not opened again");
+		BUG("lane socket: a refused socket was not opened again");
 	socket_fd = -1;
 	first_swap(&si);
 }
@@ -497,7 +499,6 @@ void lane_socket_self_check(void)
 	fake_get_objhead = pool_head;
 	fake_alloc_object = pool_alloc_object;
 	fake_add_object = pool_add_object;
-	fake_find_local_object_by_fd = pool_find_by_fd;
 	fake_remove_local_objects_by_fd = pool_retire_by_fd;
 	fake_netlink_socket = lane_socket;
 
@@ -515,12 +516,11 @@ void lane_socket_self_check(void)
 	an_init_net_only_protocol_stays();
 	an_out_of_range_protocol_stays();
 	a_socket_with_no_object_is_closed();
-	a_socket_the_pool_drops_is_not_sent_on();
+	a_socket_the_pool_refuses_is_closed();
 	reset();
 
 	fake_netlink_socket = NULL;
 	fake_remove_local_objects_by_fd = NULL;
-	fake_find_local_object_by_fd = NULL;
 	fake_add_object = NULL;
 	fake_alloc_object = NULL;
 	fake_get_objhead = saved_hook;
