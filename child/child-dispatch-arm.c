@@ -65,17 +65,17 @@ int probe_lowest_free_fd(bool *at_ceiling)
 
 /*
  * Per-child corruption-rate storm check.  Cheap modulo-gated probe of
- * the three local_* counters maintained alongside their global shm
- * stats siblings; returns true when any counter has been climbing at
- * LOCAL_STORM_RATE_THRESHOLD events/sec or more for at least
- * LOCAL_STORM_WINDOW_SEC seconds, in which case the caller should
- * exit its main loop so the parent can recycle the slot.
+ * local_post_handler_corrupt_ptr, the per-child shadow of
+ * stats.post_handler_corrupt_ptr; returns true when it has been
+ * climbing at LOCAL_STORM_RATE_THRESHOLD events/sec or more for at
+ * least LOCAL_STORM_WINDOW_SEC seconds, in which case the caller
+ * should exit its main loop so the parent can recycle the slot.
  *
  * The window-floor (LOCAL_STORM_WINDOW_SEC) suppresses single-spike
  * false positives -- a transient burst that cannot sustain absorbs
  * into the next snapshot roll instead of recycling the child.  When
- * the window has aged past the floor without any signal exceeding the
- * rate threshold, the snapshot is rolled forward so the next check
+ * the window has aged past the floor without the rate exceeding the
+ * threshold, the snapshot is rolled forward so the next check
  * measures a fresh window rather than a smeared cumulative rate.
  *
  * Returns false (and may roll the snapshot) when no recycle is needed.

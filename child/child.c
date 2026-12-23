@@ -733,8 +733,8 @@ void child_process(struct childdata *child, int childno)
 		}
 
 		/* Per-child storm-containment gate: once every
-		 * LOCAL_STORM_CHECK_PERIOD iterations, score the three
-		 * local corruption-rate counters against the threshold.
+		 * LOCAL_STORM_CHECK_PERIOD iterations, score the local
+		 * post-handler corrupt-pointer rate against the threshold.
 		 * The corruption is a per-child accumulator (a poisoned
 		 * OBJ_LOCAL slot or a scribbled libc arena) -- it does
 		 * not survive across fork(), so a fresh child re-inherits
