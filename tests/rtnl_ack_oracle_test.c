@@ -3,7 +3,11 @@
  * eligible message in 32 ask for an ACK and passes over a dump, which
  * ends in NLMSG_DONE instead.  rtnetlink_rcv_msg() takes only a GET with a
  * dump bit for a dump: on the other kinds the two bits are the
- * REPLACE/NONREC and EXCL/BULK modifiers, and the request is ACKed.
+ * REPLACE/NONREC and EXCL/BULK modifiers, and the request is ACKed.  It
+ * passes over what netlink_rcv_skb() never hands it, a message without
+ * NLM_F_REQUEST or of a type below NLMSG_MIN_TYPE, which is ACKed with
+ * error 0 unhandled: the oracle takes no such message for a probe, and
+ * the sample slot it lands on goes to the next message it would.
  */
 
 #include <errno.h>
@@ -59,6 +63,61 @@ static void arm(unsigned short type, __u32 seq)
 			return;
 	}
 	BUG("rtnl oracle: no offer was sampled");
+}
+
+/*
+ * A message netlink_rcv_skb() does not hand to rtnetlink_rcv_msg() asks for
+ * no ACK, since the kernel would ACK it with error 0 unhandled and the
+ * oracle would file that under accepted.  The sample slot such a message
+ * lands on is not lost: from a slot just taken, 31 requests step the counter
+ * to the one before the next, a message passed over then leaves it there,
+ * and the next request is the probe.
+ */
+static void check_unhandled(void)
+{
+	static const struct {
+		unsigned short type;
+		unsigned short flags;
+		const char *what;
+	} unhandled[] = {
+		{ RTM_NEWLINK, 0, "a message with no flags" },
+		{ RTM_GETLINK, NLM_F_ECHO, "a message with NLM_F_ECHO alone" },
+		{ RTM_NEWLINK, NLM_F_DUMP | NLM_F_CREATE, "a message with dump and create bits only" },
+		{ NLMSG_MIN_TYPE - 1, NLM_F_REQUEST, "a type below NLMSG_MIN_TYPE" },
+		{ NLMSG_NOOP, NLM_F_REQUEST, "NLMSG_NOOP" },
+	};
+	struct nlmsghdr nlh = { .nlmsg_len = NLMSG_HDRLEN };
+	unsigned int i, k;
+
+	for (i = 0; i < ARRAY_SIZE(unhandled); i++) {
+		expect_acks(unhandled[i].type, unhandled[i].flags, 0,
+			    "rtnl oracle: a message the kernel passes over is sampled");
+
+		arm(RTM_NEWLINK, 1);
+		rtnl_oracle_drain(-1, 0);
+		nlh.nlmsg_type = RTM_NEWLINK;
+		for (k = 0; k < 31; k++) {
+			nlh.nlmsg_flags = NLM_F_REQUEST;
+			rtnl_oracle_sample(RTM_NEWLINK, (unsigned char *) &nlh);
+			if (nlh.nlmsg_flags & NLM_F_ACK)
+				BUG("rtnl oracle: a probe ahead of its slot");
+		}
+		nlh.nlmsg_type = unhandled[i].type;
+		nlh.nlmsg_flags = unhandled[i].flags;
+		rtnl_oracle_sample(unhandled[i].type, (unsigned char *) &nlh);
+		if (nlh.nlmsg_flags != unhandled[i].flags) {
+			fprintf(stderr, "%s: flags %#x became %#x\n",
+				unhandled[i].what, unhandled[i].flags,
+				nlh.nlmsg_flags);
+			BUG("rtnl oracle: a message the kernel passes over is sampled on its slot");
+		}
+		nlh.nlmsg_type = RTM_NEWLINK;
+		nlh.nlmsg_flags = NLM_F_REQUEST;
+		rtnl_oracle_sample(RTM_NEWLINK, (unsigned char *) &nlh);
+		if (!(nlh.nlmsg_flags & NLM_F_ACK))
+			BUG("rtnl oracle: the slot a passed-over message landed on is lost");
+		rtnl_oracle_drain(-1, 0);
+	}
 }
 
 static unsigned char dgram[8192];
@@ -136,10 +195,8 @@ static void check_drain(void)
 		{ -EPERM, { .eperm = 1 } },
 		{ -ENOENT, { .other = 1 } },
 	};
-	/* Below RTM_BASE, where the kernel ACKs any request it skips as a
-	 * control message, and past the last group the stats keep. */
+	/* Past the last group the stats keep. */
 	static const unsigned short ungrouped[] = {
-		RTM_BASE - 11, RTM_BASE - 1,
 		RTM_BASE + 4 * RTNL_ACK_ORACLE_MAX_GROUPS,
 	};
 	size_t len;
@@ -279,5 +336,6 @@ void rtnl_ack_oracle_self_check(void)
 	/* Leave no probe for a later send to drain. */
 	rtnl_oracle_drain(-1, 0);
 
+	check_unhandled();
 	check_drain();
 }

@@ -76,6 +76,20 @@ void rtnl_oracle_sample(unsigned short nlmsg_type, unsigned char *msg)
 		return;
 
 	/*
+	 * netlink_rcv_skb() hands rtnetlink_rcv_msg() only a request of a
+	 * type from NLMSG_MIN_TYPE up, and ACKs any other message with
+	 * error 0 without handling it, which the drain would file under
+	 * accepted.  One message in ten has a random flags word, and half
+	 * of those lack NLM_F_REQUEST.  Roll the counter back as for a
+	 * dump, below, so the sample slot goes to the next message the
+	 * kernel handles.
+	 */
+	if (!(nlh->nlmsg_flags & NLM_F_REQUEST) || nlmsg_type < NLMSG_MIN_TYPE) {
+		oracle_state.counter--;
+		return;
+	}
+
+	/*
 	 * Dump requests produce NLMSG_DONE on success, not NLMSG_ERROR.
 	 * __netlink_dump_start() returns -EINTR to suppress the ACK even
 	 * when NLM_F_ACK is set, so sampling a dump yields no drainable
@@ -127,15 +141,13 @@ static void rtnl_oracle_bin_verdict(int e)
 	int grp;
 
 	/*
-	 * RTM group index: (nlmsg_type - RTM_BASE) / 4.
-	 * Clamped to [-1, MAX_GROUPS); -1 means out of the RTM range
-	 * (e.g. a chaos-mode random type below RTM_BASE).  The lower bound
-	 * is tested on the type: the division truncates toward zero, so
-	 * the three types just below RTM_BASE come out as group 0.
+	 * RTM group index: (nlmsg_type - RTM_BASE) / 4.  -1 means past the
+	 * last group the stats keep (a chaos-mode random type); a probe is
+	 * never of a type below RTM_BASE, which rtnl_oracle_sample() passes
+	 * over.
 	 */
 	grp = ((int)(unsigned short)oracle_state.nlmsg_type - RTM_BASE) / 4;
-	if (oracle_state.nlmsg_type < RTM_BASE ||
-	    grp >= RTNL_ACK_ORACLE_MAX_GROUPS)
+	if (grp >= RTNL_ACK_ORACLE_MAX_GROUPS)
 		grp = -1;
 
 	if (e == 0) {
