@@ -37,18 +37,13 @@ void canary_queue_init(void)
 		canary_ops[i].state = CANARY_STATE_DORMANT;
 	}
 
-	/* CONFIG_BLOCKED set: terminal, never picked.  Also stamp the
-	 * static reason hint so the startup enumeration and any later
-	 * canary_queue_summary() consumer can report a label instead of
-	 * a bare "config-blocked" state. */
+	/* CONFIG_BLOCKED set: terminal, never picked. */
 	for (i = 0; i < canary_config_blocked_count; i++) {
 		enum child_op_type op = canary_config_blocked[i];
 		if (op < NR_CHILD_OP_TYPES) {
 			canary_ops[op].state = CANARY_STATE_CONFIG_BLOCKED;
 			canary_ops[op].blocked_reason =
 				CANARY_BLOCKED_REASON_CONFIG_ABSENT;
-			canary_ops[op].setup_fail_reason =
-				canary_setup_fail_reason_for_op(op);
 		}
 	}
 
@@ -175,20 +170,17 @@ void canary_queue_init(void)
 		canary_priority_list_count, dormant_eligible, config_blocked);
 
 	/* Startup CONFIG_BLOCKED table: enumerate each blocked op with the
-	 * missing host-feature reason so an operator reading the boot log
-	 * can tell which host features are absent without cross-
-	 * referencing the hint table in source.  Emitted only in enabled
-	 * mode -- the disabled bailout above already says the static gate
-	 * is in use, and per-op detail is not actionable there. */
+	 * subreason so an operator reading the boot log can tell which ops
+	 * are out and why.  Emitted only in enabled mode -- the disabled
+	 * bailout above already says the static gate is in use, and per-op
+	 * detail is not actionable there. */
 	for (i = (unsigned int)CHILD_OP_SYSCALL + 1; i < NR_CHILD_OP_TYPES; i++) {
 		if (canary_ops[i].state != CANARY_STATE_CONFIG_BLOCKED)
 			continue;
-		output(0, "canary queue: config-blocked op %s (subreason: %s, hint: %s)\n",
+		output(0, "canary queue: config-blocked op %s (subreason: %s)\n",
 			canary_ops[i].name,
 			canary_blocked_reason_name(
-				canary_ops[i].blocked_reason),
-			canary_setup_fail_reason_name(
-				canary_ops[i].setup_fail_reason));
+				canary_ops[i].blocked_reason));
 	}
 
 	/* Pick the first op and enter CANARYING immediately so the

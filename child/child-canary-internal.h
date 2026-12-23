@@ -184,9 +184,7 @@ void leave_canarying_demote_wedged(enum child_op_type op, time_t stall_sec,
 				   unsigned long returns);
 void close_window_and_decide(enum child_op_type op);
 
-/* Policy TU (child-canary-policy.c): eligibility + setup-reason helpers. */
-const char *canary_setup_fail_reason_name(enum canary_setup_fail_reason r);
-enum canary_setup_fail_reason canary_setup_fail_reason_for_op(enum child_op_type op);
+/* Policy TU (child-canary-policy.c): eligibility + blocked-reason helpers. */
 const char *canary_blocked_reason_name(enum canary_blocked_reason r);
 
 /* Picker TU (child-canary-picker.c): candidate selection. */

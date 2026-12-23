@@ -585,33 +585,22 @@ void leave_canarying_demote_setup_broken(enum child_op_type op,
 					 unsigned long setup_failures)
 {
 	struct canary_op_state *s = &canary_ops[op];
-	enum canary_setup_fail_reason reason = canary_setup_fail_reason_for_op(op);
-	const char *reason_str;
+	enum childop_latch_reason lr = (enum childop_latch_reason)
+		__atomic_load_n(&shm->stats.childop.latch_reason[op],
+				__ATOMIC_RELAXED);
+	const char *reason_str = "unknown";
 	char latch_buf[48];
 
-	/* When the static hints table has no entry for this op
-	 * (SETUP_FAIL_REASON_UNKNOWN), fall back to the latch_reason the
-	 * childop itself wrote into shm when it disabled itself.  This
-	 * surfaces the real cause (e.g. "latch:unsupported") in the
-	 * BROKEN-SETUP and AUTO-BLOCKED lines instead of the uninformative
-	 * "unknown" the table-miss would otherwise produce. */
-	if (reason == SETUP_FAIL_REASON_UNKNOWN) {
-		enum childop_latch_reason lr = (enum childop_latch_reason)
-			__atomic_load_n(&shm->stats.childop.latch_reason[op],
-					__ATOMIC_RELAXED);
-		if (lr != CHILDOP_LATCH_NONE) {
-			snprintf(latch_buf, sizeof(latch_buf), "latch:%s",
-				 childop_latch_reason_name(lr));
-			reason_str = latch_buf;
-		} else {
-			reason_str = canary_setup_fail_reason_name(reason);
-		}
-	} else {
-		reason_str = canary_setup_fail_reason_name(reason);
+	/* The latch_reason the childop wrote into shm when it disabled
+	 * itself is the one cause on record (e.g. "latch:unsupported")
+	 * for the BROKEN-SETUP and AUTO-BLOCKED lines. */
+	if (lr != CHILDOP_LATCH_NONE) {
+		snprintf(latch_buf, sizeof(latch_buf), "latch:%s",
+			 childop_latch_reason_name(lr));
+		reason_str = latch_buf;
 	}
 
 	s->consecutive_setup_broken++;
-	s->setup_fail_reason = reason;
 	s->last_state_transition = monotonic_seconds();
 	s->total_demotions++;
 	/* Terminal outcome for the PC-trial streak: a broken setup path

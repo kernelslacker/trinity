@@ -344,26 +344,6 @@ enum childop_recommended_state {
  * pointer to a static string with run lifetime; never NULL. */
 const char *childop_recommended_state_name(enum childop_recommended_state s);
 
-/* Why a childop's setup path returned failure on every dispatch of a
- * canary window.  Populated from a static per-op hint table when the
- * queue closes a window with setup_ok=0 setup_failures>=threshold;
- * hint-less ops record SETUP_FAIL_REASON_UNKNOWN.  Surfaced in the
- * BROKEN-SETUP / AUTO-BLOCKED log lines and in the startup CONFIG_
- * BLOCKED enumeration so an operator can tell at a glance which host
- * feature is missing without cross-referencing source. */
-enum canary_setup_fail_reason {
-	SETUP_FAIL_REASON_UNKNOWN = 0,
-	SETUP_FAIL_REASON_CAP_MISSING,
-	SETUP_FAIL_REASON_MODULE_MISSING,
-	SETUP_FAIL_REASON_SYSCTL_DISABLED,
-	SETUP_FAIL_REASON_MOUNT_UNAVAILABLE,
-	SETUP_FAIL_REASON_NS_UNSUPPORTED,
-	SETUP_FAIL_REASON_DEVICE_MISSING,
-	SETUP_FAIL_REASON_SCRATCH_UNAVAILABLE,
-	SETUP_FAIL_REASON_FS_UNSUPPORTED,
-	SETUP_FAIL_REASON_QUOTA_HIT,
-};
-
 /* Sub-reason distinguishing the three distinct paths into CANARY_STATE_
  * CONFIG_BLOCKED.  The state itself is terminal-and-never-picked in all
  * three cases, but the operator-facing meaning is very different:
@@ -522,13 +502,6 @@ struct canary_op_state {
 	 * the op falls through to the normal demote path so a pathological
 	 * all-CMP draw cannot loop the canary slot forever. */
 	unsigned int  consecutive_no_pc_bracket;
-
-	/* Last-observed setup-failure reason for this op.  Written by
-	 * leave_canarying_demote_setup_broken() (per-window) and by
-	 * canary_queue_init() when populating the startup CONFIG_BLOCKED
-	 * table; read by the log-line emitters and by the startup
-	 * enumeration.  UNKNOWN when the op is not in the hint table. */
-	enum canary_setup_fail_reason setup_fail_reason;
 
 	/* Per-window crash-signature breakdown.  window_crashes above is a
 	 * bare count that drives the demote threshold; this table splits

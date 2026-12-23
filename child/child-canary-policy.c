@@ -107,49 +107,6 @@ bool fork_pressure_should_suppress(enum child_op_type op)
 	return false;
 }
 
-/* --------------------------------------------------------------------
- * Setup-failure reason table.  Maps each op known to require a specific
- * host feature to the reason bucket its setup path would fail under.
- * The table is deliberately conservative: only ops for which the failure
- * mode is clear from the op's dispatch shape (missing module for a
- * protocol-family op, missing FS for a mount fuzzer, etc.) are listed.
- * Ops not in the table get SETUP_FAIL_REASON_UNKNOWN and still auto-
- * block after CANARY_SETUP_BROKEN_AUTOBLOCK_N windows -- the reason
- * label is observability, not gating.
- * -------------------------------------------------------------------- */
-
-struct canary_setup_reason_hint {
-	enum child_op_type op;
-	enum canary_setup_fail_reason reason;
-};
-
-
-const char *canary_setup_fail_reason_name(enum canary_setup_fail_reason r)
-{
-	switch (r) {
-	case SETUP_FAIL_REASON_UNKNOWN:			return "unknown";
-	case SETUP_FAIL_REASON_CAP_MISSING:		return "cap-missing";
-	case SETUP_FAIL_REASON_MODULE_MISSING:		return "module-missing";
-	case SETUP_FAIL_REASON_SYSCTL_DISABLED:		return "sysctl-disabled";
-	case SETUP_FAIL_REASON_MOUNT_UNAVAILABLE:	return "mount-unavailable";
-	case SETUP_FAIL_REASON_NS_UNSUPPORTED:		return "ns-unsupported";
-	case SETUP_FAIL_REASON_DEVICE_MISSING:		return "device-missing";
-	case SETUP_FAIL_REASON_SCRATCH_UNAVAILABLE:	return "scratch-unavailable";
-	case SETUP_FAIL_REASON_FS_UNSUPPORTED:		return "fs-unsupported";
-	case SETUP_FAIL_REASON_QUOTA_HIT:		return "quota-hit";
-	}
-	return "unknown";
-}
-
-enum canary_setup_fail_reason
-canary_setup_fail_reason_for_op(enum child_op_type op)
-{
-	/* Every op that had a host-feature hint is gone; the remaining
-	 * ops fail setup for reasons the table never described. */
-	(void)op;
-	return SETUP_FAIL_REASON_UNKNOWN;
-}
-
 const char *canary_blocked_reason_name(enum canary_blocked_reason r)
 {
 	switch (r) {
