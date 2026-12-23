@@ -217,27 +217,29 @@ extern enum childop_cmp_harvest_mode childop_cmp_harvest_mode;
  * cmp_hints/childop_consume.c and childops/net/rxrpc-key-install.c).
  *
  *   CHILDOP_CMP_CONSUME_OFF
- *      Default.  childop_cmp_value() short-circuits before any
- *      cmp_hints_try_get_ex() call and returns the caller's rng
- *      fallback verbatim.  Every childop_cmp_consume_* counter above
- *      stays at zero and the field-site pick stream is byte-for-byte
- *      identical to a build without this knob.
+ *      Default.  childop_cmp_value() short-circuits before any pool
+ *      read and returns the caller's rng fallback verbatim.  Every
+ *      childop_cmp_consume_* counter above stays at zero and the
+ *      field-site pick stream is byte-for-byte identical to a build
+ *      without this knob.
  *
  *   CHILDOP_CMP_CONSUME_ON
- *      Shadow-only: the resolver probes the durable per-nr pool via
- *      cmp_hints_try_get_ex() and bumps _would_pick / _would_miss /
- *      _would_value_differs on the outcome, but STILL returns the
- *      caller's rng fallback -- no arg is changed, no downstream
- *      behaviour differs.  The switch exists so the size of the
- *      opportunity is measurable without a live consume.
+ *      Shadow-only: the resolver peeks read-only at the childop
+ *      harvest lane, else the durable per-nr pool, and bumps
+ *      _would_pick / _would_miss / _would_value_differs on the
+ *      outcome, but STILL returns the caller's rng fallback -- no
+ *      arg is changed, no downstream behaviour differs, and the peek
+ *      draws nothing from the main RNG stream.  The switch exists so
+ *      the size of the opportunity is measurable without a live
+ *      consume.
  *
  * The two modes are kept distinct from --childop-cmp-harvest: harvest
  * is producer-side (kernel CMP records into the quarantined childop
- * pool); consume is consumer-side (the resolver reads the pool and
- * shadow-scores what it would return).  The pool is shared, so a run
- * with harvest OFF and consume ON reads whatever the durable per-nr
- * pool was seeded with (warm-start, non-childop sites) -- it is not
- * a bug that consume can bump _would_pick with harvest off.
+ * lane); consume is consumer-side (the resolver reads the lane and
+ * shadow-scores what it would return).  With harvest OFF the lane
+ * stays empty and the resolver reads whatever the durable per-nr pool
+ * was seeded with (warm-start, non-childop sites) -- it is not a bug
+ * that consume can bump _would_pick with harvest off.
  */
 enum childop_cmp_consume_mode {
 	CHILDOP_CMP_CONSUME_OFF = 0,

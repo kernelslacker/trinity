@@ -70,22 +70,25 @@
  * the kcov_shm childop_cmp_consume_* counters:
  *
  *   --childop-cmp-consume=off (default)
- *      Short-circuit before any cmp_hints_try_get_ex() call and
- *      return fallback verbatim.  Every childop_cmp_consume_*
- *      counter stays at zero; a fixed-seed pick stream at the
- *      callsite is byte-for-byte identical to a build without this
- *      knob.
+ *      Short-circuit before any pool read and return fallback
+ *      verbatim.  Every childop_cmp_consume_* counter stays at
+ *      zero; a fixed-seed pick stream at the callsite is byte-for-
+ *      byte identical to a build without this knob.
  *
  *   --childop-cmp-consume=on
- *      Probe the durable per-nr pool via cmp_hints_try_get_ex(nr,
- *      do32=false, use, old, allow_hyp_inject=false, accept=NULL,
- *      arg_idx=0, callsite=CMP_HINT_CALLSITE_OTHER, &resolved);
- *      bump childop_cmp_consume_would_pick[nr] on a true return and
- *      childop_cmp_consume_would_miss[nr] on false; on a true
- *      return, additionally bump childop_cmp_consume_would_value_
- *      differs[nr] iff resolved != fallback (a live consume at
- *      this site would have actually changed the arg).  Return
- *      fallback in both cases.
+ *      Peek at one hint for nr: from the childop harvest lane
+ *      (childop_recent_pools[nr][0]), else from the durable pool
+ *      (pools[nr][0]), the entry chosen by fallback.  Bump
+ *      childop_cmp_consume_would_pick[nr] when there is one and
+ *      childop_cmp_consume_would_miss[nr] when both are empty; on a
+ *      pick, additionally bump childop_cmp_consume_would_value_
+ *      differs[nr] when no value cmp_hint_apply_transform() could
+ *      make of the hint for use is fallback (a live consume at this
+ *      site would have changed the arg whichever way its draw went).
+ *      Return fallback in both cases.  The peek is read-only: no
+ *      draw from the main RNG stream, stats-ring enqueue, consumed-
+ *      stash entry, live-pick arm stamp or shared-tier serve, so on
+ *      leaves the run as off does.
  *
  * do32 is hard-coded to false: childops issue native 64-bit
  * syscalls only -- see the harvest-side comment in

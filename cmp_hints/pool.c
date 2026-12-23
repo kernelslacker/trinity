@@ -386,9 +386,10 @@ static void cmp_recent_insert(unsigned int nr, bool do32,
  * lane is shared memory every CMP-mode child's harvest writes, so two
  * children can insert into one (nr, do32) at once: a race can drop an
  * insert or tear a (cmp_ip, val, size) triplet, which an advisory,
- * non-persisted lane tolerates.  Lockless readers in the eventual
- * consume side will tolerate a torn triplet the same way
- * cmp_hints_try_get_ex() tolerates one against recent_pools[] today.
+ * non-persisted lane tolerates.  Its reader, the childop consume
+ * resolver childop_cmp_value(), is lockless and tolerates a torn
+ * triplet the same way cmp_hints_try_get_ex() tolerates one against
+ * recent_pools[].
  *
  * Pool-insert / pool-evict bumps land in kcov_shm under the same
  * per-nr keying the rest of the childop_cmp_* shadow counters use,

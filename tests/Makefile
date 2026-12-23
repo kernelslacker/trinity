@@ -1775,6 +1775,12 @@ PARENT_SRCS	+= $(TOP)/child/child-canary-state.c \
 		   $(TOP)/child/child-canary-policy.c
 FAKE_SRCS	+= canary_window_test.c
 
+# cmp_hints/childop_consume.c brings childop_cmp_value(), the shadow
+# consume resolver at childop field sites, which childop_consume_test.c
+# holds to its read-only contract.
+PARENT_SRCS	+= $(TOP)/cmp_hints/childop_consume.c
+FAKE_SRCS	+= childop_consume_test.c
+
 # child/child-init-freeze.c brings bind_child_to_cpu(), the CPU pin a child
 # takes at start-up, which bind_cpu_test.c runs against the faked affinity
 # calls.  Same section-per-function treatment as the parent TUs above.

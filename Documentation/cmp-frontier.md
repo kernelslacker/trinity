@@ -193,20 +193,25 @@ consume-side resolver `childop_cmp_value()` at childop field sites
 `childops/net/rxrpc-key-install.c`).
 
 - `off`: `childop_cmp_value` returns the caller's rng fallback
-  verbatim before any `cmp_hints_try_get_ex` probe; every
-  `childop_cmp_consume_*` counter in `kcov_shm` stays at zero and
-  the field-site pick stream is byte-for-byte identical to a build
-  without this knob.
-- `on`: the resolver probes the durable per-nr pool via
-  `cmp_hints_try_get_ex` and bumps `_would_pick` / `_would_miss` /
-  `_would_value_differs` on the outcome, but STILL returns the
-  caller's rng fallback -- no arg is changed and no downstream
-  behaviour differs.
+  verbatim before it reads any pool; every `childop_cmp_consume_*`
+  counter in `kcov_shm` stays at zero and the field-site pick stream
+  is byte-for-byte identical to a build without this knob.
+- `on`: the resolver peeks at the syscall's childop harvest lane, or
+  its durable per-nr pool when the lane is empty, and bumps
+  `_would_pick` / `_would_miss` / `_would_value_differs` on the
+  outcome, but STILL returns the caller's rng fallback -- no arg is
+  changed and no downstream behaviour differs.  The peek is
+  read-only: the entry is chosen by the caller's fallback, not a draw
+  from the main RNG stream, and nothing reaches the stats ring, the
+  consumed-hint stash or the shared tier.  `_would_value_differs`
+  counts the picks whose consume would change the arg whichever way
+  `BOUNDARY` / `FLAG_MASK`'s draw went.
 
 Independent of `--childop-cmp-harvest`: the two knobs gate
-producer-side and consumer-side of the same childop CMP pool, and
-the pool is shared, so `consume` can bump `_would_pick` against
-warm-started / non-childop entries even with `harvest` OFF.
+producer-side and consumer-side of the same childop CMP lane.  With
+`harvest` OFF the lane stays empty and `consume` reads the durable
+pool, so it can bump `_would_pick` against warm-started /
+non-childop entries.
 
 The conversion-chain counters (`_candidate_accepted` /
 `_arg_changed` / `_outcome_changed` / `_new_cov`) ship declared but
