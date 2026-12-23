@@ -229,11 +229,44 @@ static void a_disable_excludes_both_widths_whatever_the_run_selects(void)
 	do_exclude_syscall = false;
 }
 
+/* A width after the name keeps -x to that width: -x name@32 excludes the
+ * 32-bit syscall and not the 64-bit call, -x name@64 the reverse, and a
+ * bare name both. */
+static void a_width_suffix_excludes_only_that_width(void)
+{
+	do_exclude_syscall = true;
+
+	reset(true, true);
+	toggle_syscall("both@32", false);
+	if (!(entry32[BOTH].flags & EXPLICITLY_EXCLUDED))
+		BUG("tables biarch: -x name@32 did not exclude the 32-bit syscall");
+	if (entry64[BOTH].flags & (TO_BE_DEACTIVATED | EXPLICITLY_EXCLUDED) ||
+	    syscall_nr_is_excluded(BOTH))
+		BUG("tables biarch: -x name@32 excluded the 64-bit call");
+
+	reset(true, true);
+	toggle_syscall("both@64", false);
+	if (!(entry64[BOTH].flags & EXPLICITLY_EXCLUDED) ||
+	    !syscall_nr_is_excluded(BOTH))
+		BUG("tables biarch: -x name@64 did not exclude the 64-bit call");
+	if (entry32[BOTH].flags & (TO_BE_DEACTIVATED | EXPLICITLY_EXCLUDED))
+		BUG("tables biarch: -x name@64 excluded the 32-bit syscall");
+
+	reset(true, true);
+	toggle_syscall("both", false);
+	if (!(entry32[BOTH].flags & EXPLICITLY_EXCLUDED) ||
+	    !(entry64[BOTH].flags & EXPLICITLY_EXCLUDED))
+		BUG("tables biarch: -x name did not exclude both widths");
+
+	do_exclude_syscall = false;
+}
+
 void tables_biarch_self_check(void);
 void tables_biarch_self_check(void)
 {
 	a_group_is_set_up_from_whichever_width_holds_it();
 	an_enable_marks_nothing_in_the_width_it_leaves();
 	a_disable_excludes_both_widths_whatever_the_run_selects();
+	a_width_suffix_excludes_only_that_width();
 	restore();
 }

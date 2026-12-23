@@ -506,7 +506,9 @@ void syscall_scan_bounds(unsigned int bound[2])
  * syscall regardless of which table -c <name> resolved against, so
  * consult the 64bit table only.  -x toggles the 32bit and 64bit slots
  * in lockstep (toggle_syscall_biarch in tables-biarch.c) so an entry
- * flagged in one table is flagged in the other.
+ * flagged in one table is flagged in the other, unless its name gives a
+ * width: -x name@32 flags the 32bit entry only, and leaves the 64bit
+ * call open to a raw syscall site.
  *
  * Callers should treat a true return as "skip this syscall"; the
  * trinity_raw_syscall() wrapper in include/syscall-gate.h sets
