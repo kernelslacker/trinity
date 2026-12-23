@@ -197,7 +197,12 @@ void cmp_hints_feedback_credit_pc(bool outcome_win)
 
 	if (child == NULL)
 		return;
+	/* The count sits in shared childdata, where a wild kernel write
+	 * during the syscall can raise it past the producer's cap; every
+	 * drain holds it to the stash. */
 	n = child->cmp_hints_consumed_count;
+	if (n > CMP_HINT_CONSUMED_STASH_MAX)
+		n = CMP_HINT_CONSUMED_STASH_MAX;
 	if (n == 0)
 		return;
 
@@ -316,6 +321,8 @@ void cmp_hints_feedback_credit_cmp_novelty(void)
 	if (child == NULL)
 		return;
 	n = child->cmp_hints_consumed_count;
+	if (n > CMP_HINT_CONSUMED_STASH_MAX)
+		n = CMP_HINT_CONSUMED_STASH_MAX;
 	if (n == 0)
 		return;
 
@@ -381,6 +388,8 @@ void cmp_hints_feedback_credit_transition(void)
 	if (child == NULL)
 		return;
 	n = child->cmp_hints_consumed_count;
+	if (n > CMP_HINT_CONSUMED_STASH_MAX)
+		n = CMP_HINT_CONSUMED_STASH_MAX;
 	if (n == 0)
 		return;
 
@@ -409,6 +418,8 @@ void cmp_hints_feedback_credit_corpus_save(void)
 	if (child == NULL)
 		return;
 	n = child->cmp_hints_consumed_count;
+	if (n > CMP_HINT_CONSUMED_STASH_MAX)
+		n = CMP_HINT_CONSUMED_STASH_MAX;
 	if (n == 0)
 		return;
 

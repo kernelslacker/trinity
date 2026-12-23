@@ -49,11 +49,6 @@ unsigned long __wrap_fill_arg(struct syscallentry *entry,
 	return 0x1000 + argnum;
 }
 
-/* generate_syscall_args() reaches this. */
-void cmp_hints_feedback_reset_stash(void)
-{
-}
-
 /* One owned slot per pass, so a slip in any single slot shows up.  The
  * slots start out holding a previous call's value, which must not
  * survive in the owned slot either. */
