@@ -232,18 +232,17 @@ static char *slurp_kmsg(size_t *out_len)
  * or a cascade) the most recent line is the one our taint poll just
  * caught.  Returns true and fills out[] if a match was found.
  */
-static bool extract_kernel_header(const char *kmsg, size_t kmsg_len,
-				  char *out, size_t outlen)
+bool extract_kernel_header(const char *kmsg, size_t kmsg_len,
+			   char *out, size_t outlen)
 {
 	static const char * const triggers[] = {
 		"WARNING:", "BUG:", "Oops:", "general protection fault",
 		"KASAN:", "UBSAN:", "Kernel panic", "Internal error",
-		"Unable to handle kernel",
+		"Unable to handle kernel", "kernel BUG at",
 	};
 	const char *p = kmsg;
 	const char *end = kmsg + kmsg_len;
 	const char *best_body = NULL;
-	const char *best_trigger = NULL;
 	size_t best_len = 0;
 
 	while (p < end) {
@@ -259,7 +258,6 @@ static bool extract_kernel_header(const char *kmsg, size_t kmsg_len,
 				continue;
 			best_body = m;
 			best_len = linelen - (size_t)(m - p);
-			best_trigger = triggers[i];
 			break;
 		}
 		if (!eol)
@@ -270,10 +268,14 @@ static bool extract_kernel_header(const char *kmsg, size_t kmsg_len,
 	if (!best_body)
 		return false;
 
-	/* For WARNING: lines, the post-" at " payload (file:line + symbol)
-	 * is what's actionable; the leading "CPU: N PID: M" tells us little
-	 * we don't already know.  Drop it but keep the WARNING tag. */
-	if (strncmp(best_trigger, "WARNING:", strlen("WARNING:")) == 0) {
+	/* The older "WARNING: CPU: N PID: M at file:line symbol" leads with
+	 * "CPU: N PID: M", which tells us little we don't already know; the
+	 * post-" at " payload (file:line + symbol) is what's actionable.
+	 * Drop the lead but keep the WARNING tag.  __warn() now prints
+	 * "WARNING: file:line at symbol, CPU#N: comm/pid", whose " at "
+	 * parts the file and line from the symbol, so only a line that
+	 * has "CPU:" after "WARNING: " is cut. */
+	if (strncmp(best_body, "WARNING: CPU:", strlen("WARNING: CPU:")) == 0) {
 		const char *at = memmem(best_body, best_len, " at ", 4);
 
 		if (at != NULL) {

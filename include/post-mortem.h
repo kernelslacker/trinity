@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 
 #include "compiler.h"	/* __cold */
@@ -17,3 +18,13 @@ void tainted_postmortem(void) __cold;
  * errno set, when none could be made.
  */
 int post_mortem_create_dir(char *dirname, size_t len, unsigned int seed);
+
+/*
+ * Fill out with the headline of the latest kernel fault in the kmsg
+ * buffer, the line from its trigger on ("WARNING: file:line at symbol,
+ * CPU#N: comm/pid", "kernel BUG at file:line!", "BUG: ...").  The older
+ * WARNING form, "WARNING: CPU: N PID: M at file:line symbol", is cut to
+ * "WARNING file:line symbol".  Returns false when no line names a fault.
+ */
+bool extract_kernel_header(const char *kmsg, size_t kmsg_len,
+			   char *out, size_t outlen);

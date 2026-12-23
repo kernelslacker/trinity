@@ -4,7 +4,10 @@
  * seed, so a second dump with the seed inside the second, a directory left
  * by an earlier dump and another host's dump in a shared collection point
  * all land on a name that exists: the dump must go to a directory of its
- * own then, never into the other's and never nowhere.
+ * own then, never into the other's and never nowhere.  The headline the
+ * summary takes from the kernel log keeps a WARNING's file and line
+ * whichever form __warn() prints it in, and a BUG() is one of the faults
+ * it names.
  */
 
 #include <errno.h>
@@ -20,6 +23,61 @@
 #include "post-mortem.h"
 
 #define DUMPS	20
+
+/* The headline extract_kernel_header() takes from @kmsg must be @want. */
+static void headline(const char *what, const char *kmsg, const char *want)
+{
+	char out[256];
+
+	if (!extract_kernel_header(kmsg, strlen(kmsg), out, sizeof(out))) {
+		fprintf(stderr, "\n    %s: no headline\n", what);
+		BUG("post-mortem: a fault went unnamed");
+	}
+	if (strcmp(out, want) != 0) {
+		fprintf(stderr, "\n    %s: got \"%s\" wanted \"%s\"\n",
+			what, out, want);
+		BUG("post-mortem: the headline is not the fault's line");
+	}
+}
+
+static void check_headlines(void)
+{
+	char out[256];
+
+	/* __warn() now leads with the file and line: nothing is cut. */
+	headline("a WARN as __warn() now prints it",
+		 "------------[ cut here ]------------\n"
+		 "WARNING: lib/x.c:28 at x+0x13e/0x210, CPU#2: trinity-c3/1234\n"
+		 "Modules linked in:\n",
+		 "WARNING: lib/x.c:28 at x+0x13e/0x210, CPU#2: trinity-c3/1234");
+
+	/* Its older form is cut to what follows the " at ". */
+	headline("a WARN as __warn() used to print it",
+		 "------------[ cut here ]------------\n"
+		 "WARNING: CPU: 2 PID: 1234 at lib/x.c:28 x+0x13e/0x210\n"
+		 "Modules linked in:\n",
+		 "WARNING lib/x.c:28 x+0x13e/0x210");
+
+	/* A lockdep warning has no file and line to keep or cut. */
+	headline("a lockdep warning",
+		 "WARNING: possible circular locking dependency detected\n",
+		 "WARNING: possible circular locking dependency detected");
+
+	/* A BUG() prints "kernel BUG at", with no "BUG:" in it. */
+	headline("a BUG()",
+		 "------------[ cut here ]------------\n"
+		 "kernel BUG at mm/x.c:123!\n",
+		 "kernel BUG at mm/x.c:123!");
+
+	/* The latest report is the one named. */
+	headline("a BUG() after a WARN",
+		 "WARNING: lib/x.c:28 at x+0x13e/0x210, CPU#2: trinity-c3/1234\n"
+		 "kernel BUG at mm/x.c:123!\n",
+		 "kernel BUG at mm/x.c:123!");
+
+	if (extract_kernel_header("eth0: link up\n", 14, out, sizeof(out)))
+		BUG("post-mortem: a headline from a log with no fault in it");
+}
 
 void post_mortem_self_check(void);
 void post_mortem_self_check(void)
@@ -69,4 +127,6 @@ void post_mortem_self_check(void)
 			BUG("post-mortem: cleanup failed");
 	if (chdir(cwd) != 0 || rmdir(dir) != 0)
 		BUG("post-mortem: cleanup failed");
+
+	check_headlines();
 }
