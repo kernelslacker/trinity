@@ -82,49 +82,15 @@ static const unsigned long fallocate_extra_bits[] = {
 
 /*
  * The mode, offset and len of one call, for either slot layout: the
- * native one, or the halves ia32_fallocate() takes.  Biases the fd in
- * a1 as well.
+ * native one, or the halves ia32_fallocate() takes.  The fd in a1 is
+ * picked first, as the offset is drawn against the file it names.
  */
 static unsigned long fallocate_draw(struct syscallrecord *rec,
 				    int64_t *offsetp, int64_t *lenp)
 {
-	uint32_t pick = rnd_modulo_u32(100);
+	uint32_t pick;
 	unsigned long mode;
 	int64_t offset, len;
-
-	if (pick < 75) {
-		mode = RAND_ARRAY(fallocate_valid_combos);
-	} else if (pick < 90) {
-		mode = RAND_ARRAY(fallocate_valid_combos) |
-		       RAND_ARRAY(fallocate_extra_bits);
-	} else {
-		mode = set_rand_bitmask(ARRAY_SIZE(fallocate_modes),
-					fallocate_modes);
-	}
-
-	offset = RAND_RANGE(0ULL, 1ULL << 30);	/* [0, 1 GB] */
-	len = RAND_RANGE(1ULL, 64ULL << 20);	/* [1, 64 MB] */
-
-	/*
-	 * COLLAPSE_RANGE and INSERT_RANGE require fs-block-aligned
-	 * offset and length: the kernel returns EINVAL before reaching
-	 * the per-filesystem op otherwise.  Most modern filesystems use
-	 * a 4 KiB block, so floor-align to that and bump len up off
-	 * zero if the mask wiped it.
-	 */
-	if (mode & (FALLOC_FL_COLLAPSE_RANGE | FALLOC_FL_INSERT_RANGE)) {
-		offset &= ~(int64_t)(FALLOCATE_BLOCK_ALIGN - 1);
-		len &= ~(int64_t)(FALLOCATE_BLOCK_ALIGN - 1);
-		if (len == 0)
-			len = FALLOCATE_BLOCK_ALIGN;
-	}
-
-	/* Prevent offset+len from overflowing loff_t */
-	if (len > INT64_MAX - offset)
-		len = INT64_MAX - offset;
-
-	*offsetp = offset;
-	*lenp = len;
 
 	/*
 	 * Bias the fd toward the writable pagecache pool 25% of the time
@@ -147,6 +113,41 @@ static unsigned long fallocate_draw(struct syscallrecord *rec,
 	 * extend it to multi-GB and turn the next SIGABRT-handler bug-log
 	 * drain into a host-swamping write. */
 	reroll_protected_fd_arg(&rec->a1);
+
+	pick = rnd_modulo_u32(100);
+	if (pick < 75) {
+		mode = RAND_ARRAY(fallocate_valid_combos);
+	} else if (pick < 90) {
+		mode = RAND_ARRAY(fallocate_valid_combos) |
+		       RAND_ARRAY(fallocate_extra_bits);
+	} else {
+		mode = set_rand_bitmask(ARRAY_SIZE(fallocate_modes),
+					fallocate_modes);
+	}
+
+	offset = rand_file_offset((int) rec->a1);
+	len = RAND_RANGE(1ULL, 64ULL << 20);	/* [1, 64 MB] */
+
+	/*
+	 * COLLAPSE_RANGE and INSERT_RANGE require fs-block-aligned
+	 * offset and length: the kernel returns EINVAL before reaching
+	 * the per-filesystem op otherwise.  Most modern filesystems use
+	 * a 4 KiB block, so floor-align to that and bump len up off
+	 * zero if the mask wiped it.
+	 */
+	if (mode & (FALLOC_FL_COLLAPSE_RANGE | FALLOC_FL_INSERT_RANGE)) {
+		offset &= ~(int64_t)(FALLOCATE_BLOCK_ALIGN - 1);
+		len &= ~(int64_t)(FALLOCATE_BLOCK_ALIGN - 1);
+		if (len == 0)
+			len = FALLOCATE_BLOCK_ALIGN;
+	}
+
+	/* Prevent offset+len from overflowing loff_t */
+	if (len > INT64_MAX - offset)
+		len = INT64_MAX - offset;
+
+	*offsetp = offset;
+	*lenp = len;
 	return mode;
 }
 

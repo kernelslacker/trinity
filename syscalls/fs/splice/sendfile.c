@@ -26,13 +26,14 @@ static bool bias_sendfile_in_fd(struct syscallrecord *rec)
 	return false;
 }
 
+/* The offset into in_fd, drawn against the file it names. */
 static void install_sendfile_offset(struct syscallrecord *rec)
 {
 	off_t *offset = (off_t *) get_writable_address(sizeof(off_t));
 
 	if (offset == NULL)
 		return;
-	*offset = RAND_RANGE(0ULL, 1ULL << 30);
+	*offset = rand_file_offset((int) rec->a2);
 	rec->a3 = (unsigned long) offset;
 	avoid_shared_buffer_inout(&rec->a3, sizeof(off_t));
 }

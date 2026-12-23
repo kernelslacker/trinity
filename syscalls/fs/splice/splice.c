@@ -69,14 +69,15 @@ static unsigned long sanitise_splice_flags(void)
 	}
 }
 
-static void install_offset(unsigned long *slot)
+/* The offset @slot points the kernel at, drawn against @fd. */
+static void install_offset(unsigned long *slot, int fd)
 {
 	loff_t *off = (loff_t *) get_writable_address(sizeof(loff_t));
 
 	if (off == NULL)
 		return;
 
-	*off = RAND_RANGE(0ULL, 1ULL << 30);
+	*off = rand_file_offset(fd);
 	*slot = (unsigned long) off;
 	avoid_shared_buffer_inout(slot, sizeof(loff_t));
 }
@@ -148,10 +149,10 @@ static void sanitise_splice(struct syscallrecord *rec)
 	rec->a4 = 0;
 
 	if (!in_is_pipe || rnd_modulo_u32(100) < 5)
-		install_offset(&rec->a2);
+		install_offset(&rec->a2, (int) rec->a1);
 
 	if (!out_is_pipe || rnd_modulo_u32(100) < 5)
-		install_offset(&rec->a4);
+		install_offset(&rec->a4, (int) rec->a3);
 
 	rec->a6 = sanitise_splice_flags();
 }

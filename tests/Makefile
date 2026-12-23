@@ -2174,6 +2174,14 @@ PARENT_SRCS	+= $(TOP)/syscalls/fs/readahead.c \
 		   $(TOP)/syscalls/fsnotify/fanotify_mark.c
 FAKE_SRCS	+= ia32_split64_test.c
 
+# syscalls/fs/splice/copy_file_range.c, sendfile.c and splice.c bring the
+# sanitisers whose file offsets file_offset_test.c holds inside a file of
+# its own, with fallocate's, through fds/files.c's rand_file_offset().
+PARENT_SRCS	+= $(TOP)/syscalls/fs/splice/copy_file_range.c \
+		   $(TOP)/syscalls/fs/splice/sendfile.c \
+		   $(TOP)/syscalls/fs/splice/splice.c
+FAKE_SRCS	+= file_offset_test.c
+
 # spsc_ring_test.c checks the spsc-ring primitive rejects a zero or
 # non-power-of-two slot count gracefully, with the ring and slots
 # untouched, and that a valid ring round-trips.

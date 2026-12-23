@@ -17,3 +17,5 @@ int get_rand_pool_fd(enum objecttype objtype);
 
 int get_rand_pagecache_fd(void);
 int get_rand_writeable_pagecache_fd(void);
+
+loff_t rand_file_offset(int fd);

@@ -19,19 +19,30 @@ static unsigned long copy_file_range_flags[] = {
 	0,	// so far, no flags, MBZ.
 };
 
+/*
+ * The offset @slot points the kernel at, drawn against @fd.  One time in
+ * eight it is NULL instead, for the call to use and move @fd's own file
+ * position.
+ */
+static void install_offset(unsigned long *slot, int fd)
+{
+	loff_t *off;
+
+	if (ONE_IN(8)) {
+		*slot = 0;
+		return;
+	}
+
+	off = (loff_t *) get_writable_address(sizeof(loff_t));
+	if (off == NULL)
+		return;
+	*off = rand_file_offset(fd);
+	*slot = (unsigned long) off;
+	avoid_shared_buffer_inout(slot, sizeof(loff_t));
+}
+
 static void sanitise_copy_file_range(struct syscallrecord *rec)
 {
-	loff_t *off_in = (loff_t *) get_writable_address(sizeof(loff_t));
-	loff_t *off_out = (loff_t *) get_writable_address(sizeof(loff_t));
-	if (off_in == NULL || off_out == NULL)
-		return;
-	*off_in = RAND_RANGE(0ULL, 1ULL << 30);
-	*off_out = RAND_RANGE(0ULL, 1ULL << 30);
-	rec->a2 = (unsigned long) off_in;
-	rec->a4 = (unsigned long) off_out;
-	avoid_shared_buffer_inout(&rec->a2, sizeof(loff_t));
-	avoid_shared_buffer_inout(&rec->a4, sizeof(loff_t));
-
 	/* Independent ~25% page-cache bias on each fd; cfr only works
 	 * on regular files so ARG_FD's broader pool often misses. */
 	if (rnd_modulo_u32(100) < 25) {
@@ -51,6 +62,10 @@ static void sanitise_copy_file_range(struct syscallrecord *rec)
 	 * (e.g. a worker's stderr-memfd). Mirrors the direct fd-size syscalls
 	 * (write/ftruncate/fallocate/lseek/llseek) which reroll on a1. */
 	reroll_protected_fd_arg(&rec->a3);
+
+	/* After the fds settle: each offset is drawn against its file. */
+	install_offset(&rec->a2, (int) rec->a1);
+	install_offset(&rec->a4, (int) rec->a3);
 }
 
 struct syscallentry syscall_copy_file_range = {

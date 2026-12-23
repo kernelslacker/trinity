@@ -80,20 +80,21 @@ extern bool fake_rand_bitmask_draws;	/* genl_ops_test.c */
 /* sanity_check_tables() over one entry, in tests/sanitiser_owned_mask_test.c. */
 int entry_check_status(struct syscallentry *entry);
 
-/* The page-cache fd pool pread64's sanitiser draws from is one no case
- * here builds, and an empty one leaves the fd alone. */
+/* The page-cache fd pools pread64's and pwritev's sanitisers draw from
+ * are ones no case here builds, and an empty one, -1, leaves the fd
+ * alone; file_offset_test.c has both hand out a file of its own. */
+int fake_pagecache_fd = -1;
+
 int __wrap_get_rand_pagecache_fd(void);
 int __wrap_get_rand_pagecache_fd(void)
 {
-	return -1;
+	return fake_pagecache_fd;
 }
 
-/* The writeable page-cache fd pool pwritev's sanitiser draws from is
- * one no case here builds; an empty one leaves the fd alone. */
 int __wrap_get_rand_writeable_pagecache_fd(void);
 int __wrap_get_rand_writeable_pagecache_fd(void)
 {
-	return -1;
+	return fake_pagecache_fd;
 }
 
 /* The xattr getters plant a value in a testfile when there is one, and

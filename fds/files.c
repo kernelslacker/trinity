@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -12,6 +13,7 @@
 #include "objects.h"
 #include "pathnames.h"
 #include "random.h"
+#include "rnd.h"
 #include "shm.h"
 #include "syscalls/syscalls.h"
 #include "utils.h"
@@ -208,3 +210,29 @@ int get_rand_pool_fd(enum objecttype objtype)
 	return -1;
 }
 
+/* The block size of the filesystems most pool files sit on. */
+#define FILE_OFFSET_ALIGN	4096ULL
+
+/*
+ * An offset for a call that moves the bytes of @fd at it or shifts the
+ * extents there: seven times in eight, for a regular file with something
+ * in it, a block-aligned one inside the file, as copy_file_range() copies
+ * nothing from past the end of its source (generic_copy_file_checks())
+ * and COLLAPSE_RANGE and INSERT_RANGE want one below i_size; else one
+ * anywhere in the first GiB, which keeps the past-EOF paths drawn.
+ */
+loff_t rand_file_offset(int fd)
+{
+	struct stat st;
+	uint64_t blocks;
+
+	if (ONE_IN(8) || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+	    st.st_size <= 0)
+		return (loff_t) RAND_RANGE(0ULL, 1ULL << 30);
+
+	/* A file shorter than a block has the one aligned offset, 0. */
+	blocks = (uint64_t) st.st_size / FILE_OFFSET_ALIGN;
+	if (blocks == 0)
+		return 0;
+	return (loff_t) (rnd_modulo_u64(blocks) * FILE_OFFSET_ALIGN);
+}

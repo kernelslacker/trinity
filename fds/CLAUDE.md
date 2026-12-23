@@ -15,7 +15,7 @@ Trinity's fd-supply layer. Each file (mostly) implements a "provider" that knows
 | perf.c | `perf_event_open` fd provider |
 | testfiles.c | Regular-file test fd pool (open/create/fcntl-state tracked) |
 | fds-protected.c | Protected-fd registry: `fd_is_protected()`, `lowest_protected_fd_in_range()`, `reroll_protected_fd_arg()`, `stat_names_protected_file()` (a path can reopen a protected file under a number the registry does not know); plus `fd_relocate_high()`, the park-above-`PROTECTED_FD_HIGH_BASE` step the kcov, taint, fail-nth and rotation-sink fds, the bug-log directory handle and the `--writer-watch` breakpoint share |
-| files.c | Shared pool-file helpers (`open_pool_files`, `get_rand_pool_fd`) backing devfs/procfs/sysfs |
+| files.c | Shared pool-file helpers (`open_pool_files`, `get_rand_pool_fd`) backing devfs/procfs/sysfs, and `rand_file_offset()`, the offset the fallocate, copy_file_range, sendfile and splice sanitisers draw: block-aligned inside the fd's file seven times in eight when it is a non-empty regular file, else anywhere in the first GiB |
 | fds.c | Provider dispatchers: fd→provider lookup, `fd_poll_can_block()`, the periodic `child_ops` / `child_init` walks, and the rate-limited `run_fd_provider_replenish()` tick, which resumes after the last provider it served |
 | fds-init.c | `open_fds()` — randomized init sweep, `active_providers[]` build, enabled/initialized and per-pool-size startup logging |
 | fds-param.c | `--enable-fds` / `--disable-fds` parsing (`process_fds_param`) |
