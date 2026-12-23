@@ -466,7 +466,7 @@ int open_child_pidstat(pid_t target)
 
 	snprintf(filename, sizeof(filename), "/proc/%d/stat", target);
 
-	return open(filename, O_RDONLY | O_CLOEXEC);
+	return TEMP_FAILURE_RETRY(open(filename, O_RDONLY | O_CLOEXEC));
 }
 
 char get_pid_state(int childno)
