@@ -832,6 +832,22 @@ static void rtc_setters_take_a_value(void)
 }
 
 /*
+ * evdev_do_ioctl() reads the arg of EVIOCRMFF as the effect id and decides
+ * EVIOCGRAB and EVIOCREVOKE on whether it is non-null: a pointer always
+ * grabs, never ungrabs, and is refused -EINVAL by the revoke.
+ */
+static void evdev_requests_take_a_value(void)
+{
+	static const struct by_value cases[] = {
+		{ EVIOCRMFF, FF_MAX_EFFECTS },
+		{ EVIOCGRAB, 1 },
+		{ EVIOCREVOKE, 0 },
+	};
+
+	requests_that_take_a_value("evdev", cases, ARRAY_SIZE(cases));
+}
+
+/*
  * The kernel arms a uffd once, with the first UFFDIO_API that succeeds,
  * and nothing reads these fds: one armed without UFFD_FEATURE_SIGBUS
  * leaves a later fault on a range it registered asleep in
@@ -1267,6 +1283,7 @@ void ioctl_args_self_check(void)
 	verdicts_are_per_kind_of_fd();
 	uinput_bit_requests_take_a_value();
 	rtc_setters_take_a_value();
+	evdev_requests_take_a_value();
 	userfaultfd_api_always_asks_sigbus();
 	socket_bridge_requests_name_one_bridge();
 	socket_tunnel_requests_name_their_device();

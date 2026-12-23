@@ -29,8 +29,9 @@
  * buffer length in the request bits and take a variable-length
  * buffer; EVIOCGVERSION, EVIOCGEFFECTS and EVIOCSCLOCKID encode a
  * bare int, and EVIOCRMFF encodes a bare int effect id;
- * EVIOCGRAB and EVIOCREVOKE are _IOW(int) / _IO() with no struct
- * arg.  All are intentionally absent -- asserting sizeof(struct)
+ * EVIOCGRAB and EVIOCREVOKE are _IOW(int) with no struct arg.  The last
+ * three take the int as the arg itself, which the table lists by
+ * value.  All are intentionally absent -- asserting sizeof(struct)
  * against a scalar, a fixed-size array pair, or a length-encoded
  * variable buffer would be the wrong shape of check.
  */
@@ -81,11 +82,11 @@ static const struct ioctl input_ioctls[] = {
 	IOCTL(EVIOCGABS(0)),
 	IOCTL(EVIOCSABS(0)),
 	IOCTL(EVIOCSFF),
-	IOCTL(EVIOCRMFF),
+	IOCTL_VALUE(EVIOCRMFF, FF_MAX_EFFECTS),
 	IOCTL(EVIOCGEFFECTS),
-	IOCTL(EVIOCGRAB),
+	IOCTL_VALUE(EVIOCGRAB, 1),
 #ifdef EVIOCREVOKE
-	IOCTL(EVIOCREVOKE),
+	IOCTL_VALUE(EVIOCREVOKE, 0),
 #endif
 #ifdef EVIOCGMASK
 	IOCTL(EVIOCGMASK),
