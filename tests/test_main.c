@@ -165,6 +165,7 @@ void compat_recall_self_check(void);
 void rt_sigaction_self_check(void);
 void sigaltstack_self_check(void);
 void chain_bias_self_check(void);
+void chain_replay_arm_self_check(void);
 void rlimits_self_check(void);
 void fanotify_flags_self_check(void);
 void epoll_volatility_self_check(void);
@@ -1025,6 +1026,11 @@ int main(int argc, char **argv)
 	printf("  chain_bias_self_check ... ");
 	fflush(stdout);
 	chain_bias_self_check();
+	printf("OK\n");
+
+	printf("  chain_replay_arm_self_check ... ");
+	fflush(stdout);
+	chain_replay_arm_self_check();
 	printf("OK\n");
 
 	printf("  random_step_entry_self_check ... ");

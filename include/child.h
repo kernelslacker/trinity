@@ -255,6 +255,15 @@ struct childdata {
 	 * coherence needed. */
 	enum picker_context context_id;
 
+	/* The arm set_syscall_nr() credited with this call's pick:
+	 * strategy_at_pick on the bandit-pool path, STRATEGY_RANDOM for
+	 * an explorer, whose strategy_at_pick stays -1 to keep it out of
+	 * the bandit's rewards.  A dispatch no picker chose -- a biased
+	 * chain step, a chain replay, a RedQueen re-exec -- bumps no pick
+	 * and sets -1, so the per-arm completion bump pairs with the
+	 * picks.  Owner-only. */
+	int pick_credited_arm;
+
 	/* FD leak instrumentation: count fds created and closed by
 	 * this child's syscalls, with per-group breakdown.
 	 * On child exit, if fd_created - fd_closed > threshold,

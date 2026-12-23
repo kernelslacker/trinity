@@ -283,34 +283,22 @@ static void emit_call_stats(struct childdata *child,
 }
 
 /*
- * Per-arm completion exposure: bump the arm this call was attributed
- * to.  Two distinct cases reach here with strategy_at_pick == -1:
- *
- *   - Explorer-pool children: set_syscall_nr() leaves the sentinel
- *     in place and bumps strategy_picks[STRATEGY_RANDOM] directly.
- *     The completion bump mirrors that pick by crediting RANDOM
- *     here so picks and completions stay symmetric for the explorer
- *     contribution.
- *
- *   - Replay steps from run_sequence_chain(): replay_syscall_step()
- *     deliberately clears strategy_at_pick to -1 to avoid crediting
- *     replay work to whichever arm started the chain.  Replays did
- *     not bump strategy_picks[] either, so the completion bump must
- *     skip them to keep picks and completions paired.
- *
- * Gate the fallback on child->is_explorer specifically rather than
- * sap < 0 so the two cases stay separated.  Replay-step visibility
- * lives in chain_corpus_shm->replay_steps_dispatched.
+ * Per-arm completion exposure: bump the arm set_syscall_nr() credited
+ * with this call's pick, so completions pair with picks.  That is
+ * pick_credited_arm, not strategy_at_pick: an explorer's pick is
+ * credited to RANDOM while its strategy_at_pick stays -1, and a biased
+ * chain step, a chain replay or a RedQueen re-exec bumps no pick and
+ * clears pick_credited_arm, whatever kind of child runs it.  Replay-step
+ * visibility lives in chain_corpus_shm->replay_steps_dispatched.
  */
 static void bump_arm_completion(struct childdata *child,
 				 const struct syscallrecord *rec)
 {
-	int sap = child->strategy_at_pick;
-	if (sap < 0 && child->is_explorer)
-		sap = STRATEGY_RANDOM;
-	if (sap >= 0 && sap < NR_STRATEGIES) {
+	int arm = child->pick_credited_arm;
+
+	if (arm >= 0 && arm < NR_STRATEGIES) {
 		__atomic_fetch_add(
-			&shm->strategy_completed_calls[sap],
+			&shm->strategy_completed_calls[arm],
 			1UL, __ATOMIC_RELAXED);
 
 		/* Partition the completion into success / shallow-
@@ -323,17 +311,17 @@ static void bump_arm_completion(struct childdata *child,
 		switch (classify_strategy_return_class(rec)) {
 		case STRATEGY_RET_CLASS_SUCCESS:
 			__atomic_fetch_add(
-				&shm->strategy_ret_success[sap],
+				&shm->strategy_ret_success[arm],
 				1UL, __ATOMIC_RELAXED);
 			break;
 		case STRATEGY_RET_CLASS_SHALLOW_REJECT:
 			__atomic_fetch_add(
-				&shm->strategy_ret_shallow_reject[sap],
+				&shm->strategy_ret_shallow_reject[arm],
 				1UL, __ATOMIC_RELAXED);
 			break;
 		case STRATEGY_RET_CLASS_DEEP_ERROR:
 			__atomic_fetch_add(
-				&shm->strategy_ret_deep_error[sap],
+				&shm->strategy_ret_deep_error[arm],
 				1UL, __ATOMIC_RELAXED);
 			break;
 		}
@@ -1299,6 +1287,7 @@ static bool redqueen_reexec_step(struct childdata *child,
 	 * replay_syscall_step.  -1 sentinel makes the per-strategy
 	 * attribution and per-arm completion sites skip this dispatch. */
 	child->strategy_at_pick = -1;
+	child->pick_credited_arm = -1;
 
 	if (kcov_shm != NULL) {
 		unsigned int nr = rec->nr;

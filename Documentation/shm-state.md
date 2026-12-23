@@ -84,8 +84,11 @@ The exposure counters are the denominators those analyses need:
   -- both are bandit-pool only and exclude explorer contributions.
 
 - `strategy_completed_calls[]` -- bumped at the end of `dispatch_step`
-  after the syscall has returned and post-call bookkeeping has run.
-  Excludes `set_syscall_nr()` FAIL returns (no syscall was dispatched),
+  after the syscall has returned and post-call bookkeeping has run, for
+  the arm in `child->pick_credited_arm`.  Excludes `set_syscall_nr()`
+  FAIL returns (no syscall was dispatched) and the dispatches no picker
+  chose -- biased chain steps, chain replays, RedQueen re-execs -- which
+  bump no pick and clear that field, an explorer's included,
   so the ratio `strategy_completed_calls[a] / strategy_picks[a]` is
   the per-arm dispatch success rate -- a low ratio surfaces an arm
   whose picker policy is repeatedly hitting unsatisfiable eligibility

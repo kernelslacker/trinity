@@ -132,6 +132,7 @@ bool random_syscall_step_biased(struct childdata *child,
 	 * dispatch_step would leak reward attribution to whichever arm
 	 * happens to be current at the time of the override. */
 	child->strategy_at_pick = -1;
+	child->pick_credited_arm = -1;
 	child->frontier_pick_regime = FRONTIER_PICK_NONE;
 
 	/* Publish (nr, do32bit) inside the srec bracket so an outside
@@ -222,6 +223,7 @@ bool replay_syscall_step(struct childdata *child,
 	 * unconditionally on the bandit-pool path, so leaving -1 here does
 	 * not leak into subsequent non-replay calls. */
 	child->strategy_at_pick = -1;
+	child->pick_credited_arm = -1;
 
 	if (chain_corpus_shm != NULL)
 		__atomic_fetch_add(&chain_corpus_shm->replay_steps_dispatched,

@@ -296,6 +296,7 @@ void clean_childdata(struct childdata *child)
 	 * Explorer children bypass the strategy switch and never stamp it,
 	 * so it stays -1 for their lifetime. */
 	child->strategy_at_pick = -1;
+	child->pick_credited_arm = -1;
 
 	/* Baseline runs pick under the init-user context on every call. */
 	child->context_id = PICKER_CTX_INIT;

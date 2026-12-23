@@ -89,6 +89,7 @@ bool set_syscall_nr(struct syscallrecord *rec, struct childdata *child)
 		 * operator can derive the explorer contribution per arm. */
 		__atomic_fetch_add(&shm->strategy_picks[STRATEGY_RANDOM], 1UL,
 				   __ATOMIC_RELAXED);
+		child->pick_credited_arm = STRATEGY_RANDOM;
 		return set_syscall_nr_random(rec, child);
 	}
 
@@ -121,6 +122,7 @@ bool set_syscall_nr(struct syscallrecord *rec, struct childdata *child)
 	__atomic_fetch_add(&shm->strategy_picks[strat], 1UL, __ATOMIC_RELAXED);
 	__atomic_fetch_add(&shm->strategy_bandit_pool_ops[strat], 1UL,
 			   __ATOMIC_RELAXED);
+	child->pick_credited_arm = strat;
 
 	switch (strat) {
 	case STRATEGY_HEURISTIC:

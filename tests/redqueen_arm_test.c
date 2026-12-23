@@ -3,7 +3,8 @@
  * (random_syscall/dispatch-step.c), run on a CMP-mode child whose kcov
  * is off and whose syscalls the test answers: the burst-drain arms only
  * drain differently inside a CMP_RISING_PC_FLAT plateau burst, so only a
- * burst's re-execs count against an arm, by the operands they turned up.
+ * burst's re-execs count against an arm, by the operands they turned up;
+ * and a re-exec, which no picker chose, completes no arm's pick.
  */
 
 #include <stdbool.h>
@@ -153,6 +154,28 @@ static void arm_counts_only_in_burst(struct childdata *child)
 	}
 }
 
+/* An explorer's pick is credited to RANDOM, so its dispatched call
+ * completes one RANDOM pick; the re-exec the burst then fires must not
+ * complete another. */
+static void reexec_completes_no_pick(struct childdata *child)
+{
+	unsigned long attempts = kcov_shm->reexec_flat.reexec_attempts;
+	unsigned long before =
+		shm->strategy_completed_calls[STRATEGY_RANDOM];
+
+	child->is_explorer = true;
+	child->pick_credited_arm = STRATEGY_RANDOM;
+	dispatch_with_pin(child);
+	child->is_explorer = false;
+	if (kcov_shm->reexec_flat.reexec_attempts != attempts + 1)
+		BUG("redqueen arm: the burst fired no re-exec");
+	if (shm->strategy_completed_calls[STRATEGY_RANDOM] != before + 1) {
+		fprintf(stderr, "\n    redqueen arm: RANDOM completed %lu picks, want 1",
+			shm->strategy_completed_calls[STRATEGY_RANDOM] - before);
+		BUG("redqueen arm: a re-exec completed an explorer's pick");
+	}
+}
+
 void redqueen_arm_self_check(void);
 void redqueen_arm_self_check(void)
 {
@@ -171,11 +194,13 @@ void redqueen_arm_self_check(void)
 	child->redqueen_enabled = true;
 	child->burst_drain_arm_b = true;
 	child->strategy_at_pick = -1;
+	child->pick_credited_arm = -1;
 	syscalls = syscalls_32bit = syscalls_64bit = &table;
 	max_nr_syscalls = max_nr_32bit_syscalls = max_nr_64bit_syscalls = 1;
 	fake_syscall = answer_every_call;
 
 	arm_counts_only_in_burst(child);
+	reexec_completes_no_pick(child);
 
 	fake_syscall = NULL;
 	syscalls = syscalls_32bit = syscalls_64bit = NULL;
