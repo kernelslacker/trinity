@@ -2,7 +2,9 @@
  * Self-check for the biarch syscall tables (tables/tables-biarch.c) over two
  * small fake tables, one a width: a group a run sets up is a group to run
  * whichever width holds its members, and the run's selection of widths
- * decides what a name toggles.
+ * decides what a name toggles.  -c enables the widths it names and the run
+ * selects and marks nothing in the others, as -x, which excludes the 64-bit
+ * call a raw syscall site makes whatever -a says, is the one to mark.
  */
 
 #include <stdbool.h>
@@ -13,6 +15,7 @@
 #include "params.h"		/* do_32_arch, do_64_arch */
 #include "shm.h"
 #include "syscall.h"
+#include "syscall-gate.h"	/* syscall_nr_is_excluded */
 #include "tables.h"
 
 #include "fake_parent.h"	/* fake_output_log */
@@ -171,9 +174,66 @@ static void a_group_is_set_up_from_whichever_width_holds_it(void)
 		BUG("tables biarch: a group with no members was set up");
 }
 
+/* An enable turns on the width it names that the run selects, and leaves
+ * the other with no mark: that a syscall is "excluded" is what a raw
+ * syscall site asks about the 64-bit call once any -x is given. */
+static void an_enable_marks_nothing_in_the_width_it_leaves(void)
+{
+	do_exclude_syscall = true;
+
+	reset(true, false);
+	toggle_syscall("both", true);
+	if (!(entry32[BOTH].flags & ACTIVE) || shm->nr_active_32bit_syscalls != 1)
+		BUG("tables biarch: -a 32 -c did not enable the 32-bit syscall");
+	if (entry64[BOTH].flags & (ACTIVE | TO_BE_DEACTIVATED | EXPLICITLY_EXCLUDED) ||
+	    shm->nr_active_64bit_syscalls != 0)
+		BUG("tables biarch: -a 32 -c marked the 64-bit syscall");
+	if (syscall_nr_is_excluded(BOTH))
+		BUG("tables biarch: -a 32 -c excluded the 64-bit call");
+
+	reset(false, true);
+	toggle_syscall("both", true);
+	if (!(entry64[BOTH].flags & ACTIVE) || shm->nr_active_64bit_syscalls != 1)
+		BUG("tables biarch: -a 64 -c did not enable the 64-bit syscall");
+	if (entry32[BOTH].flags & (ACTIVE | TO_BE_DEACTIVATED | EXPLICITLY_EXCLUDED) ||
+	    shm->nr_active_32bit_syscalls != 0)
+		BUG("tables biarch: -a 64 -c marked the 32-bit syscall");
+
+	/* A name that says its width enables that one, whatever the run
+	 * selects. */
+	reset(true, true);
+	toggle_syscall("both@32", true);
+	if (!(entry32[BOTH].flags & ACTIVE))
+		BUG("tables biarch: -c name@32 did not enable the 32-bit syscall");
+	if (entry64[BOTH].flags & (ACTIVE | TO_BE_DEACTIVATED | EXPLICITLY_EXCLUDED) ||
+	    syscall_nr_is_excluded(BOTH))
+		BUG("tables biarch: -c name@32 marked the 64-bit syscall");
+
+	do_exclude_syscall = false;
+}
+
+/* -x marks both widths, selected or not: a raw syscall site issues the
+ * 64-bit call under `-a 32` too. */
+static void a_disable_excludes_both_widths_whatever_the_run_selects(void)
+{
+	do_exclude_syscall = true;
+
+	reset(true, false);
+	toggle_syscall("both", false);
+	if (!(entry64[BOTH].flags & EXPLICITLY_EXCLUDED) ||
+	    !syscall_nr_is_excluded(BOTH))
+		BUG("tables biarch: -a 32 -x did not exclude the 64-bit call");
+	if (!(entry32[BOTH].flags & EXPLICITLY_EXCLUDED))
+		BUG("tables biarch: -a 32 -x did not exclude the 32-bit syscall");
+
+	do_exclude_syscall = false;
+}
+
 void tables_biarch_self_check(void);
 void tables_biarch_self_check(void)
 {
 	a_group_is_set_up_from_whichever_width_holds_it();
+	an_enable_marks_nothing_in_the_width_it_leaves();
+	a_disable_excludes_both_widths_whatever_the_run_selects();
 	restore();
 }

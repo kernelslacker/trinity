@@ -94,6 +94,10 @@ static void toggle_syscall_biarch_n(int calln, const struct syscalltable *table,
 
 		validate_specific_syscall(table, calln);
 
+		/* An enable for a width the run does not select, or that the
+		 * name does not ask for, leaves the entry alone: it is no -x,
+		 * and no path activates a table that is not selected.  Only
+		 * a disable records anything on one. */
 		if ((state == true) && onlyflag && doflag) {
 			entry->flags |= ACTIVE;
 			/* `-c <syscall>` lands here from parse_args, before
@@ -104,7 +108,7 @@ static void toggle_syscall_biarch_n(int calln, const struct syscalltable *table,
 			 * activate inline. */
 			if (shm != NULL)
 				(*activate)(calln);
-		} else {
+		} else if (state == false) {
 			/* EXPLICITLY_EXCLUDED is the persistent record of "-x named this".
 			 * It must survive deactivate_disabled_syscalls_biarch() (which only
 			 * clears ACTIVE|TO_BE_DEACTIVATED) so syscall_nr_is_excluded() can
