@@ -3,7 +3,10 @@
  * op is a timed wait reaches the kernel with the short timeout utime is
  * clamped to, whichever futex words were picked and whatever op the
  * sanitiser built, never the address the generator drew, whose bytes the
- * kernel would take as a wait of any length.  A compat call reads the
+ * kernel would take as a wait of any length; an op the kernel reads an
+ * absolute time for gets that clock's now plus the clamp.  FUTEX_WAIT
+ * never carries FUTEX_CLOCK_REALTIME, which do_futex() refuses on it.  A
+ * compat call reads the
  * slot as its low 32 bits, and a time32 one the timeout as an
  * old_timespec32, so the clamp must sit below 4 GiB in that layout for
  * one, and so must the futex words, where a mapping there can hold them.
@@ -36,6 +39,8 @@
 #include "utils.h"		/* waitpid_eintr */
 
 extern struct childdata *fake_this_child;	/* fake_shm.c */
+extern bool (*fake_clock_read_hook)(clockid_t clk,
+				    struct timespec *ts);	/* fake_parent.c */
 extern unsigned long fake_heap_start, fake_heap_size;	/* fake_shm.c */
 
 /* futex on i386, which takes time32. */
@@ -222,19 +227,57 @@ static void nice_reset_by_what_was_set(void)
 	fake_get_objhead = NULL;
 }
 
+/* What the two clocks an absolute futex timeout is read on say, a few
+ * microseconds short of a second, so the clamp carries into tv_sec. */
+static const struct timespec realtime_now = { 1800000000, 999996000 };
+static const struct timespec monotonic_now = { 123456, 999999000 };
+
+static bool pinned_clocks(clockid_t clk, struct timespec *ts)
+{
+	if (clk == CLOCK_REALTIME)
+		*ts = realtime_now;
+	else if (clk == CLOCK_MONOTONIC)
+		*ts = monotonic_now;
+	else
+		return false;
+	return true;
+}
+
+/* Whether @ts lies no earlier than @now and no more than the clamp, a
+ * second and 5 ms, past it, a normalised timespec. */
+static bool deadline_within_clamp(const struct timespec *ts,
+				  const struct timespec *now)
+{
+	long long ns = (long long) (ts->tv_sec - now->tv_sec) * 1000000000LL +
+		       (ts->tv_nsec - now->tv_nsec);
+
+	return ts->tv_nsec >= 0 && ts->tv_nsec < 1000000000L &&
+	       ns >= 0 && ns <= 1005000000LL;
+}
+
 void futex_self_check(void);
 void futex_self_check(void)
 {
 	static const struct timespec drawn = { .tv_sec = LONG_MAX };
-	static const unsigned long rewritten_to[] = {
-		FUTEX_WAIT,
-		FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG | FUTEX_CLOCK_REALTIME,
-		FUTEX_LOCK_PI2,
+	/* The clock the kernel reads each op's timeout on, futex_init_timeout()
+	 * and do_futex(); none for FUTEX_WAIT's relative one. */
+	static const struct {
+		unsigned long op;
+		const struct timespec *clock;
+	} rewritten_to[] = {
+		{ FUTEX_WAIT, NULL },
+		{ FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG | FUTEX_CLOCK_REALTIME,
+		  &realtime_now },
+		{ FUTEX_WAIT_BITSET, &monotonic_now },
+		{ FUTEX_WAIT_REQUEUE_PI | FUTEX_CLOCK_REALTIME, &realtime_now },
+		{ FUTEX_LOCK_PI, &realtime_now },
+		{ FUTEX_LOCK_PI2, &monotonic_now },
+		{ FUTEX_LOCK_PI2 | FUTEX_CLOCK_REALTIME, &realtime_now },
 	};
 	static struct childdata compat;
 	struct syscallrecord rec, *crec = &compat.syscall;
+	unsigned int i, realtime_bitsets = 0;
 	bool armed = false;
-	unsigned int i;
 
 	/* The lock and mapping pools stay empty, as does the shared word
 	 * pool, so every branch of the sanitiser finds no futex word to
@@ -253,26 +296,47 @@ void futex_self_check(void)
 		ts = (const struct timespec *) rec.a4;
 		if (ts == &drawn || ts->tv_sec > 1 || ts->tv_nsec >= 5000000)
 			BUG("futex: a FUTEX_WAIT kept the timeout the generator drew");
+		if (rec.a2 & FUTEX_CLOCK_REALTIME)
+			BUG("futex: a FUTEX_WAIT took FUTEX_CLOCK_REALTIME, which do_futex() refuses");
 	}
+	for (i = 0; i < RUNS; i++) {
+		memset(&rec, 0, sizeof(rec));
+		rec.a2 = FUTEX_WAIT_BITSET;
+		syscall_futex.sanitise(&rec);
+		realtime_bitsets += (rec.a2 & FUTEX_CLOCK_REALTIME) != 0;
+	}
+	if (realtime_bitsets == 0)
+		BUG("futex: no FUTEX_WAIT_BITSET took FUTEX_CLOCK_REALTIME");
 
 	/* A WAKE the sanitiser built and a rewrite turned into a timed wait,
 	 * by the command whatever modifiers it carries, is clamped all the
-	 * same; one left a CMP_REQUEUE keeps its slot, nr_requeue to it. */
+	 * same, an absolute timeout on its own clock; one left a CMP_REQUEUE
+	 * keeps its slot, nr_requeue to it. */
+	fake_clock_read_hook = pinned_clocks;
 	for (i = 0; i < ARRAY_SIZE(rewritten_to); i++) {
 		const struct timespec *ts;
 
 		memset(&rec, 0, sizeof(rec));
 		rec.a2 = FUTEX_WAKE;
 		syscall_futex.sanitise(&rec);
-		rec.a2 = rewritten_to[i];
+		rec.a2 = rewritten_to[i].op;
 		rec.a4 = (unsigned long) &drawn;
 		if (validate_arg_coupling(&rec, &syscall_futex) != 0)
 			BUG("futex: a rewritten op was refused");
 
 		ts = (const struct timespec *) rec.a4;
-		if (ts == &drawn || ts->tv_sec > 1 || ts->tv_nsec >= 5000000)
+		if (ts == &drawn)
 			BUG("futex: a rewrite onto a timed wait kept the timeout the generator drew");
+		if (rewritten_to[i].clock == NULL ?
+		    ts->tv_sec > 1 || ts->tv_nsec >= 5000000 :
+		    !deadline_within_clamp(ts, rewritten_to[i].clock)) {
+			fprintf(stderr, "futex: op %#lx: timeout %ld.%09ld\n",
+				rewritten_to[i].op, (long) ts->tv_sec,
+				(long) ts->tv_nsec);
+			BUG("futex: a timed wait's deadline is not the clamp past its clock's now");
+		}
 	}
+	fake_clock_read_hook = NULL;
 	memset(&rec, 0, sizeof(rec));
 	rec.a2 = FUTEX_WAKE;
 	syscall_futex.sanitise(&rec);

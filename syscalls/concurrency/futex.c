@@ -6,6 +6,7 @@
 #include <sys/time.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 #include <inttypes.h>
 #include "futex.h"
@@ -403,9 +404,10 @@ static void sanitise_futex(struct syscallrecord *rec)
 	}
 
 out_setclock:
+	/* do_futex() takes FUTEX_CLOCK_REALTIME with WAIT_BITSET,
+	 * WAIT_REQUEUE_PI and LOCK_PI2 alone, and refuses it on FUTEX_WAIT
+	 * with -ENOSYS. */
 	switch (rec->a2) {
-	case FUTEX_WAIT:
-	case FUTEX_WAIT_PRIVATE:
 	case FUTEX_WAIT_BITSET:
 	case FUTEX_WAIT_BITSET_PRIVATE:
 	case FUTEX_WAIT_REQUEUE_PI:
@@ -463,23 +465,37 @@ out_setclock:
  * tv_sec is treated as a time_t and is >2^31 about half the time, parking
  * the child in FUTEX_WAIT past the in-child alarm(1) dodges (alarm-syscall
  * race, rt-mutex PI paths, transient D-state) until the parent's 30s
- * SIGKILL.  So a call whose final op is one of them gets a relative
- * timespec of at most a second and 5 ms instead.  The final op, not the
- * one the sanitiser built: chain substitution or a RedQueen pin can
+ * SIGKILL.  So a call whose final op is one of them gets a timeout at
+ * most a second and 5 ms out instead.  futex_init_timeout() reads only
+ * FUTEX_WAIT's as relative: the others take an absolute time, FUTEX_LOCK_PI
+ * on CLOCK_REALTIME, the rest on CLOCK_REALTIME under FUTEX_CLOCK_REALTIME
+ * and on CLOCK_MONOTONIC otherwise, so the delta goes on that clock's now;
+ * a deadline near boot or in 1970 times out at once and leaves no waiter
+ * queued for a wake, a requeue or a PI boost to find.  The final op, not
+ * the one the sanitiser built: chain substitution or a RedQueen pin can
  * rewrite a2 after it, and the commonest substitute, 0, is FUTEX_WAIT.
  */
 static int vet_final_futex(struct syscallrecord *rec,
 			   const struct syscallentry *entry __unused__)
 {
 	static __thread struct timespec utime_clamp;
-	struct timespec *utime;
+	struct timespec *utime, now;
+	clockid_t clock = CLOCK_MONOTONIC;
+	int op = (int) rec->a2;
+	bool absolute = true;
 
-	switch ((int) rec->a2 & FUTEX_OP_CMD_MASK) {
+	switch (op & FUTEX_OP_CMD_MASK) {
 	case FUTEX_WAIT:
+		absolute = false;
+		break;
+	case FUTEX_LOCK_PI:
+		clock = CLOCK_REALTIME;
+		break;
 	case FUTEX_WAIT_BITSET:
 	case FUTEX_WAIT_REQUEUE_PI:
-	case FUTEX_LOCK_PI:
 	case FUTEX_LOCK_PI2:
+		if (op & FUTEX_CLOCK_REALTIME)
+			clock = CLOCK_REALTIME;
 		break;
 	default:
 		return 0;
@@ -495,6 +511,14 @@ static int vet_final_futex(struct syscallrecord *rec,
 		utime = &utime_clamp;
 	utime->tv_sec = rnd_modulo_u32(2);
 	utime->tv_nsec = rnd_modulo_u32(5 * 1000 * 1000);
+	if (absolute && clock_gettime(clock, &now) == 0) {
+		utime->tv_sec += now.tv_sec;
+		utime->tv_nsec += now.tv_nsec;
+		if (utime->tv_nsec >= 1000000000L) {
+			utime->tv_sec++;
+			utime->tv_nsec -= 1000000000L;
+		}
+	}
 	time_struct_for_abi(rec, utime, 1);
 	rec->a4 = (unsigned long) utime;
 	return 0;
