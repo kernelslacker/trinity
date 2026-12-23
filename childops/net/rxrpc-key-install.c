@@ -1,9 +1,10 @@
 /*
  * rxrpc_key_install -- fuzz the net/rxrpc/key.c token parsers
  * (rxrpc_preparse() and the rxrpc_s server-key path) through add_key(2); no
- * socket setup is needed.  Keys land on KEY_SPEC_THREAD_KEYRING, so thread
- * exit reaps them, and a small ring of live serials is revoked or unlinked
- * to drive rxrpc_destroy{,_s}.  -EDQUOT (keys.maxkeys) is expected.
+ * socket setup is needed.  Keys land in a keyring of the op's own, made in
+ * KEY_SPEC_THREAD_KEYRING, which every return empties and drops, and a small
+ * ring of live serials is revoked or unlinked to drive rxrpc_destroy{,_s}.
+ * -EDQUOT (keys.maxkeys) is expected.
  */
 
 #include <errno.h>
@@ -65,6 +66,18 @@ _Static_assert(sizeof(struct rxrpc_key_data_v1) == 20,
  * without burning a syscall. */
 static bool unsupported_rxrpc_key_install;
 static bool probe_done;
+
+/*
+ * The keyring the op's keys go into.  The key quota (key_quota_maxkeys,
+ * 200, and key_quota_maxbytes, 20000, in security/keys/key.c) is per uid,
+ * shared by every child of one, and an XDR token charges its length and the
+ * parsed token on top of it; a key left in the thread keyring for the life
+ * of the child is quota the whole fleet has not got.  A ring slot written
+ * over loses its key, and a REVOKE leaves one linked until the key GC takes
+ * it, key_gc_delay later, so the ring alone does not bound them.  The op
+ * empties this keyring and unlinks it on every way out instead.
+ */
+static int32_t op_keyring;
 
 enum rxrpc_key_arm {
 	ARM_NULL = 0,
@@ -139,8 +152,7 @@ static void probe_rxrpc_key_supported(unsigned long *direct_calls)
 
 	(*direct_calls)++;
 	rc = trinity_raw_syscall(__NR_add_key, "rxrpc", "trinity-rxrpc-probe",
-		     NULL, (size_t) 0,
-		     (unsigned long) KEY_SPEC_THREAD_KEYRING);
+		     NULL, (size_t) 0, (unsigned long) op_keyring);
 	if (rc < 0 && errno_is_unsupported(errno)) {
 		unsupported_rxrpc_key_install = true;
 		__atomic_add_fetch(&shm->stats.rxrpc_key_install.unsupported,
@@ -148,6 +160,42 @@ static void probe_rxrpc_key_supported(unsigned long *direct_calls)
 		outputerr("rxrpc_key_install: add_key(rxrpc) probe failed: %s -- latching unsupported_rxrpc_key_install\n",
 			  strerror(errno));
 	}
+}
+
+/* Make the op's keyring; op_keyring stays 0 when the kernel will not. */
+static void make_op_keyring(unsigned long *direct_calls)
+{
+	char desc[64];
+	long rc;
+
+	snprintf(desc, sizeof(desc), "trinity-rxrpc-ring-%u",
+		 (unsigned int) mypid());
+	(*direct_calls)++;
+	rc = trinity_raw_syscall(__NR_add_key, "keyring", desc, NULL, (size_t) 0,
+				 (unsigned long) KEY_SPEC_THREAD_KEYRING);
+	if (rc < 0) {
+		if (errno == EDQUOT)
+			__atomic_add_fetch(&shm->stats.rxrpc_key_install.quota_hits,
+					   1, __ATOMIC_RELAXED);
+		return;
+	}
+	op_keyring = (int32_t) rc;
+}
+
+/* Drop every key the op made: clear the keyring, which releases their
+ * quota, then unlink it from the thread keyring, which releases its own. */
+static void drop_op_keyring(unsigned long *direct_calls)
+{
+	if (op_keyring == 0)
+		return;
+	*direct_calls += 2;
+	(void) trinity_raw_syscall(__NR_keyctl, (unsigned long) KEYCTL_CLEAR,
+				   (unsigned long) op_keyring, 0UL, 0UL, 0UL);
+	(void) trinity_raw_syscall(__NR_keyctl, (unsigned long) KEYCTL_UNLINK,
+				   (unsigned long) op_keyring,
+				   (unsigned long) KEY_SPEC_THREAD_KEYRING,
+				   0UL, 0UL);
+	op_keyring = 0;
 }
 
 /* Append n bytes of random padding to the end of a buffer at offset *off,
@@ -263,7 +311,7 @@ static void build_xdr_rxgk_inner(unsigned char *buf, size_t *off,
 }
 
 /*
- * Issue add_key("rxrpc", desc, payload, paylen, KEY_SPEC_THREAD_KEYRING).
+ * Issue add_key("rxrpc", desc, payload, paylen, op_keyring).
  * Returns the new serial on success, 0 on failure (and bumps stats).
  */
 static int32_t do_add_rxrpc(const char *desc,
@@ -276,7 +324,7 @@ static int32_t do_add_rxrpc(const char *desc,
 			   1, __ATOMIC_RELAXED);
 	(*direct_calls)++;
 	rc = trinity_cmp_syscall(__NR_add_key, "rxrpc", desc, payload, paylen,
-		     (unsigned long) KEY_SPEC_THREAD_KEYRING);
+		     (unsigned long) op_keyring);
 	if (rc < 0) {
 		if (errno == EDQUOT)
 			__atomic_add_fetch(&shm->stats.rxrpc_key_install.quota_hits,
@@ -309,7 +357,7 @@ static int32_t do_add_rxrpc_s(const char *desc,
 			   1, __ATOMIC_RELAXED);
 	(*direct_calls)++;
 	rc = trinity_cmp_syscall(__NR_add_key, "rxrpc_s", desc, payload, paylen,
-		     (unsigned long) KEY_SPEC_THREAD_KEYRING);
+		     (unsigned long) op_keyring);
 	if (rc < 0) {
 		if (errno == EDQUOT)
 			__atomic_add_fetch(&shm->stats.rxrpc_key_install.quota_hits,
@@ -754,14 +802,20 @@ static void teardown_one(int32_t *ring, unsigned long *direct_calls)
 		if (rc == 0)
 			__atomic_add_fetch(&shm->stats.rxrpc_key_install.revokes,
 					   1, __ATOMIC_RELAXED);
-		/* Revoked keys still occupy the serial; let it age out
-		 * naturally so subsequent picks land on a -EKEYREVOKED
-		 * read path too. */
+		/* A revoked key stays linked, charged to the quota and
+		 * undestroyed, until the key GC drops it, key_gc_delay
+		 * (300 s) later; an invalidated one is unlinked by the GC
+		 * at once, and rxrpc_destroy() runs. */
+		(*direct_calls)++;
+		(void) trinity_cmp_syscall(__NR_keyctl,
+			     (unsigned long) KEYCTL_INVALIDATE,
+			     (unsigned long) serial, 0UL, 0UL, 0UL);
+		ring_drop(ring, serial);
 	} else {
 		(*direct_calls)++;
 		rc = trinity_cmp_syscall(__NR_keyctl, (unsigned long) KEYCTL_UNLINK,
 			     (unsigned long) serial,
-			     (unsigned long) KEY_SPEC_THREAD_KEYRING,
+			     (unsigned long) op_keyring,
 			     0UL, 0UL);
 		if (rc == 0) {
 			__atomic_add_fetch(&shm->stats.rxrpc_key_install.revokes,
@@ -791,16 +845,15 @@ bool rxrpc_key_install(struct childdata *child)
 	const enum child_op_type op = child->op_type;
 	const bool valid_op = ((int) op >= 0 && op < NR_CHILD_OP_TYPES);
 
-	probe_rxrpc_key_supported(&direct_calls);
-	if (unsupported_rxrpc_key_install) {
-		if (valid_op) {
-			__atomic_store_n(&shm->stats.childop.latch_reason[op],
-					 CHILDOP_LATCH_UNSUPPORTED,
-					 __ATOMIC_RELAXED);
-			childop_direct_syscalls_add(op, direct_calls);
-		}
-		return true;
+	/* A kernel that cannot make the keyring has no quota left to fuzz
+	 * with, and nothing is added without one. */
+	if (!unsupported_rxrpc_key_install) {
+		make_op_keyring(&direct_calls);
+		if (op_keyring != 0)
+			probe_rxrpc_key_supported(&direct_calls);
 	}
+	if (unsupported_rxrpc_key_install || op_keyring == 0)
+		goto out;
 
 	if (valid_op)
 		__atomic_add_fetch(&shm->stats.childop.setup_accepted[op],
@@ -850,21 +903,19 @@ bool rxrpc_key_install(struct childdata *child)
 		if ((iter & 3) == 3)
 			teardown_one(live, &direct_calls);
 
-		if (unsupported_rxrpc_key_install) {
-			if (valid_op) {
-				__atomic_store_n(&shm->stats.childop.latch_reason[op],
-						 CHILDOP_LATCH_UNSUPPORTED,
-						 __ATOMIC_RELAXED);
-				childop_direct_syscalls_add(op, direct_calls);
-			}
-			return true;
-		}
-		if (budget_elapsed_ns(&start, BUDGET_NS))
+		if (unsupported_rxrpc_key_install ||
+		    budget_elapsed_ns(&start, BUDGET_NS))
 			break;
 	}
 
-	if (valid_op)
+out:
+	drop_op_keyring(&direct_calls);
+	if (valid_op) {
+		if (unsupported_rxrpc_key_install)
+			__atomic_store_n(&shm->stats.childop.latch_reason[op],
+					 CHILDOP_LATCH_UNSUPPORTED,
+					 __ATOMIC_RELAXED);
 		childop_direct_syscalls_add(op, direct_calls);
-
+	}
 	return true;
 }
