@@ -8,6 +8,7 @@
 #include <string.h>
 #include <sys/sysmacros.h>
 #include <sys/types.h>
+#include <linux/major.h>
 #include "files.h"
 #include "trinity.h"
 
@@ -141,8 +142,36 @@ bool parse_devices(void)
 	return success;
 }
 
+/*
+ * /proc/devices lists the regions registered under one major without their
+ * minors, and the tty majors hold several: major 4 is "/dev/vc/0" (4:0),
+ * "tty" (4:1 to 4:63) and "ttyS" (4:64 up), major 5 "/dev/tty", "/dev/console"
+ * and "/dev/ptmx" (5:0, 5:1 and 5:2).  Naming a node after the first of
+ * its major's lines would call every virtual console, serial port and ptmx
+ * master "/dev/vc/0" or "/dev/tty", and none of them would match the name
+ * the vt group lists.  These are the names the tty layer registers each
+ * region under (drivers/tty/vt/vt.c, tty_io.c, pty.c and serial/8250), minus
+ * the "/dev/" four of them carry.
+ */
+static const char *tty_region_name(int major, int minor)
+{
+	if (major == TTY_MAJOR) {
+		if (minor == 0)
+			return "vc/0";
+		return minor < 64 ? "tty" : "ttyS";
+	} else if (major == TTYAUX_MAJOR) {
+		switch (minor) {
+		case 0: return "tty";
+		case 1: return "console";
+		case 2: return "ptmx";
+		}
+	}
+	return NULL;
+}
+
 const char *map_dev(dev_t st_rdev, mode_t st_mode)
 {
+	const char *name;
 	int major, minor;
 	size_t i;
 
@@ -150,6 +179,9 @@ const char *map_dev(dev_t st_rdev, mode_t st_mode)
 	minor = minor(st_rdev);
 
 	if (S_ISCHR(st_mode)) {
+		name = tty_region_name(major, minor);
+		if (name != NULL)
+			return name;
 		for (i = 0; i < chrdevs; ++i) {
 			if (char_devs[i].major == major) {
 				if (strcmp(char_devs[i].name, "misc") == 0) {

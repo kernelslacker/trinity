@@ -5,7 +5,8 @@
  * node a name alone claims would never reach its group if the name were
  * tried only when no fd_test claimed the fd; it is a candidate beside the
  * rest, once, and a group an fd_test has claimed is not listed again.
- * /dev/null stands in for the node: its major is the kernel's "mem".
+ * /dev/null stands in for the node: its major is the kernel's "mem".  The
+ * tty nodes come last, by the names map_dev() gives their majors.
  */
 
 #include <fcntl.h>
@@ -17,6 +18,7 @@
 #include <unistd.h>
 
 #include "debug.h"		/* BUG */
+#include "fake_ioctls.h"	/* fake_ioctl_group */
 #include "files.h"		/* parse_devices */
 #include "ioctls.h"		/* struct ioctl_group */
 #include "utils-macros.h"	/* ARRAY_SIZE */
@@ -104,6 +106,44 @@ static void expect(const char *what, unsigned int got, unsigned int want,
 	BUG("ioctl claim: the wrong groups claimed the fd");
 }
 
+/*
+ * /proc/devices lists the regions of majors 4 and 5 without their minors, so
+ * map_dev() names a virtual console, a serial port, /dev/tty and the ptmx
+ * master by minor, and the vt group lists those names: a node of any of them
+ * reaches the group without the random group draw.
+ */
+static void tty_nodes_reach_the_vt_group(void)
+{
+	static const struct {
+		unsigned int major, minor;
+		const char *what;
+	} nodes[] = {
+		{ 4, 1, "a virtual console" },
+		{ 4, 63, "the last virtual console" },
+		{ 4, 64, "a serial port" },
+		{ 5, 0, "/dev/tty" },
+		{ 5, 2, "the ptmx master" },
+	};
+	const struct ioctl_group *vt = fake_ioctl_group("vt");
+	size_t i;
+
+	if (vt == NULL)
+		BUG("ioctl claim: the vt group is not linked");
+	for (i = 0; i < ARRAY_SIZE(nodes); i++) {
+		struct stat st = {
+			.st_mode = S_IFCHR | 0600,
+			.st_rdev = makedev(nodes[i].major, nodes[i].minor),
+		};
+		int matches[IOCTL_GROUPS_MAX];
+
+		if (ioctl_group_claims(&vt, 1, -1, &st, matches) != 1) {
+			fprintf(stderr, "ioctl claim: %s (%u:%u) is not claimed by vt\n",
+				nodes[i].what, nodes[i].major, nodes[i].minor);
+			BUG("ioctl claim: a tty node does not reach the vt group");
+		}
+	}
+}
+
 void ioctl_claim_self_check(void);
 void ioctl_claim_self_check(void)
 {
@@ -115,6 +155,8 @@ void ioctl_claim_self_check(void)
 	const struct ioctl_group *const nothing[] = { &other_name, &refuses };
 	unsigned int n, mask;
 	int node, file;
+
+	tty_nodes_reach_the_vt_group();
 
 	/* The names are the host's: /proc/devices names major 1 "mem". */
 	if (map_dev(makedev(1, 3), S_IFCHR) == NULL)
