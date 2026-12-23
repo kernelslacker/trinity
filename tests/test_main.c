@@ -138,6 +138,7 @@ void canary_path_self_check(void);
 void testfile_pool_self_check(void);
 void planted_name_self_check(void);
 void scratch_block_self_check(void);
+void ioctl_hw_claim_self_check(void);
 void writer_watch_self_check(void);
 void sentinel_self_check(void);
 void perf_attr_self_check(void);
@@ -884,6 +885,11 @@ int main(int argc, char **argv)
 	printf("  scratch_block_self_check ... ");
 	fflush(stdout);
 	scratch_block_self_check();
+	printf("OK\n");
+
+	printf("  ioctl_hw_claim_self_check ... ");
+	fflush(stdout);
+	ioctl_hw_claim_self_check();
 	printf("OK\n");
 
 	printf("  writer_watch_self_check ... ");

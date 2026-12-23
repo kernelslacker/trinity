@@ -1,8 +1,9 @@
 /* /dev/gpiochipN GPIO character device ioctl fuzzing: the v2 line API plus
  * the deprecated v1 handle/event API.
  *
- * Gated by fd_test on /dev/gpiochip* — driving these blind on
- * board-management hosts is a brick risk.
+ * Claimed by fd_test for a /dev/gpiochip* node only when a simulator made the
+ * chip, or under --dangerous — driving a real chip blind on a
+ * board-management host is a brick risk.
  */
 
 #include <linux/gpio.h>
@@ -14,6 +15,7 @@
 #include <sys/stat.h>
 
 #include "ioctls.h"
+#include "params.h"
 #include "random.h"
 #include "rnd.h"
 #include "sanitise.h"
@@ -68,6 +70,33 @@ IOCTL_SIZE_ASSERT(GPIOHANDLE_SET_CONFIG_IOCTL, struct gpiohandle_config);
 #define GPIOHANDLE_VALID_FLAGS_MASK	0xffUL		/* bits 0..7  */
 #define GPIOEVENT_VALID_FLAGS_MASK	0x3UL		/* bits 0..1  */
 
+/*
+ * A line request on a real chip takes free lines there and drives them as
+ * outputs, with random values, until the child dies, and no capability
+ * stands in the way: gpio_ioctl() checks none, and a root run's /dev pool
+ * hands every child the fd it opened as root.  So the group takes only a
+ * chip a simulator made, whose lines are wired to nothing, and under
+ * --dangerous any.  The simulators say so in the label
+ * GPIO_GET_CHIPINFO_IOCTL reports: gpio-sim's is "<platform device>:<node>"
+ * with the device named gpio-sim.<id>, unless a configfs label overrides
+ * it, and gpio-mockup's is "gpio-mockup-<letter>".
+ */
+bool gpio_chip_may_be_driven(int fd);
+bool gpio_chip_may_be_driven(int fd)
+{
+	struct gpiochip_info info;
+
+	if (dangerous)
+		return true;
+
+	memset(&info, 0, sizeof(info));
+	if (ioctl(fd, GPIO_GET_CHIPINFO_IOCTL, &info) != 0)
+		return false;
+
+	return strncmp(info.label, "gpio-sim.", 9) == 0 ||
+	       strncmp(info.label, "gpio-mockup-", 12) == 0;
+}
+
 static int gpio_fd_test(int fd, const struct stat *st)
 {
 	char path[64];
@@ -85,7 +114,7 @@ static int gpio_fd_test(int fd, const struct stat *st)
 
 	if (strncmp(target, "/dev/gpiochip", 13) != 0)
 		return -1;
-	return 0;
+	return gpio_chip_may_be_driven(fd) ? 0 : -1;
 }
 
 /*

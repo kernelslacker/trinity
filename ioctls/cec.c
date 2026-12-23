@@ -3,8 +3,11 @@
 #include <linux/ioctl.h>
 #include <linux/cec.h>
 #include <string.h>
+#include <sys/stat.h>
 
+#include "files.h"
 #include "ioctls.h"
+#include "params.h"
 #include "random.h"
 #include "rnd.h"
 #include "sanitise.h"
@@ -51,8 +54,9 @@ IOCTL_SIZE_ASSERT(CEC_ADAP_G_CONNECTOR_INFO, struct cec_connector_info);
  * That string appears in /proc/devices for any host with CONFIG_CEC_CORE
  * built in and a CEC adapter present (HDMI capture cards, SoC HDMI
  * outputs, USB CEC dongles like Pulse-Eight).  Hosts with no adapter
- * never allocate the region and find_ioctl_group() finds no match -- the
- * group simply sees no fds, no fd_test gating required.
+ * never allocate the region and the group sees no fds.  cec_fd_test()
+ * claims a node of that major only for a virtual adapter, or under
+ * --dangerous (cec_adapter_may_be_driven() below).
  *
  * Brick risk: CEC_TRANSMIT puts an arbitrary CEC message onto the
  * physical HDMI bus.  With msg.msg[] left random, the fuzzer would
@@ -150,6 +154,48 @@ static const __u32 cec_follower_modes[] = {
 	CEC_MODE_MONITOR,
 	CEC_MODE_MONITOR_ALL,
 };
+
+/*
+ * S_PHYS_ADDR and S_LOG_ADDRS check only what the adapter can do
+ * (cec_adap_s_phys_addr() and cec_adap_s_log_addrs() in cec-api.c), not who
+ * asks, and CEC_TRANSMIT puts a message on the HDMI bus: on a real adapter
+ * that sets a random physical address, unconfigures the adapter and talks
+ * to whatever is on the cable.  So the group takes only the adapters whose
+ * parent driver, which CEC_ADAP_G_CAPS reports, is vivid's virtual one, and
+ * under --dangerous any.  cec-gpio is no exception: it bit-bangs a GPIO pin
+ * wired to a real CEC line.
+ */
+bool cec_adapter_may_be_driven(int fd);
+bool cec_adapter_may_be_driven(int fd)
+{
+#ifdef CEC_ADAP_G_CAPS
+	struct cec_caps caps;
+
+	if (dangerous)
+		return true;
+
+	memset(&caps, 0, sizeof(caps));
+	if (ioctl(fd, CEC_ADAP_G_CAPS, &caps) != 0)
+		return false;
+
+	return strcmp(caps.driver, "vivid") == 0;
+#else
+	(void) fd;
+	return dangerous;
+#endif
+}
+
+static int cec_fd_test(int fd, const struct stat *st)
+{
+	const char *dev;
+
+	if (!S_ISCHR(st->st_mode))
+		return -1;
+	dev = map_dev(st->st_rdev, st->st_mode);
+	if (dev == NULL || strcmp(dev, "cec") != 0)
+		return -1;
+	return cec_adapter_may_be_driven(fd) ? 0 : -1;
+}
 
 static void sanitise_cec_msg(struct syscallrecord *rec)
 {
@@ -380,15 +426,10 @@ static const struct ioctl cec_ioctls[] = {
 #endif
 };
 
-static const char *const cec_devs[] = {
-	"cec",
-};
-
 static const struct ioctl_group cec_grp = {
 	.name = "cec",
 	.devtype = DEV_CHAR,
-	.devs = cec_devs,
-	.devs_cnt = ARRAY_SIZE(cec_devs),
+	.fd_test = cec_fd_test,
 	.sanitise = cec_sanitise,
 	.cmd_held = true,
 	.ioctls = cec_ioctls,

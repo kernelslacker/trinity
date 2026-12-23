@@ -1153,6 +1153,13 @@ FAKE_SRCS	+= vt_ioctl_test.c
 # final call carries.
 PARENT_SRCS	+= $(TOP)/ioctls/gpio.c
 
+# ioctls/cec.c brings the cec group, which registers itself at load time;
+# ioctl_hw_claim_test.c holds the chips the gpio group above takes, and the
+# adapters this one does, to the ones a simulator made, with the kernel's
+# answers handed through the ioctl() stand-in.
+PARENT_SRCS	+= $(TOP)/ioctls/cec.c
+FAKE_SRCS	+= ioctl_hw_claim_test.c
+
 # syscalls/sched/sched_setattr.c brings syscall_sched_setattr, whose
 # utilization clamps sched_setattr_test.c holds to what uclamp_validate()
 # takes.
