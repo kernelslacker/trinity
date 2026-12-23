@@ -89,9 +89,9 @@ const char *canary_crash_sig_render(enum child_op_type op, char *buf,
 #define BASE	1000UL
 
 /* How far each counter moved over the window.  kcov_base is where the
- * per-op bracket counters stood at the open; the refusal that names a
- * demote reads their lifetime totals, so a case that needs none keeps
- * kcov_base at 0. */
+ * per-op bracket counters stood at the open: every verdict reads the
+ * window's deltas, so refusals counted before the open explain
+ * nothing. */
 struct window {
 	unsigned long invocations, setup_ok, clean, noisy, wedges, wall_ns;
 	unsigned int crashes, prior_demotions, retries;
@@ -132,6 +132,7 @@ static void stage_window(const struct window *w)
 	s->window_start_kcov_op_attempts = kb;
 	s->window_start_kcov_op_skipped_cmp = kb;
 	s->window_start_kcov_op_skipped_nested = kb;
+	s->window_start_kcov_op_skipped_inactive = kb;
 	s->window_start_kcov_op_skipped_sample = kb;
 
 	c->invocations[OP] = BASE + w->invocations;
@@ -154,7 +155,7 @@ static void stage_window(const struct window *w)
 	kcov_shm->childop_kcov.childop_kcov_op_skipped_sample[OP] =
 		kb + w->skipped_sample;
 	kcov_shm->childop_kcov.childop_kcov_op_skipped_inactive[OP] =
-		w->skipped_inactive;
+		kb + w->skipped_inactive;
 
 	fake_outer_bracket = !w->no_outer_bracket;
 	fake_judge = w->counter_judged ? CHILDOP_JUDGE_COUNTERS
@@ -267,20 +268,43 @@ static void check_pc_trial_retry(void)
 
 /* A dry window that still saw noisy edges is demoted under the bracket
  * refusal that hid its clean ones, inactive before CMP mode before
- * nested; one with no noisy edges really was dry. */
+ * nested, when the refusals took every attempt the sampler let through.
+ * One with no noisy edges really was dry, and so was one whose
+ * brackets opened, or whose refusals came before it opened. */
 static void check_demote_reasons(void)
 {
-	CLOSE(.invocations = 500, .noisy = 7, .skipped_inactive = 1,
-	      .skipped_cmp = 1, .skipped_nested = 1);
-	CANARY_CHECK(logged("demoted (reason: kcov_bracket_inactive;"));
-	CLOSE(.invocations = 500, .noisy = 7, .skipped_cmp = 1,
+	CLOSE(.invocations = 500, .noisy = 7, .attempts = 7,
+	      .skipped_sample = 4, .skipped_inactive = 1, .skipped_cmp = 1,
 	      .skipped_nested = 1);
+	CANARY_CHECK(logged("demoted (reason: kcov_bracket_inactive;"));
+	CLOSE(.invocations = 500, .noisy = 7, .attempts = 2,
+	      .skipped_cmp = 1, .skipped_nested = 1);
 	CANARY_CHECK(logged("demoted (reason: kcov_mode_cmp;"));
-	CLOSE(.invocations = 500, .noisy = 7, .skipped_nested = 1);
+	CLOSE(.invocations = 500, .noisy = 7, .attempts = 1,
+	      .skipped_nested = 1);
 	CANARY_CHECK(logged("demoted (reason: kcov_bracket_nested;"));
 	CLOSE(.invocations = 500, .noisy = 7);
 	CANARY_CHECK(logged("demoted (reason: zero_edges;"));
-	CLOSE(.invocations = 500, .skipped_cmp = 1);
+	CLOSE(.invocations = 500, .attempts = 2, .skipped_cmp = 1,
+	      .skipped_nested = 1);
+	CANARY_CHECK(logged("demoted (reason: zero_edges;"));
+	CLOSE(.invocations = 500, .noisy = 7, .attempts = 10,
+	      .skipped_cmp = 3, .skipped_nested = 1);
+	CANARY_CHECK(logged("demoted (reason: zero_edges;"));
+	CLOSE(.invocations = 500, .noisy = 7, .kcov_base = BASE,
+	      .attempts = 10);
+	CANARY_CHECK(logged("demoted (reason: zero_edges;"));
+
+	/* The open snapshots the inactive arm with the rest, so the
+	 * refusals a window opens on are not taken for its own. */
+	stage_window(&(struct window){ .invocations = 0 });
+	kcov_shm->childop_kcov.childop_kcov_op_skipped_inactive[OP] = BASE;
+	enter_canarying(OP);
+	shm->stats.childop.invocations[OP] += 500;
+	shm->stats.childop.edges_discovered[OP] += 7;
+	kcov_shm->childop_kcov.childop_kcov_op_attempts[OP] += 10;
+	fake_output_log[0] = '\0';
+	close_window_and_decide(OP);
 	CANARY_CHECK(logged("demoted (reason: zero_edges;"));
 }
 
@@ -315,14 +339,23 @@ static void check_shadow(void)
 		     c->would_demote[OP] == 1);
 
 	/* Noisy edges alone would promote, though the live verdict demotes;
-	 * with a bracket refusal on record they say nothing either way. */
+	 * with every eligible bracket of the window refused they say
+	 * nothing either way.  A bracket that opened, or a refusal from
+	 * before the window, leaves them promoting. */
 	CLOSE(.noisy = 7);
 	CANARY_CHECK(logged("recommended_state=PROMOTED_INTERFERENCE") &&
 		     c->would_promote[OP] == 1 &&
 		     canary_ops[OP].state == CANARY_STATE_DEMOTED);
-	CLOSE(.noisy = 7, .skipped_cmp = 1);
+	CLOSE(.noisy = 7, .attempts = 2, .skipped_cmp = 1,
+	      .skipped_nested = 1);
 	CANARY_CHECK(logged("recommended_state=UNATTRIBUTED_EDGES") &&
 		     c->would_promote[OP] == 0 && c->would_demote[OP] == 0);
+	CLOSE(.noisy = 7, .attempts = 10, .skipped_cmp = 9);
+	CANARY_CHECK(logged("recommended_state=PROMOTED_INTERFERENCE") &&
+		     c->would_promote[OP] == 1);
+	CLOSE(.noisy = 7, .kcov_base = BASE, .attempts = 10);
+	CANARY_CHECK(logged("recommended_state=PROMOTED_INTERFERENCE") &&
+		     c->would_promote[OP] == 1);
 }
 
 /* ---------- The counter judge ----------------------------------------- */

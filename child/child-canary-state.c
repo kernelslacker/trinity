@@ -140,32 +140,82 @@ bool canary_op_setup_broken[NR_CHILD_OP_TYPES];
  * Helpers.
  * -------------------------------------------------------------------- */
 
+/* A window delta of a shm counter a wild store can scribble, clamped
+ * so the judge's cross-multiplications and the refusal sum below
+ * cannot wrap. */
+static unsigned long counter_delta(unsigned long now, unsigned long start)
+{
+	unsigned long delta = now > start ? now - start : 0;
+
+	return delta > 100000000UL ? 100000000UL : delta;
+}
+
+/* How far the op's outer-bracket counters (kcov_shm->childop_kcov.
+ * childop_kcov_op_*[op]) moved over the window.  eligible is the
+ * attempts the 1-of-N sampler let through to kcov_bracket_begin(). */
+struct bracket_window {
+	unsigned long attempts;
+	unsigned long skipped_inactive;
+	unsigned long skipped_cmp;
+	unsigned long skipped_nested;
+	unsigned long skipped_sample;
+	unsigned long eligible;
+};
+
+static void bracket_window_deltas(enum child_op_type op,
+				  struct bracket_window *b)
+{
+	const struct canary_op_state *s = &canary_ops[op];
+	const struct kcov_childop_kcov *k;
+
+	memset(b, 0, sizeof(*b));
+	if (kcov_shm == NULL || (unsigned int)op >= KCOV_CHILDOP_NR_MAX)
+		return;
+	k = &kcov_shm->childop_kcov;
+	b->attempts = counter_delta(
+		__atomic_load_n(&k->childop_kcov_op_attempts[op], __ATOMIC_RELAXED),
+		s->window_start_kcov_op_attempts);
+	b->skipped_inactive = counter_delta(
+		__atomic_load_n(&k->childop_kcov_op_skipped_inactive[op], __ATOMIC_RELAXED),
+		s->window_start_kcov_op_skipped_inactive);
+	b->skipped_cmp = counter_delta(
+		__atomic_load_n(&k->childop_kcov_op_skipped_cmp[op], __ATOMIC_RELAXED),
+		s->window_start_kcov_op_skipped_cmp);
+	b->skipped_nested = counter_delta(
+		__atomic_load_n(&k->childop_kcov_op_skipped_nested[op], __ATOMIC_RELAXED),
+		s->window_start_kcov_op_skipped_nested);
+	b->skipped_sample = counter_delta(
+		__atomic_load_n(&k->childop_kcov_op_skipped_sample[op], __ATOMIC_RELAXED),
+		s->window_start_kcov_op_skipped_sample);
+	b->eligible = (b->attempts > b->skipped_sample)
+		? (b->attempts - b->skipped_sample) : 0;
+}
+
 /* Returns a short static string naming the kcov_bracket_begin() reject
- * arm this op has hit at least once, or NULL if no skip reason applies.
+ * arm that refused the window's sampler-eligible attempts, or NULL if
+ * one of them opened a bracket or none was made.
  *
  * Priority order mirrors the decision tree in kcov_bracket_begin()
- * (kcov/enable.c): inactive > cmp-mode > nested.  The check is
- * intentionally "any skip > 0" rather than "all attempts skipped"
- * because the confound the caller is guarding against is "the outer
- * bracket cannot see this op's clean edges at all" -- for a
- * KCOV_MODE_CMP child that is true for every single dispatch, and one
- * observation is enough to explain a childop_edges_clean[op] == 0
- * window.  Consumers gate on this AFTER already confirming clean==0
- * so the combined test remains conservative. */
-static const char *op_kcov_skip_reason(enum child_op_type op)
+ * (kcov/enable.c): inactive > cmp-mode > nested.  The confound the
+ * caller is guarding against is "the outer bracket could not see this
+ * window's clean edges at all", which holds only when every eligible
+ * attempt was refused: a bracket that opened could have seen them,
+ * and a refusal counted before the window opened -- one CMP-mode child
+ * ever running the op -- says nothing about this one.  The refusals
+ * are loaded after the attempts, so a sibling's attempt landing
+ * between the loads can only make them read as more, never fewer.
+ * Consumers gate on this AFTER already confirming clean==0. */
+static const char *op_kcov_skip_reason(const struct bracket_window *b)
 {
-	if (kcov_shm == NULL || (unsigned int)op >= KCOV_CHILDOP_NR_MAX)
+	if (b->eligible == 0 ||
+	    b->skipped_inactive + b->skipped_cmp + b->skipped_nested <
+	    b->eligible)
 		return NULL;
-	if (__atomic_load_n(&kcov_shm->childop_kcov.childop_kcov_op_skipped_inactive[op],
-			    __ATOMIC_RELAXED) > 0)
+	if (b->skipped_inactive > 0)
 		return "kcov_bracket_inactive";
-	if (__atomic_load_n(&kcov_shm->childop_kcov.childop_kcov_op_skipped_cmp[op],
-			    __ATOMIC_RELAXED) > 0)
+	if (b->skipped_cmp > 0)
 		return "kcov_mode_cmp";
-	if (__atomic_load_n(&kcov_shm->childop_kcov.childop_kcov_op_skipped_nested[op],
-			    __ATOMIC_RELAXED) > 0)
-		return "kcov_bracket_nested";
-	return NULL;
+	return "kcov_bracket_nested";
 }
 
 /* --------------------------------------------------------------------
@@ -282,14 +332,14 @@ void enter_canarying(enum child_op_type op)
 	 * label the window by rejection reason: the CMP arm is retry-
 	 * eligible (re-drawing the kcov mode can land a PC-mode child
 	 * next window), the nested arm is a lifecycle-invariant violation
-	 * (caller-side bug -- retry cannot help; reported instead), and
-	 * the sample arm is the 1-of-N outer-bracket sampler (uniform
-	 * across all ops; not a mode artifact).  The inactive arm (run-
-	 * wide kcov off) needs no snapshot: it makes skipped_cmp_delta
-	 * < eligible_delta so the skipped_cmp_delta == eligible_delta
-	 * equality gate falls through implicitly.  Only windows where
-	 * skipped_cmp_delta == eligible_delta (attempts minus sampled-out)
-	 * are eligible for the pre-demote PC-trial retry. */
+	 * (caller-side bug -- retry cannot help; reported instead), the
+	 * inactive arm (run-wide kcov off) makes skipped_cmp_delta <
+	 * eligible_delta, and the sample arm is the 1-of-N outer-bracket
+	 * sampler (uniform across all ops; not a mode artifact).  Only
+	 * windows where skipped_cmp_delta == eligible_delta (attempts
+	 * minus sampled-out) are eligible for the pre-demote PC-trial
+	 * retry, and only a window whose refusals took every eligible
+	 * attempt is demoted under one. */
 	s->window_start_kcov_op_skipped_cmp = kcov_shm
 		? __atomic_load_n(
 			&kcov_shm->childop_kcov.childop_kcov_op_skipped_cmp[op],
@@ -298,6 +348,11 @@ void enter_canarying(enum child_op_type op)
 	s->window_start_kcov_op_skipped_nested = kcov_shm
 		? __atomic_load_n(
 			&kcov_shm->childop_kcov.childop_kcov_op_skipped_nested[op],
+			__ATOMIC_RELAXED)
+		: 0;
+	s->window_start_kcov_op_skipped_inactive = kcov_shm
+		? __atomic_load_n(
+			&kcov_shm->childop_kcov.childop_kcov_op_skipped_inactive[op],
 			__ATOMIC_RELAXED)
 		: 0;
 	s->window_start_kcov_op_skipped_sample = kcov_shm
@@ -714,7 +769,8 @@ canary_recommend_state(enum child_op_type op,
 		       unsigned long noisy_edges_delta,
 		       unsigned long wedges_delta,
 		       unsigned int window_crashes,
-		       unsigned int prior_demotions)
+		       unsigned int prior_demotions,
+		       const struct bracket_window *bracket)
 {
 	if (!op_uses_outer_bracket(op))
 		return CHILDOP_REC_NO_OUTER_BRACKET;
@@ -727,17 +783,17 @@ canary_recommend_state(enum child_op_type op,
 		return CHILDOP_REC_PROMOTED_CLEAN;
 	if (clean_edges_delta == 0 && noisy_edges_delta > 0) {
 		/* Discovered grew without clean growing.  If a
-		 * kcov_bracket_begin() skip reason for THIS op is on
-		 * record, the clean/noisy split is a MODE ARTIFACT of the
-		 * PC-bracket rejection (KCOV_MODE_CMP children never open
-		 * an outer PC bracket, so every clean=0 window on them is
-		 * confounded) -- not a "sibling interference only" signal
-		 * the operator can promote on.  Route to the explicit
-		 * unattributed_edges state so neither would_promote nor
-		 * would_demote is bumped for this window.  Without a skip
-		 * reason the original PROMOTED_INTERFERENCE recommendation
-		 * still stands. */
-		if (op_kcov_skip_reason(op) != NULL)
+		 * kcov_bracket_begin() reject arm refused every eligible
+		 * attempt of THIS window, the clean/noisy split is a MODE
+		 * ARTIFACT of the PC-bracket rejection (KCOV_MODE_CMP
+		 * children never open an outer PC bracket, so a window
+		 * only they ran is confounded) -- not a "sibling
+		 * interference only" signal the operator can promote on.
+		 * Route to the explicit unattributed_edges state so
+		 * neither would_promote nor would_demote is bumped for
+		 * this window.  Without such a refusal the original
+		 * PROMOTED_INTERFERENCE recommendation still stands. */
+		if (op_kcov_skip_reason(bracket) != NULL)
 			return CHILDOP_REC_UNATTRIBUTED_EDGES;
 		return CHILDOP_REC_PROMOTED_INTERFERENCE;
 	}
@@ -796,9 +852,25 @@ static bool recommended_state_is_demote(enum childop_recommended_state s)
  * it again or demote it. */
 static void retry_or_demote_dry_window(enum child_op_type op,
 				       unsigned long iters, unsigned long edges,
-				       unsigned long noisy_delta)
+				       unsigned long noisy_delta,
+				       const struct bracket_window *bracket)
 {
 	struct canary_op_state *s = &canary_ops[op];
+
+	/* Nested-rejection breadcrumb: a nested reject means an outer
+	 * bracket was already owned when the childop dispatch tried to
+	 * open its own -- a lifecycle-invariant violation on the
+	 * caller side (a stray bracket outlived its scope, or an inner
+	 * childop nested a call that itself opens a bracket).  Retry
+	 * cannot fix it; the counter (childop_kcov_op_skipped_nested
+	 * [op]) already logs the raw count run-wide, so we just report
+	 * the per-window observation so operators can correlate with
+	 * the op that surfaced it. */
+	if (bracket->skipped_nested > 0) {
+		output(0, "canary: %s nested-rejection observed: skipped_nested_delta=%lu attempts_delta=%lu (lifecycle-invariant violation in kcov_bracket_begin; not retry-eligible) in %lu iters\n",
+			s->name, bracket->skipped_nested,
+			bracket->attempts, iters);
+	}
 
 	/* PC-trial retry gate: the window failed to accrue clean edges
 	 * AND every canary-slot dispatch of this op landed in the CMP-
@@ -839,81 +911,33 @@ static void retry_or_demote_dry_window(enum child_op_type op,
 	 *                               noise.
 	 *   retries < MAX               bounded so a pathological
 	 *                               all-CMP config terminates. */
-	unsigned long now_attempts = kcov_shm
-		? __atomic_load_n(
-			&kcov_shm->childop_kcov.childop_kcov_op_attempts[op],
-			__ATOMIC_RELAXED)
-		: 0;
-	unsigned long now_skipped_cmp = kcov_shm
-		? __atomic_load_n(
-			&kcov_shm->childop_kcov.childop_kcov_op_skipped_cmp[op],
-			__ATOMIC_RELAXED)
-		: 0;
-	unsigned long now_skipped_nested = kcov_shm
-		? __atomic_load_n(
-			&kcov_shm->childop_kcov.childop_kcov_op_skipped_nested[op],
-			__ATOMIC_RELAXED)
-		: 0;
-	unsigned long now_skipped_sample = kcov_shm
-		? __atomic_load_n(
-			&kcov_shm->childop_kcov.childop_kcov_op_skipped_sample[op],
-			__ATOMIC_RELAXED)
-		: 0;
-	unsigned long attempts_delta =
-		(now_attempts > s->window_start_kcov_op_attempts)
-		? (now_attempts - s->window_start_kcov_op_attempts) : 0;
-	unsigned long skipped_cmp_delta =
-		(now_skipped_cmp > s->window_start_kcov_op_skipped_cmp)
-		? (now_skipped_cmp - s->window_start_kcov_op_skipped_cmp) : 0;
-	unsigned long skipped_nested_delta =
-		(now_skipped_nested > s->window_start_kcov_op_skipped_nested)
-		? (now_skipped_nested - s->window_start_kcov_op_skipped_nested) : 0;
-	unsigned long skipped_sample_delta =
-		(now_skipped_sample > s->window_start_kcov_op_skipped_sample)
-		? (now_skipped_sample - s->window_start_kcov_op_skipped_sample) : 0;
-	unsigned long eligible_delta =
-		(attempts_delta > skipped_sample_delta)
-		? (attempts_delta - skipped_sample_delta) : 0;
-
-	/* Nested-rejection breadcrumb: a nested reject means an outer
-	 * bracket was already owned when the childop dispatch tried to
-	 * open its own -- a lifecycle-invariant violation on the
-	 * caller side (a stray bracket outlived its scope, or an inner
-	 * childop nested a call that itself opens a bracket).  Retry
-	 * cannot fix it; the counter (childop_kcov_op_skipped_nested
-	 * [op]) already logs the raw count run-wide, so we just report
-	 * the per-window observation so operators can correlate with
-	 * the op that surfaced it. */
-	if (skipped_nested_delta > 0) {
-		output(0, "canary: %s nested-rejection observed: skipped_nested_delta=%lu attempts_delta=%lu (lifecycle-invariant violation in kcov_bracket_begin; not retry-eligible) in %lu iters\n",
-			s->name, skipped_nested_delta,
-			attempts_delta, iters);
-	}
-
-	if (eligible_delta > 0 && skipped_cmp_delta == eligible_delta &&
+	if (bracket->eligible > 0 &&
+	    bracket->skipped_cmp == bracket->eligible &&
 	    s->consecutive_no_pc_bracket < CANARY_PC_TRIAL_RETRIES_MAX) {
 		s->consecutive_no_pc_bracket++;
 		output(0, "canary: %s pre-demote PC-trial retry %u/%u: %lu eligible attempts opened 0 (kcov_mode_cmp children only; skipped_sample=%lu edges=%lu noisy_edges_seen=%lu in %lu iters); re-canarying to re-draw slot kcov mode\n",
 			s->name, s->consecutive_no_pc_bracket,
 			(unsigned int)CANARY_PC_TRIAL_RETRIES_MAX,
-			eligible_delta, skipped_sample_delta, edges, noisy_delta, iters);
+			bracket->eligible, bracket->skipped_sample, edges,
+			noisy_delta, iters);
 		enter_canarying(op);
 		return;
 	}
 
 	/* Route the "zero clean edges" demote through the specific
-	 * kcov_bracket_begin() skip reason when one applies.  Same
-	 * confound the shadow's CHILDOP_REC_UNATTRIBUTED_EDGES
-	 * recommendation guards against: an op that never opens a
-	 * PC bracket (e.g. KCOV_MODE_CMP child) cannot possibly
-	 * accrue childop_edges_clean[], so the generic "zero_edges"
-	 * label mis-attributes the confound to the op itself.  The
+	 * kcov_bracket_begin() skip reason when one refused every
+	 * eligible attempt of the window.  Same confound the shadow's
+	 * CHILDOP_REC_UNATTRIBUTED_EDGES recommendation guards against:
+	 * a window in which no PC bracket opened (e.g. only
+	 * KCOV_MODE_CMP children ran the op) cannot possibly accrue
+	 * childop_edges_clean[], so the generic "zero_edges" label
+	 * mis-attributes the confound to the op itself.  The
 	 * noisy_delta > 0 gate mirrors canary_recommend_state();
 	 * with clean_delta == 0 && noisy_delta == 0 the window is
 	 * genuinely dry and the legacy label is correct. */
 	const char *demote_reason = "zero_edges";
 	if (noisy_delta > 0) {
-		const char *skip = op_kcov_skip_reason(op);
+		const char *skip = op_kcov_skip_reason(bracket);
 		if (skip != NULL)
 			demote_reason = skip;
 	}
@@ -924,15 +948,6 @@ static void retry_or_demote_dry_window(enum child_op_type op,
 					  edges, noisy_delta);
 		leave_canarying_demote(op, demote_reason, signal);
 	}
-}
-
-/* A window delta of a shm counter a wild store can scribble, clamped
- * so the judge's cross-multiplications cannot wrap. */
-static unsigned long counter_delta(unsigned long now, unsigned long start)
-{
-	unsigned long delta = now > start ? now - start : 0;
-
-	return delta > 100000000UL ? 100000000UL : delta;
 }
 
 /*
@@ -995,6 +1010,7 @@ void close_window_and_decide(enum child_op_type op)
 {
 	struct canary_op_state *s = &canary_ops[op];
 	unsigned long now_invocations, now_edges, iters, edges;
+	struct bracket_window bracket;
 
 	if (op_canary_judge(op) == CHILDOP_JUDGE_COUNTERS) {
 		close_counter_window(op);
@@ -1040,9 +1056,14 @@ void close_window_and_decide(enum child_op_type op)
 		&shm->stats.childop.wall_ns[op], __ATOMIC_RELAXED);
 	unsigned long wall_ns_delta = (now_wall_ns > s->window_start_wall_ns)
 		? (now_wall_ns - s->window_start_wall_ns) : 0;
-	enum childop_recommended_state rec = canary_recommend_state(
-		op, edges, noisy_delta, wedges_delta, s->window_crashes,
-		s->total_demotions);
+	enum childop_recommended_state rec;
+
+	/* The outer-bracket deltas, once for the classifier and the dry-
+	 * window retry or demote alike. */
+	bracket_window_deltas(op, &bracket);
+	rec = canary_recommend_state(op, edges, noisy_delta, wedges_delta,
+				     s->window_crashes, s->total_demotions,
+				     &bracket);
 
 	if (op > CHILD_OP_SYSCALL && op < NR_CHILD_OP_TYPES) {
 		if (recommended_state_is_promote(rec))
@@ -1096,5 +1117,5 @@ void close_window_and_decide(enum child_op_type op)
 		return;
 	}
 
-	retry_or_demote_dry_window(op, iters, edges, noisy_delta);
+	retry_or_demote_dry_window(op, iters, edges, noisy_delta, &bracket);
 }
