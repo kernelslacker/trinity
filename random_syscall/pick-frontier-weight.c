@@ -47,8 +47,8 @@
 
 /* BLENDED weight (mode-gated): treat
  * per_syscall_edges (call-count of productive calls) as the stable
- * backbone and ADD logarithmic credit for three disjoint per-call
- * yield signals:
+ * backbone and ADD logarithmic credit for three per-syscall
+ * signals:
  *
  *   bucket_bits_real
  *       PC bit transitions across the AFL-style hit-count buckets
@@ -57,32 +57,40 @@
  *       behaviour on known code".  Weight 1x.
  *
  *   distinct_pcs
- *       First-sight PC events (per_syscall_diag[].distinct_pcs):
- *       dedup_inc first-sightings of a PC the global bitmap had
- *       not seen.  Unambiguous new coverage; weighted 2x to
- *       reflect higher signal-to-noise than the bucket-bit term.
+ *       Distinct PCs per call (per_syscall_diag[].distinct_pcs):
+ *       dedup_inc() first-sightings within each call's own trace,
+ *       summed over calls, whether or not the global bitmap had
+ *       seen them.  The width of the syscall's traces, not new
+ *       coverage.  Weight 2x.
  *
- *   transition_edges_real_local  (THIS COMMIT)
+ *   transition_edges_real_local
  *       New transition slots flipped (per_syscall_transition_edges_
  *       real_local): a 0 -> 1 in the (prev_canon_pc, cur_canon_pc)
  *       hash, restricted to local-mode traces.  Fires when a new
  *       ORDERING between two PCs is observed -- can happen on
  *       warm-known code (a new route through already-mapped
- *       blocks).  Weight 1x: symmetric to bucket_bits in that a
- *       transition can fire on already-known edges, so the
- *       higher-confidence 2x slot stays reserved for distinct_pcs.
+ *       blocks).  Weight 1x: like bucket_bits, a transition can
+ *       fire on already-known edges.
  *
- * The three terms are STRICTLY DISJOINT discovery signals: a
- * single PC-edge discovery bumps {edges, bucket_bits_real,
- * distinct_pcs}; a single transition discovery bumps
- * {transition_edges_real_local} and (via kcov_collect's separate
- * branch) {per_syscall_transition_edges_real}.  A call that
- * discovers both kinds of novelty correctly contributes to both
+ * A PC-edge discovery bumps {edges, bucket_bits_real}; a transition
+ * discovery bumps {transition_edges_real_local} and (via
+ * kcov_collect's separate branch) {per_syscall_transition_edges_real};
+ * distinct_pcs grows on every call that reaches kernel code.  A call
+ * that discovers both kinds of novelty correctly contributes to both
  * terms because two distinct novelty events happened -- there is
- * no double-counting.  The bucket-bits and distinct-pcs terms are
- * the PC-edge backbone; the disjoint transition term layered on
- * top is what makes blend_weight differ from old_weight under
- * COMBINED mode.
+ * no double-counting.
+ *
+ * Zero regime: a syscall with no edge and no counted transition gets
+ * 0, the call-count weight's bug-graveyard regime, whatever its
+ * bucket_bits_real and distinct_pcs.  Neither is a discovery of this
+ * session's: distinct_pcs is trace width, and bucket_bits_real moves
+ * only on the found-new branch that bumps per_syscall_edges, except
+ * that a warm start reloads the earlier sessions' total while
+ * per_syscall_edges starts over.  Without the regime their ilog2
+ * credit would give a never-productive syscall nearly
+ * FRONTIER_COLD_SCALE.  A new transition is a discovery the edge
+ * count misses, so where the term is folded it lifts the syscall out
+ * of the zero.
  *
  * Every term reads the picked ABI's slot, [nr][do32], like the
  * edges and calls the old branch uses: a biarch build's two tables
@@ -117,16 +125,19 @@ static unsigned long frontier_blend_weight(unsigned int nr, bool do32,
 	trew_mode = __atomic_load_n(&kcov_transition_reward_mode,
 				    __ATOMIC_RELAXED);
 
+	transition_edges_real_local =
+		(trew_mode == KCOV_TRANSITION_REWARD_OFF) ? 0UL :
+		__atomic_load_n(
+			&kcov_shm->transitions.per_syscall_transition_edges_real_local[nr][do32],
+			__ATOMIC_RELAXED);
+	if (edges == 0 && transition_edges_real_local == 0)
+		return 0;
+
 	bucket_bits = __atomic_load_n(
 			&kcov_shm->per_syscall_cmp.per_syscall_diag[nr][do32].bucket_bits_real,
 			__ATOMIC_RELAXED);
 	distinct_pcs = __atomic_load_n(
 			&kcov_shm->per_syscall_cmp.per_syscall_diag[nr][do32].distinct_pcs,
-			__ATOMIC_RELAXED);
-	transition_edges_real_local =
-		(trew_mode == KCOV_TRANSITION_REWARD_OFF) ? 0UL :
-		__atomic_load_n(
-			&kcov_shm->transitions.per_syscall_transition_edges_real_local[nr][do32],
 			__ATOMIC_RELAXED);
 
 	blend_productivity = edges +

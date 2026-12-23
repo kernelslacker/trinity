@@ -4,7 +4,9 @@
  * picker's weights for a syscall once the frontier ring goes silent.  A
  * biarch build's two tables give one number to different syscalls, so
  * the weight of one must come from its own ABI's call, edge, per-call
- * yield and CMP counters, not its twin's.
+ * yield and CMP counters, not its twin's.  The blend arm keeps the
+ * call-count weight's zero for a syscall that has found nothing; new
+ * transitions lift it out only where they are live.
  */
 
 #include <stdbool.h>
@@ -41,7 +43,7 @@ static void check_weight(bool do32, struct childdata *child,
 	if (got != want) {
 		fprintf(stderr, "\n    frontier cold weight: %s: %lu, want %lu",
 			what, got, want);
-		BUG("frontier cold weight: one ABI's counters weighed its twin");
+		BUG("frontier cold weight: a syscall got the wrong weight");
 	}
 }
 
@@ -64,12 +66,42 @@ void frontier_cold_weight_self_check(void)
 	check_weight(true, NULL, 0, "dead compat syscall beside a live twin");
 
 	/* The blend adds credit for each call's bucket transitions and
-	 * first-seen PCs; a twin's yield must not lower the weight. */
+	 * the width of its traces; a twin's yield must not lower the
+	 * weight. */
 	blend_child->frontier_blend_arm_b = true;
 	kcov_shm->per_syscall_cmp.per_syscall_diag[NR][1].bucket_bits_real = 1UL << 20;
 	kcov_shm->per_syscall_cmp.per_syscall_diag[NR][1].distinct_pcs = 1UL << 20;
 	check_weight(false, blend_child, FRONTIER_COLD_SCALE * 3 / 4,
 		     "blend of a native syscall beside a yielding twin");
+
+	/* The twin never found an edge.  The PCs its calls walked are no
+	 * discovery, nor are bucket bits a warm start reloaded from an
+	 * earlier session while its edges started over, so the blend
+	 * leaves it the call-count weight's zero, with or without them. */
+	check_weight(true, blend_child, 0,
+		     "blend of a dead compat syscall with reloaded bucket bits");
+	kcov_shm->per_syscall_cmp.per_syscall_diag[NR][1].bucket_bits_real = 0;
+	check_weight(true, blend_child, 0,
+		     "blend of a dead compat syscall that walked PCs");
+	kcov_shm->per_syscall_cmp.per_syscall_diag[NR][1].distinct_pcs = 0;
+	check_weight(true, blend_child, 0,
+		     "blend of a dead compat syscall with no trace");
+
+	/* New transitions are a discovery the edge count misses: where
+	 * they are live, 2^20 of them lift a syscall with no edge out of
+	 * the zero, by an ilog2 of 20 for them and 40 for its trace
+	 * width.  The call-count arm still gives it none. */
+	kcov_transition_reward_mode = KCOV_TRANSITION_REWARD_COMBINED;
+	kcov_shm->per_syscall_cmp.per_syscall_diag[NR][1].distinct_pcs = 1UL << 20;
+	kcov_shm->transitions.per_syscall_transition_edges_real_local[NR][1] = 1UL << 20;
+	check_weight(true, blend_child,
+		     FRONTIER_COLD_SCALE - 60 * FRONTIER_COLD_SCALE / 1000,
+		     "blend of a compat syscall that found only transitions");
+	check_weight(true, NULL, 0,
+		     "compat syscall that found only transitions");
+	kcov_shm->transitions.per_syscall_transition_edges_real_local[NR][1] = 0;
+	kcov_shm->per_syscall_cmp.per_syscall_diag[NR][1].bucket_bits_real = 1UL << 20;
+	kcov_transition_reward_mode = KCOV_TRANSITION_REWARD_OFF;
 
 	/* With the transition term on, a twin's new transitions must not
 	 * lower the weight either, while the syscall's own do: 2^20 of
