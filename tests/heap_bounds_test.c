@@ -3,13 +3,19 @@
  * the [heap] line of /proc/self/maps and every private writable region an
  * allocator named "[anon:...]", and is_in_glibc_heap(),
  * range_overlaps_libc_heap() and range_inside_libc_heap() judge pointers
- * and ranges by it, the brk arena up to the live break.  Each case runs in
- * a child, as the snapshot is the process's own; the rest of the binary
- * gets fake_shm.c's stand-ins.  Where a case needs maps no process can be
- * made to have, it stages them through alg_restrict_test.c's fopen() seam.
+ * and ranges by it, the brk arena up to the live break.  The break moves
+ * both ways after the snapshot, and the arena is whatever it reaches now:
+ * the pages a break that dropped back left unmapped are not held to be
+ * readable heap, though a range over them is still kept clear of.  Each
+ * case runs in a child, as the snapshot is the process's own; the rest of
+ * the binary gets fake_shm.c's stand-ins.  Where a case needs maps no
+ * process can be made to have, it stages them through alg_restrict_test.c's
+ * fopen() seam.
  */
 
+#include <errno.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -29,6 +35,21 @@ extern const char *fake_fopen_path, *fake_fopen_text;	/* alg_restrict_test.c */
 bool __real_is_in_glibc_heap(const void *p);
 bool __real_range_overlaps_libc_heap(unsigned long addr, unsigned long len);
 void __real_heap_bounds_init(void);
+
+/* While set, sbrk(0) fails as a read of the break can; any other call goes
+ * on to the real one. */
+static bool break_unreadable;
+
+void *__real_sbrk(intptr_t increment);
+void *__wrap_sbrk(intptr_t increment);
+void *__wrap_sbrk(intptr_t increment)
+{
+	if (break_unreadable && increment == 0) {
+		errno = ENOMEM;
+		return (void *) -1;
+	}
+	return __real_sbrk(increment);
+}
 
 /* What a child that found no way to name an anonymous mapping exits with. */
 #define SKIPPED		77
@@ -116,6 +137,75 @@ static void brk_arena(void)
 	    !__real_range_overlaps_libc_heap(cur, pagesz) ||
 	    !range_inside_libc_heap(cur, 4 * pagesz))
 		BUG("heap bounds: the arena stopped at the snapshot's break");
+}
+
+/*
+ * glibc's free() gives the top of the main arena back once its top chunk
+ * passes M_TRIM_THRESHOLD, so the break can drop below the end the snapshot
+ * took.  The pages between the live break and that end are unmapped: a
+ * pointer into them is no heap pointer, and no range over them is readable
+ * heap, where a range over them still overlaps the arena as far as keeping
+ * a fuzzed write off it goes, as refusing more of it costs only a redirect.
+ */
+static void break_below_snapshot(void)
+{
+	unsigned long brk, snap, cur;
+
+	/* A page-aligned break, so the arena ends where its VMA does. */
+	brk = (unsigned long) sbrk(0);
+	if (sbrk(((brk + pagesz - 1) & ~(pagesz - 1)) - brk + 6 * pagesz) == (void *) -1)
+		BUG("heap bounds: cannot move the break");
+	__real_heap_bounds_init();
+	snap = (unsigned long) sbrk(0);
+
+	if (sbrk(-(long) (2 * pagesz)) == (void *) -1)
+		BUG("heap bounds: cannot take the break back");
+	cur = (unsigned long) sbrk(0);
+	if (cur != snap - 2 * pagesz)
+		BUG("heap bounds: the break did not drop by the pages given back");
+
+	if (!__real_is_in_glibc_heap((void *) (cur - 8)) ||
+	    !range_inside_libc_heap(cur - pagesz, pagesz))
+		BUG("heap bounds: the live arena was not held to be heap");
+	if (__real_is_in_glibc_heap((void *) cur) ||
+	    __real_is_in_glibc_heap((void *) (snap - 8)))
+		BUG("heap bounds: a pointer into pages the break gave back was held to be heap");
+	if (range_inside_libc_heap(cur, pagesz) ||
+	    range_inside_libc_heap(cur - pagesz, 2 * pagesz) ||
+	    range_inside_libc_heap(snap - pagesz, pagesz))
+		BUG("heap bounds: a range over pages the break gave back was held inside the arena");
+	if (!__real_range_overlaps_libc_heap(cur, pagesz) ||
+	    !__real_range_overlaps_libc_heap(snap - 1, 1))
+		BUG("heap bounds: a range over pages the break gave back stopped overlapping the arena");
+	if (__real_range_overlaps_libc_heap(snap, pagesz))
+		BUG("heap bounds: a range past the snapshot's end overlapped the arena");
+}
+
+/*
+ * A break that cannot be read leaves the snapshot's end as the arena's:
+ * what the snapshot held is judged by it, and a pointer past it is not
+ * heap.  The overlap check reaches as far as the snapshot says too.
+ */
+static void break_unreadable_falls_back_to_snapshot(void)
+{
+	unsigned long brk, snap;
+
+	brk = (unsigned long) sbrk(0);
+	if (sbrk(((brk + pagesz - 1) & ~(pagesz - 1)) - brk + 4 * pagesz) == (void *) -1)
+		BUG("heap bounds: cannot move the break");
+	__real_heap_bounds_init();
+	snap = (unsigned long) sbrk(0);
+
+	break_unreadable = true;
+	if (!__real_is_in_glibc_heap((void *) (snap - 8)) ||
+	    __real_is_in_glibc_heap((void *) snap) ||
+	    !range_inside_libc_heap(snap - pagesz, pagesz) ||
+	    range_inside_libc_heap(snap - pagesz, pagesz + 1))
+		BUG("heap bounds: an unreadable break did not leave the snapshot's end as the arena's");
+	if (!__real_range_overlaps_libc_heap(snap - 1, 1) ||
+	    __real_range_overlaps_libc_heap(snap, pagesz))
+		BUG("heap bounds: the overlap check with an unreadable break did not keep to the snapshot's end");
+	break_unreadable = false;
 }
 
 /*
@@ -305,6 +395,10 @@ void heap_bounds_self_check(void)
 		   "heap bounds: an unknown layout was not taken as permissive");
 	in_a_child(brk_arena,
 		   "heap bounds: the brk arena was not held to the live break");
+	in_a_child(break_below_snapshot,
+		   "heap bounds: the arena was not held to the live break after it dropped");
+	in_a_child(break_unreadable_falls_back_to_snapshot,
+		   "heap bounds: an unreadable break was not taken as the snapshot's end");
 	in_a_child(named_region_overflow,
 		   "heap bounds: the snapshot's cap on named regions misbehaved");
 	in_a_child(arena_found_on_a_later_look,

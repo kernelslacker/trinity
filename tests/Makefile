@@ -2059,6 +2059,11 @@ LDFLAGS		+= -Wl,--wrap=is_in_glibc_heap \
 		   -Wl,--wrap=heap_bounds_init \
 		   -Wl,--wrap=log_mm_syscall_post_gate_heap_slip
 
+# sbrk() failure injection: heap_bounds_test.c fails the read of the break
+# to see the snapshot's end stand in for it.  The wrapper forwards to the
+# real call unless armed.
+LDFLAGS		+= -Wl,--wrap=sbrk
+
 # utils/corrupt_ptr.c brings the bookkeeping behind looks_like_corrupted_ptr():
 # the fleet-wide count, the per-child attribution shards and the sampled
 # log, and health/breadcrumb_ring.c the breadcrumb each refusal leaves.

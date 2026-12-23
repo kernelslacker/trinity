@@ -19,16 +19,21 @@
  * init time from /proc/self/maps.  COW-shared into every forked
  * child, so a single pre-fork parse seeds the whole fleet.  heap_start
  * is stable for the lifetime of the process (the brk base doesn't
- * move), but heap_end is only a snapshot -- a child that extends brk
- * post-fork (millions of iterations of getline in /proc parsers,
- * libasan shadow growth, heavy zmalloc traffic) sails past it, so
- * consumers also consult sbrk(0) for the current break.  glibc's
- * sbrk(0) answers from its own cached break (__curbrk) without a
- * syscall once that is set, so every check asks afresh.  Zero start
- * means we never found a [heap] line; in that case is_in_glibc_heap()
- * falls back to "always true" so we don't reject legitimate frees on
- * platforms or builds where glibc has chosen an mmap-only allocation
- * strategy and the brk arena is empty.
+ * move), but heap_end is only a snapshot, and the break moves both ways
+ * after it.  A child that extends brk post-fork (millions of iterations
+ * of getline in /proc parsers, libasan shadow growth, heavy zmalloc
+ * traffic) sails past it, and glibc's free() trims the main arena once
+ * its top chunk passes M_TRIM_THRESHOLD, which takes the break back
+ * below it and leaves [sbrk(0), heap_end) unmapped.  So consumers ask
+ * sbrk(0) for the current break: the containment checks end the arena
+ * there, and the overlap check, where reaching too far only refuses
+ * more, at the larger of it and heap_end.  glibc's sbrk(0) answers from
+ * its own cached break (__curbrk) without a syscall once that is set,
+ * so every check asks afresh.  Zero start means we never found a [heap]
+ * line; in that case is_in_glibc_heap() falls back to "always true" so
+ * we don't reject legitimate frees on platforms or builds where glibc
+ * has chosen an mmap-only allocation strategy and the brk arena is
+ * empty.
  */
 static unsigned long heap_start;
 static unsigned long heap_end;
@@ -317,7 +322,7 @@ void heap_bounds_init(void)
 bool is_in_glibc_heap(const void *p)
 {
 	unsigned long v = (unsigned long) p;
-	unsigned long end, cur;
+	unsigned long end;
 	unsigned int i;
 
 	if (heap_start == 0 && nr_extra_heap_regions == 0)
@@ -325,16 +330,18 @@ bool is_in_glibc_heap(const void *p)
 
 	if (heap_start != 0) {
 		/*
-		 * heap_end is a pre-fork snapshot.  A long-running child
-		 * can extend brk past it, so sbrk(0) is the live upper
-		 * bound; brk only grows in the steady state, so the larger
-		 * of the two is the safe outer edge.  A failed sbrk(0)
-		 * falls back to the pre-fork heap_end.
+		 * heap_end is a pre-fork snapshot, and the break moves
+		 * both ways after it: a long-running child can extend it
+		 * past the snapshot, and free() trimming the arena takes
+		 * it back below, leaving the pages in between unmapped.
+		 * sbrk(0) is the live upper bound, so a pointer into
+		 * those pages is refused here where it would otherwise
+		 * fault its reader.  A failed sbrk(0) falls back to the
+		 * pre-fork heap_end.
 		 */
-		end = heap_end;
-		cur = (unsigned long) sbrk(0);
-		if (cur != (unsigned long) -1 && cur > end)
-			end = cur;
+		end = (unsigned long) sbrk(0);
+		if (end == (unsigned long) -1)
+			end = heap_end;
 
 		if (v >= heap_start && v < end)
 			return true;
@@ -380,14 +387,15 @@ static bool range_overlaps_libc_heap_inner(unsigned long addr,
 
 	if (heap_start != 0) {
 		/*
-		 * Same brk-grew-past-snapshot story as
-		 * is_in_glibc_heap(), with the same sbrk(0) for the live
-		 * upper bound.  Missing the redirect here is the
-		 * safety-critical failure mode: a fuzzed pointer landing
-		 * in the brk extension above the cached heap_end gets
-		 * through avoid_shared_buffer(), the kernel scribbles
-		 * glibc chunk metadata in the extension, and the next
-		 * malloc in the child aborts.
+		 * Same brk-moved-since-snapshot story as
+		 * is_in_glibc_heap(), but this check ends the arena at the
+		 * larger of the snapshot's end and the live break.  Reaching
+		 * too far only redirects a few more writes; missing the
+		 * redirect is the safety-critical failure mode: a fuzzed
+		 * pointer landing in the brk extension above the cached
+		 * heap_end gets through avoid_shared_buffer(), the kernel
+		 * scribbles glibc chunk metadata in the extension, and the
+		 * next malloc in the child aborts.
 		 */
 		hend = heap_end;
 		cur = (unsigned long) sbrk(0);
@@ -501,11 +509,13 @@ bool range_overlaps_heap_snapshot(unsigned long addr, unsigned long len)
  * snapshot maintained by heap_bounds_init().  Used only by
  * range_readable_user() below -- not a sanitiser gate, so unknown
  * layout returns false (no cached extent implies no proof of
- * readability; the caller treats that as skip-copy).
+ * readability; the caller treats that as skip-copy).  The arena ends at
+ * the live break, as in is_in_glibc_heap(): a range over pages a trimmed
+ * arena gave back is no proof of readability.
  */
 bool range_inside_libc_heap(unsigned long addr, unsigned long len)
 {
-	unsigned long end, hend, cur;
+	unsigned long end, hend;
 	unsigned int i;
 
 	if (len != 0 && addr > ULONG_MAX - len)
@@ -514,10 +524,9 @@ bool range_inside_libc_heap(unsigned long addr, unsigned long len)
 	end = addr + len;
 
 	if (heap_start != 0) {
-		hend = heap_end;
-		cur = (unsigned long) sbrk(0);
-		if (cur != (unsigned long) -1 && cur > hend)
-			hend = cur;
+		hend = (unsigned long) sbrk(0);
+		if (hend == (unsigned long) -1)
+			hend = heap_end;
 
 		if (addr >= heap_start && end <= hend)
 			return true;
