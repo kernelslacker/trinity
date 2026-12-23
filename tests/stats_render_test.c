@@ -1,10 +1,10 @@
 /*
  * Golden check for the periodic KCOV CMP dump, the end-of-run KCOV
- * block's re-exec rows, the coverage-jump breadcrumb and the core
- * --stats-json emitters: every counter gets a value of its own, the
- * renderers run, and their text must match its golden byte for byte.
- * Scenarios run in forked children because the renderers keep their
- * window state in function statics.
+ * block's re-exec rows, the coverage-jump breadcrumb, the corrupt_ptr
+ * breadcrumb dump and the core --stats-json emitters: every counter gets
+ * a value of its own, the renderers run, and their text must match its
+ * golden byte for byte.  Scenarios run in forked children because the
+ * renderers keep their window state in function statics.
  */
 
 #include <stdarg.h>
@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "arch.h"		/* biarch */
+#include "breadcrumb_ring.h"
 #include "child.h"
 #include "cmp_hints.h"
 #include "debug.h"		/* BUG */
@@ -870,6 +871,61 @@ static void scenario_covjump(void)
 	free(child);
 }
 
+/* ---------- Corrupt-pointer breadcrumb dump -------------------------- */
+
+/*
+ * corrupt_ptr_breadcrumb_dump(): the first call opens a window, and one a
+ * full window later prints the slots of every child's ring, newest first.
+ * A slot is the child's to write, so a tag it fills to the last byte has no
+ * NUL, and the line prints what the dump copied of it and no byte of the
+ * parent's stack beyond.  The slot's do32bit and valid bytes, which follow
+ * the tag, are non-zero here, as a printf that ran on would show.
+ */
+static const char want_breadcrumbs[] =
+	"corrupt_ptr breadcrumbs (last 8, child-scan order, newest first per child):\n"
+	"  nr=2(32) arg=1 bad=0x7f0000001000 label=heap-shaped "
+	"site=AAAAAAAAAAAAAAA name=open iter=77\n"
+	"  nr=1(64) arg=0 bad=0x0 label=NULL-ish site=tag0 name=write iter=5\n";
+
+static void scenario_breadcrumb_site_tag(void)
+{
+	/* BREADCRUMB_DUMP_INTERVAL_SEC in health/breadcrumb_ring.c. */
+	const unsigned int window = 600;
+	struct corrupt_ptr_breadcrumb_ring *ring;
+	struct corrupt_ptr_breadcrumb *b;
+
+	fake_parent_reset();
+	scenario_setup();
+	ring = &children[3]->breadcrumb_ring;
+	b = &ring->slots[0];
+	b->bad_ptr = 0;
+	b->iter_at_fire = 5;
+	b->syscall_nr = 1;			/* write */
+	b->arg_idx = 0;
+	strcpy(b->site_tag, "tag0");
+	b->do32bit = 0;
+	b->valid = true;
+	b = &ring->slots[1];
+	b->bad_ptr = 0x7f0000001000UL;
+	b->iter_at_fire = 77;
+	b->syscall_nr = 2;			/* open */
+	b->arg_idx = 1;
+	memset(b->site_tag, 'A', sizeof(b->site_tag));
+	b->do32bit = 1;
+	b->valid = true;
+	ring->head = 2;
+	capture_len = 0;
+	capture[0] = '\0';
+
+	corrupt_ptr_breadcrumb_dump(8);
+	sleep(window);
+	corrupt_ptr_breadcrumb_dump(8);
+
+	capture_drain_output();
+	golden_expect("the corrupt_ptr breadcrumb dump", "want_breadcrumbs",
+		      want_breadcrumbs, capture, '\n');
+}
+
 /* ---------- Driver --------------------------------------------------- */
 
 static unsigned int scenarios_failed;
@@ -910,6 +966,7 @@ void stats_render_self_check(void)
 	run_scenario(scenario_top_syscalls_abi);
 	run_scenario(scenario_json_core);
 	run_scenario(scenario_covjump);
+	run_scenario(scenario_breadcrumb_site_tag);
 
 	/* Every scenario runs, so one pass prints each golden to bless. */
 	if (scenarios_failed != 0)

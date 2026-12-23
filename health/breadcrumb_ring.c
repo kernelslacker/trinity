@@ -106,7 +106,11 @@ static unsigned int linearise_child(const struct corrupt_ptr_breadcrumb_ring *ri
 
 		if (!__atomic_load_n(&s->valid, __ATOMIC_ACQUIRE))
 			continue;
-		out[n++] = *s;
+		out[n] = *s;
+		/* The slot is the child's to write, so its tag can come
+		 * without a NUL, and the dump prints it with %s. */
+		out[n].site_tag[sizeof(out[n].site_tag) - 1] = '\0';
+		n++;
 	}
 	return n;
 }
