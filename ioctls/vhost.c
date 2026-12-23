@@ -2,6 +2,8 @@
 #ifdef USE_VHOST
 #include <linux/vhost.h>
 #include <linux/vhost_types.h>
+#include <linux/virtio_config.h>
+#include <linux/virtio_ring.h>
 #include <string.h>
 
 #include "arch.h"
@@ -338,20 +340,37 @@ static void sanitise_vhost_set_log_base(struct syscallrecord *rec)
 
 static void sanitise_vhost_features(struct syscallrecord *rec)
 {
+	__u64 *p;
+	__u64 bits;
+
 	/*
-	 * VHOST_SET_FEATURES / VHOST_SET_BACKEND_FEATURES are _IOW of a
-	 * __u64 passed by value, not by pointer.  Bias toward a plausible
-	 * supported subset so the negotiation path is reached, but
-	 * occasionally hand over fully random bits to keep the reject path
-	 * live too.
+	 * VHOST_SET_FEATURES and VHOST_SET_BACKEND_FEATURES are _IOW of a
+	 * __u64, and every vhost driver copy_from_user()s the word from the
+	 * arg (vhost_net_ioctl() and its vsock, scsi and vdpa twins), so it
+	 * goes behind a pointer.  Bias toward bits the drivers accept, so the
+	 * negotiation is reached, and hand over fully random bits one time
+	 * in eight to keep the -EOPNOTSUPP path live too.
 	 */
-	if (RAND_BOOL())
-		rec->a3 = 0;
-	else if (RAND_BOOL())
-		rec->a3 = rand64() & ((1ULL << VHOST_F_LOG_ALL) |
-				      (1ULL << VHOST_NET_F_VIRTIO_NET_HDR));
+	p = (__u64 *) get_writable_struct(sizeof(*p));
+	if (!p)
+		return;
+	memset(p, 0, sizeof(*p));
+
+	if (ONE_IN(8))
+		bits = rand64();
+#ifdef VHOST_SET_BACKEND_FEATURES
+	else if (rec->a2 == VHOST_SET_BACKEND_FEATURES)
+		bits = rand64() & ((1ULL << VHOST_BACKEND_F_IOTLB_MSG_V2) |
+				   (1ULL << VHOST_BACKEND_F_IOTLB_BATCH));
+#endif
 	else
-		rec->a3 = rand64();
+		bits = rand64() & ((1ULL << VIRTIO_F_VERSION_1) |
+				   (1ULL << VIRTIO_RING_F_EVENT_IDX) |
+				   (1ULL << VIRTIO_RING_F_INDIRECT_DESC) |
+				   (1ULL << VHOST_F_LOG_ALL));
+
+	*p = bits;
+	rec->a3 = (unsigned long) p;
 }
 
 /*
@@ -384,14 +403,16 @@ static void sanitise_vhost_vdpa_config(struct syscallrecord *rec)
 
 	/*
 	 * The kernel copies .off and .len from userspace, then reads or
-	 * writes buf[len] against the device's config space.  Keep len
-	 * bounded so we exercise a real flex-tail copy without demanding
-	 * an outsized allocation, and keep an occasional len == 0 so the
-	 * zero-length boundary path stays live.  .off is deliberately
-	 * random 32-bit -- the overflow-vs-bounds check is one of the
-	 * more interesting surfaces here.
+	 * writes buf[len] against the device's config space.
+	 * vhost_vdpa_config_validate() refuses a zero length, an offset
+	 * past the config size and a length that runs past its end, and
+	 * both callers answer -EINVAL, so a random 32-bit offset gets no
+	 * further.  Keep the offset below 256, within reach of a device's
+	 * config space, keep len bounded so we exercise a real flex-tail
+	 * copy without demanding an outsized allocation, and keep an
+	 * occasional len == 0 so the zero-length boundary path stays live.
 	 */
-	if (RAND_BOOL())
+	if (ONE_IN(8))
 		len = 0;
 	else
 		len = 1 + rnd_modulo_u32(64);
@@ -401,7 +422,7 @@ static void sanitise_vhost_vdpa_config(struct syscallrecord *rec)
 	if (!c)
 		return;
 	memset(c, 0, sz);
-	c->off = rand32();
+	c->off = rnd_modulo_u32(256);
 	c->len = len;
 	rec->a3 = (unsigned long) c;
 }
@@ -548,6 +569,7 @@ static void vhost_sanitise(const struct ioctl_group *grp, struct syscallrecord *
 static const char *const vhost_devs[] = {
 	"vhost-net",
 	"vhost-vsock",
+	"vhost-scsi",
 	/*
 	 * vhost-vdpa registers via alloc_chrdev_region under the class
 	 * name "vhost-vdpa", so /proc/devices returns that single name
