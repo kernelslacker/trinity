@@ -328,7 +328,7 @@ unsigned int cmp_hints_pool_safe_count(struct cmp_hint_pool *pool);
  * to fire on a syscall-derived input -- so the pool grows slowly and the
  * triggers are slacker than the kcov bitmap's: snapshots fire only when
  * BOTH 200 newly-added entries have accumulated across all pools AND
- * 600s have elapsed since the last save.  Either gate alone is
+ * 600s have elapsed since the last save attempt.  Either gate alone is
  * insufficient -- the generation gate would still over-fire during the
  * initial fill phase before pools saturate, and the time gate alone
  * would write near-identical payloads on a long-since-saturated pool.

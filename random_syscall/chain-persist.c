@@ -555,8 +555,9 @@ void chain_corpus_maybe_snapshot(void)
 			+ (time_t)CHAIN_CORPUS_SNAPSHOT_INTERVAL_SEC)
 		return;
 
-	if (chain_corpus_save_file(chain_corpus_snapshot_path)) {
-		chain_corpus_save_count_at_last_snapshot = saves_now;
-		chain_corpus_last_snapshot_time = now;
-	}
+	/* Advance the cadence on a failed save too, or every tick reruns
+	 * the whole save. */
+	chain_corpus_save_file(chain_corpus_snapshot_path);
+	chain_corpus_save_count_at_last_snapshot = saves_now;
+	chain_corpus_last_snapshot_time = now;
 }

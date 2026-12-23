@@ -729,8 +729,11 @@ void cmp_hints_maybe_snapshot(void)
 			+ (time_t)CMP_HINTS_SNAPSHOT_INTERVAL_SEC)
 		return;
 
-	if (cmp_hints_save_file(cmp_hints_snapshot_path)) {
-		cmp_hints_generation_at_last_snapshot = gen_now;
-		cmp_hints_last_snapshot_time = now;
-	}
+	/* Advance the cadence on a failed save too: an unwritable or full
+	 * cache, or unreadable kallsyms, would otherwise rerun the whole
+	 * save -- every pool lock, the payload copy and CRC, and its log
+	 * lines -- on every tick. */
+	cmp_hints_save_file(cmp_hints_snapshot_path);
+	cmp_hints_generation_at_last_snapshot = gen_now;
+	cmp_hints_last_snapshot_time = now;
 }

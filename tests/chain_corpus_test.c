@@ -2,17 +2,20 @@
  * Self-checks for the chain corpus (random_syscall/chain-corpus.c and
  * chain-persist.c).  Save and load zero the slots of a step whose saved
  * value is stale on replay, each step by its own ABI's table, and both
- * ends judge a chain by the same replay filter.
+ * ends judge a chain by the same replay filter.  A failed snapshot waits
+ * out its cadence like one that landed.
  */
 
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>		/* mkdir */
 #include <unistd.h>
 
 #include "arch.h"		/* biarch, ARCH_IS_BIARCH */
 #include "debug.h"		/* BUG */
+#include "fake_parent.h"	/* fake_clock_start, fake_parent_reset */
 #include "sequence.h"
 #include "shm.h"			/* syscalls_at_last_switch */
 #include "syscall.h"
@@ -316,11 +319,73 @@ static void load_admits_by_the_replay_filter(const char *path)
 	}
 }
 
+/* The snapshot's directory is missing for a save and there for the ticks
+ * after it, which must not save again until both of the failed save's
+ * gates, time and new admits, have reopened. */
+static void failed_snapshot_waits_its_turn(void)
+{
+	char dir[] = "/tmp/trinity-chain-snapshot-test.XXXXXX";
+	char sub[sizeof(dir) + sizeof("/later")];
+	char path[sizeof(sub) + sizeof("/corpus")];
+
+	if (mkdtemp(dir) == NULL)
+		BUG("chain corpus: mkdtemp failed");
+	snprintf(sub, sizeof(sub), "%s/later", dir);
+	snprintf(path, sizeof(path), "%s/corpus", sub);
+
+	chain_corpus_shm = calloc(1, sizeof(*chain_corpus_shm));
+	if (chain_corpus_shm == NULL)
+		BUG("chain corpus: calloc failed");
+	fake_parent_reset();
+	fake_clock_start();
+	chain_corpus_enable_snapshots(path);
+
+	/* A failed save, then the next tick and a whole interval with no
+	 * new admits. */
+	chain_corpus_shm->save_count += CHAIN_CORPUS_SNAPSHOT_NEW;
+	sleep(CHAIN_CORPUS_SNAPSHOT_INTERVAL_SEC);
+	chain_corpus_maybe_snapshot();
+	if (mkdir(sub, 0700) != 0)
+		BUG("chain corpus: mkdir failed");
+	chain_corpus_maybe_snapshot();
+	if (access(path, F_OK) == 0)
+		BUG("chain corpus: a failed snapshot retried on the next tick");
+	sleep(CHAIN_CORPUS_SNAPSHOT_INTERVAL_SEC);
+	chain_corpus_maybe_snapshot();
+	if (access(path, F_OK) == 0)
+		BUG("chain corpus: a failed snapshot retried without new admits");
+
+	/* Another failed save, then new admits within its interval. */
+	if (rmdir(sub) != 0)
+		BUG("chain corpus: rmdir failed");
+	chain_corpus_shm->save_count += CHAIN_CORPUS_SNAPSHOT_NEW;
+	chain_corpus_maybe_snapshot();
+	if (mkdir(sub, 0700) != 0)
+		BUG("chain corpus: mkdir failed");
+	chain_corpus_shm->save_count += CHAIN_CORPUS_SNAPSHOT_NEW;
+	chain_corpus_maybe_snapshot();
+	if (access(path, F_OK) == 0)
+		BUG("chain corpus: a failed snapshot retried within its interval");
+
+	sleep(CHAIN_CORPUS_SNAPSHOT_INTERVAL_SEC);
+	chain_corpus_maybe_snapshot();
+	if (access(path, F_OK) != 0)
+		BUG("chain corpus: the snapshot did not land once its gates reopened");
+
+	fake_parent_reset();
+	free(chain_corpus_shm);
+	chain_corpus_shm = NULL;
+	if (unlink(path) != 0 || rmdir(sub) != 0 || rmdir(dir) != 0)
+		BUG("chain corpus: snapshot cleanup failed");
+}
+
 void chain_corpus_self_check(void);
 void chain_corpus_self_check(void)
 {
 	char dir[] = "/tmp/trinity-chain-corpus-test.XXXXXX";
 	char path[sizeof(dir) + sizeof("/corpus")];
+
+	failed_snapshot_waits_its_turn();
 
 #ifndef ARCH_IS_BIARCH
 	/* A uniarch get_syscall_entry() ignores do32: there is no ABI to
