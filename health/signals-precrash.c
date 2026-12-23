@@ -13,6 +13,7 @@
 #include <unistd.h>	/* dup2, lseek, read, write, close, getpid */
 #include <fcntl.h>	/* O_WRONLY, O_CREAT, O_APPEND, O_CLOEXEC */
 #include <sys/mman.h>	/* memfd_create() */
+#include <sys/stat.h>	/* fstat, S_ISREG */
 
 #include "fd.h"		/* fd_relocate_high() */
 #include "tmpdir.h"	/* trinity_tmpdir_abs() */
@@ -195,10 +196,21 @@ int trinity_buglog_dir_fd(void)
 	return buglog_dir_fd;
 }
 
+#define BUGLOG_OPEN_FLAGS \
+	(O_WRONLY | O_CREAT | O_APPEND | O_NONBLOCK | O_NOFOLLOW)
+
 /*
  * Open the per-pid bug log, drain any buffered pre-crash stderr text
  * into it, then dup2 it onto STDERR_FILENO so the in-handler
  * backtrace + siginfo writes below land in the same on-disk file.
+ *
+ * The log sits in the tmp dir, which anyone may write, under a name
+ * anyone can work out from a pid.  A FIFO planted there would make a
+ * plain open wait for a reader that never comes, and a symlink would send
+ * the report wherever it points, so the open is O_NONBLOCK (a FIFO
+ * with no reader fails ENXIO) and O_NOFOLLOW, and what it opened has to
+ * be a regular file: a FIFO somebody does hold the other end of is no
+ * log.  fstat is on the async-signal-safe list.
  *
  * Returns 0, or the errno of the failed open: the caller notes that on
  * the fault beacon, the one place the parent will read it.
@@ -212,12 +224,18 @@ __attribute__((no_sanitize("address")))
 int open_buglog_and_drain_stderr(int sig)
 {
 	int bug_fd = -1;
+	struct stat st;
 
 	if (buglog_dir_fd >= 0)
-		bug_fd = openat(buglog_dir_fd, buglog_name,
-				O_WRONLY | O_CREAT | O_APPEND, 0644);
+		bug_fd = openat(buglog_dir_fd, buglog_name, BUGLOG_OPEN_FLAGS,
+				0644);
 	if (bug_fd < 0)
-		bug_fd = open(buglog_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+		bug_fd = open(buglog_path, BUGLOG_OPEN_FLAGS, 0644);
+	if (bug_fd >= 0 && (fstat(bug_fd, &st) != 0 || !S_ISREG(st.st_mode))) {
+		close(bug_fd);
+		bug_fd = -1;
+		errno = ENOTSUP;
+	}
 	if (bug_fd >= 0) {
 		/*
 		 * Capture __abort_msg directly into the per-pid bug

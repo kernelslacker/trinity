@@ -418,7 +418,11 @@ const char *alt_op_name(enum child_op_type op)
 	return NULL;
 }
 
-int open_buglog_and_drain_stderr(int sig)
+/* The real one, of health/signals-precrash.c, is the call of
+ * buglog_open_test.c alone: a fault in any other test finds no bug log
+ * to make. */
+int __wrap_open_buglog_and_drain_stderr(int sig);
+int __wrap_open_buglog_and_drain_stderr(int sig)
 {
 	(void)sig;
 	return 0;

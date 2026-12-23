@@ -30,8 +30,11 @@
 /* Owned by dispatch/pids.c in production. */
 pid_t cached_pid;
 
-/* Live only in a running fuzzer: the registry sees them as not open. */
-int trinity_stderr_memfd(void)
+/* Live only in a running fuzzer: the registry sees them as not open.  The
+ * real ones, of health/signals-precrash.c, answer for the memfd and the tmp
+ * dir handle that buglog_open_test.c's own child makes. */
+int __wrap_trinity_stderr_memfd(void);
+int __wrap_trinity_stderr_memfd(void)
 {
 	return -1;
 }
@@ -47,7 +50,8 @@ int trinity_tainted_fd_cached(void)
  * handler falls back to the absolute path. */
 static int buglog_dir_fd_stub = -1;
 
-int trinity_buglog_dir_fd(void)
+int __wrap_trinity_buglog_dir_fd(void);
+int __wrap_trinity_buglog_dir_fd(void)
 {
 	return buglog_dir_fd_stub;
 }

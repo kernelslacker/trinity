@@ -304,6 +304,13 @@ LDFLAGS		+= -Wl,--wrap=ctime_marks_change -Wl,--wrap=stat_mnt_id
 # moment it is published; unhooked, the call goes on to the real one.
 LDFLAGS		+= -Wl,--wrap=publish_resource
 
+# The bug log of the fault handler: health/signals-precrash.c is linked
+# for buglog_open_test.c, and fake_parent.c and fd_protected_test.c
+# stand in for its open_buglog_and_drain_stderr(), trinity_stderr_memfd()
+# and trinity_buglog_dir_fd() to every caller outside it.
+LDFLAGS		+= -Wl,--wrap=open_buglog_and_drain_stderr
+LDFLAGS		+= -Wl,--wrap=trinity_stderr_memfd -Wl,--wrap=trinity_buglog_dir_fd
+
 # seed_timerid_if_empty() stand-in: syscalls/timer/timer_create.c is linked,
 # and the real call would make a timer for a pool the timer sanitisers
 # gen_arg_time_test.c and post_oracle_test.c run never build.
@@ -422,6 +429,10 @@ REAL_SRCS	:= \
 # arg_meta_init(), and health/signals-policy.c for mask_signals_child()
 # and setup_main_signals(), with the fault handlers they install
 # (signals-fault-handler.c, signals-async-safe.c).
+# health/signals-precrash.c brings open_buglog_and_drain_stderr(), which
+# buglog_open_test.c runs in a forked child over planted bug-log names; every
+# other test gets the no-op wrapper of fake_parent.c, and the registry's
+# queries of the memfd and the tmp dir handle fd_protected_test.c's.
 # rand/random-address.c and random_syscall/dispatch-step.c bring the
 # writable pool, avoid_shared_buffer_out() and redqueen_pin_field().
 # random_syscall/chain-subst.c brings apply_chain_substitution() and the
@@ -531,6 +542,7 @@ PARENT_SRCS	:= \
 	$(TOP)/health/signals-policy.c \
 	$(TOP)/health/signals-fault-handler.c \
 	$(TOP)/health/signals-async-safe.c \
+	$(TOP)/health/signals-precrash.c \
 	$(TOP)/rand/random-address.c \
 	$(TOP)/random_syscall/dispatch-step.c \
 	$(TOP)/random_syscall/chain-subst.c \
@@ -684,6 +696,7 @@ FAKE_SRCS	:= \
 	dispatch_extrafork_test.c \
 	tables_extrafork_test.c \
 	tables_biarch_test.c \
+	buglog_open_test.c \
 	cmp_collect_test.c \
 	cmp_hyp_credit_test.c \
 	cmp_hyp_store_test.c \
