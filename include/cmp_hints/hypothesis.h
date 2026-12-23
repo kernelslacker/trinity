@@ -82,9 +82,9 @@ enum cmp_hypothesis_state {
  * head-gate failure reasons + (BOOTSTRAP + PROMOTED_BYPASS) +
  * (NO_MATCH + DERIVE_FAIL + ACCEPT_REJECT) + cmp_hyp_live_injected gives
  * the total typed-eligible invocations of the inject arm minus the
- * channel-A plateau opens that did not bump any channel counter (those
- * are visible as live_inject_gate_passed minus BOOTSTRAP minus
- * PROMOTED_BYPASS).
+ * channel-A plateau opens, which bump no channel counter.  They cannot
+ * be recovered by subtraction either: live_inject_gate_passed counts
+ * only opens whose value reached the consumer.
  *
  * NOT_PLATEAU/DICE_MISS now bump only when ALL channels fail to open:
  * NOT_PLATEAU when plateau was off (channels B and C both lost their

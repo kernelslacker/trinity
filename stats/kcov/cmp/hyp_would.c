@@ -93,10 +93,11 @@ void kcov_cmp_render_hyp_would_pick_block(long elapsed __unused__)
  * cmp_hyp_credit_outcome().  Bumped per credit landing after the
  * per-hyp outcome counter is updated: would_promote when any of
  * (pc_wins, transition_wins, corpus_save_wins) is set, would_demote
- * when misses >= 8 and none of the win counters are set.  Pure
- * observation -- h->state stays CMP_HYP_STATE_OBSERVED.  Render
- * gated on any-delta so the section stays quiet until credit sites
- * start firing.
+ * when misses >= 8 and none of the win counters are set.  The
+ * counters only observe; the state machine in cmp_hyp_rescore()
+ * moves h->state on the same evaluation.
+ * Render gated on any-delta so the section stays quiet until credit
+ * sites start firing.
  */
 void kcov_cmp_render_hyp_would_promote_demote_block(long elapsed __unused__)
 {

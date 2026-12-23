@@ -120,9 +120,10 @@ enum cmp_hint_pool_kind {
 
 /*
  * The hypothesis a live typed inject derived its value from: its slot
- * in hyp_pools[nr][do32] and its kind.  Pools are append-only, so the
- * slot names the same hypothesis for the rest of the run; the kind
- * lets the credit side reject a slot a scribble has since rewritten.
+ * in hyp_pools[nr][do32] and its kind.  cmp_hyp_alloc() reuses a slot
+ * once its pool or kind is full, so by credit time the slot may hold
+ * another hypothesis; the kind lets the credit side reject one that a
+ * reuse or a scribble has since rewritten.
  */
 struct cmp_hyp_ref {
 	uint8_t slot;

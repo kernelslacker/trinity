@@ -185,9 +185,10 @@ bool cmp_hyp_try_live_inject(unsigned int nr, bool do32,
 	 * Channel attribution.  Priority C > B > A: PROMOTED_BYPASS is the
 	 * most informative signal (state machine validated the hyp), so when
 	 * channels overlap we credit the most specific one.  Channel A has
-	 * no specific reason counter -- its firings are visible as
-	 * cmp_hyp_live_inject_gate_passed minus the sum of the BOOTSTRAP and
-	 * PROMOTED_BYPASS reason counters.
+	 * no reason counter of its own, and its firings cannot be had by
+	 * subtracting BOOTSTRAP and PROMOTED_BYPASS from
+	 * cmp_hyp_live_inject_gate_passed, which counts only opens whose
+	 * value reached the consumer.
 	 *
 	 * The "channel C dice won but picked is not PROMOTED, and A/B both
 	 * lost" branch bails via NO_MATCH: structurally there IS a

@@ -45,10 +45,9 @@ void kcov_init_global(void)
 	 */
 	kcov_shm = alloc_shared_pool(sizeof(struct kcov_shared));
 	memset(kcov_shm, 0, sizeof(struct kcov_shared));
-	output(0, "KCOV: coverage collection enabled (%lu MB bucket-seen table, %u edges, %u buckets; counters: distinct_edges=%lu, edges_found=%lu bucket-transitions)\n",
+	output(0, "KCOV: coverage collection enabled (%lu MB bucket-seen table, %u edges, %u buckets)\n",
 		(unsigned long)KCOV_NUM_EDGES / (1024 * 1024),
-		KCOV_NUM_EDGES, KCOV_NUM_BUCKETS,
-		kcov_shm->coverage.distinct_edges, kcov_shm->coverage.edges_found);
+		KCOV_NUM_EDGES, KCOV_NUM_BUCKETS);
 	output(0, "KCOV: shadow transition coverage mode=%s (%lu MB transition map, %lu slots)\n",
 		kcov_transition_coverage_mode == KCOV_TRANSITION_COVERAGE_SHADOW
 			? "shadow" : "off",

@@ -4,8 +4,8 @@
  * Layout is offset-sensitive; do not reorder fields. */
 
 struct kcov_kmsg {
-	/* Flat per-event WARN-fires counter, bumped from kmsg_monitor_thread
-	 * each time classify_kmsg_event() returns a non-UNKNOWN kind --
+	/* Flat per-event WARN-fires counter, bumped from the kmsg monitor
+	 * process each time classify_kmsg_event() returns a non-UNKNOWN kind --
 	 * every classified WARN / BUG / OOPS / RCU / lockdep splat counts
 	 * once regardless of flavour.  Cohort attribution against
 	 * cmp_hints_chaos_active happens at bandit window close in

@@ -139,9 +139,8 @@ unsigned long cmp_hyp_score_bucket_census[8];
  * The hi < lo reject and the default-kind reject return false
  * without emitting a value, so nothing bumps for those.
  *
- * Write-only telemetry: no consumer reads this array yet, no CLI
- * knob gates the derivation, and the derived value the live inject
- * arm receives is byte-identical to the pre-census path.
+ * Telemetry: the census changes nothing the live inject arm receives,
+ * no CLI knob gates it, and stats/kcov/cmp/hyp_hist.c renders it.
  */
 unsigned long cmp_hyp_probe_class_hist[CMP_HYP_PROBE_CLASS_NR];
 
@@ -186,7 +185,8 @@ unsigned long cmp_hyp_boundary_candidate_available;
 /*
  * Typed credits dropped because the hypothesis slot a consume stash
  * entry carries no longer holds the kind, cmp_ip and width the live
- * inject arm picked.  Pools are append-only, so a mismatch means a torn
+ * inject arm picked.  cmp_hyp_alloc() reuses a slot once its pool or
+ * kind is full, so a mismatch can be a benign reuse as well as a torn
  * or scribbled pool or stash entry.
  */
 unsigned long cmp_hyp_credit_slot_mismatch;
