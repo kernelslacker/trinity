@@ -819,14 +819,19 @@ static const struct {
 	 * ep_item_poll → fops->poll on the per-fd waitqueue. */
 	{ "epoll_blocking_poll_skipped",
 	  offsetof(struct stats_s, epoll_volatility.blocking_poll_skipped) },
-	/* SHADOW-ONLY cumulative count of "deep but warm" calls -- no PC-edge
-	 * novelty and no CMP-bloom novelty, yet either a per-call PC walk
-	 * meaningfully deeper than the syscall's lifetime mean or a trace
-	 * that approached the KCOV_TRACE_SIZE buffer cap.  Periodic stats
-	 * dump only; the per-syscall warm_reserve_candidates[] breakdown
+	/* SHADOW-ONLY cumulative count of "deep but warm" calls -- replayable
+	 * local-mode PC calls with no PC-edge or transition novelty, yet
+	 * either a per-call PC walk meaningfully deeper than the syscall's
+	 * lifetime mean or a trace that approached the KCOV_TRACE_SIZE
+	 * buffer cap; then each clause on its own.  Periodic stats dump
+	 * only; the per-syscall warm_reserve_candidates[] breakdown
 	 * surfaces via top_syscalls_periodic_dump()'s warm-reserve row. */
 	{ "warm_reserve_candidates_total",
 	  offsetof(struct stats_s, picker_bandit.warm_reserve_candidates_total) },
+	{ "warm_reserve_deep_total",
+	  offsetof(struct stats_s, picker_bandit.warm_reserve_deep_total) },
+	{ "warm_reserve_near_trunc_total",
+	  offsetof(struct stats_s, picker_bandit.warm_reserve_near_trunc_total) },
 	/* SHADOW-ONLY intersection of the deep-but-warm predicate above
 	 * with the CMP_RISING_PC_FLAT plateau hypothesis -- the would-
 	 * replay-demand signal a STAGE B capped-reserve experiment would

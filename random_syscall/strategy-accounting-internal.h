@@ -30,8 +30,8 @@ void account_per_syscall_new_edges(struct childdata *child,
 				   struct syscallrecord *rec,
 				   unsigned long new_edge_count);
 void account_warm_reserve(struct childdata *child,
-			  struct syscallrecord *rec,
-			  bool new_edges, unsigned long new_cmp,
+			  struct syscallentry *entry,
+			  struct syscallrecord *rec, bool new_edges,
 			  const struct kcov_pc_result *pcres);
 void account_cold_overflow_would_save(struct syscallentry *entry,
 				      struct syscallrecord *rec,

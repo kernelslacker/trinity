@@ -722,7 +722,7 @@ bool dispatch_step(struct childdata *child, struct syscallentry *entry,
 	 * corrupt the plateau diagnostics. */
 	bool found_something = new_edges || (new_cmp > 0);
 
-	account_warm_reserve(child, rec, new_edges, new_cmp, &pcres);
+	account_warm_reserve(child, entry, rec, new_edges, &pcres);
 
 	/* If the win signal came from CMP novelty rather than PC novelty,
 	 * tag the pending mutator attribution.  Tag-before-commit + the

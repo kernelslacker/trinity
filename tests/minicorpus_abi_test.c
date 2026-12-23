@@ -18,6 +18,7 @@
 #include "debug.h"		/* BUG */
 #include "kcov.h"		/* kcov_shm, KCOV_SAT_CAP_CALLS, KCOV_TRACE_SIZE */
 #include "minicorpus.h"
+#include "params.h"		/* kcov_trace_size */
 #include "persist-envelope.h"
 #include "persist/minicorpus-internal.h"
 #include "random_syscall/strategy-accounting-internal.h"	/* account_cold_overflow_would_save, account_warm_reserve */
@@ -617,7 +618,7 @@ static bool deep_warm(struct childdata *child, int abi, unsigned long pcs)
 	memset(&rec, 0, sizeof(rec));
 	rec.nr = NR_SHARED;
 	memset(&rec.do32bit, abi, sizeof(rec.do32bit));
-	account_warm_reserve(child, &rec, false, 0, &pcres);
+	account_warm_reserve(child, &range_range, &rec, false, &pcres);
 	return shm->stats.picker_bandit.warm_reserve_candidates_total != before;
 }
 
@@ -677,6 +678,82 @@ static void deep_warm_judges_by_abi(void)
 	free(child);
 }
 
+static void no_sanitise(struct syscallrecord *rec)
+{
+	(void) rec;
+}
+
+/* Did one native call of @entry at NR_SHARED, shaped @pcres, count as
+ * deep but warm? */
+static bool warm_counted(struct childdata *child, struct syscallentry *entry,
+			 const struct kcov_pc_result *pcres)
+{
+	unsigned long before =
+		shm->stats.picker_bandit.warm_reserve_candidates_total;
+	struct syscallrecord rec;
+
+	memset(&rec, 0, sizeof(rec));
+	rec.nr = NR_SHARED;
+	account_warm_reserve(child, entry, &rec, false, pcres);
+	return shm->stats.picker_bandit.warm_reserve_candidates_total != before;
+}
+
+/* The deep-but-warm population is the one a save lane could replay: a
+ * call the lane refuses -- a pid argument, no arguments, a sanitiser --
+ * does not count, nor one whose trace a remote handle collected, nor one
+ * that opened a new transition.  Each clause also counts on its own. */
+static void deep_warm_counts_what_replay_could_take(void)
+{
+	struct picker_bandit_stats *pb = &shm->stats.picker_bandit;
+	struct childdata *child = calloc(1, sizeof(*child));
+	struct kcov_pc_result deep = { .local_distinct_pcs = 50 };
+	struct kcov_pc_result trunc = { .trace_size = kcov_trace_size };
+	struct syscallentry sanitised = range_range;
+	unsigned long d, t;
+
+	kcov_shm = calloc(1, sizeof(*kcov_shm));
+	if (child == NULL || kcov_shm == NULL)
+		BUG("minicorpus deep warm: calloc failed");
+	child->kcov.mode = KCOV_MODE_PC;
+	kcov_shm->per_syscall.per_syscall_calls[NR_SHARED][0][0] = 100;
+	kcov_shm->per_syscall_cmp.per_syscall_diag[NR_SHARED][0].distinct_pcs = 1000;
+	sanitised.sanitise = no_sanitise;
+
+	if (!warm_counted(child, &range_range, &deep))
+		BUG("minicorpus deep warm: a deep call the save lane admits was not counted");
+	if (warm_counted(child, &pid_only, &deep) ||
+	    warm_counted(child, &no_args, &deep) ||
+	    warm_counted(child, &sanitised, &deep))
+		BUG("minicorpus deep warm: a call the save lane refuses was counted");
+
+	child->kcov.remote_mode = true;
+	if (warm_counted(child, &range_range, &deep))
+		BUG("minicorpus deep warm: a remote trace was counted");
+	child->kcov.remote_mode = false;
+
+	deep.transition_edges_real_local = 1;
+	if (warm_counted(child, &range_range, &deep))
+		BUG("minicorpus deep warm: a call that opened a transition was counted");
+	deep.transition_edges_real_local = 0;
+
+	d = pb->warm_reserve_deep_total;
+	t = pb->warm_reserve_near_trunc_total;
+	if (!warm_counted(child, &range_range, &trunc) ||
+	    pb->warm_reserve_near_trunc_total != t + 1 ||
+	    pb->warm_reserve_deep_total != d)
+		BUG("minicorpus deep warm: a near-truncation call was not counted on its own clause");
+	if (!warm_counted(child, &range_range, &deep) ||
+	    pb->warm_reserve_deep_total != d + 1 ||
+	    pb->warm_reserve_near_trunc_total != t + 1)
+		BUG("minicorpus deep warm: a deep call was not counted on its own clause");
+
+	memset(pb->warm_reserve_candidates[NR_SHARED], 0,
+	       sizeof(pb->warm_reserve_candidates[NR_SHARED]));
+	free(kcov_shm);
+	kcov_shm = NULL;
+	free(child);
+}
+
 void minicorpus_abi_self_check(void);
 void minicorpus_abi_self_check(void)
 {
@@ -712,6 +789,7 @@ void minicorpus_abi_self_check(void)
 	absent_probe_judges_by_abi();
 	probe_skips_calls_the_save_lane_refuses();
 	deep_warm_judges_by_abi();
+	deep_warm_counts_what_replay_could_take();
 
 	/* Back to the empty uniarch tables fake_parent.c provides. */
 	biarch = false;

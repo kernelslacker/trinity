@@ -84,10 +84,11 @@
 #define DEEP_WARM_TRACE_NUM 9UL
 #define DEEP_WARM_TRACE_DEN 10UL
 
-/* SHADOW "deep but warm" candidate accounting.  Fires only when
- * the call produced no PC-edge novelty AND no CMP-bloom novelty
- * (the union of corpus-save reasons above), yet still executed
- * either:
+/* SHADOW "deep but warm" candidate accounting.  Fires only on a
+ * local-mode PC call that opened no new PC edge or transition and
+ * that the save lane could admit -- entry->sanitise == NULL and
+ * corpus_args_replayable(), gated as the cold-overflow shadow below
+ * is -- yet still executed either:
  *   - a per-call PC walk meaningfully deeper than this syscall's
  *     own lifetime mean local_distinct_pcs (warmup-gated so the
  *     first few calls on a syscall do not compare against their
@@ -98,9 +99,12 @@
  * Gated to the PC-mode path: CMP-mode children do not populate
  * pcres, do not return a local_distinct_pcs / trace_size, and
  * their new_cmp branch already carries its own novelty
- * accounting.  Validator-rejected calls also short-circuit
- * (pcres stays zero, kcov never ran) so the predicate naturally
- * does not fire on them.
+ * accounting; a PC-mode call never produces new_cmp.  A remote-mode
+ * call's trace holds what its handle collected elsewhere, not this
+ * call's own path, so it does not count either.  Validator-rejected
+ * calls also short-circuit (pcres stays zero, kcov never ran) so
+ * the predicate naturally does not fire on them.  The deep and the
+ * near-truncation clauses are also counted apart.
  *
  * Both stores are RELAXED -- cumulative diagnostic, no event-
  * ordering consumer.  No live-path code reads either counter; the
@@ -109,9 +113,9 @@
  * warm_reserve_candidates* comment in include/stats.h for the
  * predicate rationale. */
 void account_warm_reserve(struct childdata *child,
-				 struct syscallrecord *rec,
-				 bool new_edges, unsigned long new_cmp,
-				 const struct kcov_pc_result *pcres)
+			  struct syscallentry *entry,
+			  struct syscallrecord *rec, bool new_edges,
+			  const struct kcov_pc_result *pcres)
 {
 	/* rec is shared memory: the nr that passed the bound check is the
 	 * one that indexes. */
@@ -120,7 +124,9 @@ void account_warm_reserve(struct childdata *child,
 	bool deep_pcs = false;
 	bool near_truncation = false;
 
-	if (child->kcov.mode != KCOV_MODE_PC || new_edges || new_cmp != 0 ||
+	if (child->kcov.mode != KCOV_MODE_PC || child->kcov.remote_mode ||
+	    new_edges || pcres->transition_edges_real_local != 0 ||
+	    entry->sanitise != NULL || !corpus_args_replayable(entry) ||
 	    nr >= MAX_NR_SYSCALL || kcov_shm == NULL)
 		return;
 
@@ -171,6 +177,12 @@ void account_warm_reserve(struct childdata *child,
 	    (unsigned long)kcov_trace_size * DEEP_WARM_TRACE_NUM)
 		near_truncation = true;
 
+	if (deep_pcs)
+		__atomic_fetch_add(&shm->stats.picker_bandit.warm_reserve_deep_total,
+				   1UL, __ATOMIC_RELAXED);
+	if (near_truncation)
+		__atomic_fetch_add(&shm->stats.picker_bandit.warm_reserve_near_trunc_total,
+				   1UL, __ATOMIC_RELAXED);
 	if (deep_pcs || near_truncation) {
 		__atomic_fetch_add(&shm->stats.picker_bandit.warm_reserve_candidates_total,
 				   1UL, __ATOMIC_RELAXED);
