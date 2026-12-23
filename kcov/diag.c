@@ -352,12 +352,11 @@ static unsigned int kcov_snapshot_proc_self_fd(int *fds, unsigned int max)
  * __atomic loads, then emit one space-prefixed token per non-zero
  * site so callers can splice the buffer straight into a log line.
  * The three errno+count sites use the same "name=ERRNO(errno)/count"
- * shape; the success and EINTR-retry tallies are plain
- * "name=count" tokens. */
+ * shape; the other tallies are plain "name=count" tokens. */
 int kcov_pc_diag_format(char *buf, size_t bufsz)
 {
 	struct kcov_pc_diag *d;
-	unsigned int pc_en_c, pc_dis_c, rem_en_c;
+	unsigned int pc_en_c, pc_prot_c, pc_dis_c, rem_en_c;
 	unsigned int fb_to_pc, pc_eintr, rem_eintr, fb_pc_eintr;
 	unsigned long first_op_nr;
 	int n = 0;
@@ -370,6 +369,7 @@ int kcov_pc_diag_format(char *buf, size_t bufsz)
 
 	d = &kcov_shm->pc_diag;
 	pc_en_c     = __atomic_load_n(&d->pc_enable_count,                    __ATOMIC_RELAXED);
+	pc_prot_c   = __atomic_load_n(&d->pc_enable_prot_fault_count,         __ATOMIC_RELAXED);
 	pc_dis_c    = __atomic_load_n(&d->pc_disable_count,                   __ATOMIC_RELAXED);
 	rem_en_c    = __atomic_load_n(&d->remote_enable_count,                __ATOMIC_RELAXED);
 	fb_to_pc    = __atomic_load_n(&d->remote_fallback_to_pc,              __ATOMIC_RELAXED);
@@ -395,6 +395,8 @@ int kcov_pc_diag_format(char *buf, size_t bufsz)
 		n += snprintf(buf + n, bufsz - n, " pc_enable=%s(%d)/%u",
 			errno_name_or("?", e), e, pc_en_c);
 	}
+	if (pc_prot_c && (size_t)n < bufsz)
+		n += snprintf(buf + n, bufsz - n, " pc_enable_prot_fault=%u", pc_prot_c);
 	if (pc_dis_c && (size_t)n < bufsz) {
 		int e = __atomic_load_n(&d->pc_disable_errno, __ATOMIC_RELAXED);
 		n += snprintf(buf + n, bufsz - n, " pc_disable=%s(%d)/%u",

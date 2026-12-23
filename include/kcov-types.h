@@ -225,6 +225,12 @@ struct kcov_pc_diag {
 	unsigned char first_ebadf_recovery_attempts;
 	unsigned char first_ebadf_cmp_recovery_attempts;
 	unsigned char first_ebadf_chronicle_count;
+	/* Protection-strip faults on kcov_enable_trace()'s trace_buf
+	 * reset (GUARD_SHARED builds), each of which exits its child.
+	 * Slotted into the padding before first_ebadf_chronicle[] so
+	 * sizeof(struct kcov_pc_diag) stays what include/kcov-shared.h
+	 * pins. */
+	unsigned int  pc_enable_prot_fault_count;
 	struct kcov_ebadf_chronicle_slot
 		first_ebadf_chronicle[KCOV_EBADF_CHRONICLE_MAX];
 };

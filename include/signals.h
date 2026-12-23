@@ -100,6 +100,7 @@ void mask_signals_child(void);
 void setup_main_signals(void);
 void init_abort_msg_capture(void);
 void init_stderr_memfd(void);
+int open_buglog_and_drain_stderr(int sig);
 
 /*
  * What a SIGINT or SIGTERM delivered to the parent asks for, or

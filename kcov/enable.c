@@ -16,7 +16,9 @@
 #include <unistd.h>
 
 #ifdef CONFIG_GUARD_SHARED
-#include "signals.h"		/* kcov_protect_recover / kcov_protect_active */
+#include <sys/stat.h>		/* umask */
+#include "signals.h"		/* kcov_protect_recover / kcov_protect_active,
+				 * open_buglog_and_drain_stderr */
 #endif
 
 #include "child.h"
@@ -50,8 +52,11 @@
  *      fault, so the offending mm-sanitiser call site is named in
  *      the same log block as the fault itself.
  *
- * Bumps a counter on the shared kcov diag and _exit()s with
- * KCOV_PROT_FAULT_EXIT_CODE so the parent reaper distinguishes a
+ * The child's stderr is a private memfd that only the fault
+ * handler's drain copies out, and the siglongjmp here skipped it, so
+ * the dump drains it into the per-pid bug log first; the report then
+ * lands in the log.  Bumps pc_enable_prot_fault_count and _exit()s
+ * with KCOV_PROT_FAULT_EXIT_CODE so the parent reaper distinguishes a
  * protection-strip fault from a clean exit / recovery-exhausted
  * bail.  Does NOT attempt silent recovery -- masking the fault is
  * the exact behaviour the audit is here to expose.
@@ -64,6 +69,11 @@ static void kcov_enable_trace_dump_fault(struct kcov_child *kc, bool is_cmp)
 		? KCOV_CMP_BUFFER_SIZE * sizeof(unsigned long)
 		: (size_t)kcov_trace_size * sizeof(unsigned long);
 	const char *origin = is_cmp ? "kcov-cmp" : "kcov-pc";
+
+	/* As the fault handler does: a fuzzed umask would create the bug
+	 * log unreadable. */
+	(void)umask(0);
+	(void)open_buglog_and_drain_stderr(0);
 
 	outputerr("kcov_enable_trace: protection-strip fault on %s buffer "
 		  "addr=0x%lx size=0x%lx\n", origin, buf_addr, buf_bytes);
@@ -79,8 +89,8 @@ static void kcov_enable_trace_dump_fault(struct kcov_child *kc, bool is_cmp)
 	kcov_audit_ring_dump("kcov_enable_trace:on-fault");
 
 	if (kcov_shm != NULL)
-		__atomic_fetch_add(&kcov_shm->pc_diag.pc_enable_count, 1,
-				   __ATOMIC_RELAXED);
+		__atomic_fetch_add(&kcov_shm->pc_diag.pc_enable_prot_fault_count,
+				   1, __ATOMIC_RELAXED);
 
 	kc->active = false;
 	_exit(KCOV_PROT_FAULT_EXIT_CODE);

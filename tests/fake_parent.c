@@ -36,6 +36,7 @@
 #include "random.h"
 #include "self_cgroup.h"
 #include "shm.h"
+#include "signals.h"		/* open_buglog_and_drain_stderr */
 #include "stats_ring.h"
 #include "sysv-msg.h"
 #include "sysv-sem.h"

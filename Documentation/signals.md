@@ -304,6 +304,12 @@ bug logs (log-DoS).
 drain: what glibc wrote to fd 2 may not have survived in the memfd,
 while `__abort_msg` lives in this child's private address space.
 
+The `kcov_enable_trace()` reset-fault recovery (`CONFIG_GUARD_SHARED`)
+siglongjmps out of the handler before this drain, so its diagnostic
+dump resets the umask and runs the drain itself before writing its
+report and `_exit()`ing; the report would otherwise die in the memfd
+with the child.
+
 If neither open of the bug log works, nothing is drained and
 `STDERR_FILENO` stays the child's own memfd, which no other process
 reads, so what the handler writes afterwards dies with the child.  The
