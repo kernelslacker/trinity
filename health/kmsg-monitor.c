@@ -538,8 +538,16 @@ static void __attribute__((noreturn)) kmsg_helper_main(void)
 			if (errno == EAGAIN || errno == EINTR)
 				continue;
 			if (errno == EPIPE) {
-				/* Ringbuffer wrapped past us.  Resync. */
-				(void)lseek(fd, 0, SEEK_END);
+				/*
+				 * Ringbuffer wrapped past us: records were
+				 * overwritten before we read them.
+				 * devkmsg_read() has already moved us to the
+				 * oldest record that survives, so the next
+				 * read takes it.  A seek to the end would
+				 * throw away what is still in the ring, in
+				 * the very flood that outran us.
+				 */
+				kmsg_emit("kmsg-monitor: records lost, the ring wrapped past the reader\n");
 				continue;
 			}
 			/*
@@ -548,11 +556,12 @@ static void __attribute__((noreturn)) kmsg_helper_main(void)
 			 * kernel-log capture for the rest of the run, which
 			 * is exactly the diagnostic stream we need when the
 			 * kernel goes sideways.  Resync past whatever we
-			 * tripped over (same recovery as the EPIPE arm) and
-			 * keep polling.  Rate-limit the warning at 1, 2, 4,
-			 * 8, ... consecutive failures so a persistent error
-			 * (lost CAP_SYSLOG, /dev/kmsg pulled, etc.) does not
-			 * flood the output.  The counter resets on the next
+			 * tripped over (a seek to the end: unlike an EPIPE,
+			 * nothing says where the reader stands) and keep
+			 * polling.  Rate-limit the warning at 1, 2, 4, 8, ...
+			 * consecutive failures so a persistent error (lost
+			 * CAP_SYSLOG, /dev/kmsg pulled, etc.) does not flood
+			 * the output.  The counter resets on the next
 			 * successful read below.
 			 */
 			read_errors++;

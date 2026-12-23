@@ -168,9 +168,12 @@ static void drain_kmsg(int fd)
 			if (errno == EPIPE) {
 				/* Ringbuffer wrapped past us mid-drain --
 				 * the kernel is producing faster than we
-				 * are reading.  Resync and keep going up to
-				 * the caps; better than aborting the drain. */
-				(void)lseek(fd, 0, SEEK_END);
+				 * are reading.  devkmsg_read() has moved us
+				 * to the oldest record that survives, so keep
+				 * going up to the caps, which beats aborting
+				 * the drain; a seek to the end would throw
+				 * away what is still in the ring. */
+				output(0, "sysrq-lockup: kmsg records lost, the ring wrapped past the drain\n");
 				continue;
 			}
 			output(0, "sysrq-on-lockup: kmsg read failed: %s\n",
