@@ -86,8 +86,9 @@ struct corpus_entry {
 	 * frontier_record_new_edge() credit downstream PC-edge wins to a
 	 * separate rq_sourced_pcedge_wins_per_syscall[] counter.  Zeroed
 	 * along with the rest of the struct by the memset in
-	 * minicorpus_save_with_reason; warm-start loader leaves it at the
-	 * persisted value (no separate clear needed). */
+	 * minicorpus_save_with_reason.  Not persisted: the on-disk entry
+	 * has no such field, so a warm-loaded entry reads false from the
+	 * zeroed ring it lands in. */
 	bool rq_sourced;
 	/* ABI of the saving call.  On biarch the 32- and 64-bit syscalls
 	 * at one nr share a ring but are unrelated (i386 3 is read, x86_64
