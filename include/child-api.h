@@ -461,6 +461,14 @@ struct canary_op_state {
 	time_t        last_state_transition;
 	time_t        last_canary_window_start;
 
+	/* The window's last progress: invocations_for_op() as
+	 * canary_queue_tick() last saw it move, and when.  Seeded in
+	 * enter_canarying(), so an edge window whose count stands still
+	 * for the wedge bound is wedged whether or not op_fn returned
+	 * before it stopped. */
+	unsigned long progress_invocations;
+	time_t        progress_time;
+
 	/* Set at startup for ops the audit flagged as needing isolation
 	 * (root-only / inner fork / SR-IOV / driver-binding prereq).  The
 	 * picker silently skips entries with this bit set; the dormant

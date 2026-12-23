@@ -313,6 +313,8 @@ void enter_canarying(enum child_op_type op)
 
 	s->last_canary_window_start = now;
 	s->last_state_transition = now;
+	s->progress_invocations = s->window_start_invocations;
+	s->progress_time = now;
 	s->canary_iterations++;
 
 	/* Flip the gate so the random alt-op picker (and the dedicated-
@@ -603,21 +605,23 @@ void leave_canarying_demote_setup_broken(enum child_op_type op,
 		(unsigned int)CANARY_SETUP_BROKEN_BACKOFF_TIME);
 }
 
-/* Wedge-stall demote: the canary window has been open for
- * CANARY_WEDGE_STALL_SEC without a single op_fn return, so every
- * dispatched child is hanging inside the op's kernel path long enough
- * that the parent watchdog kills it before the invocation-count bump
- * at op_fn's return.  Distinct from setup_broken (which requires
- * invocations > 0 to observe a non-zero setup_fail_delta) and from
- * zero_edges (which requires the window to have completed budget
- * iters).  Re-use the setup_broken latch so the demote inherits the
- * longer CANARY_SETUP_BROKEN_BACKOFF_TIME -- a childop whose op_fn
- * never returns needs a code fix (to the op or to the kernel), not a
+/* Wedge-stall demote: the canary window has gone CANARY_WEDGE_STALL_SEC
+ * without an op_fn return, @stall_sec since its open or since the last
+ * of the @returns it did see, so every dispatched child is hanging
+ * inside the op's kernel path long enough that the parent watchdog
+ * kills it before the invocation-count bump at op_fn's return.
+ * Distinct from setup_broken (which needs CANARY_SETUP_BROKEN_FAILS
+ * returns to observe its setup_fail_delta) and from zero_edges (which
+ * requires the window to have completed budget iters).  Re-use the
+ * setup_broken latch so the demote inherits the longer
+ * CANARY_SETUP_BROKEN_BACKOFF_TIME -- a childop whose op_fn stops
+ * returning needs a code fix (to the op or to the kernel), not a
  * 30-minute wait. */
-void leave_canarying_demote_wedged(enum child_op_type op,
-				   time_t window_age_sec)
+void leave_canarying_demote_wedged(enum child_op_type op, time_t stall_sec,
+				   unsigned long returns)
 {
 	struct canary_op_state *s = &canary_ops[op];
+	char stalled[192];
 
 	s->state = CANARY_STATE_DEMOTED;
 	s->last_state_transition = monotonic_seconds();
@@ -634,8 +638,16 @@ void leave_canarying_demote_wedged(enum child_op_type op,
 	 * including this op. */
 	dormant_op_set(op, true);
 
-	output(0, "canary: %s WEDGED: no op_fn return in %llds (every child killed by parent watchdog before op_fn could bump invocations) -- fix this op; backoff=%us before re-test; effective for new children at next respawn\n",
-		s->name, (long long)window_age_sec,
+	if (returns == 0)
+		snprintf(stalled, sizeof(stalled),
+			 "no op_fn return in %llds (every child killed by parent watchdog before op_fn could bump invocations)",
+			 (long long)stall_sec);
+	else
+		snprintf(stalled, sizeof(stalled),
+			 "no op_fn return in the last %llds after %lu earlier in the window (every child since killed by parent watchdog before op_fn could bump invocations)",
+			 (long long)stall_sec, returns);
+	output(0, "canary: %s WEDGED: %s -- fix this op; backoff=%us before re-test; effective for new children at next respawn\n",
+		s->name, stalled,
 		(unsigned int)CANARY_SETUP_BROKEN_BACKOFF_TIME);
 }
 

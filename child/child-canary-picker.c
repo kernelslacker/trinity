@@ -25,18 +25,18 @@
  * is not "broken at setup", just bad at it. */
 #define CANARY_SETUP_BROKEN_FAILS	500U
 
-/* Wall-clock ceiling on a canary window with zero invocations.  op_fn
- * bumps childop_invocations[op] only on return; if every dispatch of
- * the canaried op wedges inside a kernel syscall long enough to trip
- * the parent reap watchdog timeout, the child is killed before that bump ever
- * lands and invocations stays at 0.  window_iters (measured off the
- * invocation delta) is then also 0, setup_fail_delta (invocations -
- * setup_accepted) is 0, and neither the SETUP_BROKEN branch nor the
- * iters >= budget branch below can fire -- the canary slot is pinned
- * on the hung op indefinitely and every other dormant op is starved
- * of a canary window.  CANARY_WEDGE_STALL_SEC is 20x the parent reap
- * watchdog timeout so a genuinely slow op that eventually returns is
- * not misclassified as wedged. */
+/* Wall-clock ceiling on an edge window whose invocations stand still.
+ * op_fn bumps childop_invocations[op] only on return; once every
+ * dispatch of the canaried op wedges inside a kernel syscall long
+ * enough to trip the parent reap watchdog timeout, the child is killed
+ * before that bump lands and the count stops, from the window's open
+ * or after any number of earlier returns.  Neither the SETUP_BROKEN
+ * branch (it needs CANARY_SETUP_BROKEN_FAILS returns) nor the
+ * iters >= budget branch below can then fire -- the canary slot is
+ * pinned on the hung op indefinitely and every other dormant op is
+ * starved of a canary window.  CANARY_WEDGE_STALL_SEC is 20x the parent
+ * reap watchdog timeout so a genuinely slow op that eventually returns
+ * is not misclassified as wedged. */
 #define CANARY_WEDGE_STALL_SEC	(20u * REAP_STALL_THRESHOLD_S)
 
 /* The same ceiling bounds an incomplete counter window.  Even one
@@ -382,31 +382,41 @@ void canary_queue_tick(void)
 
 	/* Wedge-stall bail-out.  invocations bumps at op_fn's return, so
 	 * a childop whose every call wedges long enough for the parent
-	 * watchdog to kill it before op_fn returns leaves iters at 0
-	 * indefinitely -- the SETUP_BROKEN branch above cannot fire
-	 * (setup_fail_delta is also 0), and the budget branch above
-	 * never reaches the threshold.  Bound the window on wall time
-	 * instead so the canary slot is not pinned on the hung op
-	 * forever and every subsequent dormant op gets its window.  An
-	 * incomplete counter window takes the same bound, but returns
+	 * watchdog to kill it before op_fn returns stops the count, and
+	 * the budget branch above never reaches the threshold.  Bound the
+	 * stall on wall time instead, from the window's open or its last
+	 * return, so the canary slot is not pinned on the hung op forever
+	 * and every subsequent dormant op gets its window.  An incomplete
+	 * counter window is bounded from its open instead, but returns
 	 * with no judged runs are refusals, not a wedge, and runs that
 	 * happened are the close's to judge or call stalled. */
-	if (!counter && iters != 0)
-		return;
 	{
+		struct canary_op_state *s = &canary_ops[op];
 		time_t now = monotonic_seconds();
-		time_t window_age = (now >= canary_ops[op].last_canary_window_start)
-			? (now - canary_ops[op].last_canary_window_start) : 0;
-		time_t bound = counter ? (time_t)CANARY_COUNTER_WALL_SEC
-				       : (time_t)CANARY_WEDGE_STALL_SEC;
+		time_t window_age = (now >= s->last_canary_window_start)
+			? (now - s->last_canary_window_start) : 0;
+		time_t stall;
 
-		if (window_age < bound)
+		if (counter) {
+			if (window_age < (time_t)CANARY_COUNTER_WALL_SEC)
+				return;
+			if (invocation_delta == 0) {
+				leave_canarying_demote_wedged(op, window_age, 0);
+				stage_next_or_park();
+			} else {
+				close_window_or_park(op);
+			}
 			return;
-		if (invocation_delta == 0) {
-			leave_canarying_demote_wedged(op, window_age);
-			stage_next_or_park();
-		} else {
-			close_window_or_park(op);
 		}
+		if (now_invocations != s->progress_invocations) {
+			s->progress_invocations = now_invocations;
+			s->progress_time = now;
+			return;
+		}
+		stall = (now >= s->progress_time) ? (now - s->progress_time) : 0;
+		if (stall < (time_t)CANARY_WEDGE_STALL_SEC)
+			return;
+		leave_canarying_demote_wedged(op, stall, invocation_delta);
+		stage_next_or_park();
 	}
 }

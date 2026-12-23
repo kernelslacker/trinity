@@ -174,7 +174,8 @@ void enter_canarying(enum child_op_type op);
 void leave_canarying_demote_setup_broken(enum child_op_type op,
 					 unsigned long window_iters,
 					 unsigned long setup_failures);
-void leave_canarying_demote_wedged(enum child_op_type op, time_t window_age_sec);
+void leave_canarying_demote_wedged(enum child_op_type op, time_t stall_sec,
+				   unsigned long returns);
 void close_window_and_decide(enum child_op_type op);
 
 /* Policy TU (child-canary-policy.c): eligibility + setup-reason helpers. */

@@ -80,7 +80,9 @@ Invocations of an edge-judged canary op per window.  Counted against the
 per-op invocation counter, not the fleet-wide op count, so window
 size is independent of `-C` and `--canary-slots`.  Lower windows are
 too noisy to promote on; higher windows let a useless op squat a
-slot for too long.  Default 10000, range 1000..1000000.
+slot for too long.  Default 10000, range 1000..1000000.  An edge
+window whose invocation count stands still for 600 s, from its open or
+from its last return, is demoted as wedged.
 
 A counter-judged op ignores this knob, and the plateau halving.  Its
 window is a flat 256 judged runs -- forks attempted past every instant

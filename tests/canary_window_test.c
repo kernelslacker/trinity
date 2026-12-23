@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "child.h"
 #include "child/child-canary-internal.h"
@@ -576,6 +577,74 @@ static void check_counter_tick(void)
 	canary_active_op_set = false;
 }
 
+/* An edge window opened as the queue opens one, on the fake clock
+ * started here, with no counter moved yet. */
+static void open_edge_window(void)
+{
+	fake_clock_start();
+	stage_tick(&(struct window){ .invocations = 0 });
+	enter_canarying(OP);
+	fake_output_log[0] = '\0';
+}
+
+/* What closes an edge window short of its budget: op_fn returns that
+ * stop for the wedge bound, from the window's open or its last return. */
+static void check_edge_stall_tick(void)
+{
+	static struct canary_op_state saved_ops[NR_CHILD_OP_TYPES];
+	struct canary_op_state *s = &canary_ops[OP];
+	unsigned int saved_window = canary_window_iters;
+	unsigned int i;
+
+	memcpy(saved_ops, canary_ops, sizeof(saved_ops));
+	fake_parent_reset();
+	canary_window_iters = 10000;
+	canary_queue_live = true;
+	canary_priority_cursor = 0;
+	canary_priority_list_count = 0;
+	canary_last_plateau = false;
+
+	/* One return and then every child killed inside op_fn: 600 s on
+	 * from that return the window is wedged, latch included, and
+	 * the log counts the return it did see. */
+	open_edge_window();
+	shm->stats.childop.invocations[OP] = BASE + 1;
+	sleep(10);
+	canary_queue_tick();
+	sleep(599);
+	canary_queue_tick();
+	CANARY_CHECK(s->state == CANARY_STATE_CANARYING);
+	sleep(1);
+	canary_queue_tick();
+	CANARY_CHECK(s->state == CANARY_STATE_DEMOTED &&
+		     canary_op_setup_broken[OP] && canary_slots_parked &&
+		     logged("WEDGED: no op_fn return in the last 600s after 1 "
+			    "earlier in the window"));
+
+	/* Returns that keep coming hold the window open past the bound. */
+	open_edge_window();
+	for (i = 1; i <= 4; i++) {
+		sleep(300);
+		shm->stats.childop.invocations[OP] = BASE + i;
+		canary_queue_tick();
+	}
+	CANARY_CHECK(s->state == CANARY_STATE_CANARYING);
+
+	/* No return at all is wedged from the open, as before. */
+	open_edge_window();
+	sleep(600);
+	canary_queue_tick();
+	CANARY_CHECK(s->state == CANARY_STATE_DEMOTED &&
+		     canary_op_setup_broken[OP] &&
+		     logged("WEDGED: no op_fn return in 600s (every child"));
+
+	fake_parent_reset();
+	memcpy(canary_ops, saved_ops, sizeof(saved_ops));
+	canary_window_iters = saved_window;
+	canary_queue_live = false;
+	canary_active_op_set = false;
+}
+
 void canary_window_self_check(void);
 void canary_window_self_check(void)
 {
@@ -595,6 +664,7 @@ void canary_window_self_check(void)
 	check_counter_window_length();
 	check_counter_entry();
 	check_counter_tick();
+	check_edge_stall_tick();
 
 	free(kcov_shm);
 	kcov_shm = saved_kcov;
