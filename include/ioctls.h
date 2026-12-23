@@ -51,9 +51,11 @@ struct ioctl_group {
 	/* The group's sanitiser builds valid args only for the cmds it means
 	 * to see work, and some cmds must never get them: a box-safety list,
 	 * a cmd its table leaves out on purpose, a write it fixes up for a
-	 * scratch device.  The final cmd is then held to the one it drew
-	 * (vet_final_ioctl() in syscalls/ioctl.c), since a cmd pinned or
-	 * substituted after it would take args built for another. */
+	 * scratch device.  The final cmd is then held to the one it drew,
+	 * and the final fd to the one it drew them for (vet_final_ioctl() in
+	 * syscalls/ioctl.c), since a cmd pinned or substituted after it
+	 * would take args built for another, and an fd would take them to
+	 * another device. */
 	bool cmd_held;
 
 	/* Set with cmd_held: the arg the sanitiser drew is held too, for a

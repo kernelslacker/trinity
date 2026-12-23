@@ -4,7 +4,7 @@
  * without regard to the fd; the group-first draw (one call in sixteen) that
  * swaps in an fd of the group's class; the zero arg of the pidfs namespace
  * getters; typed-fd groups claiming the fds the child made itself; and the
- * cmd, and the arg, a group holds.
+ * cmd, the arg and the fd a group holds.
  */
 
 #include <fcntl.h>
@@ -355,6 +355,48 @@ static void arg_held_to_the_one_drawn(void)
 	fd_held = false;
 	if (held == 0 || cmd_only == 0)
 		BUG("ioctl: a group holding its arg, or only its cmd, was never drawn");
+}
+
+/*
+ * A group that holds its cmd holds the fd as well: its args were built for
+ * the device that fd names (loop's status write keeps AUTOCLEAR only for a
+ * scratch loop), so a final fd other than the one it drew, read as the int
+ * the kernel takes, is refused.  The fd of a call from a group that holds
+ * none is left to whatever rewrites it.
+ */
+#define HELD_FD		5
+
+static void fd_held_to_the_one_drawn(void)
+{
+	static struct syscallrecord rec;
+	unsigned int held = 0, other = 0;
+	int i;
+
+	fd_held = true;
+	for (i = 0; i < PICK_ROUNDS; i++) {
+		memset(&rec, 0, sizeof(rec));
+		rec.entry = &syscall_ioctl;
+		rec.a1 = HELD_FD;
+		syscall_ioctl.sanitise(&rec);
+		if (rec.a2 == HELD_CMD) {
+			held++;
+			rec.a1 = HELD_FD | (1UL << 32);
+			if (validate_arg_coupling(&rec, &syscall_ioctl) != 0)
+				BUG("ioctl: the fd a held group drew was refused");
+			rec.a1 = HELD_FD + 1;
+			if (validate_arg_coupling(&rec, &syscall_ioctl) != -1)
+				BUG("ioctl: a held group's fd was rewritten and kept");
+		} else {
+			other++;
+			rec.a1 = HELD_FD + 1;
+			if (validate_arg_coupling(&rec, &syscall_ioctl) != 0)
+				BUG("ioctl: the fd of a group that holds none was refused");
+		}
+		syscall_ioctl.cleanup(&rec);
+	}
+	fd_held = false;
+	if (held == 0 || other == 0)
+		BUG("ioctl: a held group, or one that holds none, was never drawn");
 }
 
 /*
@@ -887,4 +929,5 @@ void ioctl_sanitise_self_check(void)
 	userfaultfd_group_claims_the_childs_own_fds();
 	cmd_held_to_the_one_drawn();
 	arg_held_to_the_one_drawn();
+	fd_held_to_the_one_drawn();
 }
