@@ -549,7 +549,7 @@ static enum region_verdict region_unmap_range(
 		 * write set on shm names no segment, and a wrapping
 		 * extent would be claimed by the overlap test. */
 		if (r->addr < 0x10000UL || r->addr > ULONG_MAX - r->size ||
-		    (uint64_t)(r->addr + r->size) > 0x800000000000ULL)
+		    r->addr + r->size > user_va_ceiling)
 			return REGION_INVALID;
 		return range_overlaps_image(r->addr, r->size)
 			? REGION_SKIP : REGION_INVALID;
@@ -565,7 +565,7 @@ static enum region_verdict region_unmap_range(
 	*start = r->addr & PAGE_MASK;
 	*end = (r->addr + r->unmap_len + page_size - 1) & PAGE_MASK;
 	if (*end <= *start || (uint64_t)(*end - *start) > (16ULL << 30) ||
-	    *start < 0x10000UL || (uint64_t)*end > 0x800000000000ULL)
+	    *start < 0x10000UL || *end > user_va_ceiling)
 		return REGION_INVALID;
 	if (range_overlaps_image(*start, *end - *start) ||
 	    range_overlaps_heap_snapshot(*start, *end - *start) ||

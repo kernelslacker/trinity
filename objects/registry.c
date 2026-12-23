@@ -89,7 +89,7 @@ bool objpool_storage_plausible(const void *p, unsigned long size)
 {
 	uintptr_t v = (uintptr_t)p;
 
-	if (v < 0x10000UL || v >= 0x800000000000UL)
+	if (v < 0x10000UL || v >= user_va_ceiling)
 		return false;
 	if (objpool_local_arena_owns(p, 0))
 		return objpool_local_arena_owns(p, size);

@@ -129,7 +129,7 @@ static bool add_object_validate(struct object *obj, enum obj_scope scope,
 	 * Stamp the pool tag now that the obj has passed the fd-bound
 	 * gate and is about to enter a pool.  Read back by
 	 * objpool_check() in consumers to catch wild-obj-pointer derefs
-	 * the loose 47-bit VA-range shape check lets through.
+	 * the loose user-VA-range shape check lets through.
 	 * release_obj()'s memset zeroes the chunk on the way back to the
 	 * deferred-free ring, which naturally invalidates the tag to
 	 * OBJ_NONE for any future stale-pointer reader.
@@ -202,15 +202,15 @@ static bool add_object_publish(struct object *obj, enum obj_scope scope,
 	 * head->array still SIGSEGVs the child, but the child bug-log now
 	 * carries one SELF-CORRUPT line naming the syscall whose arg-gen
 	 * produced the wild write BEFORE the SEGV clobbers the rec.  Same
-	 * [0x10000, 2^47) shape kcov_local_stats_plausible / the dispatch-
-	 * boundary check use, so a false positive is impossible for any
-	 * head->array value zmalloc_tracked could have returned; the only
-	 * value that trips it is a scribbled slot.
+	 * [0x10000, user_va_ceiling) shape kcov_local_stats_plausible / the
+	 * dispatch-boundary check use, so a false positive is impossible for
+	 * any head->array value zmalloc_tracked could have returned; the
+	 * only value that trips it is a scribbled slot.
 	 */
 	{
 		uintptr_t arr = (uintptr_t)head->array;
 
-		if (unlikely(!(arr >= 0x10000UL && arr < 0x800000000000UL))) {
+		if (unlikely(!(arr >= 0x10000UL && arr < user_va_ceiling))) {
 			struct childdata *cc = this_child();
 
 			log_self_corrupt_culprit(

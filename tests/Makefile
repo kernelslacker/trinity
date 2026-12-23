@@ -2121,6 +2121,11 @@ LDFLAGS		+= -Wl,--wrap=looks_like_corrupted_ptr \
 # and to the values a kernel write leaves over one.
 FAKE_SRCS	+= corrupt_ptr_shape_test.c
 
+# user_va_ceiling_test.c runs utils/utils.c's probe_user_va_ceiling() on
+# staged maps and holds the band the pointer gates share to the ceiling it
+# leaves.
+FAKE_SRCS	+= user_va_ceiling_test.c
+
 # spsc_ring_test.c checks the spsc-ring primitive rejects a zero or
 # non-power-of-two slot count gracefully, with the ring and slots
 # untouched, and that a valid ring round-trips.

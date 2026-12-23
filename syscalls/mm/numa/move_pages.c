@@ -164,7 +164,7 @@ static const char *snap_field_label(unsigned long v)
 		return "NULL-ish";
 	if (v < 4194304)
 		return "pid-shaped";
-	if (v >= 0x800000000000UL)
+	if (v >= user_va_ceiling)
 		return "kernel-VA";
 	if ((v & 0x7) != 0)
 		return "misaligned";

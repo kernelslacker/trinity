@@ -174,12 +174,13 @@ void rec_owned_drain(struct syscallrecord *rec)
 		 * NULL is a legitimate slot value in principle (a caller could
 		 * push NULL and rely on tracked_free_now's own NULL handling);
 		 * gate the check on p != NULL so a legitimate NULL slot does
-		 * not manufacture a false positive.  Same [0x10000, 2^47)
-		 * bracket the always-on shape heuristic uses.  Log-only:
+		 * not manufacture a false positive.  Same
+		 * [0x10000, user_va_ceiling) bracket the always-on shape
+		 * heuristic uses.  Log-only:
 		 * tracked_free_now(p) still runs unchanged.
 		 */
 		if (unlikely(p != NULL &&
-			     !(v >= 0x10000UL && v < 0x800000000000UL))) {
+			     !(v >= 0x10000UL && v < user_va_ceiling))) {
 			struct childdata *cc = this_child();
 
 			log_self_corrupt_culprit(

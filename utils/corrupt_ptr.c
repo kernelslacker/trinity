@@ -41,7 +41,7 @@
  *     check at free time; we want to reject earlier so the ring slot
  *     never holds a bogus value at all.
  *
- *   - v >= (1UL << 47):  above the x86_64 user canonical limit.  glibc
+ *   - v >= user_va_ceiling:  above the user address range.  glibc
  *     malloc / mmap / brk hand out addresses well below this; a value
  *     here is either a kernel pointer leaked back (bug regardless of
  *     post-handler state) or a tornadic write of a high-bit pattern.
@@ -579,7 +579,7 @@ const char *corrupt_ptr_label(unsigned long v)
 		return "NULL-ish";
 	if (v < 4194304)
 		return "pid-shaped";
-	if (v >= 0x800000000000UL)
+	if (v >= user_va_ceiling)
 		return "kernel-VA";
 	return "heap-shaped";
 }

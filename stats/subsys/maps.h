@@ -34,7 +34,7 @@ struct maps_stats {
 	 * of draws hit a guaranteed-empty or near-empty pool. */
 	unsigned long reject_pool_empty;
 
-	/* obj pointer fell outside the heap band [0x10000, 0x800000000000).
+	/* obj pointer fell outside the heap band [0x10000, user_va_ceiling).
 	 * A non-zero rate-of-change here is a real corruption signal
 	 * (stale or stomped slot pointer leaking out of the OBJ_MMAP pool). */
 	unsigned long reject_bogus_obj_ptr;

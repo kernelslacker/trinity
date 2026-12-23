@@ -127,17 +127,17 @@ int fd_from_object(struct object *obj, enum objecttype type)
 	 * SREC BEFORE the switch runs so the child bug-log carries a
 	 * SELF-CORRUPT line naming the culprit before the SEGV clobbers rec.
 	 *
-	 * Same [0x10000, 2^47) userspace-VA bracket as the other always-on
-	 * gates; matches the value shape zmalloc / zmalloc_tracked hand out
-	 * for every real obj alloc, so a false positive is impossible for a
-	 * legitimate object.  Log-only: the switch below runs unchanged,
-	 * preserving the "NO change to deref behavior" contract of the
-	 * attribution overlay.
+	 * Same [0x10000, user_va_ceiling) userspace-VA bracket as the other
+	 * always-on gates; matches the value shape zmalloc / zmalloc_tracked
+	 * hand out for every real obj alloc, so a false positive is
+	 * impossible for a legitimate object.  Log-only: the switch below
+	 * runs unchanged, preserving the "NO change to deref behavior"
+	 * contract of the attribution overlay.
 	 */
 	{
 		uintptr_t v = (uintptr_t)obj;
 
-		if (unlikely(!(v >= 0x10000UL && v < 0x800000000000UL))) {
+		if (unlikely(!(v >= 0x10000UL && v < user_va_ceiling))) {
 			struct childdata *cc = this_child();
 
 			log_self_corrupt_culprit(

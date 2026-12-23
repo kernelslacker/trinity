@@ -248,6 +248,7 @@ void shared_region_self_check(void);
 void lock_recovery_self_check(void);
 void heap_bounds_self_check(void);
 void corrupt_ptr_shape_self_check(void);
+void user_va_ceiling_self_check(void);
 void corrupt_ptr_attr_self_check(void);
 void spsc_ring_self_check(void);
 void netlink_fallback_self_check(void);
@@ -1452,6 +1453,11 @@ int main(int argc, char **argv)
 	printf("  corrupt_ptr_shape_self_check ... ");
 	fflush(stdout);
 	corrupt_ptr_shape_self_check();
+	printf("OK\n");
+
+	printf("  user_va_ceiling_self_check ... ");
+	fflush(stdout);
+	user_va_ceiling_self_check();
 	printf("OK\n");
 
 	printf("  corrupt_ptr_attr_self_check ... ");

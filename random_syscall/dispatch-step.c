@@ -612,10 +612,10 @@ bool dispatch_step(struct childdata *child, struct syscallentry *entry,
 		uintptr_t ls = (uintptr_t)child->local_stats;
 		uintptr_t ob = (uintptr_t)child->objects;
 
-		if (!(ls >= 0x10000UL && ls < 0x800000000000UL))
+		if (!(ls >= 0x10000UL && ls < user_va_ceiling))
 			log_self_corrupt_culprit("dispatch:local_stats",
 				(unsigned long)child->local_stats, rec);
-		if (!(ob >= 0x10000UL && ob < 0x800000000000UL))
+		if (!(ob >= 0x10000UL && ob < user_va_ceiling))
 			log_self_corrupt_culprit("dispatch:objects",
 				(unsigned long)child->objects, rec);
 	}

@@ -77,7 +77,7 @@ void map_destructor(struct object *obj)
 	 * untrack_shared_region() with the same pair would also corrupt
 	 * shared_regions[] bookkeeping by chance-matching an unrelated
 	 * slot.  Mirror the existing get_map_handle guards: user VA band
-	 * [0x10000, 0x800000000000) (maps-pick.c obj_ptr_in_user_va_band)
+	 * [0x10000, user_va_ceiling) (maps-pick.c obj_ptr_in_user_va_band)
 	 * and the GB(4) cap on size (maps-pick.c).  Skip the whole
 	 * untrack+munmap pair on miss
 	 * -- leaking the VA for the rest of the run is strictly safer
@@ -87,7 +87,7 @@ void map_destructor(struct object *obj)
 	if (map->owns_vma && !map->holed &&
 	    map->ptr != NULL &&
 	    (uintptr_t)map->ptr >= 0x10000UL &&
-	    (uintptr_t)map->ptr < 0x800000000000UL &&
+	    (uintptr_t)map->ptr < user_va_ceiling &&
 	    extent != 0 && vma_len <= GB(4UL)) {
 		untrack_shared_region((unsigned long)map->ptr, extent);
 		munmap(map->ptr, vma_len);
@@ -144,7 +144,7 @@ void retire_holed_map(struct map *map, enum objecttype type,
 	map->prot = 0;
 
 	if (map->owns_vma &&
-	    base >= 0x10000UL && base < 0x800000000000UL &&
+	    base >= 0x10000UL && base < user_va_ceiling &&
 	    extent != 0 && vma_len <= GB(4UL)) {
 		unsigned long end = base + vma_len;
 
@@ -247,7 +247,7 @@ void map_destructor_shared(struct object *obj)
 	 */
 	if (map->ptr != NULL &&
 	    (uintptr_t)map->ptr >= 0x10000UL &&
-	    (uintptr_t)map->ptr < 0x800000000000UL &&
+	    (uintptr_t)map->ptr < user_va_ceiling &&
 	    extent != 0 && vma_len <= GB(4UL)) {
 		untrack_shared_region((unsigned long)map->ptr, extent);
 		munmap(map->ptr, vma_len);

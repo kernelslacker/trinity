@@ -52,7 +52,7 @@ static inline bool kcov_local_stats_plausible(const struct kcov_child_local_stat
 {
 	uintptr_t p = (uintptr_t)ls;
 
-	return p >= 0x10000UL && p < 0x800000000000UL;
+	return p >= 0x10000UL && p < user_va_ceiling;
 }
 
 /*

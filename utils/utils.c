@@ -302,3 +302,30 @@ unsigned int cached_online_cpus(void)
 	n = (unsigned int) v;
 	return n;
 }
+
+unsigned long user_va_ceiling = 1UL << 47;
+
+/*
+ * The kernel puts the stack just below DEFAULT_MAP_WINDOW, so the top of
+ * the [stack] VMA rounded up to a power of two names it on every arch
+ * trinity builds for.  Maps with no [stack] line leave the ceiling alone.
+ */
+void probe_user_va_ceiling(void)
+{
+	unsigned long start, end;
+	char line[256];
+	FILE *f;
+
+	f = fopen("/proc/self/maps", "r");
+	if (f == NULL)
+		return;
+	while (fgets(line, sizeof(line), f) != NULL) {
+		if (strstr(line, "[stack]") == NULL ||
+		    sscanf(line, "%lx-%lx", &start, &end) != 2)
+			continue;
+		if (end > 1 && end <= 1UL << 62)
+			user_va_ceiling = 1UL << (64 - __builtin_clzl(end - 1));
+		break;
+	}
+	fclose(f);
+}

@@ -182,7 +182,7 @@ static void account_pool_empty_reject(enum objecttype type)
 /*
  * Defend against stale or corrupted slot pointers leaking
  * out of the OBJ_MMAP pool.  Heap pointers land at
- * >= 0x10000 and below the 47-bit user/kernel boundary;
+ * >= 0x10000 and below user_va_ceiling;
  * any obj pointer outside that window can't be a real obj
  * struct, and dereferencing it via &obj->map then map->ptr
  * scribbles garbage into whatever syscall arg buffer the
@@ -195,7 +195,7 @@ static bool obj_ptr_in_user_va_band(struct object *obj,
 				    enum obj_scope scope)
 {
 	if ((uintptr_t)obj < 0x10000UL ||
-	    (uintptr_t)obj >= 0x800000000000UL) {
+	    (uintptr_t)obj >= user_va_ceiling) {
 		__atomic_add_fetch(&shm->stats.maps.reject_bogus_obj_ptr, 1, __ATOMIC_RELAXED);
 		outputerr("get_map_handle: bogus obj %p in OBJ_MMAP "
 			  "pool (type %u, scope %d)\n",
@@ -454,7 +454,7 @@ bool get_map_handle(struct map_handle *h)
 		 * below, handing a compat call a high address whose low 32
 		 * bits name another VMA. */
 		if ((uintptr_t) obj->map.ptr < 0x10000UL ||
-		    (uintptr_t) obj->map.ptr >= 0x800000000000UL)
+		    (uintptr_t) obj->map.ptr >= user_va_ceiling)
 			continue;
 
 		/* Its extent may hold anything; see struct map's holed. */

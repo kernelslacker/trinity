@@ -373,6 +373,7 @@ void init_main_process(char *argv[])
 	}
 
 	page_size = getpagesize();
+	probe_user_va_ceiling();
 	long ncpus = sysconf(_SC_NPROCESSORS_ONLN);
 	num_online_cpus = (ncpus > 0) ? (unsigned int)ncpus : 1;
 	max_children = num_online_cpus * 4;	/* possibly overridden in params. */

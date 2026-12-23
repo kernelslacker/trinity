@@ -160,6 +160,17 @@ void post_state_release(struct syscallrecord *rec, void *snap);
  */
 
 /*
+ * The top of the address range mmap hands out from without a hint,
+ * DEFAULT_MAP_WINDOW, which bounds the user-VA band every pointer gate
+ * holds a pointer to: 2^47 on x86-64 (LA57 too) and riscv64, 2^48 on a
+ * stock arm64 kernel, whose stack and top-down mmaps lie above 2^47.
+ * probe_user_va_ceiling() (utils/utils.c) reads it off the [stack] VMA
+ * in the parent before fork; 2^47 until then, the unit tests' band.
+ */
+extern unsigned long user_va_ceiling;
+void probe_user_va_ceiling(void);
+
+/*
  * Shape-only predicate behind looks_like_corrupted_ptr_pc, so callers
  * that want the same heuristic but want to bump a different counter
  * (deferred_free_enqueue, into deferred_free_reject) can share the
@@ -172,7 +183,7 @@ static inline bool is_corrupt_ptr_shape(const void *p)
 {
 	unsigned long v = (unsigned long) p;
 
-	return !(v >= 0x10000 && v < (1UL << 47) && (v & 0x7) == 0);
+	return !(v >= 0x10000 && v < user_va_ceiling && (v & 0x7) == 0);
 }
 
 /*
