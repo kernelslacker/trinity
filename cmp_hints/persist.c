@@ -663,9 +663,9 @@ const char *cmp_hints_default_path(void)
  * content changes (insert or evict-replace) under pool->lock; summing
  * it gives a cheap monotonically-non-decreasing proxy for "how many
  * novel CMP records did the children fold into the pool since we last
- * snapshotted".  Recomputing the sum on every tick is
- * O(MAX_NR_SYSCALL) of plain unsigned-int reads, well below the tick
- * budget.
+ * snapshotted".  The sum reads one cache line per pool, all
+ * 2 * MAX_NR_SYSCALL of them, so it waits behind the time gate and runs
+ * at most once per CMP_HINTS_SNAPSHOT_INTERVAL_SEC.
  */
 static char cmp_hints_snapshot_path[PATH_MAX];
 static bool cmp_hints_snapshot_enabled;
@@ -713,21 +713,25 @@ void cmp_hints_maybe_snapshot(void)
 	if (!cmp_hints_snapshot_enabled || cmp_hints_shm == NULL)
 		return;
 
-	gen_now = cmp_hints_total_generation();
+	/* Both gates must expire before a snapshot fires: enough wall time
+	 * (so a high-churn period doesn't trigger one save per second) AND
+	 * enough generations (so we don't write a near-identical payload to
+	 * disk).  generation advances only on real content changes, so its
+	 * gate stays shut once the pools saturate.  The cheap time gate
+	 * goes first, and a generation gate still shut re-arms it, so the
+	 * sum runs once per interval rather than on every tick past it, at
+	 * the cost of a snapshot landing up to one interval late. */
 	now = (time_t)(mono_ns() / 1000000000ULL);
-
-	/* Both gates must expire before a snapshot fires: enough generations
-	 * (so we don't write a near-identical payload to disk) AND enough
-	 * wall time (so a high-churn period doesn't trigger one save per
-	 * second).  The original && meant either gate alone could fire;
-	 * with generation now advancing only on real content changes the
-	 * generation gate stays quiet once the pools saturate, but during
-	 * the initial fill it would still over-fire without the time gate. */
-	if (gen_now < cmp_hints_generation_at_last_snapshot
-			+ CMP_HINTS_SNAPSHOT_NEW ||
-	    now < cmp_hints_last_snapshot_time
+	if (now < cmp_hints_last_snapshot_time
 			+ (time_t)CMP_HINTS_SNAPSHOT_INTERVAL_SEC)
 		return;
+
+	gen_now = cmp_hints_total_generation();
+	if (gen_now < cmp_hints_generation_at_last_snapshot
+			+ CMP_HINTS_SNAPSHOT_NEW) {
+		cmp_hints_last_snapshot_time = now;
+		return;
+	}
 
 	/* Advance the cadence on a failed save too: an unwritable or full
 	 * cache, or unreadable kallsyms, would otherwise rerun the whole
