@@ -2,11 +2,13 @@
  * SYSCALL_DEFINE5(keyctl, int, option, unsigned long, arg2, unsigned long, arg3,
 	unsigned long, arg4, unsigned long, arg5)
  */
+#include <stdbool.h>
 #include <stdint.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <unistd.h>
 #include <string.h>
+#include "child-api.h"
 #include "kernel/compat.h"
 #include "kernel/keyctl.h"
 #include "name-pool.h"
@@ -87,6 +89,51 @@ static long random_key_id(void)
 	default:
 		return 1 + (rnd_modulo_u32(1000));
 	}
+}
+
+/*
+ * Whether @id names a keyring that processes outside the run hold.  The
+ * session keyring a child inherits is the login's that started the run,
+ * and the user and user-session keyrings are every process's of the uid,
+ * but for a child in the userns-admin lane: the kernel keeps them per
+ * user namespace (look_up_user_keyrings()).  The requestor keyring is the
+ * destination of another process's request_key(), and .bpf, .dm-verity
+ * and .fs-verity are the kernel's own.  The kernel reads the id as a
+ * key_serial_t.
+ */
+static bool keyring_is_shared(unsigned long id)
+{
+	switch ((int32_t) id) {
+	case KEY_SPEC_USER_KEYRING:
+	case KEY_SPEC_USER_SESSION_KEYRING:
+		return !child_userns_lane_is_active();
+	case KEY_SPEC_SESSION_KEYRING:
+	case KEY_SPEC_REQUESTOR_KEYRING:
+	case KEY_SPEC_BPF_KEYRING:
+	case KEY_SPEC_DM_VERITY_KEYRING:
+	case KEY_SPEC_FS_VERITY_KEYRING:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/*
+ * random_key_id() for a slot whose keyring the call changes for every
+ * holder of it: the key REVOKE, CLEAR, INVALIDATE, SET_TIMEOUT, SETPERM
+ * and RESTRICT_KEYRING act on, and the keyring UNLINK and MOVE take a
+ * link from.  Possession grants KEY_POS_ALL on a session keyring and the
+ * owner's uid KEY_USR_ALL on the user keyrings, so the call would go
+ * through for any child, root run or not.
+ */
+static long random_owned_key_id(void)
+{
+	long id;
+
+	do {
+		id = random_key_id();
+	} while (keyring_is_shared((unsigned long) id));
+	return id;
 }
 
 /*
@@ -203,7 +250,7 @@ static void sanitise_keyctl_update(struct syscallrecord *rec)
 static void sanitise_keyctl_key_only(struct syscallrecord *rec)
 {
 	/* arg2=key */
-	rec->a2 = (unsigned long) random_key_id();
+	rec->a2 = (unsigned long) random_owned_key_id();
 
 	/* Scalar-only arm: single integer slot.  See REEXEC_OK contract
 	 * in include/syscall.h.  Covers KEYCTL_REVOKE / KEYCTL_CLEAR /
@@ -226,7 +273,7 @@ static void sanitise_keyctl_chown(struct syscallrecord *rec)
 static void sanitise_keyctl_setperm(struct syscallrecord *rec)
 {
 	/* arg2=key, arg3=perm mask */
-	rec->a2 = (unsigned long) random_key_id();
+	rec->a2 = (unsigned long) random_owned_key_id();
 	rec->a3 = rand32();
 
 	/* Scalar-only arm: two integer slots.  See REEXEC_OK contract
@@ -250,9 +297,10 @@ static void sanitise_keyctl_read_like(struct syscallrecord *rec)
 
 static void sanitise_keyctl_link(struct syscallrecord *rec)
 {
-	/* arg2=key, arg3=keyring */
+	/* arg2=key, arg3=keyring: UNLINK takes the link out of it */
 	rec->a2 = (unsigned long) random_key_id();
-	rec->a3 = (unsigned long) random_key_id();
+	rec->a3 = (unsigned long) (rec->a1 == KEYCTL_UNLINK ?
+				   random_owned_key_id() : random_key_id());
 }
 
 static void sanitise_keyctl_search(struct syscallrecord *rec)
@@ -302,7 +350,7 @@ static void sanitise_keyctl_set_reqkey_keyring(struct syscallrecord *rec)
 static void sanitise_keyctl_set_timeout(struct syscallrecord *rec)
 {
 	/* arg2=key, arg3=timeout_secs */
-	rec->a2 = (unsigned long) random_key_id();
+	rec->a2 = (unsigned long) random_owned_key_id();
 	rec->a3 = rnd_modulo_u32(3600);
 
 	/* Scalar-only arm: two integer slots.  See REEXEC_OK contract
@@ -343,7 +391,7 @@ static void sanitise_keyctl_move(struct syscallrecord *rec)
 {
 	/* arg2=key, arg3=from_keyring, arg4=to_keyring, arg5=flags */
 	rec->a2 = (unsigned long) random_key_id();
-	rec->a3 = (unsigned long) random_key_id();
+	rec->a3 = (unsigned long) random_owned_key_id();
 	rec->a4 = (unsigned long) random_key_id();
 	rec->a5 = RAND_BOOL() ? KEYCTL_MOVE_EXCL : 0;
 }
@@ -440,7 +488,7 @@ static void sanitise_keyctl_restrict_keyring(struct syscallrecord *rec)
 	char *buf;
 
 	/* arg2=keyring, arg3=type (or NULL), arg4=restriction (or NULL) */
-	rec->a2 = (unsigned long) random_key_id();
+	rec->a2 = (unsigned long) random_owned_key_id();
 
 	if (RAND_BOOL()) {
 		rec->a3 = 0;

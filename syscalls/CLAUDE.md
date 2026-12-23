@@ -181,7 +181,9 @@ literals `tables/` copies into shared memory.
    buffer) behind a magic-cookie-guarded `post_state`; `keyctl/keyctl.c`
    and its sibling `add_key.c`/`request_key.c` share a live
    key-serial object pool, which keeps out every keyring a child does not
-   own, since fuzzed REVOKE, CLEAR and INVALIDATE calls draw from it;
+   own, since fuzzed REVOKE, CLEAR and INVALIDATE calls draw from it, and
+   the slot a REVOKE-class, UNLINK or MOVE cmd changes draws no
+   `KEY_SPEC_*` keyring shared outside the run (`random_owned_key_id()`);
    `bpf.c` (`#ifdef USE_BPF`) builds both classic and eBPF
    programs and drives
    `BPF_PROG_LOAD`/`BPF_MAP_CREATE`-shaped `union bpf_attr` payloads.
