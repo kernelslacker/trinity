@@ -495,6 +495,46 @@ static void held_count_gates_family_sweeps(void)
 	free(mc);
 }
 
+/*
+ * The shared cmp tier's lock is taken by children through plain lock(), and
+ * held_count never counts it, so the sweep has to cover it whatever
+ * held_count says.  A holder that died with it leaves every child that wants
+ * the tier spinning in lock(), and a word with dirty reserved bits and a
+ * live owner pid is only repaired by the sweep.
+ */
+static void sweep_covers_the_shared_tier_lock(void)
+{
+	const unsigned long dirty = 1UL << 9;
+	struct cmp_hints_shared *cmp = calloc(1, sizeof(*cmp));
+	lock_t *tier;
+	pid_t pid;
+
+	if (cmp == NULL)
+		BUG("lock recovery: no cmp-hint shared state");
+	cmp_hints_shm = cmp;
+	tier = &cmp->shared_tier_lock;
+	/* Settle the reap count the sweep last saw. */
+	check_all_locks();
+
+	hold(tier, HOLDER_REAPED);
+	if (!check_all_locks() || tier->state != 0)
+		BUG("lock recovery: the sweep left the shared tier lock of a dead holder held");
+
+	pid = hold(tier, HOLDER_LIVE);
+	if (check_all_locks() || tier->state == 0)
+		BUG("lock recovery: the sweep released the shared tier lock of a live holder");
+	end_holder(pid, HOLDER_LIVE);
+	memset(tier, 0, sizeof(*tier));
+
+	tier->state = MAKE_LOCK(getpid(), LOCKED) | dirty;
+	tier->owner_start_time = start_time_of(getpid());
+	if (!check_all_locks() || tier->state != 0)
+		BUG("lock recovery: the sweep did not clear a scribbled shared tier lock word");
+
+	cmp_hints_shm = NULL;
+	free(cmp);
+}
+
 void lock_recovery_self_check(void);
 void lock_recovery_self_check(void)
 {
@@ -512,6 +552,7 @@ void lock_recovery_self_check(void)
 	child_spin_leaves_an_ending_run();
 	relock_is_fatal();
 	held_count_gates_family_sweeps();
+	sweep_covers_the_shared_tier_lock();
 
 	munmap(scratch, sizeof(*scratch));
 	scratch = NULL;

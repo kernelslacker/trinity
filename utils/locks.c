@@ -223,6 +223,12 @@ skip_minicorpus:;
 	if (chain_corpus_shm != NULL)
 		ret |= check_lock(&chain_corpus_shm->lock);
 
+	/* The shared cmp tier's lock.  Children take it through plain lock(),
+	 * which held_count does not count, so no gate above covers it, and a
+	 * holder that died with it leaves every later taker spinning. */
+	if (cmp_hints_shm != NULL)
+		ret |= check_lock(&cmp_hints_shm->shared_tier_lock);
+
 	return ret;
 }
 
