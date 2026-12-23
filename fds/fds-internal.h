@@ -70,6 +70,13 @@ extern unsigned int active_providers_cap;
 #define REPLENISH_MAX_PROVIDERS_PER_TICK	3
 
 /*
+ * The seccomp-notif provider's install of a listener on the calling task
+ * (fds/seccomp_notif.c).  The provider runs it in a helper process; the test
+ * runs it with the seccomp() call caught, to check the filter.
+ */
+int create_seccomp_notif_fd(void);
+
+/*
  * The startup probe of the socket families (fds/sockets-probe.c): latches
  * into no_domains[] the ones the kernel cannot open.  Run by open_sockets()
  * ahead of the pool build.
