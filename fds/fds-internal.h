@@ -68,3 +68,10 @@ extern unsigned int active_providers_cap;
  * provider still gets its turn.
  */
 #define REPLENISH_MAX_PROVIDERS_PER_TICK	3
+
+/*
+ * The startup probe of the socket families (fds/sockets-probe.c): latches
+ * into no_domains[] the ones the kernel cannot open.  Run by open_sockets()
+ * ahead of the pool build.
+ */
+void probe_unsupported_pf_families(void);
