@@ -20,7 +20,9 @@
 #                   the PID of the run-trinity.sh process after it starts.
 #   --prob N        Fault probability 1-100 (default: ${TRINITY_FAULT_PROB:-2})
 #   --netdev IFACE  Network interface for fail_skb_realloc devname filter
-#                   (default: $TRINITY_NETDEV or first non-loopback interface)
+#                   (default: $TRINITY_NETDEV or the first dummy or veth
+#                   interface; any other link kind, a bond or a bridge
+#                   included, is never picked, so name one here to use it)
 #   --state FILE    State file path (default: /run/trinity/fault-injectors.state)
 #   --dry-run       Print what would be written; do not write anything
 #   -h, --help      Show this message
@@ -124,30 +126,36 @@ write_attr() {
     echo "${value}" > "${file}" || { echo "  WARN: failed to write ${value} to ${file}" >&2; return; }
 }
 
+# The link kind (IFLA_INFO_KIND) of an interface when it is dummy or veth,
+# nothing otherwise, as iproute2 prints it after the generic link attributes
+# of `ip -d -o link show`, behind the backslash that parts the lines of the
+# multi-line form.  Prints nothing, too, where ip(8) is missing.
+netdev_kind() {
+    ip -d -o link show dev "$1" 2>/dev/null |
+        awk '{ for (i = 1; i < NF; i++)
+                   if ($i ~ /\\$/ && ($(i + 1) == "dummy" || $(i + 1) == "veth")) {
+                       print $(i + 1); exit } }'
+}
+
 # Resolve the network interface for fail_skb_realloc devname filter.
 # The filter is load-bearing: without it the injector arms against every netdev
 # on the host, including the real management interface.
-# Returns the first non-loopback virtual/dummy interface (no physical
-# device/driver backing), or empty string if none found.  Set TRINITY_NETDEV
-# or --netdev to force a specific interface.
+# Returns the first dummy or veth interface, or empty string if none found.
+# No device/driver link does not make an interface a throwaway one: a bond,
+# a bridge, a VLAN, a team, a macvlan and a tunnel have none either, and the
+# first of them in name order is often the one carrying the host's own
+# traffic.  Set TRINITY_NETDEV or --netdev to force a specific interface.
 resolve_netdev() {
     if [[ -n "${NETDEV}" ]]; then
         echo "${NETDEV}"; return
     fi
-    local iface
-    for iface in $(ls /sys/class/net/ 2>/dev/null); do
+    local path iface
+    for path in /sys/class/net/*; do
+        [[ -e "${path}" ]] || continue
+        iface="${path##*/}"
         [[ "${iface}" == "lo" ]] && continue
-        # Prefer dummy/veth interfaces (lower blast radius on the host).
-        if [[ -e /sys/class/net/${iface}/type ]]; then
-            local iftype
-            iftype=$(cat /sys/class/net/${iface}/type 2>/dev/null || echo 0)
-            # ARPHRD_ETHER=1; dummy/veth are also 1 but report driver in uevent.
-            if [[ -e /sys/class/net/${iface}/device/driver ]]; then
-                : # real hardware — skip
-            else
-                # No physical device backing → virtual (dummy/veth/macvlan/etc.)
-                echo "${iface}"; return
-            fi
+        if [[ -n "$(netdev_kind "${iface}")" ]]; then
+            echo "${iface}"; return
         fi
     done
     echo ""
@@ -311,7 +319,7 @@ _inj=fail_skb_realloc
 if [[ -d "${DEBUGFS}/${_inj}" ]]; then
     _netdev=$(resolve_netdev)
     if [[ -z "${_netdev}" ]]; then
-        echo "  ${_inj}: WARN: no suitable network interface found — skipping (set TRINITY_NETDEV or --netdev)" >&2
+        echo "  ${_inj}: WARN: no dummy or veth network interface found — skipping (set TRINITY_NETDEV or --netdev)" >&2
     else
         echo "  ${_inj}: devname=${_netdev} prob=${PROB}  [NO task-filter: softirq context; filtered set by kernel via devname]"
         arm_common "${_inj}"
