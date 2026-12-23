@@ -211,10 +211,10 @@ static bool make_objects(struct iou_ctx *ctx)
 	     openat(ctx->dirfd, name, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC,
 		    0600));
 	if (ctx->file >= 0)
-		(void)ftruncate(ctx->file, 65536);
+		(void)!ftruncate(ctx->file, 65536);
 	hold(ctx, &ctx->memfd, memfd_create("trinity-iou", MFD_CLOEXEC));
 	if (ctx->memfd >= 0)
-		(void)ftruncate(ctx->memfd, 65536);
+		(void)!ftruncate(ctx->memfd, 65536);
 	hold(ctx, &ctx->eventfd, eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
 	if (scenario == IOU_SCEN_FS || scenario == IOU_SCEN_REG) {
 		ctx->direct_calls++;
@@ -222,7 +222,7 @@ static bool make_objects(struct iou_ctx *ctx)
 		     openat(ctx->dirfd, ".", O_TMPFILE | O_RDWR | O_CLOEXEC,
 			    0600));
 		if (ctx->tmpfile >= 0)
-			(void)ftruncate(ctx->tmpfile, 65536);
+			(void)!ftruncate(ctx->tmpfile, 65536);
 	}
 	if (scenario == IOU_SCEN_CORE) {
 		ctx->direct_calls += 2;
@@ -244,7 +244,7 @@ static bool make_objects(struct iou_ctx *ctx)
 			    O_CREAT | O_EXCL | O_RDWR | O_DIRECT | O_CLOEXEC,
 			    0600));
 		if (ctx->direct >= 0)
-			(void)ftruncate(ctx->direct, 65536);
+			(void)!ftruncate(ctx->direct, 65536);
 	}
 	if (scenario == IOU_SCEN_NET || scenario == IOU_SCEN_REG) {
 		ctx->direct_calls++;
