@@ -7,6 +7,14 @@
 struct ioctl {
 	const char *name;
 	unsigned int request;
+
+	/* The request encodes a direction and a size, as _IOW(..., int) does,
+	 * but the driver takes the arg as the value itself, and reads a
+	 * pointer as one far past its maximum.  ioctl_arg_for_request() draws
+	 * a number from 0 to value_max for it, where it would make a buffer.
+	 * Set through IOCTL_VALUE(). */
+	bool by_value;
+	unsigned int value_max;
 };
 
 #define DEV_CHAR  1
@@ -94,9 +102,9 @@ const struct ioctl_group *get_random_fd_class_ioctl_group(void);
 void pick_random_ioctl(const struct ioctl_group *, struct syscallrecord *rec);
 
 /* The a3 that @request takes on @fd, as pick_random_ioctl() builds it: a
- * buffer of its _IOC_SIZE when it encodes one, else what the EFAULT probe
- * makes of it.  A sanitiser that rewrites a2 after the pick rebuilds a3
- * with this. */
+ * value when the group's table lists @request by value, else a buffer of its
+ * _IOC_SIZE when it encodes one, else what the EFAULT probe makes of it.  A
+ * sanitiser that rewrites a2 after the pick rebuilds a3 with this. */
 unsigned long ioctl_arg_for_request(const struct ioctl_group *grp, int fd,
 				    unsigned int request);
 
@@ -128,6 +136,11 @@ void dump_ioctls(void);
 
 #define IOCTL(_request) \
 	{ .request = _request, .name = #_request, }
+
+/* A request whose arg is a value of at most @_max, not a pointer. */
+#define IOCTL_VALUE(_request, _max) \
+	{ .request = _request, .name = #_request, .by_value = true, \
+	  .value_max = _max, }
 
 #define IOCTL_SIZE_ASSERT(cmd, type) \
 	_Static_assert(sizeof(type) == _IOC_SIZE(cmd), \

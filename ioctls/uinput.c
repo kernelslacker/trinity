@@ -23,6 +23,11 @@
  * encodes a char *.  All are intentionally absent -- asserting
  * sizeof(struct) against a scalar or a zero _IOC_SIZE would be the
  * wrong shape of check.
+ *
+ * The ten bit requests take the bit number itself as the arg, which
+ * uinput_set_bit() refuses above the capability's maximum: the table
+ * lists them by value, so the arg is a number in range and not the
+ * buffer their encoded size would get.
  */
 IOCTL_SIZE_ASSERT(UI_BEGIN_FF_UPLOAD, struct uinput_ff_upload);
 IOCTL_SIZE_ASSERT(UI_END_FF_UPLOAD, struct uinput_ff_upload);
@@ -32,18 +37,18 @@ IOCTL_SIZE_ASSERT(UI_END_FF_ERASE, struct uinput_ff_erase);
 static const struct ioctl uinput_ioctls[] = {
 	IOCTL(UI_DEV_CREATE),
 	IOCTL(UI_DEV_DESTROY),
-	IOCTL(UI_SET_EVBIT),
-	IOCTL(UI_SET_KEYBIT),
-	IOCTL(UI_SET_RELBIT),
-	IOCTL(UI_SET_ABSBIT),
-	IOCTL(UI_SET_MSCBIT),
-	IOCTL(UI_SET_LEDBIT),
-	IOCTL(UI_SET_SNDBIT),
-	IOCTL(UI_SET_FFBIT),
+	IOCTL_VALUE(UI_SET_EVBIT, EV_MAX),
+	IOCTL_VALUE(UI_SET_KEYBIT, KEY_MAX),
+	IOCTL_VALUE(UI_SET_RELBIT, REL_MAX),
+	IOCTL_VALUE(UI_SET_ABSBIT, ABS_MAX),
+	IOCTL_VALUE(UI_SET_MSCBIT, MSC_MAX),
+	IOCTL_VALUE(UI_SET_LEDBIT, LED_MAX),
+	IOCTL_VALUE(UI_SET_SNDBIT, SND_MAX),
+	IOCTL_VALUE(UI_SET_FFBIT, FF_MAX),
 	IOCTL(UI_SET_PHYS),
-	IOCTL(UI_SET_SWBIT),
+	IOCTL_VALUE(UI_SET_SWBIT, SW_MAX),
 #ifdef UI_SET_PROPBIT
-	IOCTL(UI_SET_PROPBIT),
+	IOCTL_VALUE(UI_SET_PROPBIT, INPUT_PROP_MAX),
 #endif
 	IOCTL(UI_BEGIN_FF_UPLOAD),
 	IOCTL(UI_END_FF_UPLOAD),

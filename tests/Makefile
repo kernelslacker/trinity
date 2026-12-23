@@ -1159,6 +1159,10 @@ FAKE_SRCS	+= vt_ioctl_test.c
 # final call carries.
 PARENT_SRCS	+= $(TOP)/ioctls/gpio.c
 
+# ioctls/uinput.c brings the uinput group, whose requests that take a value
+# as the arg ioctl_args_test.c holds to a number in the kernel's range.
+PARENT_SRCS	+= $(TOP)/ioctls/uinput.c
+
 # ioctls/cec.c brings the cec group, which registers itself at load time;
 # ioctl_hw_claim_test.c holds the chips the gpio group above takes, and the
 # adapters this one does, to the ones a simulator made, with the kernel's

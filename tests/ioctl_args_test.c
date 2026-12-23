@@ -33,6 +33,7 @@
 #include <linux/hidraw.h>
 #include <linux/input.h>
 #include <linux/joystick.h>
+#include <linux/uinput.h>
 
 #include "arch.h"		/* page_size */
 #include "debug.h"		/* BUG */
@@ -696,6 +697,101 @@ static void verdicts_are_per_kind_of_fd(void)
 }
 
 /*
+ * A request that encodes a direction and a size, as _IOW(..., int) does,
+ * but whose driver takes the arg as the value itself, wants a number up to
+ * the largest the driver accepts, not the pointer a buffer is.  The table of
+ * its group says so, and the arg ioctl_arg_for_request() makes holds to it.
+ */
+struct by_value {
+	unsigned int request;
+	unsigned int max;
+};
+
+static void requests_that_take_a_value(const char *what,
+				       const struct by_value *cases,
+				       unsigned int n)
+{
+	unsigned int c;
+
+	for (c = 0; c < n; c++) {
+		const struct ioctl_group *grp = group_listing(cases[c].request);
+		unsigned int distinct = 0, round;
+		const struct ioctl *ioc = NULL;
+		unsigned long first = 0;
+		bool saw_max = false;
+		size_t i;
+
+		if (grp == NULL)
+			BUG("ioctl args: a by-value request is in no linked group");
+		for (i = 0; i < grp->ioctls_cnt; i++)
+			if (grp->ioctls[i].request == cases[c].request)
+				ioc = &grp->ioctls[i];
+		if (!ioc->by_value || ioc->value_max != cases[c].max) {
+			fprintf(stderr, "%s: %s: by_value %d, max %u, want %u\n",
+				what, ioc->name, ioc->by_value, ioc->value_max,
+				cases[c].max);
+			BUG("ioctl args: a request that takes a value is not listed as one");
+		}
+
+		for (round = 0; round < ROUNDS; round++) {
+			unsigned long arg = ioctl_arg_for_request(grp, 0,
+							cases[c].request);
+
+			if (arg > cases[c].max) {
+				fprintf(stderr, "%s: %s: arg %#lx past %u\n",
+					what, ioc->name, arg, cases[c].max);
+				BUG("ioctl args: a request that takes a value got more than it takes");
+			}
+			if (round == 0)
+				first = arg;
+			else if (arg != first)
+				distinct = 1;
+			if (arg == cases[c].max)
+				saw_max = true;
+		}
+		if (cases[c].max != 0 && !distinct) {
+			fprintf(stderr, "%s: %s\n", what, ioc->name);
+			BUG("ioctl args: a request that takes a value always got the same one");
+		}
+		/* A small range is covered, the largest value in it too. */
+		if (cases[c].max <= 64 && !saw_max) {
+			fprintf(stderr, "%s: %s\n", what, ioc->name);
+			BUG("ioctl args: a request that takes a value never got its largest");
+		}
+	}
+}
+
+static void uinput_bit_requests_take_a_value(void)
+{
+	static const struct by_value cases[] = {
+		{ UI_SET_EVBIT, EV_MAX },
+		{ UI_SET_KEYBIT, KEY_MAX },
+		{ UI_SET_RELBIT, REL_MAX },
+		{ UI_SET_ABSBIT, ABS_MAX },
+		{ UI_SET_MSCBIT, MSC_MAX },
+		{ UI_SET_LEDBIT, LED_MAX },
+		{ UI_SET_SNDBIT, SND_MAX },
+		{ UI_SET_FFBIT, FF_MAX },
+		{ UI_SET_SWBIT, SW_MAX },
+		{ UI_SET_PROPBIT, INPUT_PROP_MAX },
+	};
+	const struct ioctl_group *grp = group_listing(UI_SET_PHYS);
+	unsigned int round;
+
+	requests_that_take_a_value("uinput", cases, ARRAY_SIZE(cases));
+
+	/* UI_SET_PHYS takes the name's address, which a value would not be. */
+	if (grp == NULL)
+		BUG("ioctl args: the uinput group is not linked");
+	for (round = 0; round < 16; round++) {
+		unsigned long arg = ioctl_arg_for_request(grp, 0, UI_SET_PHYS);
+
+		if (!range_in_writable_pool(arg, 1))
+			BUG("ioctl args: UI_SET_PHYS got no buffer");
+	}
+}
+
+/*
  * The kernel arms a uffd once, with the first UFFDIO_API that succeeds,
  * and nothing reads these fds: one armed without UFFD_FEATURE_SIGBUS
  * leaves a later fault on a range it registered asleep in
@@ -1129,6 +1225,7 @@ void ioctl_args_self_check(void)
 	filtered_children_send_no_probe();
 	unclaimed_fds_send_no_probe();
 	verdicts_are_per_kind_of_fd();
+	uinput_bit_requests_take_a_value();
 	userfaultfd_api_always_asks_sigbus();
 	socket_bridge_requests_name_one_bridge();
 	socket_tunnel_requests_name_their_device();

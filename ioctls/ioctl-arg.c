@@ -10,6 +10,7 @@
 #include "efault_cache.h"
 #include "ioctls.h"
 #include "random.h"
+#include "rnd.h"
 #include "sanitise.h"
 
 unsigned long random_ioctl_arg(void)
@@ -54,8 +55,23 @@ unsigned long ioctl_arg_for_request(const struct ioctl_group *grp, int fd,
 				    unsigned int request)
 {
 	unsigned int dir, size;
+	size_t i;
 	void *buf;
 	enum ioctl_arg_class cls;
+
+	/*
+	 * A request that takes its value as the arg encodes a direction and a
+	 * size like the ones below, which would give the driver a pointer to
+	 * read as a number far past the largest it takes.  The group's table
+	 * says which they are.
+	 */
+	if (grp != NULL) {
+		for (i = 0; i < grp->ioctls_cnt; i++) {
+			if (grp->ioctls[i].request == request &&
+			    grp->ioctls[i].by_value)
+				return rnd_modulo_u32(grp->ioctls[i].value_max + 1U);
+		}
+	}
 
 	/* Tier 1. */
 	if (_IOC_TYPE(request) != 0) {
