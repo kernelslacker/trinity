@@ -4,12 +4,13 @@
  * takes SCM_RIGHTS and SCM_CREDENTIALS at SOL_SOCKET and refuses any other
  * SOL_SOCKET type, so every message built for them carries those two and
  * nothing else.  INET, INET6 and PACKET hand SOL_SOCKET ones to
- * __sock_cmsg_send(), which also takes SO_PRIORITY, SO_MARK and
- * SCM_TS_OPT_ID.
+ * __sock_cmsg_send(), which also takes SO_PRIORITY, SO_MARK, SCM_TS_OPT_ID
+ * and, with it, SCM_TIMESTAMPING.
  */
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -17,6 +18,7 @@
 #include "cmsg-richness.h"	/* cmsg_richness_mode */
 #include "cmsg_build.h"		/* enum cmsg_kind */
 #include "debug.h"		/* BUG */
+#include "kernel/net_tstamp.h"	/* SOF_TIMESTAMPING_TX_RECORD_MASK */
 #include "kernel/socket.h"	/* SCM_TS_OPT_ID */
 #include "sanitise.h"		/* get_writable_struct, get_random_pid_from_pool */
 
@@ -68,13 +70,15 @@ static void check_family(unsigned int family)
 /*
  * __sock_cmsg_send() reads each of its u32 cmsgs only at CMSG_LEN(4).
  * SO_PRIORITY is drawn mostly at most TC_PRIO_INTERACTIVE (6), which
- * sk_set_prio_allowed() takes from anyone; SO_MARK, which needs
- * CAP_NET_RAW or CAP_NET_ADMIN over the socket's netns, only in a lane
- * child.
+ * sk_set_prio_allowed() takes from anyone; SCM_TIMESTAMPING mostly within
+ * SOF_TIMESTAMPING_TX_RECORD_MASK, a bit outside which is -EINVAL; SO_MARK,
+ * which needs CAP_NET_RAW or CAP_NET_ADMIN over the socket's netns, only
+ * in a lane child.
  */
 static void check_sock_u32_cmsgs(unsigned int family, bool lane)
 {
 	unsigned int i, prio = 0, prio_open = 0, mark = 0, opt_id = 0;
+	unsigned int ts = 0, ts_open = 0;
 
 	fake_lane_active = lane;
 	for (i = 0; i < BUILDS * 4; i++) {
@@ -92,6 +96,7 @@ static void check_sock_u32_cmsgs(unsigned int family, bool lane)
 
 			if (cmsg->cmsg_level != SOL_SOCKET ||
 			    (cmsg->cmsg_type != SO_PRIORITY &&
+			     cmsg->cmsg_type != SCM_TIMESTAMPING &&
 			     cmsg->cmsg_type != SO_MARK &&
 			     cmsg->cmsg_type != SCM_TS_OPT_ID))
 				continue;
@@ -101,6 +106,9 @@ static void check_sock_u32_cmsgs(unsigned int family, bool lane)
 			if (cmsg->cmsg_type == SO_PRIORITY) {
 				prio++;
 				prio_open += v <= 6;
+			} else if (cmsg->cmsg_type == SCM_TIMESTAMPING) {
+				ts++;
+				ts_open += (v & ~SOF_TIMESTAMPING_TX_RECORD_MASK) == 0;
 			} else if (cmsg->cmsg_type == SO_MARK) {
 				mark++;
 			} else {
@@ -110,10 +118,17 @@ static void check_sock_u32_cmsgs(unsigned int family, bool lane)
 	}
 	fake_lane_active = false;
 
-	if (prio == 0 || opt_id == 0)
-		BUG("cmsg_build: SO_PRIORITY or SCM_TS_OPT_ID was never built");
+	if (prio == 0 || opt_id == 0 || ts == 0)
+		BUG("cmsg_build: SO_PRIORITY, SCM_TIMESTAMPING or SCM_TS_OPT_ID was never built");
 	if (prio_open < prio / 2 || prio_open == prio)
 		BUG("cmsg_build: SO_PRIORITY is not mostly one anyone may set, with others among them");
+	/* Seven draws in eight lie within the mask; a raw word does one time
+	 * in 2^27, so the rest are not. */
+	if (ts_open < ts * 3 / 4 || ts_open == ts) {
+		fprintf(stderr, "cmsg_build: %u of %u SCM_TIMESTAMPING words inside the mask\n",
+			ts_open, ts);
+		BUG("cmsg_build: SCM_TIMESTAMPING is not mostly inside the tx record mask, with others among them");
+	}
 	if (lane ? mark == 0 : mark != 0)
 		BUG("cmsg_build: SO_MARK is built outside a lane child, or never in one");
 }

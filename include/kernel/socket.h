@@ -246,6 +246,10 @@
 #define SO_CNX_ADVICE 53
 #endif
 
+#ifndef SCM_TIMESTAMPING
+#define SCM_TIMESTAMPING        37
+#endif
+
 #ifndef SCM_TIMESTAMPING_OPT_STATS
 #define SCM_TIMESTAMPING_OPT_STATS      54
 #endif

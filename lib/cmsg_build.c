@@ -23,14 +23,12 @@
 #include "rnd.h"
 #include "sanitise.h"
 
+#include "kernel/net_tstamp.h"
 #include "kernel/socket.h"
 #include "kernel/udp.h"
 #include "kernel/in.h"
 /* Older libcs miss a few of these; the kernel uapi headers above
  * normally provide them, but be defensive. */
-#ifndef SCM_TIMESTAMPING
-#define SCM_TIMESTAMPING	37
-#endif
 #ifndef SCM_TXTIME
 #define SCM_TXTIME		SO_TXTIME
 #endif
@@ -205,6 +203,18 @@ static int build_scm_credentials(struct msghdr *m)
 	return 0;
 }
 
+/* __sock_cmsg_send() answers -EINVAL to an SCM_TIMESTAMPING word with a
+ * bit outside SOF_TIMESTAMPING_TX_RECORD_MASK, and the rest of the cmsgs
+ * and the send itself never run, so most draws stay within it. */
+static void fill_ts_flags(void *dst)
+{
+	uint32_t v = rand32();
+
+	if (!ONE_IN(8))
+		v &= SOF_TIMESTAMPING_TX_RECORD_MASK;
+	memcpy(dst, &v, sizeof(v));
+}
+
 static int build_so_timestamping(struct msghdr *m)
 {
 	struct cmsghdr *cmsg;
@@ -216,8 +226,7 @@ static int build_so_timestamping(struct msghdr *m)
 		return -1;
 	memset(buf, 0, CMSG_SPACE(plen));
 
-	/* Mix of valid SOF_TIMESTAMPING_* bits and reserved high bits. */
-	flags = rand32();
+	fill_ts_flags(&flags);
 
 	m->msg_control = buf;
 	m->msg_controllen = CMSG_SPACE(plen);
@@ -359,7 +368,7 @@ static void fill_scm_credentials(void *dst)
 	memcpy(dst, &uc, sizeof(uc));
 }
 
-/* SCM_TIMESTAMPING flags, an SO_MARK mark, an SCM_TS_OPT_ID id. */
+/* An SO_MARK mark, an SCM_TS_OPT_ID id: any u32. */
 static void fill_u32(void *dst)
 {
 	uint32_t v = rand32();
@@ -634,7 +643,7 @@ static unsigned int build_multi_pool(unsigned int family,
 		     fill_scm_credentials);
 	} else {
 		PUSH(SOL_SOCKET, SCM_TIMESTAMPING, sizeof(uint32_t),
-		     fill_u32);
+		     fill_ts_flags);
 	}
 	if (family == AF_INET || family == AF_INET6 || family == AF_PACKET) {
 		PUSH(SOL_SOCKET, SCM_TXTIME, sizeof(uint64_t),
