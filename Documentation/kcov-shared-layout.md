@@ -246,15 +246,15 @@ Shadow-only per-syscall clean-vs-noisy attribution sampler.  With
 `dispatch/syscall-exec.c` snapshots the shared `edges_found` counter
 before enable and after disable, records the delta into
 `kcov_shm->per_syscall.per_syscall_edges_noisy[nr][do32]`, and
-bumps `per_syscall_noisy_samples[nr][do32]` so a reader can scale the
-sampled sum back up by N to estimate the full-population global-delta
-denominator.
+bumps `per_syscall_noisy_samples[nr][do32]`.  One call in N is
+sampled, so the sampled sum times N estimates the global delta over
+every call.
 
-Paired with the pre-existing `per_syscall_edges[]` clean numerator
-and the `per_syscall_edges_clean_remote[]` remote-context split
-(bumped inside `kcov_collect`'s `found_new` branch when
-`kc->remote_mode`), this feeds the per-syscall attribution-confidence
-diagnostic block in the stats dump.
+Set against the edges the syscall's own traces found
+(`pc_ctx.local_pc_edge_count[]` plus `remote_pc_edge_count[]`;
+`per_syscall_edges[]` counts the calls that found an edge, not the
+edges), this feeds the per-syscall attribution-confidence diagnostic
+block in the stats dump.
 
 SHADOW-ONLY: no live picker, accept-gate, or scoring code reads any
 of the three counters -- selection stays byte-identical to a build

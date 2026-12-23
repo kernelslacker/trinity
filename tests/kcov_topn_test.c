@@ -49,9 +49,9 @@ static const char want[] =
 
 static const char want_noisy[] =
 	"Top syscalls by sampled noisy attribution (N=4, SHADOW):\n"
-	"  name                     arch         samples      clean      est_noisy clean/est_noisy    clean_local spare_lane\n"
-	"  compat                   [arch=32]          5          7              8          87.5%              5   windowed\n"
-	"  native                   [arch=64]          3          5             40          12.5%              4   windowed\n";
+	"  name                     arch         samples      edges      est_noisy edges/est_noisy    edges_local spare_lane\n"
+	"  compat                   [arch=32]          5         35             40          87.5%             28   windowed\n"
+	"  native                   [arch=64]          3         24            120          20.0%             20   windowed\n";
 
 static const char want_local_remote[] =
 	"Local vs remote PC yield per syscall (top by combined calls):\n"
@@ -151,14 +151,20 @@ void kcov_topn_self_check(void)
 
 	/* The noisy-attribution top-N, sampling one call in four: a row
 	 * per table's syscall, from its own ABI's samples, edges and spare
-	 * lane (both rings hold an edge, so both are spared as windowed). */
+	 * lane (both rings hold an edge, so both are spared as windowed).
+	 * The native syscall's own traces found 24 edges, 20 of them local,
+	 * against 30 summed over three sampled windows, 120 over every
+	 * call; its twin's 35 and 28 against 10 over five, 40 over every
+	 * call. */
 	frontier_noise_sample = 4;
 	ps->per_syscall_noisy_samples[NR][0] = 3;
 	ps->per_syscall_edges_noisy[NR][0] = 30;
-	ps->per_syscall_edges_clean_remote[NR][0] = 1;
+	kcov_shm->pc_ctx.local_pc_edge_count[NR][0] = 20;
+	kcov_shm->pc_ctx.remote_pc_edge_count[NR][0] = 4;
 	ps->per_syscall_noisy_samples[NR][1] = 5;
 	ps->per_syscall_edges_noisy[NR][1] = 10;
-	ps->per_syscall_edges_clean_remote[NR][1] = 2;
+	kcov_shm->pc_ctx.local_pc_edge_count[NR][1] = 28;
+	kcov_shm->pc_ctx.remote_pc_edge_count[NR][1] = 7;
 	shm->frontier_recent_count_cached[NR][PICKER_CTX_INIT][0] = 1;
 	shm->frontier_recent_count_cached[NR][PICKER_CTX_INIT][1] = 1;
 	render();

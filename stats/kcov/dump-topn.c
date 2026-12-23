@@ -72,11 +72,12 @@ static void dump_stats_render_kcov_per_syscall_edges_topn(void)
  * dump.  Silent when frontier_noise_sample == 0 (feature off => no
  * samples collected => no rows to render) or when kcov_shm is
  * unavailable.  Prints a top-N by sampled noisy-window count of the
- * per-syscall clean numerator, the sampled global-delta denominator
- * (scaled back up by N so the reported figure estimates the full-
- * population delta), the resulting attribution-confidence ratio
- * (clean_frac = clean / est_noisy, clamped denominator), the local-
- * only clean subset (clean - clean_remote), and the spare-cascade
+ * edges the syscall's own traces found (local plus remote mode, in the
+ * unit edges_found counts), the sampled global-delta sum scaled back up
+ * by N (one call in N is sampled, so the sampled sum times N estimates
+ * the delta over every call, as the edges cover every call), the
+ * resulting attribution-confidence ratio (edges / est_noisy, clamped
+ * denominator), the local-mode part of the edges, and the spare-cascade
  * lane the frontier picker would use for this syscall.  Purely
  * observational -- no counter reset, no back-pressure on selection.
  * The spare-lane column consumes frontier_spare_lane_decide from
@@ -122,37 +123,40 @@ static void dump_stats_render_kcov_per_syscall_noisy_topn(void)
 	output(0, "Top syscalls by sampled noisy attribution (N=%u, SHADOW):\n",
 	       noisy_sample_n);
 	output(0, "  %-24s %-9s %10s %10s %14s %14s %14s %10s\n",
-	       "name", "arch", "samples", "clean", "est_noisy",
-	       "clean/est_noisy", "clean_local", "spare_lane");
+	       "name", "arch", "samples", "edges", "est_noisy",
+	       "edges/est_noisy", "edges_local", "spare_lane");
 	for (j = 0; j < top_count; j++) {
 		bool do32 = top_id[j] >= MAX_NR_SYSCALL;
 		unsigned int nr = top_id[j] % MAX_NR_SYSCALL;
 		unsigned long samples = top_samples[j];
-		unsigned long clean = per_syscall_edges_abi(nr, do32);
-		unsigned long clean_remote = __atomic_load_n(
-			&kcov_shm->per_syscall.per_syscall_edges_clean_remote[nr][do32],
+		unsigned long local_edges = __atomic_load_n(
+			&kcov_shm->pc_ctx.local_pc_edge_count[nr][do32],
+			__ATOMIC_RELAXED);
+		unsigned long remote_edges = __atomic_load_n(
+			&kcov_shm->pc_ctx.remote_pc_edge_count[nr][do32],
 			__ATOMIC_RELAXED);
 		unsigned long noisy_raw = __atomic_load_n(
 			&kcov_shm->per_syscall.per_syscall_edges_noisy[nr][do32],
 			__ATOMIC_RELAXED);
+		unsigned long edges = local_edges + remote_edges;
 		unsigned long est_noisy;
-		unsigned long clean_local;
 		unsigned long frac_permille;
 		enum frontier_spare_reason reason;
 		const char *lane;
 
-		/* Scale the sampled delta sum back up by N to estimate the
-		 * full-population noisy denominator.  samples is guaranteed
-		 * non-zero on the topn path. */
-		est_noisy = (noisy_raw * (unsigned long) noisy_sample_n) / samples;
-		clean_local = (clean >= clean_remote) ? (clean - clean_remote) : 0UL;
-		/* Report clean / max(1, est_noisy) as permille (three-digit
+		/* One call in N is sampled: the sampled delta sum times N
+		 * estimates the delta over every call, the population the
+		 * edges, which every call fed, are set against.  Dividing by
+		 * samples as well would give one window's mean delta times N,
+		 * a figure that does not grow with the run while the edges do. */
+		est_noisy = noisy_raw * (unsigned long) noisy_sample_n;
+		/* Report edges / max(1, est_noisy) as permille (three-digit
 		 * fraction so a 12.3% confidence renders as "123"), matching
 		 * the tt_call_str shape used in the truncation top-N dump. */
 		{
 			unsigned long denom = est_noisy > 0 ? est_noisy : 1UL;
 
-			frac_permille = (clean * 1000UL) / denom;
+			frac_permille = (edges * 1000UL) / denom;
 		}
 		reason = frontier_spare_lane_decide(nr, do32);
 		switch (reason) {
@@ -164,9 +168,9 @@ static void dump_stats_render_kcov_per_syscall_noisy_topn(void)
 
 		output(0, "  %-24s [arch=%s] %10lu %10lu %14lu %11lu.%1lu%% %14lu %10s\n",
 		       print_syscall_name(nr, do32), do32 ? "32" : "64",
-		       samples, clean, est_noisy,
+		       samples, edges, est_noisy,
 		       frac_permille / 10, frac_permille % 10,
-		       clean_local, lane);
+		       local_edges, lane);
 	}
 }
 static void dump_stats_render_kcov_per_syscall_calls_topn(void)
@@ -507,9 +511,9 @@ void dump_stats_render_kcov_top_edges_and_cold(void)
 	/* SHADOW-only Phase-1 per-syscall attribution-confidence dump.
 	 * Silent by default (frontier_noise_sample==0); on any run with
 	 * --frontier-noise-sample=N > 0 this renders a top-N with the
-	 * clean numerator, the sampled-then-scaled global-delta noisy
-	 * denominator, the resulting clean/est_noisy fraction, the
-	 * local-only clean subset (clean - clean_remote), and the spare-
+	 * edges the syscall's own traces found, the sampled-then-scaled
+	 * global-delta noisy denominator, the resulting edges/est_noisy
+	 * fraction, the local-mode part of the edges, and the spare-
 	 * cascade lane the frontier picker would consume. */
 	dump_stats_render_kcov_per_syscall_noisy_topn();
 

@@ -65,11 +65,14 @@ unsigned long per_syscall_calls_prior[MAX_NR_SYSCALL][2];
  * childop path already carries in childop_edges_discovered[]: how
  * many new edges accrued to the shared bucket_seen[] hash across all
  * children during this syscall's enable/disable window, regardless
- * of which child was the dedup-race winner.  The ratio of the two
- * (clean numerator, sampled global-delta denominator) is the
- * attribution-confidence signal Phase 2 will consume; Phase 1
- * records it alongside the existing counters and NO selection or
- * scoring code reads it.
+ * of which child was the dedup-race winner.  The ratio of the two is
+ * the attribution-confidence signal Phase 2 will consume: the
+ * numerator is the edges the syscall's own traces found (pc_ctx
+ * local_pc_edge_count plus remote_pc_edge_count, in the unit
+ * edges_found counts, where per_syscall_edges counts the calls that
+ * found one), the denominator per_syscall_edges_noisy scaled by N.
+ * Phase 1 records it alongside the existing counters and NO selection
+ * or scoring code reads it.
  *
  *   per_syscall_edges_noisy[nr]     Sum of edges_found deltas across
  *                                   the sampled windows for this nr,
@@ -82,11 +85,13 @@ unsigned long per_syscall_calls_prior[MAX_NR_SYSCALL][2];
  *                                   (see frontier_noise_sample in
  *                                   include/params.h).
  *   per_syscall_noisy_samples[nr]   Count of windows actually
- *                                   sampled for this nr; the
- *                                   denominator that lets a reader
- *                                   scale per_syscall_edges_noisy
- *                                   back up by N to estimate the
- *                                   full-population delta.
+ *                                   sampled for this nr.  One call
+ *                                   in N is sampled, so
+ *                                   per_syscall_edges_noisy * N
+ *                                   estimates the delta over every
+ *                                   call, and per_syscall_edges_noisy
+ *                                   / this count is the mean delta
+ *                                   of one window.
  *   per_syscall_edges_clean_remote[nr]
  *                                   Subset of the per_syscall_edges
  *                                   found_new bumps that fired under

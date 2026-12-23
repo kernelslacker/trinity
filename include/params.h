@@ -294,12 +294,13 @@ extern unsigned int kcov_trace_size;
  * dispatch/syscall-exec.c and again once dispatch_step()'s kcov_collect()
  * has folded the call's own trace in, records the delta into
  * kcov_shm->per_syscall.per_syscall_edges_noisy[nr][do32], and bumps
- * per_syscall_noisy_samples[nr][do32] so a reader can scale the sampled sum
- * back up by N to estimate the full-population global-delta denominator.
- * Paired with the pre-existing per_syscall_edges[] clean numerator and
- * the Phase-1 per_syscall_edges_clean_remote[] split, this lets the
- * dump surface per-syscall attribution confidence without changing any
- * live selection or scoring code.
+ * per_syscall_noisy_samples[nr][do32].  One call in N is sampled, so the
+ * sampled sum times N estimates the global delta over every call.  Set
+ * against the edges the syscall's own traces found (pc_ctx
+ * local_pc_edge_count plus remote_pc_edge_count: per_syscall_edges counts
+ * the calls that found an edge, not the edges), the dump surfaces
+ * per-syscall attribution confidence without changing any live selection
+ * or scoring code.
  *
  * Default 0: feature fully off.  The sampled edges_found loads are the
  * only new hot-path cost this row adds (the noisy counter is a shared
