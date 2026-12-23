@@ -2213,6 +2213,11 @@ FAKE_SRCS	+= file_offset_test.c
 # untouched, and that a valid ring round-trips.
 FAKE_SRCS	+= spsc_ring_test.c
 
+# syscalls/process/execve.c brings execve, whose sanitiser execve_test.c
+# runs in a child of its own, as it points stdio at /dev/null.
+PARENT_SRCS	+= $(TOP)/syscalls/process/execve.c
+FAKE_SRCS	+= execve_test.c
+
 # netlink_fallback_test.c builds requests for the netlink protocols with
 # no dedicated suite and holds each to bounded output.
 FAKE_SRCS	+= netlink_fallback_test.c

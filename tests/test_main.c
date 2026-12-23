@@ -258,6 +258,7 @@ void file_offset_self_check(void);
 void corrupt_ptr_attr_self_check(void);
 void spsc_ring_self_check(void);
 void netlink_fallback_self_check(void);
+void execve_self_check(void);
 void self_cgroup_delegation_self_check(void);
 void post_state_self_check(void);
 
@@ -1509,6 +1510,11 @@ int main(int argc, char **argv)
 	printf("  netlink_fallback_self_check ... ");
 	fflush(stdout);
 	netlink_fallback_self_check();
+	printf("OK\n");
+
+	printf("  execve_self_check ... ");
+	fflush(stdout);
+	execve_self_check();
 	printf("OK\n");
 
 	printf("  self_cgroup_delegation_self_check ... ");

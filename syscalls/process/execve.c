@@ -43,8 +43,10 @@ static unsigned long ** gen_ptrs_to_crap(unsigned int count)
 	/* Fabricate argv -- this outer array and the per-entry page buffers
 	 * are released via enqueue_execve_ptrs() in the post handler, which
 	 * routes them through deferred_free_enqueue().  Opt in to the
-	 * alloc-tracker so the matching consume-on-free pairs up. */
-	ptr = zmalloc_tracked(count * sizeof(void *));
+	 * alloc-tracker so the matching consume-on-free pairs up.  count()
+	 * (fs/exec.c) walks the array to a NULL: the slot past the entries,
+	 * which zmalloc leaves zero. */
+	ptr = zmalloc_tracked((count + 1) * sizeof(void *));
 
 	for (i = 0; i < count; i++) {
 		ptr[i] = zmalloc_tracked(page_size);
