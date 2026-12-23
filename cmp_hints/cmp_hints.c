@@ -192,14 +192,6 @@ static void cmp_hints_strip_install(const char * const names[], unsigned int n)
  * argument surface.  See the cmp_hints_strip[] comment above for the
  * semantics; per-target rationale follows.
  *
- *   prctl    -- the option dispatch reads task_struct / mm_struct /
- *               cred / signal_struct fields and compares them against
- *               compile-time constants in each PR_* arm.  The option
- *               selector is one of trinity's syscall args, but every
- *               downstream comparand is kernel-internal state set by
- *               prior syscalls (or process init); the option value
- *               itself only feeds the dispatch switch, not any
- *               KCOV_CMP_CONST record.
  *   unshare  -- the flags arg drives a switch over CLONE_* bits, but
  *               the comparisons KCOV traps fire inside the per-
  *               namespace clone paths against ucounts / user_ns /
@@ -217,9 +209,13 @@ static void cmp_hints_strip_install(const char * const names[], unsigned int n)
  * cmp_hints_try_get_ex() namespace (per-nr pools, so no direct
  * cross-contamination, but the global LRU and the bloom-reset cadence
  * absorb the wasted work).
+ *
+ * prctl is not one: its option switch emits a KCOV_CMP_CONST record per
+ * case value, its arms compare arg2..arg5 against constants, and
+ * prctl.c publishes a per-option REEXEC_OK for the re-execs those
+ * records drive.
  */
 static const char * const cmp_hints_strip_targets[] = {
-	"prctl",
 	"unshare",
 	"io_setup",
 };
