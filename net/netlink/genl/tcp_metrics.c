@@ -29,8 +29,10 @@ static const struct genl_cmd_grammar tcp_metrics_cmds[] = {
  * Attribute spec follows the TCP_METRICS_ATTR_* enum in
  * <linux/tcp_metrics.h>.  ADDR_IPV4 / SADDR_IPV4 are __be32 IPv4
  * endpoint addresses; ADDR_IPV6 / SADDR_IPV6 are 16-byte IPv6
- * endpoint addresses.  AGE and FOPEN_SYN_DROP_TS are u64 msecs
- * scalars emitted with the NLA_U64 / nla_put_msecs helpers.
+ * endpoint addresses, which the policy takes at exactly that length
+ * (NLA_POLICY_EXACT_LEN) and so are drawn at it.  AGE and
+ * FOPEN_SYN_DROP_TS are u64 msecs scalars emitted with the NLA_U64 /
+ * nla_put_msecs helpers.
  * TW_TSVAL is a u32 scalar carrying the raw received TCP timestamp;
  * TW_TS_STAMP is a signed s32 second-age scalar (wire-encoded as a
  * 4-byte payload).  FOPEN_MSS / FOPEN_SYN_DROPS are u16 scalars
@@ -47,7 +49,7 @@ static const struct genl_cmd_grammar tcp_metrics_cmds[] = {
  */
 static const struct nla_attr_spec tcp_metrics_attrs[] = {
 	{ TCP_METRICS_ATTR_ADDR_IPV4,		NLA_KIND_U32,    4 },
-	{ TCP_METRICS_ATTR_ADDR_IPV6,		NLA_KIND_BINARY, 16 },
+	{ TCP_METRICS_ATTR_ADDR_IPV6,		NLA_KIND_BINARY, 16, 16 },
 	{ TCP_METRICS_ATTR_AGE,			NLA_KIND_U64,    8 },
 	{ TCP_METRICS_ATTR_TW_TSVAL,		NLA_KIND_U32,    4 },
 	{ TCP_METRICS_ATTR_TW_TS_STAMP,		NLA_KIND_U32,    4 },
@@ -57,7 +59,7 @@ static const struct nla_attr_spec tcp_metrics_attrs[] = {
 	{ TCP_METRICS_ATTR_FOPEN_SYN_DROP_TS,	NLA_KIND_U64,    8 },
 	{ TCP_METRICS_ATTR_FOPEN_COOKIE,	NLA_KIND_BINARY, 16 },
 	{ TCP_METRICS_ATTR_SADDR_IPV4,		NLA_KIND_U32,    4 },
-	{ TCP_METRICS_ATTR_SADDR_IPV6,		NLA_KIND_BINARY, 16 },
+	{ TCP_METRICS_ATTR_SADDR_IPV6,		NLA_KIND_BINARY, 16, 16 },
 	{ TCP_METRICS_ATTR_PAD,			NLA_KIND_BINARY, 0 },
 };
 

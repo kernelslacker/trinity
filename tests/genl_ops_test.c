@@ -23,6 +23,7 @@
 #include <netinet/in.h>
 #include <linux/devlink.h>
 #include <linux/genetlink.h>
+#include <linux/if_ether.h>
 #include <linux/netlink.h>
 
 #include "debug.h"		/* BUG */
@@ -51,6 +52,14 @@ extern struct genl_family_grammar fam_nlbl_unlabel;
 extern struct genl_family_grammar fam_ieee802154;
 extern struct genl_family_grammar fam_devlink;
 extern struct genl_family_grammar fam_binder;
+#if __has_include(<linux/tcp_metrics.h>)
+#include "kernel/tcp_metrics.h"
+extern struct genl_family_grammar fam_tcp_metrics;
+#endif
+#if __has_include(<linux/hsr_netlink.h>)
+#include <linux/hsr_netlink.h>
+extern struct genl_family_grammar fam_hsr;
+#endif
 
 #define CMD_CAPS	(GENL_CMD_CAP_DO | GENL_CMD_CAP_DUMP)
 
@@ -4139,6 +4148,84 @@ static void check_netlabel_oneof_declared(void)
 		BUG("genl ops: NLBL_MGMT_A_PROTOCOL is not the u32 oneof of its protocols");
 }
 
+/*
+ * The binary attributes whose policy takes one length, an exact one or a
+ * minimum that its handler reads the whole of, and refuses the rest.  The
+ * generator draws an NLA_KIND_BINARY at a length from min_len to max_len, so
+ * a spec with a min_len of 0 sends most draws to an -ERANGE before the
+ * handler sees the address.  These families have no policy mirrors above, so
+ * each spec is checked directly, wherever it sits in the family's tables.
+ */
+struct exact_len {
+	const struct genl_family_grammar *fam;
+	unsigned short attr;
+	unsigned int min_len, max_len;
+};
+
+#define EXACT_LEN(fam, attr, len)	{ &fam, attr, len, len }
+
+static const struct exact_len exact_lens[] = {
+#if __has_include(<linux/tcp_metrics.h>)
+	/* tcp_metrics_nl_policy: NLA_POLICY_EXACT_LEN(sizeof(struct in6_addr)) */
+	EXACT_LEN(fam_tcp_metrics, TCP_METRICS_ATTR_ADDR_IPV6, 16),
+	EXACT_LEN(fam_tcp_metrics, TCP_METRICS_ATTR_SADDR_IPV6, 16),
+#endif
+#if __has_include(<linux/hsr_netlink.h>)
+	/* hsr_genl_policy: { .len = ETH_ALEN }, a minimum, of which the
+	 * handler reads the six bytes */
+	EXACT_LEN(fam_hsr, HSR_A_NODE_ADDR, ETH_ALEN),
+	EXACT_LEN(fam_hsr, HSR_A_NODE_ADDR_B, ETH_ALEN),
+#endif
+};
+
+static unsigned int count_exact_len(const struct nla_attr_spec *specs,
+				    size_t n_specs, const struct exact_len *row)
+{
+	unsigned int found = 0;
+	size_t i;
+
+	for (i = 0; i < n_specs; i++) {
+		const struct nla_attr_spec *spec = &specs[i];
+
+		if (spec->type == row->attr && spec->kind == NLA_KIND_BINARY) {
+			found++;
+			if (spec->min_len != row->min_len ||
+			    spec->max_len != row->max_len) {
+				fprintf(stderr, "%s: attribute %u is drawn from %u to %u bytes, the kernel takes %u to %u\n",
+					row->fam->name, row->attr, spec->min_len,
+					spec->max_len, row->min_len, row->max_len);
+				BUG("genl ops: a fixed-size attribute is drawn at other lengths");
+			}
+		}
+		if (spec->nest != NULL)
+			found += count_exact_len(spec->nest, spec->n_nest, row);
+	}
+	return found;
+}
+
+static void check_exact_len_declared(void)
+{
+	unsigned int i, j;
+
+	for (i = 0; i < ARRAY_SIZE(exact_lens); i++) {
+		const struct exact_len *row = &exact_lens[i];
+		const struct genl_family_grammar *fam = row->fam;
+		unsigned int found = count_exact_len(fam->attrs, fam->n_attrs, row);
+
+		for (j = 0; j < fam->n_cmds; j++) {
+			found += count_exact_len(fam->cmds[j].attrs,
+						 fam->cmds[j].n_attrs, row);
+			found += count_exact_len(fam->cmds[j].dump_attrs,
+						 fam->cmds[j].n_dump_attrs, row);
+		}
+		if (found == 0) {
+			fprintf(stderr, "%s: attribute %u is in no table\n",
+				fam->name, row->attr);
+			BUG("genl ops: a fixed-size attribute has no spec");
+		}
+	}
+}
+
 /* ---------- Checking the attributes a handler requires ------------------- */
 
 /*
@@ -4485,6 +4572,7 @@ void genl_ops_self_check(void)
 	check_ctrl_requests();
 	check_policy_specs();
 	check_netlabel_oneof_declared();
+	check_exact_len_declared();
 	check_policy_required();
 	check_policy_values();
 	close(peer_fd);

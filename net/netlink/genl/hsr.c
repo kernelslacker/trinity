@@ -24,8 +24,9 @@ static const struct genl_cmd_grammar hsr_cmds[] = {
 
 /*
  * Attribute spec follows the HSR_A_* enum in <linux/hsr_netlink.h>.
- * HSR_A_NODE_ADDR / HSR_A_NODE_ADDR_B are MAC addresses (ETH_ALEN
- * bytes).  HSR_A_IF{1,2}_SEQ are u16 sequence numbers; everything
+ * HSR_A_NODE_ADDR / HSR_A_NODE_ADDR_B are MAC addresses: ETH_ALEN
+ * bytes, the policy's minimum and all the handlers read.
+ * HSR_A_IF{1,2}_SEQ are u16 sequence numbers; everything
  * else (IFINDEX selector, per-port age counters, per-port ifindex
  * pair, B-side ifindex) is a u32.  The kernel's hsr_genl_policy
  * validates a subset of these on input; the remainder are response-
@@ -34,11 +35,11 @@ static const struct genl_cmd_grammar hsr_cmds[] = {
  * the same way the OVS dp/flow STATS attrs do.
  */
 static const struct nla_attr_spec hsr_attrs[] = {
-	{ HSR_A_NODE_ADDR,		NLA_KIND_BINARY, ETH_ALEN },
+	{ HSR_A_NODE_ADDR,		NLA_KIND_BINARY, ETH_ALEN, ETH_ALEN },
 	{ HSR_A_IFINDEX,		NLA_KIND_U32,    4 },
 	{ HSR_A_IF1_AGE,		NLA_KIND_U32,    4 },
 	{ HSR_A_IF2_AGE,		NLA_KIND_U32,    4 },
-	{ HSR_A_NODE_ADDR_B,		NLA_KIND_BINARY, ETH_ALEN },
+	{ HSR_A_NODE_ADDR_B,		NLA_KIND_BINARY, ETH_ALEN, ETH_ALEN },
 	{ HSR_A_IF1_SEQ,		NLA_KIND_U16,    2 },
 	{ HSR_A_IF2_SEQ,		NLA_KIND_U16,    2 },
 	{ HSR_A_IF1_IFINDEX,		NLA_KIND_U32,    4 },
