@@ -74,7 +74,7 @@ rescue, anti-prior bias, frontier-weighted picking) to break the fleet out of st
   parsed in `main/params/childop.c`.
 - `cmp_hints/` (see cmp_hints/CLAUDE.md) — cross-references this directory heavily: the
   `CMP_RISING_PC_FLAT` plateau hypothesis reads `kcov_shm->hints_flat.cmp_hints_unique_inserts`;
-  `RRC_CMP_DERIVED` rescue classification reads `cmp_hints_pool_safe_count()`; the two-tier
+  `RRC_CMP_DERIVED` rescue classification reads the per-call `cmp_hint_injected_this_call` latch; the two-tier
   picker in cmp_hints/get.c samples the recent ring first during a plateau.
 - `child.c` / `child-altop-*.c` — read frontier record hooks' side effects (childop-driven
   productive-event bookkeeping mirrors `frontier_window_advance()`'s clear-then-publish

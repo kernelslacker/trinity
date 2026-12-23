@@ -733,10 +733,11 @@ struct childdata {
 	 * generate_syscall_args() so each new call starts with a fresh
 	 * status, and read in kcov_collect()'s found_new branch to attribute
 	 * a PC-edge win to the cmp-hint pipeline when the call that flipped
-	 * the new edge had a hint injected into its arg surface.  Owner-only
-	 * writes from inside the child; the parent's stats consumer reads
-	 * the resulting per_syscall_cmp_hint_pc_wins[] counter, never this
-	 * flag directly. */
+	 * the new edge had a hint injected into its arg surface, and by
+	 * classify_random_rescue() to call such a rescue CMP_DERIVED.
+	 * Owner-only writes from inside the child; the parent's stats
+	 * consumer reads the resulting per_syscall_cmp_hint_pc_wins[]
+	 * counter, never this flag directly. */
 	bool cmp_hint_injected_this_call;
 
 	/* --blob-ab-mode within-run A/B stamp: the mode picked by the

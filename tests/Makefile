@@ -1853,6 +1853,11 @@ FAKE_SRCS	+= valresult_test.c
 PARENT_SRCS	+= $(TOP)/random_syscall/per-syscall-edges.c
 FAKE_SRCS	+= abi_byte_test.c
 
+# strategy/strategy-rescue.c brings classify_random_rescue(), which
+# random_rescue_test.c runs.
+PARENT_SRCS	+= $(TOP)/strategy/strategy-rescue.c
+FAKE_SRCS	+= random_rescue_test.c
+
 # syscall_alarm_test.c runs a call through do_syscall() until its 1 s alarm
 # interrupts it, with the fd_hash snapshot, the live-fd ring and the fd
 # event ring the alarm path reaches faked.

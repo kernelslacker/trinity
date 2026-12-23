@@ -207,6 +207,7 @@ void setsockopt_self_check(void);
 void params_self_check(void);
 void canary_window_self_check(void);
 void childop_consume_self_check(void);
+void random_rescue_self_check(void);
 void fd_enable_self_check(void);
 void bind_cpu_self_check(void);
 void grandchild_self_check(void);
@@ -1222,6 +1223,11 @@ int main(int argc, char **argv)
 	printf("  childop_consume_self_check ... ");
 	fflush(stdout);
 	childop_consume_self_check();
+	printf("OK\n");
+
+	printf("  random_rescue_self_check ... ");
+	fflush(stdout);
+	random_rescue_self_check();
 	printf("OK\n");
 
 	printf("  fd_enable_self_check ... ");

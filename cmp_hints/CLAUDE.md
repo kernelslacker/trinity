@@ -16,7 +16,7 @@ Fuzzer intelligence layer for Trinity. Collects constants the kernel compares sy
 - `main/trinity-warmstart.c` — warm-start load on boot, save on shutdown, snapshot tick in main loop
 - `main/params/runtime.c` — `--no-cmp-hints-warm-start` toggle, blob-mutator mode description
 - `health/signals-fault-handler.c` — recovery point for field-scoped timespec deref SEGV
-- `strategy.c`, `strategy-plateau.c`, `strategy-cmp-novelty.c`, `strategy-bandit.c`, `strategy-frontier.c`, `strategy-rescue.c`, `stats_ring.h` — plateau hypothesis coordination, CMP-novelty outcome classification, bandit/frontier scoring, stats ring counters
+- `strategy.c`, `strategy-plateau.c`, `strategy-cmp-novelty.c`, `strategy-bandit.c`, `strategy-frontier.c`, `stats_ring.h` — plateau hypothesis coordination, CMP-novelty outcome classification, bandit/frontier scoring, stats ring counters
 - `random_syscall/chain-persist.c`, `objects/prop_ring.c` — mid-run snapshot triggers and injection-rate mirroring analogous to the cmp_hints gate
 
 ## Areas of attention

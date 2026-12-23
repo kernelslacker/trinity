@@ -6,7 +6,6 @@
  */
 
 #include "child.h"		/* struct childdata */
-#include "cmp_hints.h"		/* cmp_hints_shm, cmp_hints_pool_safe_count */
 #include "strategy.h"
 #include "syscall.h"		/* MAX_NR_SYSCALL */
 
@@ -39,14 +38,10 @@ enum random_rescue_class classify_random_rescue(struct syscallrecord *rec,
 						struct childdata *child,
 						unsigned int cold_skip_pct_before)
 {
-	unsigned int curr;
-
 	if (rec == NULL || child == NULL)
 		return RRC_UNKNOWN;
 	if (rec->nr >= MAX_NR_SYSCALL)
 		return RRC_UNKNOWN;
-
-	curr = (unsigned int)rec->nr;
 
 	/* RRC_COLD_SKIP.  Heuristic picker would have rejected this nr at
 	 * least half the time on the cold-skip retry path, so a RANDOM
@@ -61,17 +56,14 @@ enum random_rescue_class classify_random_rescue(struct syscallrecord *rec,
 	if (cold_skip_pct_before >= RRC_COLD_SKIP_PCT)
 		return RRC_COLD_SKIP;
 
-	/* RRC_CMP_DERIVED.  args/handle_arg.c's ARG_OP / ARG_LIST paths roll
-	 * a 1-in-16 cmp_hints_try_get_ex on every call, and
-	 * gen_undefined_arg() in args/gen_arg_scalar.c a 1-in-9 one; if
-	 * rec->nr has any hints in its pool, a learned constant
-	 * may have carried this RANDOM call past a kernel validation check
-	 * the structured pickers were not aware of.  Hint-pool occupancy is
-	 * a soft signal (the per-call substitution probability is fixed and
-	 * we have no per-call attribution), but a non-empty pool is the
-	 * narrowest evidence available without adding per-call tracking. */
-	if (cmp_hints_shm != NULL && curr < MAX_NR_SYSCALL &&
-	    cmp_hints_pool_safe_count(&cmp_hints_shm->pools[curr][rec->do32bit ? 1 : 0]) > 0)
+	/* RRC_CMP_DERIVED.  A learned cmp_hints constant went into one of
+	 * this call's args -- credit_cmp_hint_injection() latches
+	 * cmp_hint_injected_this_call, and generate_syscall_args() clears
+	 * it for every call -- so it may have carried this RANDOM call past
+	 * a kernel validation check the structured pickers were not aware
+	 * of.  Hints in the syscall's pool say nothing about a call that
+	 * drew none, and a blob CMPDICT splat does not set the latch. */
+	if (child->cmp_hint_injected_this_call)
 		return RRC_CMP_DERIVED;
 
 	/* RRC_UNUSUAL_FD_PRODUCER / RRC_WRONG_TYPE_FD / RRC_PERSONA_GATED

@@ -556,12 +556,12 @@ catch-all.
   tracking; today never selected by the classifier.
 - `RRC_WRONG_TYPE_FD` -- placeholder; typed-fd substitution gave a
   wrong-class fd that worked.  Today never selected.
-- `RRC_CMP_DERIVED` -- this syscall has a non-empty `cmp_hints` pool,
-  so the baseline `cmp_hints_try_get_ex` roll in `args/handle_arg.c`
-  (1-in-16, or 1-in-12 on the A/B arm, via
-  `cmp_hint_baseline_should_inject()`) may have injected a learned
-  constant that carried the call past a kernel
-  validation check the structured pickers were not pushing through.
+- `RRC_CMP_DERIVED` -- a learned `cmp_hints` constant was injected
+  into one of this call's args (`credit_cmp_hint_injection()` latches
+  `cmp_hint_injected_this_call`), and may have carried the call past a
+  kernel validation check the structured pickers were not pushing
+  through.  A non-empty pool alone does not count, nor does a blob
+  CMPDICT splat, which does not set the latch.
 - `RRC_PERSONA_GATED` -- placeholder for namespace/cgroup/childop
   persona attribution; persona infrastructure does not exist yet,
   never selected today.

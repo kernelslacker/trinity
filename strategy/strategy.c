@@ -213,16 +213,17 @@ static int amplified_intervention_arm(enum random_rescue_class c)
 		 * the intervention runs. */
 		return STRATEGY_HEURISTIC;
 	case RRC_CMP_DERIVED:
-		/* Frontier-weighted picker.  RRC_CMP_DERIVED rescues fired
-		 * on syscalls whose cmp_hints pool carried at least one
-		 * learned constant, so the kernel is emitting comparison
-		 * records the args generator could land but the per-syscall
-		 * pick distribution is not steering to.  The frontier picker
-		 * roulette-weights by per-syscall near-coverage signal,
-		 * which is the closest structured proxy available for "this
-		 * syscall is one new constant away from a fresh edge" --
-		 * exactly the shape the cmp_rising_pc_flat hypothesis
-		 * describes at the fleet level. */
+		/* Frontier-weighted picker.  An RRC_CMP_DERIVED rescue is a
+		 * call that a learned cmp_hints constant injected into its
+		 * args carried to a new edge, so the args generator can land
+		 * the kernel's comparison constants but the per-syscall pick
+		 * distribution is not steering to those syscalls.  The
+		 * frontier picker roulette-weights by per-syscall
+		 * near-coverage signal, which is the closest structured
+		 * proxy available for "this syscall is one new constant
+		 * away from a fresh edge" -- exactly the shape the
+		 * cmp_rising_pc_flat hypothesis describes at the fleet
+		 * level. */
 		return STRATEGY_COVERAGE_FRONTIER;
 	case RRC_UNUSUAL_FD_PRODUCER:
 	case RRC_WRONG_TYPE_FD:
