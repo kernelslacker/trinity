@@ -1779,6 +1779,12 @@ FAKE_SRCS	+= mcast_catalog_test.c
 PARENT_SRCS	+= $(TOP)/syscalls/concurrency/membarrier.c
 FAKE_SRCS	+= membarrier_test.c
 
+# persist/minicorpus-field-mutate.c brings the field mutator, whose
+# structured shadow picker field_mutate_test.c holds to the live pick's
+# draw.
+PARENT_SRCS	+= $(TOP)/persist/minicorpus-field-mutate.c
+FAKE_SRCS	+= field_mutate_test.c
+
 # kcov/cold-skip.c brings the picker's cold-skip verdict, which
 # cold_skip_test.c holds to the ABI of the syscall it judges.
 PARENT_SRCS	+= $(TOP)/kcov/cold-skip.c

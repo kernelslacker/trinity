@@ -292,9 +292,10 @@ struct minicorpus_shared {
 	 * parallel shadow picker -- one that adds the existing
 	 * mut_structured_trials / mut_structured_wins per-op stats as a
 	 * second Beta arm alongside the live mut_trials / mut_wins arm and
-	 * draws from the doubled 2 * MUT_NUM_OPS pool -- would have selected
-	 * a different op than the live picker did.  The shadow draw does
-	 * not influence the live pick; mutate_arg keeps calling
+	 * reads the live pick's draw back onto the combined weights --
+	 * would have selected a different op than the live picker did, so
+	 * a divergence means the two distributions differ there.  The
+	 * shadow does not influence the live pick; mutate_arg keeps calling
 	 * weighted_pick_case() exactly as before and the live op is what
 	 * fires.  Read at dump_stats() time; RELAXED atomics.  Promoting
 	 * the structured arm to the live picker will consume this
@@ -306,8 +307,8 @@ struct minicorpus_shared {
 	 * include/child.h): only Arm B children call the shadow picker, so
 	 * mut_structured_shadow_samples / mut_structured_shadow_divergences
 	 * accumulate exclusively from the Arm B half of the fleet.  Arm A
-	 * children short-circuit before the shadow draw, leaving mutate_arg's
-	 * RNG byte-identical to the pre-shadow control.  The realised cohort
+	 * children skip the shadow; it makes no draw of its own, so neither
+	 * arm's RNG stream differs from a build without it.  The realised cohort
 	 * split is captured in mut_structured_arm_{a,b}_children below so a
 	 * small-fleet ONE_IN(2) split that landed lopsided can be normalised
 	 * out of the divergence rate. */
@@ -320,7 +321,7 @@ struct minicorpus_shared {
 	 * shadow divergence rate against the realised population split (the
 	 * ONE_IN(2) stamp has fleet-scale variance and a small fleet can land
 	 * lopsided).  No symmetric arm_a fire counter exists by design: the
-	 * control arm short-circuits before the shadow draw, so the only
+	 * control arm skips the shadow, so the only
 	 * fire-side counter is mut_structured_shadow_divergences above (which
 	 * is itself Arm-B-only because samples is Arm-B-only). */
 	unsigned int  mut_structured_arm_a_children;

@@ -184,14 +184,14 @@ void kcov_cmp_render_structure_aware_picker_cohort(long elapsed,
 							  unsigned int cur_mut_structured_arm_a_children,
 							  unsigned int cur_mut_structured_arm_b_children)
 {
-	/* SHADOW structure-aware picker A/B cohort (Arm A = no shadow
-	 * draw / RNG byte-identical to pre-shadow control, Arm B =
-	 * doubled-pool shadow draw on structured-eligible slots).  Print
+	/* SHADOW structure-aware picker A/B cohort (Arm A = no shadow,
+	 * Arm B = the shadow pick on structured-eligible slots, read off
+	 * the live pick's draw).  Print
 	 * the Arm B divergence delta paired with the cumulative sample
 	 * base and the realised cohort split so the operator can size
 	 * the shadow's per-window steer-rate against the population-
 	 * normalised denominator.  Arm A has no symmetric divergence
-	 * counter by design (control arm skips the shadow draw entirely);
+	 * counter by design (control arm skips the shadow entirely);
 	 * samples and divergences are both Arm-B-only accumulators. */
 	if (delta_mut_structured_shadow_divergences) {
 		unsigned long rate_milli = (delta_mut_structured_shadow_divergences * 1000UL) / (unsigned long)elapsed;

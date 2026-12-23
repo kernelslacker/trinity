@@ -63,6 +63,7 @@ void cmp_hyp_store_self_check(void);
 void cmp_credit_self_check(void);
 void sanitiser_owned_mask_self_check(void);
 void minicorpus_abi_self_check(void);
+void field_mutate_self_check(void);
 void chain_corpus_self_check(void);
 void corpus_replay_class_self_check(void);
 void redqueen_pin_self_check(void);
@@ -530,6 +531,11 @@ int main(int argc, char **argv)
 	printf("  minicorpus_abi_self_check ... ");
 	fflush(stdout);
 	minicorpus_abi_self_check();
+	printf("OK\n");
+
+	printf("  field_mutate_self_check ... ");
+	fflush(stdout);
+	field_mutate_self_check();
 	printf("OK\n");
 
 	printf("  chain_corpus_self_check ... ");

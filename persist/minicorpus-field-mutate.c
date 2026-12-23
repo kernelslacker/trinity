@@ -29,6 +29,14 @@
  */
 #define MUT_WEIGHT_FLOOR 50
 
+/* One live pick: the per-op weights it drew from, their total and the
+ * draw, which the structured shadow reads back. */
+struct mut_pick {
+	unsigned int weights[MUT_NUM_OPS];
+	unsigned int total;
+	unsigned int r;
+};
+
 /*
  * Pick a mutator case 0..MUT_NUM_OPS-1 weighted by historical productivity.
  *
@@ -65,9 +73,10 @@
  * RELAXED — slightly stale fleet-wide counts are fine, the scheduler
  * is statistical not exact.
  */
-static unsigned int weighted_pick_case(enum argtype atype)
+static unsigned int weighted_pick_case(enum argtype atype,
+				       struct mut_pick *pick)
 {
-	unsigned int weights[MUT_NUM_OPS];
+	unsigned int *weights = pick->weights;
 	unsigned int total = 0;
 	unsigned int r, accum, i;
 
@@ -95,6 +104,8 @@ static unsigned int weighted_pick_case(enum argtype atype)
 	}
 
 	r = rnd_modulo_u32(total);
+	pick->total = total;
+	pick->r = r;
 	accum = 0;
 	for (i = 0; i < MUT_NUM_OPS; i++) {
 		accum += weights[i];
@@ -134,42 +145,30 @@ static bool slot_is_structured(enum argtype atype,
 /*
  * Shadow variant of weighted_pick_case() that adds the existing
  * mut_structured_trials / mut_structured_wins per-op stats as a second
- * Beta arm alongside the live mut_trials / mut_wins arm and draws from
- * the doubled 2 * MUT_NUM_OPS pool.  The op index returned is the
- * arm's op (arm mod MUT_NUM_OPS); the caller treats arms 0..N-1 and
- * N..2N-1 as the same op for divergence accounting, because the live
- * picker only ever returns an op index.  Caller MUST have already
+ * Beta arm alongside the live mut_trials / mut_wins arm: each op weighs
+ * its live weight plus its structured one.  Caller MUST have already
  * confirmed slot_is_structured() -- otherwise the structured half is
  * meaningless and would just double-count the unstructured arm.
  *
- * Uses a fresh rnd_modulo_u32() draw rather than re-using the live
- * picker's r: the doubled-pool total differs from the live total, so
- * the live r does not map onto the same arm interval.  Burns one
- * additional RNG step per shadow sample, which is negligible against
- * the per-call cost.
+ * Reads the live pick's draw back instead of making its own, scaled
+ * from the live total onto the shadow total over the ops in the live
+ * order.  Two independent draws would differ at 1 - sum(p_i^2) even
+ * when the distributions match (87.5% for the eight ops of a non-fd
+ * slot at equal weights); one draw differs only where they do, so a
+ * divergence measures the picker change, and the shadow takes nothing
+ * from the RNG stream.
  *
- * The same fd-only zeroing applied to op 8 in the live picker is
- * applied to both arm copies of op 8 here, so a non-fd structured slot
- * cannot accidentally make the fd-swap op weight non-zero just because
- * the structured arm exists.
+ * The live pick has already zeroed op 8 (fd-swap) for a non-fd slot;
+ * its structured weight is zeroed here too, so the structured arm
+ * cannot make the fd-swap op weight non-zero.
  */
-static unsigned int weighted_pick_case_shadow_structured(enum argtype atype)
+static unsigned int weighted_pick_case_shadow_structured(enum argtype atype,
+		const struct mut_pick *live)
 {
-	unsigned int weights[2 * MUT_NUM_OPS];
-	unsigned int total = 0;
-	unsigned int r, accum, i;
+	unsigned long weights[MUT_NUM_OPS];
+	unsigned long total = 0, r, accum = 0;
+	unsigned int i;
 
-	for (i = 0; i < MUT_NUM_OPS; i++) {
-		unsigned long t = __atomic_load_n(&minicorpus_shm->mut_trials[i],
-						  __ATOMIC_RELAXED);
-		unsigned long s = __atomic_load_n(&minicorpus_shm->mut_wins[i],
-						  __ATOMIC_RELAXED);
-		unsigned long w = ((s + 1) * 1000UL) / (t + 2UL);
-
-		if (w < MUT_WEIGHT_FLOOR)
-			w = MUT_WEIGHT_FLOOR;
-		weights[i] = (unsigned int)w;
-	}
 	for (i = 0; i < MUT_NUM_OPS; i++) {
 		unsigned long t = __atomic_load_n(
 			&minicorpus_shm->mut_structured_trials[i],
@@ -181,23 +180,20 @@ static unsigned int weighted_pick_case_shadow_structured(enum argtype atype)
 
 		if (w < MUT_WEIGHT_FLOOR)
 			w = MUT_WEIGHT_FLOOR;
-		weights[MUT_NUM_OPS + i] = (unsigned int)w;
+		weights[i] = live->weights[i] + w;
 	}
 
-	if (!is_fdarg(atype)) {
+	if (!is_fdarg(atype))
 		weights[8] = 0;
-		weights[MUT_NUM_OPS + 8] = 0;
-	}
 
-	for (i = 0; i < 2 * MUT_NUM_OPS; i++)
+	for (i = 0; i < MUT_NUM_OPS; i++)
 		total += weights[i];
 
-	r = rnd_modulo_u32(total);
-	accum = 0;
-	for (i = 0; i < 2 * MUT_NUM_OPS; i++) {
+	r = (unsigned long)live->r * total / live->total;
+	for (i = 0; i < MUT_NUM_OPS; i++) {
 		accum += weights[i];
 		if (r < accum)
-			return i % MUT_NUM_OPS;
+			return i;
 	}
 	return MUT_NUM_OPS - 1;
 }
@@ -428,27 +424,19 @@ static bool try_structured_mutation(unsigned long *val, unsigned int op,
 static unsigned long mutate_arg(unsigned long val, enum argtype atype,
 		const struct arg_param *params)
 {
-	unsigned int op = weighted_pick_case(atype);
+	struct mut_pick pick;
+	unsigned int op = weighted_pick_case(atype, &pick);
 
 	/* SHADOW: on structured-eligible slots, compare the live op pick
-	 * against what a doubled-pool picker (live arm + structured arm
-	 * per op) would have chosen, and stamp the divergence rate into
-	 * shm.  Does not change which op fires -- the live `op` above is
-	 * what mut_attrib[]/try_structured_mutation()/the case switch all
-	 * consume.  See struct minicorpus_shared mut_structured_shadow_*
-	 * for the why; promoting structured arms to the live picker will
-	 * consume this measurement.
-	 *
-	 * Arm-gated by the per-child mut_structured_arm_b stamp: Arm A
-	 * (control) short-circuits before weighted_pick_case_shadow_
-	 * structured() so mutate_arg's RNG sequence stays byte-identical
-	 * to the pre-shadow (pre-139a829f) behaviour and the live
-	 * weighted_pick_case() call above remains the only rnd_modulo_u32
-	 * step on the picker path.  An unconditional shadow draw (the
-	 * original 139a829f shape) burned an extra rnd_modulo_u32 on
-	 * every structured-eligible slot fleet-wide, perturbing the live
-	 * RNG with no clean control arm and making the divergence rate
-	 * impossible to attribute against an unperturbed baseline. */
+	 * against what a picker weighing each op's live and structured
+	 * arms together would have chosen from the same draw, and stamp
+	 * the divergence rate into shm.  Does not change which op fires --
+	 * the live `op` above is what mut_attrib[]/try_structured_
+	 * mutation()/the case switch all consume.  See struct
+	 * minicorpus_shared mut_structured_shadow_* for the why; promoting
+	 * structured arms to the live picker will consume this
+	 * measurement.  Only Arm B children (the per-child
+	 * mut_structured_arm_b stamp) sample it. */
 	{
 		struct childdata *child = this_child();
 
@@ -456,7 +444,8 @@ static unsigned long mutate_arg(unsigned long val, enum argtype atype,
 		    minicorpus_shm != NULL &&
 		    slot_is_structured(atype, params)) {
 			unsigned int shadow_op =
-				weighted_pick_case_shadow_structured(atype);
+				weighted_pick_case_shadow_structured(atype,
+								     &pick);
 
 			__atomic_fetch_add(
 				&minicorpus_shm->mut_structured_shadow_samples,
