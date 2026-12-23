@@ -52,5 +52,6 @@ the small fd-family table in `random_syscall/chain-restype.c`.
   consumer of the produced kind, probabilistically so other links
   stay possible; bumps `chain_restype_biased`.
 
-Per-kind `chain_restype_save` / `chain_restype_replay_win` are the
-productivity signals that decide which families to extend into.
+No per-kind save or replay-win count exists: every producer in the
+table has a sanitiser or takes a pid, so the chain corpus refuses the
+chains that carry one.

@@ -102,18 +102,8 @@ struct chain_run_state {
 	 * Bit k set means at least one step so far in this chain
 	 * classify_producer'd as kind k with a non-negative retval.
 	 * Consulted by the next step's chain-restype hook (drives the
-	 * consumer-bias override) and by record_chain_outcome's
-	 * per-kind save/replay-win accounting. */
+	 * consumer-bias override). */
 	unsigned int producer_kinds_seen;
-
-	/* Producer-followed-by-consumer pair mask.  Bit k set means
-	 * some step in this chain classify_producer'd as kind k AND a
-	 * strictly-later step classify_consumer'd as kind k.  This is
-	 * the mask record_chain_outcome uses to decide which
-	 * chain_restype_save[k] / chain_restype_replay_win[k] slots to
-	 * bump: a producer-only chain isn't the signal we're trying
-	 * to reward. */
-	unsigned int pair_kinds_seen;
 };
 
 /*
@@ -181,12 +171,11 @@ static bool chain_restype_apply_bias(const struct chain_run_state *s,
 
 	/* LIVE.  Probabilistic bias: 50% of the time (ONE_IN(2)) we
 	 * override, otherwise we let the plain random_syscall_step run
-	 * so other links stay possible.  Rationale for 50%: we want
-	 * strong enough steering that the productivity signal in
-	 * chain_restype_replay_win is legible above the fresh-chain
-	 * noise floor, without pinning the mid-chain slot to the
-	 * consumer table -- 100% override would starve the discovery
-	 * paths that Phase 1's uniform pick relies on. */
+	 * so other links stay possible.  Rationale for 50%: steering
+	 * strong enough to build producer->consumer links often,
+	 * without pinning the mid-chain slot to the consumer table --
+	 * 100% override would starve the discovery paths that Phase
+	 * 1's uniform pick relies on. */
 	if (!ONE_IN(2))
 		return false;
 
@@ -308,29 +297,12 @@ static void chain_restype_observe_step(struct chain_run_state *s,
 		int pkind = chain_restype_classify_producer(
 				rec->nr, rec->do32bit,
 				step_args, rec->retval);
-		unsigned int k;
 
 		if (pkind >= 0) {
 			__atomic_fetch_add(
 				&shm->stats.chain_restype.produced[pkind],
 				1UL, __ATOMIC_RELAXED);
 			s->producer_kinds_seen |= (1u << pkind);
-		}
-
-		/* Pair detection.  For every producer kind already
-		 * seen in this chain, check whether THIS step is a
-		 * consumer of that kind.  Bit set means the chain
-		 * carried a producer->consumer pair, which is the
-		 * chain_restype_save[k] / chain_restype_replay_win[k]
-		 * gate at record_chain_outcome time. */
-		for (k = 0; k < CHAIN_RESTYPE_NR; k++) {
-			if ((s->producer_kinds_seen & (1u << k)) == 0)
-				continue;
-			if (chain_restype_classify_consumer(
-				    (enum chain_resource_kind)k,
-				    rec->nr, rec->do32bit,
-				    step_args) >= 0)
-				s->pair_kinds_seen |= (1u << k);
 		}
 	}
 }
@@ -414,12 +386,8 @@ static bool execute_chain_steps(struct childdata *child,
 				 * chain_restype_init resolve and now
 				 * (deactivated, lost cap, AVOID_SYSCALL).
 				 * Fall back to plain fresh dispatch so the
-				 * slot still runs; the chain_restype_biased
-				 * counter already bumped so a spike in
-				 * fall-backs will surface as fresh dispatch
-				 * counters advancing faster than the biased
-				 * counter's downstream chain_restype_save
-				 * numerator. */
+				 * slot still runs; chain_restype_biased has
+				 * already counted the bias. */
 				step_ret = random_syscall_step(child,
 							       have_substitute,
 							       substitute_retval,
@@ -506,7 +474,6 @@ static void record_chain_outcome(const struct chain_run_state *s)
 	unsigned int reason;
 	unsigned int trigger_nr;
 	bool admit = true;
-	bool saved = false;
 
 	/* Save chains that produced any novelty signal in any step.  The
 	 * historical PC-only gate (chain_found_new) saved ~zero chains under
@@ -544,48 +511,8 @@ static void record_chain_outcome(const struct chain_run_state *s)
 	}
 
 	if (admit)
-		saved = chain_corpus_save(s->steps, s->steps_recorded, reason,
-					  trigger_nr);
-
-	/* Per-resource-kind chain_restype_save / chain_restype_replay_win
-	 * accounting.  Gated on pair_kinds_seen (producer + consumer of
-	 * the same kind both appeared in the chain) rather than the
-	 * looser producer_kinds_seen: a chain that carried an
-	 * epoll_create1 with no downstream epoll_ctl / epoll_wait step
-	 * did not exercise the pair the LIVE bias is trying to build,
-	 * and counting it toward chain_restype_save would inflate the
-	 * denominator that chain_restype_replay_win is measuring
-	 * productivity against.  A save counts only when the ring took
-	 * the chain: chain_corpus_save() refuses one its replay filter
-	 * or the window cap turns away, and replay_win can only come of
-	 * a chain the ring holds.  OFF mode's classifier never runs, so
-	 * pair_kinds_seen is zero and both loops skip -- no
-	 * shm->stats mutation on the OFF path. */
-	if (s->pair_kinds_seen != 0) {
-		unsigned int k;
-
-		if (saved) {
-			for (k = 0; k < CHAIN_RESTYPE_NR; k++) {
-				if ((s->pair_kinds_seen & (1u << k)) == 0)
-					continue;
-				__atomic_fetch_add(
-					&shm->stats.chain_restype.save[k],
-					1UL, __ATOMIC_RELAXED);
-			}
-		}
-
-		if (s->replaying &&
-		    (s->chain_found_new || s->chain_new_transition ||
-		     s->chain_new_cmp)) {
-			for (k = 0; k < CHAIN_RESTYPE_NR; k++) {
-				if ((s->pair_kinds_seen & (1u << k)) == 0)
-					continue;
-				__atomic_fetch_add(
-					&shm->stats.chain_restype.replay_win[k],
-					1UL, __ATOMIC_RELAXED);
-			}
-		}
-	}
+		chain_corpus_save(s->steps, s->steps_recorded, reason,
+				  trigger_nr);
 
 	/* Credit a replay "win" when every step of the dispatched
 	 * chain came from the corpus and the chain earned any of the

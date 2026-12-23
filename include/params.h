@@ -261,9 +261,9 @@ extern bool no_chain_warm_start;
  *
  * The chain-corpus save gate is unchanged: a chain that discovered a
  * new producer->consumer pair only gets saved when it also earned a
- * PC/TRANSITION/CMP novelty signal.  chain_restype_save[kind] and
- * chain_restype_replay_win[kind] are the per-kind productivity
- * counters this row exists to measure.
+ * PC/TRANSITION/CMP novelty signal, and the corpus refuses every
+ * chain carrying one of the table's producers (each has a sanitiser
+ * or takes a pid), so no per-kind replay productivity is counted.
  */
 enum chain_resource_typing_mode {
 	CHAIN_RESTYPE_MODE_OFF = 0,

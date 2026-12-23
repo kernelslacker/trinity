@@ -21,12 +21,10 @@
  *                   was actually overridden to a consumer of kind k
  *                   (accept-probability landed inside the bias budget
  *                   AND the biased dispatch did not fall back to fresh).
- * save[k]         : chain got admitted to the corpus and carried at
- *                   least one producer of kind k in its steps.
- * replay_win[k]   : a replayed chain that carried a kind-k producer
- *                   earned any novelty signal on at least one step.
- *                   Ratio replay_win[k] / save[k] answers "does this
- *                   resource family pay for its bias budget".
+ *
+ * There is no per-kind save or replay-win count: the chain corpus
+ * refuses every chain that carries one of these producers (each has
+ * a sanitiser or takes a pid), so either would stay zero.
  *
  * All RELAXED atomics; dashboards read once per stats tick and there
  * is no cross-counter ordering invariant.
@@ -47,8 +45,6 @@ struct chain_restype_stats {
 	unsigned long produced[CHAIN_RESTYPE_NR];
 	unsigned long would_bias[CHAIN_RESTYPE_NR];
 	unsigned long biased[CHAIN_RESTYPE_NR];
-	unsigned long save[CHAIN_RESTYPE_NR];
-	unsigned long replay_win[CHAIN_RESTYPE_NR];
 	unsigned long replay_len_corrupt;
 };
 

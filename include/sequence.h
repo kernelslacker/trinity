@@ -263,9 +263,10 @@ bool chain_corpus_pick(struct chain_entry *out);
  *
  * Kinds are deliberately coarse: one enum value per fd-family that has
  * a distinct producer/consumer split we already ship syscall coverage
- * for.  A universal resource schema is out of scope for this row --
- * the per-kind chain_restype_replay_win counter is the productivity
- * signal that decides which families to extend into.
+ * for.  A universal resource schema is out of scope for this row.
+ * Every producer here has a sanitiser or takes a pid, so the chain
+ * corpus refuses its chains and no per-kind replay productivity can be
+ * measured until the corpus gains a replay path for sanitised steps.
  *
  * CHAIN_RESTYPE_NR is the count sentinel; the array-shaped stats live
  * in struct stats_s under this enum's cardinality.

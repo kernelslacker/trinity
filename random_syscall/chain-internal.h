@@ -19,14 +19,8 @@
 
 #include "sequence.h"
 
-/* chain-restype.c -- consumer-side classifier and consumer-table
- * availability check.  chain-exec.c consults these from the
- * chain_restype_apply_bias hook (has_consumer) and from the
- * per-step pair-detection loop in execute_chain_steps
- * (classify_consumer). */
-int chain_restype_classify_consumer(enum chain_resource_kind kind,
-				    unsigned int nr, bool do32bit,
-				    const unsigned long args[6]);
+/* chain-restype.c -- consumer-table availability check, consulted by
+ * chain-exec.c's chain_restype_apply_bias hook. */
 bool chain_restype_has_consumer(enum chain_resource_kind kind,
 				bool do32bit_hint);
 

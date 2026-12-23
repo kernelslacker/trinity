@@ -30,18 +30,17 @@ struct chain_restype_row {
 
 /*
  * Deliberately small: one row per fd family with a clean producer/consumer
- * split we already ship coverage for, to measure per-kind productivity via
- * chain_restype_replay_win[] before deciding which families deserve a richer
- * schema.  Entries are syscall names, resolved at chain_restype_init()
+ * split we already ship coverage for.  Entries are syscall names, resolved
+ * at chain_restype_init()
  * against the active (biarch-aware) tables; a name that does not resolve on
  * this arch leaves its slot at -1 and the classifiers skip it.
  *
  * PIDFD lists clone3 although it hands out a pidfd only through
  * clone_args.pidfd, and only when the flags carry CLONE_PIDFD (the return
  * value is the child's pid); checking that would mean dereferencing a
- * fuzzed user pointer.  The false-positive producer shows up as a near-zero
- * chain_restype_replay_win[PIDFD], which is the measurement working.  The
- * socket-tcp and bpf-map-fd rows key on scalar args for the same reason.
+ * fuzzed user pointer, so a clone3 without it counts as a PIDFD producer.
+ * The socket-tcp and bpf-map-fd rows key on scalar args for the same
+ * reason.
  */
 static const struct chain_restype_row chain_restype_table[CHAIN_RESTYPE_NR] = {
 	[CHAIN_RESTYPE_EPOLL_FD] = {
@@ -164,23 +163,6 @@ static bool chain_restype_nr_matches_producer(enum chain_resource_kind kind,
 	return false;
 }
 
-static bool chain_restype_nr_matches_consumer(enum chain_resource_kind kind,
-					      unsigned int nr, bool do32bit)
-{
-	unsigned int slot = do32bit ? 1u : 0u;
-	unsigned int i;
-
-	for (i = 0; i < CHAIN_RESTYPE_MAX_CONSUMERS; i++) {
-		int cand = chain_restype_consumer_nr[kind][slot][i];
-
-		if (cand < 0)
-			continue;
-		if ((unsigned int)cand == nr)
-			return true;
-	}
-	return false;
-}
-
 int chain_restype_classify_producer(unsigned int nr, bool do32bit,
 				    const unsigned long args[6],
 				    unsigned long retval)
@@ -231,45 +213,6 @@ int chain_restype_classify_producer(unsigned int nr, bool do32bit,
 	}
 
 	return -1;
-}
-
-/*
- * Classify a step as a consumer.  Used by record_chain_outcome() to
- * detect producer->consumer PAIRS inside a saved / replayed chain, so
- * chain_restype_save / chain_restype_replay_win only bump for chains
- * that actually carried the pair (a producer-only chain isn't the
- * signal we're trying to reward).
- *
- * bpf is both the producer and the consumer for BPF_MAP_FD; the
- * consumer arm is BPF_MAP_UPDATE_ELEM / BPF_MAP_LOOKUP_ELEM.  The NR
- * table alone is not enough there -- BPF_MAP_FD is the one row whose
- * consumer syscall NR is the same as the producer NR, so an "any
- * later bpf()" match would count every unrelated cmd (PROG_LOAD,
- * OBJ_PIN, LINK_CREATE ...) as a map-fd consumer and inflate the
- * pair signal above what the fd coupling actually earned.  Gate the
- * BPF row on a1 == BPF_MAP_{UPDATE,LOOKUP}_ELEM so the pair credit
- * lines up with real map-fd use.  a1 is a scalar cmd enum, not the
- * bpf_attr pointer, so this stays within the "inspect scalars, do
- * not deref user memory" rule the producer classifier already sets.
- */
-int chain_restype_classify_consumer(enum chain_resource_kind kind,
-				    unsigned int nr, bool do32bit,
-				    const unsigned long args[6])
-{
-	if (kind >= CHAIN_RESTYPE_NR)
-		return -1;
-	if (!chain_restype_nr_matches_consumer(kind, nr, do32bit))
-		return -1;
-
-	if (kind == CHAIN_RESTYPE_BPF_MAP_FD) {
-		unsigned long cmd = args[0];
-
-		if (cmd != (unsigned long)BPF_MAP_UPDATE_ELEM &&
-		    cmd != (unsigned long)BPF_MAP_LOOKUP_ELEM)
-			return -1;
-	}
-
-	return (int)kind;
 }
 
 /*
