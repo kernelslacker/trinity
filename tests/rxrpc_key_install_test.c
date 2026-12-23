@@ -1,9 +1,11 @@
 /*
- * Self-check for rxrpc_key_install's XDR ticket arms: add_key() is
- * answered by a model of rxrpc_preparse_xdr()'s walk of the token
- * wrappers and of the rxkad and yfs-rxgk parsers' length checks
- * (net/rxrpc/key.c).  Every token the two arms build gets past the walk
- * to its parser, and each length check the arms aim at is met there.
+ * Self-check for rxrpc_key_install's token arms: add_key() is answered by
+ * a model of rxrpc_preparse_xdr()'s walk of the token wrappers and of the
+ * rxkad and yfs-rxgk parsers' length checks, and of the v1 branch of
+ * rxrpc_preparse() (net/rxrpc/key.c).  Every token the two XDR arms build
+ * gets past the walk to its parser, and each length check the arms aim at
+ * is met there; the v1 arm's tokens are read as the kernel reads them, in
+ * host order, and each check of that branch is met too.
  */
 
 #include <arpa/inet.h>
@@ -11,6 +13,7 @@
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/syscall.h>
 
@@ -33,8 +36,24 @@ extern bool (*fake_syscall)(long number, const unsigned long a[6], long *ret);	/
 /* Tokens each arm builds before it is judged. */
 #define TOKENS	256
 
+/* Tokens the v1 arm builds before it is judged: enough that the rarest of
+ * its rejects, a wrong security index in about one token in ten, is met
+ * many times over. */
+#define V1_TOKENS	1000
+
 static unsigned int rxkad_tokens, rxkad_tix_max, rxkad_overclaim, rxkad_accepted;
 static unsigned int rxgk_tokens, rxgk_key_max, rxgk_token_max, rxgk_past;
+static unsigned int v1_tokens, v1_kver, v1_length, v1_security, v1_accepted;
+
+/* struct rxrpc_key_data_v1 of include/keys/rxrpc-type.h, which follows a
+ * u32 version in a v1 payload; the ticket follows it. */
+struct v1_header {
+	uint16_t security_index;
+	uint16_t ticket_length;
+	uint32_t expiry;
+	uint32_t kvno;
+	uint8_t session_key[8];
+};
 
 /* No KCOV bracket is open, so trinity_cmp_syscall() collects no
  * comparison, and the consume resolver is shadow-only, so every field
@@ -150,6 +169,38 @@ static void rxgk_checks(const uint8_t *xdr, uint32_t toklen)
 		rxgk_past++;
 }
 
+/*
+ * rxrpc_preparse()'s v1 branch.  The version is memcpy()ed into a u32 and
+ * the header read as plain u16 and u32 fields: only the XDR format is
+ * big-endian, so a host-order token is what gets past the version check
+ * on a little-endian host.  The XDR attempt that comes first turns the
+ * payload away as not XDR, its first word being the version and not 0.
+ */
+static void v1_checks(const uint8_t *data, size_t datalen)
+{
+	struct v1_header v1;
+	uint32_t kver;
+
+	memcpy(&kver, data, sizeof(kver));
+	data += sizeof(kver);
+	datalen -= sizeof(kver);
+	if (kver != 1) {
+		v1_kver++;
+		return;
+	}
+	if (datalen < sizeof(v1))
+		BUG("rxrpc_key_install: a v1 token is shorter than its header");
+	memcpy(&v1, data, sizeof(v1));
+	if (datalen != sizeof(v1) + v1.ticket_length)
+		v1_length++;
+	else if (v1.security_index != 2)
+		v1_security++;
+	else if (v1.ticket_length > AFSTOKEN_RK_TIX_MAX)
+		BUG("rxrpc_key_install: a v1 ticket past AFSTOKEN_RK_TIX_MAX");
+	else
+		v1_accepted++;
+}
+
 /* add_key() and keyctl() stand-in: no key is ever made, so the op's
  * ring of serials stays empty and its teardown sends nothing. */
 static bool answer_syscall(long number, const unsigned long a[6], long *ret)
@@ -167,6 +218,11 @@ static bool answer_syscall(long number, const unsigned long a[6], long *ret)
 		return false;
 	*ret = -EKEYREJECTED;
 
+	if (strncmp(desc, "trinity-rxrpc-v1-", 17) == 0) {
+		v1_tokens++;
+		v1_checks((const uint8_t *) a[2], a[3]);
+		return true;
+	}
 	if (strncmp(desc, "trinity-rxrpc-xrxkad-", 21) == 0)
 		rxkad = true;
 	else if (strncmp(desc, "trinity-rxrpc-xrxgk-", 20) == 0)
@@ -199,15 +255,27 @@ void rxrpc_key_install_self_check(void)
 
 	child.op_type = CHILD_OP_RXRPC_KEY_INSTALL;
 	fake_syscall = answer_syscall;
-	for (runs = 0; runs < 1024 &&
-	     (rxkad_tokens < TOKENS || rxgk_tokens < TOKENS); runs++)
+	for (runs = 0; runs < 4096 &&
+	     (rxkad_tokens < TOKENS || rxgk_tokens < TOKENS ||
+	      v1_tokens < V1_TOKENS); runs++)
 		rxrpc_key_install(&child);
 	fake_syscall = NULL;
 
-	if (rxkad_tokens < TOKENS || rxgk_tokens < TOKENS)
-		BUG("rxrpc_key_install: too few ticket-arm tokens to judge by");
+	if (rxkad_tokens < TOKENS || rxgk_tokens < TOKENS ||
+	    v1_tokens < V1_TOKENS)
+		BUG("rxrpc_key_install: too few arm tokens to judge by");
 	if (rxkad_tix_max == 0 || rxkad_overclaim == 0 || rxkad_accepted == 0)
 		BUG("rxrpc_key_install: an rxkad ticket check went unmet");
 	if (rxgk_key_max == 0 || rxgk_token_max == 0 || rxgk_past == 0)
 		BUG("rxrpc_key_install: an rxgk length check went unmet");
+
+	/* A quarter of the tokens carry a wrong version, a half a ticket
+	 * the header does not describe, and a quarter of the rest a wrong
+	 * security index; about 29% reach the allocation and the copy. */
+	if (v1_kver < V1_TOKENS * 10 / 100 || v1_length < V1_TOKENS * 20 / 100 ||
+	    v1_security < V1_TOKENS * 3 / 100 || v1_accepted < V1_TOKENS * 15 / 100) {
+		fprintf(stderr, "rxrpc_key_install: v1 tokens %u: version %u, length %u, security index %u, accepted %u\n",
+			v1_tokens, v1_kver, v1_length, v1_security, v1_accepted);
+		BUG("rxrpc_key_install: a v1 token check went unmet, or too rarely");
+	}
 }

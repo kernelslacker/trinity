@@ -42,6 +42,23 @@
 #define XDR_AFSTOKEN_MAX	8
 #define XDR_AFSTOKEN_CELL_MAX	64
 
+/*
+ * struct rxrpc_key_data_v1 of include/keys/rxrpc-type.h, which the uapi
+ * headers do not carry: a v1 payload is a u32 key interface version, this
+ * header and the ticket.  rxrpc_preparse() memcpy()s the version and reads
+ * every field as it lies in memory, in host order; only the XDR format is
+ * big-endian.
+ */
+struct rxrpc_key_data_v1 {
+	uint16_t security_index;
+	uint16_t ticket_length;
+	uint32_t expiry;
+	uint32_t kvno;
+	uint8_t session_key[8];
+};
+_Static_assert(sizeof(struct rxrpc_key_data_v1) == 20,
+	       "the v1 header is not the kernel's 20 bytes");
+
 /* Latched per-process: add_key("rxrpc", ...) returned an "rxrpc key type
  * not registered" errno on the can_run probe.  Set on the first call,
  * consulted at the top of the op so subsequent invocations short-circuit
@@ -341,6 +358,7 @@ static void arm_v1_binary(int32_t *ring, unsigned int iter,
 			  unsigned long *direct_calls)
 {
 	unsigned char buf[256];
+	struct rxrpc_key_data_v1 v1;
 	size_t off = 0;
 	uint32_t kver;
 	uint16_t sec_idx, ticket_length;
@@ -380,14 +398,16 @@ static void arm_v1_binary(int32_t *ring, unsigned int iter,
 	if (rnd_modulo_u32(2) == 0)
 		actual_ticket = (uint16_t)(rnd_modulo_u32(64) + 1);
 
-	append_be32(buf, &off, kver);				/* kver */
-	buf[off++] = (unsigned char)((sec_idx >> 8) & 0xff);	/* security_index hi */
-	buf[off++] = (unsigned char)( sec_idx       & 0xff);
-	buf[off++] = (unsigned char)((ticket_length >> 8) & 0xff);	/* ticket_length hi */
-	buf[off++] = (unsigned char)( ticket_length       & 0xff);
-	append_be32(buf, &off, (uint32_t) rand32());		/* expiry */
-	append_be32(buf, &off, (uint32_t) rand32());		/* kvno */
-	append_rand(buf, &off, 8);				/* session_key */
+	memset(&v1, 0, sizeof(v1));
+	v1.security_index = sec_idx;
+	v1.ticket_length = ticket_length;
+	v1.expiry = rand32();
+	v1.kvno = rand32();
+	generate_rand_bytes(v1.session_key, sizeof(v1.session_key));
+	memcpy(buf + off, &kver, sizeof(kver));
+	off += sizeof(kver);
+	memcpy(buf + off, &v1, sizeof(v1));
+	off += sizeof(v1);
 
 	if (off + actual_ticket > sizeof(buf))
 		actual_ticket = (uint16_t)(sizeof(buf) - off);
