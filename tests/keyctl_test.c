@@ -10,8 +10,10 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
+#include "arg_coupling.h"	/* validate_arg_coupling */
 #include "child.h"		/* struct childdata */
 #include "debug.h"		/* BUG */
 #include "fake_objects.h"	/* fake_get_objhead, fake_no_objhead */
@@ -20,6 +22,7 @@
 #include "sanitise.h"		/* iovec_entry_base, iovec_entry_len */
 #include "syscall.h"		/* struct syscallrecord */
 #include "syscalls/syscalls.h"	/* syscall_keyctl */
+#include "utils-macros.h"	/* ARRAY_SIZE */
 
 extern struct childdata *fake_this_child;	/* fake_shm.c */
 extern bool fake_lane_active;	/* lane_socket_test.c */
@@ -106,6 +109,89 @@ static void destructive_slots_skip_shared_keyrings(bool lane)
 		BUG("keyctl: LINK stopped drawing the user keyring");
 }
 
+#define USER_RING	((unsigned long) KEY_SPEC_USER_KEYRING)
+#define THREAD_RING	((unsigned long) KEY_SPEC_THREAD_KEYRING)
+
+/* A rewrite after the sanitiser (chain substitution, a RedQueen pin) can
+ * put a shared keyring back in a destructive slot, or turn the cmd into
+ * one that changes a keyring a slot already names.  validate_arg_coupling()
+ * refuses either, reading the cmd as the kernel's int and the id as its
+ * key_serial_t, and passes the slots that change nothing. */
+static void rewrites_kept_off_shared_keyrings(void)
+{
+	static const struct {
+		const char *name;
+		unsigned long cmd, a2, a3, a4;
+		bool lane, refused;
+	} cases[] = {
+		{ "REVOKE(user)", KEYCTL_REVOKE, USER_RING, 0, 0, false, true },
+		{ "REVOKE(user), high bits", KEYCTL_REVOKE, 0x1fffffffcUL,
+		  0, 0, false, true },
+		{ "REVOKE(user), cmd high bits", (1UL << 32) | KEYCTL_REVOKE,
+		  USER_RING, 0, 0, false, true },
+		{ "REVOKE(session)", KEYCTL_REVOKE,
+		  (unsigned long) KEY_SPEC_SESSION_KEYRING, 0, 0, false, true },
+		{ "REVOKE(thread)", KEYCTL_REVOKE, THREAD_RING, 0, 0, false, false },
+		{ "CLEAR(user session)", KEYCTL_CLEAR,
+		  (unsigned long) KEY_SPEC_USER_SESSION_KEYRING, 0, 0, false, true },
+		{ "INVALIDATE(requestor)", KEYCTL_INVALIDATE,
+		  (unsigned long) KEY_SPEC_REQUESTOR_KEYRING, 0, 0, false, true },
+		{ "SET_TIMEOUT(bpf)", KEYCTL_SET_TIMEOUT,
+		  (unsigned long) KEY_SPEC_BPF_KEYRING, 60, 0, false, true },
+		{ "SETPERM(dm-verity)", KEYCTL_SETPERM,
+		  (unsigned long) KEY_SPEC_DM_VERITY_KEYRING, 0, 0, false, true },
+		{ "RESTRICT_KEYRING(fs-verity)", KEYCTL_RESTRICT_KEYRING,
+		  (unsigned long) KEY_SPEC_FS_VERITY_KEYRING, 0, 0, false, true },
+		{ "UNLINK(user from thread)", KEYCTL_UNLINK, USER_RING,
+		  THREAD_RING, 0, false, false },
+		{ "UNLINK(from user)", KEYCTL_UNLINK, THREAD_RING, USER_RING,
+		  0, false, true },
+		{ "MOVE(from user)", KEYCTL_MOVE, THREAD_RING, USER_RING,
+		  THREAD_RING, false, true },
+		{ "MOVE(to user)", KEYCTL_MOVE, THREAD_RING, THREAD_RING,
+		  USER_RING, false, false },
+		{ "LINK(into user)", KEYCTL_LINK, THREAD_RING, USER_RING, 0,
+		  false, false },
+		{ "DESCRIBE(user)", KEYCTL_DESCRIBE, USER_RING, 0, 0, false, false },
+		{ "lane REVOKE(user)", KEYCTL_REVOKE, USER_RING, 0, 0, true, false },
+		{ "lane CLEAR(user session)", KEYCTL_CLEAR,
+		  (unsigned long) KEY_SPEC_USER_SESSION_KEYRING, 0, 0, true, false },
+		{ "lane REVOKE(requestor)", KEYCTL_REVOKE,
+		  (unsigned long) KEY_SPEC_REQUESTOR_KEYRING, 0, 0, true, true },
+	};
+	unsigned int i;
+
+	fake_get_objhead = fake_no_objhead;
+	for (i = 0; i < 2000; i++) {
+		struct syscallrecord rec;
+
+		memset(&rec, 0, sizeof(rec));
+		syscall_keyctl.sanitise(&rec);
+		if (validate_arg_coupling(&rec, &syscall_keyctl) != 0)
+			BUG("keyctl: a call the sanitiser drew was refused");
+	}
+	fake_get_objhead = NULL;
+
+	for (i = 0; i < ARRAY_SIZE(cases); i++) {
+		struct syscallrecord rec;
+
+		memset(&rec, 0, sizeof(rec));
+		rec.a1 = cases[i].cmd;
+		rec.a2 = cases[i].a2;
+		rec.a3 = cases[i].a3;
+		rec.a4 = cases[i].a4;
+		fake_lane_active = cases[i].lane;
+		if ((validate_arg_coupling(&rec, &syscall_keyctl) != 0) !=
+		    cases[i].refused) {
+			fprintf(stderr, "keyctl: %s\n", cases[i].name);
+			BUG(cases[i].refused ?
+			    "keyctl: a rewrite onto a shared keyring was passed" :
+			    "keyctl: a rewrite that changes no shared keyring was refused");
+		}
+	}
+	fake_lane_active = false;
+}
+
 void keyctl_self_check(void);
 void keyctl_self_check(void)
 {
@@ -160,4 +246,5 @@ void keyctl_self_check(void)
 
 	destructive_slots_skip_shared_keyrings(false);
 	destructive_slots_skip_shared_keyrings(true);
+	rewrites_kept_off_shared_keyrings();
 }

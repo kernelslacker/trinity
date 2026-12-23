@@ -685,6 +685,42 @@ static void post_keyctl(struct syscallrecord *rec)
 	}
 }
 
+/*
+ * The sanitiser keeps the shared keyrings out of the slot a destructive
+ * cmd changes, but a rewrite after it can put one back or turn the cmd
+ * into one that changes what a slot already names: chain substitution
+ * hands any slot a number, and a RedQueen pin of a REEXEC_OK arm can land
+ * any of the KEY_SPEC_* cases lookup_user_key() switches on, which KCOV's
+ * switch tracing hands it.  The kernel reads the cmd as an int.
+ */
+static int vet_final_keyctl(struct syscallrecord *rec,
+			    const struct syscallentry *entry)
+{
+	unsigned long id;
+
+	switch ((int) rec->a1) {
+	case KEYCTL_REVOKE:
+	case KEYCTL_CLEAR:
+	case KEYCTL_INVALIDATE:
+	case KEYCTL_SET_TIMEOUT:
+	case KEYCTL_SETPERM:
+	case KEYCTL_RESTRICT_KEYRING:
+		id = rec->a2;
+		break;
+	case KEYCTL_UNLINK:
+	case KEYCTL_MOVE:
+		id = rec->a3;
+		break;
+	default:
+		return 0;
+	}
+	if (!keyring_is_shared(id))
+		return 0;
+	outputerr("arg-coupling: %s rejected: cmd %d would change keyring %d, which processes outside the run hold\n",
+		  entry->name, (int) rec->a1, (int32_t) id);
+	return -1;
+}
+
 struct syscallentry syscall_keyctl = {
 	.name = "keyctl",
 	.num_args = 5,
@@ -693,6 +729,7 @@ struct syscallentry syscall_keyctl = {
 	.arg_params[0].list = ARGLIST(keyctl_cmds),
 	.group = GROUP_IPC,
 	.sanitise = sanitise_keyctl,
+	.vet_final = vet_final_keyctl,
 	.post = post_keyctl,
 	/* a1 (cmd) drives post_keyctl's switch -- it selects which
 	 * KEYCTL_* class the retval bound check attributes to, and only
