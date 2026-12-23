@@ -74,7 +74,9 @@ static const char * const kmsg_triggers[] = {
  * After a trigger line fires, copy this many subsequent records into
  * the output stream so the backtrace and supporting context get
  * captured.  Bounded so a misbehaving kernel logging a flood doesn't
- * drown out trinity's own progress output.
+ * drown out trinity's own progress output.  The window closes sooner
+ * when the report ends: at its "end trace" record, at the "cut here"
+ * line of the next one, or after KMSG_FOLLOW_SILENCE_S of quiet.
  */
 #define KMSG_FOLLOW_MAX_RECORDS 200
 
@@ -301,20 +303,42 @@ void kmsg_follow_record(struct kmsg_follow *st, const char *body,
 			pre_crash_emit_fn emit)
 {
 	bool match = line_matches_trigger(body);
+	struct timespec now;
 	unsigned int i;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+
+	/*
+	 * A window holds one report: a "cut here" line is the start of
+	 * another, and a report that has gone quiet for
+	 * KMSG_FOLLOW_SILENCE_S is over, so what comes next is an event of
+	 * its own rather than a tail to copy.  Without this a WARN or a
+	 * KASAN report soon after, or hours after on a quiet host, was
+	 * printed but not counted, and got no banner, race stamps or
+	 * pre-crash dump.
+	 */
+	if (st->follow_remaining > 0 &&
+	    (now.tv_sec >= st->follow_last_at + KMSG_FOLLOW_SILENCE_S ||
+	     strstr(body, "[ cut here ]") != NULL))
+		st->follow_remaining = 0;
 
 	/*
 	 * A record that fires a trigger while a follow window is already
 	 * open is a continuation of the same kernel event -- e.g. the
 	 * "Oops:" record dumpstack.c prints one record after the x86-64
 	 * page-fault "BUG: unable to handle page fault" that opened this
-	 * window.  Emit it for context but do NOT re-count, re-dump, or
-	 * re-arm: counting it double-counts one event (kmsg_warn_fires +2)
-	 * and re-fires pre_crash_ring_dump_all.
+	 * window.  Emit it for context, as any other record of the window,
+	 * but do NOT re-count, re-dump, or re-arm: counting it double-counts
+	 * one event (kmsg_warn_fires +2) and re-fires
+	 * pre_crash_ring_dump_all.  The "end trace" record is the last of
+	 * the report and closes the window.
 	 */
-	if (match && st->follow_remaining > 0) {
+	if (st->follow_remaining > 0) {
 		emit("KMSG: %s\n", body);
 		st->follow_remaining--;
+		st->follow_last_at = now.tv_sec;
+		if (strstr(body, "---[ end trace") != NULL)
+			st->follow_remaining = 0;
 		return;
 	}
 
@@ -370,12 +394,7 @@ void kmsg_follow_record(struct kmsg_follow *st, const char *body,
 			pre_crash_ring_dump_all(emit);
 		}
 		st->follow_remaining = KMSG_FOLLOW_MAX_RECORDS;
-		return;
-	}
-
-	if (st->follow_remaining > 0) {
-		emit("KMSG: %s\n", body);
-		st->follow_remaining--;
+		st->follow_last_at = now.tv_sec;
 		return;
 	}
 

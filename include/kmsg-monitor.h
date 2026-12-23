@@ -48,9 +48,19 @@ enum kmsg_event_kind {
  */
 #define KMSG_RCU_DUMP_INTERVAL_S	300
 
+/*
+ * Seconds of CLOCK_MONOTONIC silence that close the follow window a
+ * report opened.  The records of one report reach /dev/kmsg within
+ * moments of each other, so a quiet spell this long means the report is
+ * over and the next trigger is an event of its own, which gets its
+ * banner and its pre-crash dump.
+ */
+#define KMSG_FOLLOW_SILENCE_S		5
+
 /* What the helper carries from one /dev/kmsg record to the next. */
 struct kmsg_follow {
 	unsigned int follow_remaining;	/* records left in the window a trigger opened */
+	time_t follow_last_at;		/* CLOCK_MONOTONIC second the window last took a record */
 	unsigned int held;		/* records in hold[]; 0 when nothing is held */
 	time_t rcu_dumped_at;		/* CLOCK_MONOTONIC second of the last RCU stall's dump; 0 before the first */
 	char hold[KMSG_HOLD_MAX_RECORDS][KMSG_HOLD_RECORD_LEN];

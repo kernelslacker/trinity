@@ -7,7 +7,11 @@
  * within the hold's bound is dropped, and a record outside any report is
  * not emitted.  An RCU stall that persists is reported again and again:
  * the first report dumps the pre-crash rings, a repeat within
- * KMSG_RCU_DUMP_INTERVAL_S does not, and no other kind waits on it.
+ * KMSG_RCU_DUMP_INTERVAL_S does not, and no other kind waits on it.  A
+ * window holds one report: a trigger after an "end trace" record, a
+ * "cut here" line or KMSG_FOLLOW_SILENCE_S of quiet is an event of its
+ * own, and one inside a report, such as the "Oops:" after the "BUG:" that
+ * opened it, is not.
  */
 
 #include <stdarg.h>
@@ -150,6 +154,109 @@ static void check_rcu_stalls(void)
 	fake_parent_reset();
 }
 
+/*
+ * What a window takes in: back to back WARNs, one without and one with
+ * the end of the first's trace between them, give each its own banner and
+ * dump; a trigger after the silence that ends a report is one of its own,
+ * and after a shorter spell is not; and a "BUG:" followed by its "Oops:"
+ * is one report.  The records of a report are spaced on a clock that
+ * sleep() steers.
+ */
+static void check_report_windows(void)
+{
+	static const char warn[] =
+		"WARNING: lib/x.c:28 at x+0x13e/0x210, CPU#2: trinity-c3/1234";
+	static const char kasan[] =
+		"BUG: KASAN: use-after-free in x+0x13e/0x210";
+	static const char end_trace[] = "---[ end trace 0000000000000000 ]---";
+	static const char pf[] =
+		"BUG: unable to handle page fault for address: 0000000000000008";
+	char want[2048];
+
+	fake_clock_start();
+
+	/* No end of trace, so the second WARN's "cut here" is all that
+	 * parts the two. */
+	feed(CUT_HERE);
+	feed(warn);
+	feed("Call Trace:");
+	feed(CUT_HERE);
+	feed(warn);
+	feed("Call Trace:");
+	snprintf(want, sizeof(want),
+		 "KMSG: " CUT_HERE "\n"
+		 "KMSG: {event:%d, banner:\"%s\"}\n"
+		 "KMSG: Call Trace:\n"
+		 "KMSG: " CUT_HERE "\n"
+		 "KMSG: {event:%d, banner:\"%s\"}\n"
+		 "KMSG: Call Trace:\n",
+		 (int) KMSG_WARN, warn, (int) KMSG_WARN, warn);
+	if (dumps != 2)
+		BUG("kmsg follow: two WARNs back to back did not dump twice");
+	expect("two WARNs back to back", want);
+
+	/* The end of one report's trace closes its window: the report
+	 * after it needs no "cut here" to be its own. */
+	feed(warn);
+	feed("Call Trace:");
+	feed(end_trace);
+	feed(kasan);
+	snprintf(want, sizeof(want),
+		 "KMSG: {event:%d, banner:\"%s\"}\n"
+		 "KMSG: Call Trace:\n"
+		 "KMSG: %s\n"
+		 "KMSG: {event:%d, banner:\"%s\"}\n",
+		 (int) KMSG_WARN, warn, end_trace, (int) KMSG_BUG, kasan);
+	if (dumps != 2)
+		BUG("kmsg follow: a report after an end trace did not dump");
+	expect("a report after an end trace", want);
+
+	/* Quiet for KMSG_FOLLOW_SILENCE_S ends a report, a second less does
+	 * not, and every record of a report starts the quiet afresh. */
+	feed(warn);
+	sleep(KMSG_FOLLOW_SILENCE_S);
+	feed(kasan);
+	snprintf(want, sizeof(want),
+		 "KMSG: {event:%d, banner:\"%s\"}\n"
+		 "KMSG: {event:%d, banner:\"%s\"}\n",
+		 (int) KMSG_WARN, warn, (int) KMSG_BUG, kasan);
+	if (dumps != 2)
+		BUG("kmsg follow: a report after the silence did not dump");
+	expect("a report after silence", want);
+
+	feed(warn);
+	sleep(KMSG_FOLLOW_SILENCE_S - 1);
+	feed("Call Trace:");
+	sleep(KMSG_FOLLOW_SILENCE_S - 1);
+	feed(kasan);
+	snprintf(want, sizeof(want),
+		 "KMSG: {event:%d, banner:\"%s\"}\n"
+		 "KMSG: Call Trace:\n"
+		 "KMSG: %s\n",
+		 (int) KMSG_WARN, warn, kasan);
+	if (dumps != 1)
+		BUG("kmsg follow: a report with short gaps dumped twice");
+	expect("a report with short gaps", want);
+
+	/* x86-64 reports a page fault's Oops in a second record. */
+	feed(pf);
+	feed("#PF: supervisor read access in kernel mode");
+	feed("Oops: 0000 [#1] SMP PTI");
+	feed("Call Trace:");
+	snprintf(want, sizeof(want),
+		 "KMSG: {event:%d, banner:\"%s\"}\n"
+		 "KMSG: #PF: supervisor read access in kernel mode\n"
+		 "KMSG: Oops: 0000 [#1] SMP PTI\n"
+		 "KMSG: Call Trace:\n",
+		 (int) KMSG_OOPS, pf);
+	if (dumps != 1)
+		BUG("kmsg follow: a BUG: and its Oops: did not make one report");
+	expect("a BUG: and its Oops:", want);
+
+	/* Stop the fake clock for later suites. */
+	fake_parent_reset();
+}
+
 void kmsg_follow_self_check(void);
 void kmsg_follow_self_check(void)
 {
@@ -175,4 +282,5 @@ void kmsg_follow_self_check(void)
 	expect("a lone record", "");
 
 	check_rcu_stalls();
+	check_report_windows();
 }
