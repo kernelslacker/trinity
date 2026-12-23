@@ -159,6 +159,7 @@ void fake_parent_reset(void)
 	fake_clock_running = false;
 	fake_sleeps = 0;
 	fake_sleep_hook = NULL;
+	fake_clock_read_hook = NULL;
 }
 
 pid_t fake_hold_task(int stopsig)
@@ -522,8 +523,12 @@ uint64_t fake_clock_elapsed_ns(void)
 	return fake_clock_now_ns - fake_clock_started_ns;
 }
 
+bool (*fake_clock_read_hook)(clockid_t clk, struct timespec *ts);
+
 int __wrap_clock_gettime(clockid_t clk, struct timespec *ts)
 {
+	if (fake_clock_read_hook != NULL && fake_clock_read_hook(clk, ts))
+		return 0;
 	if (!fake_clock_running || clk != CLOCK_MONOTONIC)
 		return __real_clock_gettime(clk, ts);
 

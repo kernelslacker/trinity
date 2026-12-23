@@ -7,9 +7,11 @@
 #pragma once
 
 #include <limits.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
+#include <time.h>
 
 #define FAKE_NR_CHILDREN	16
 
@@ -105,6 +107,11 @@ extern unsigned int fake_sleeps;
 
 /* Called after each sleep, with the clock already advanced. */
 extern void (*fake_sleep_hook)(void);
+
+/* Called first on every clock_gettime(): a test's own answer in @ts,
+ * returning true, or false to let the read through to the fake or the
+ * real clock. */
+extern bool (*fake_clock_read_hook)(clockid_t clk, struct timespec *ts);
 
 /* Fork a task that stays alive until killed and dies with the test,
  * standing in for a child the kernel has not released.  A non-zero

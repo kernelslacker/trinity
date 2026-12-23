@@ -140,7 +140,7 @@ void race_join(struct race_thread *t)
 struct race_sync {
 	struct {
 		uint32_t arrived;
-		uint32_t sense;
+		uint32_t state;
 	} barrier[2];
 	uint32_t local_sense[2][RACE_MAX_ROLES];
 	uint32_t aborted;
@@ -156,47 +156,92 @@ struct race_sync {
 	int cpu_end[RACE_MAX_ROLES];
 };
 
+/* A barrier's state: the sense its last release set, and the abort
+ * that ends it instead. */
+#define BARRIER_SENSE	1U
+#define BARRIER_ABORTED	2U
+
+/*
+ * End the barrier's open generation aborted, unless its last arrival
+ * released it first.  One compare-and-swap on the state decides
+ * between the two, so every role at the barrier takes the same
+ * answer; answers it as barrier_wait() does.
+ */
+static bool barrier_abort(struct race_sync *sync, unsigned int which,
+			  uint32_t open)
+{
+	uint32_t state = open;
+
+	if (!__atomic_compare_exchange_n(&sync->barrier[which].state, &state,
+					 open | BARRIER_ABORTED, false,
+					 __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) &&
+	    !(state & BARRIER_ABORTED))
+		return true;
+	__atomic_store_n(&sync->aborted, 1, __ATOMIC_RELEASE);
+	return false;
+}
+
 /*
  * Sense-reversing, so a role cannot lap one still leaving the last
  * round.  Aborted for a thread that could not be created, which
  * would otherwise leave the rest at the first barrier, and past
  * the hard deadline, so a role wedged in its burst does not hold
  * the others at a barrier until the kill.  An aborted role leaves
- * the rounds; the join then bounds the wedged one.
+ * the rounds; the join then bounds the wedged one.  A role that
+ * finds the deadline passed as the last arrival releases the round
+ * takes the release if it landed first: a role leaving a round its
+ * partners run strands any of them that waits on it.
  */
 static bool barrier_wait(struct race_sync *sync, unsigned int which,
 			 unsigned int role)
 {
 	uint32_t mine = sync->local_sense[which][role];
+	uint32_t open = mine ^ BARRIER_SENSE;
 	unsigned int spins = 0;
 
-	if (race_past_hard_deadline(sync->ctx)) {
-		__atomic_store_n(&sync->aborted, 1, __ATOMIC_RELEASE);
+	/* Not arrived, so no release can land before the abort. */
+	if (__atomic_load_n(&sync->aborted, __ATOMIC_ACQUIRE) ||
+	    race_past_hard_deadline(sync->ctx)) {
+		(void)barrier_abort(sync, which, open);
 		return false;
 	}
 	if (__atomic_add_fetch(&sync->barrier[which].arrived, 1,
 			       __ATOMIC_ACQ_REL) == sync->n) {
+		uint32_t state = open;
+
 		__atomic_store_n(&sync->barrier[which].arrived, 0,
 				 __ATOMIC_RELAXED);
-		__atomic_store_n(&sync->barrier[which].sense, mine,
-				 __ATOMIC_RELEASE);
+		if (!__atomic_compare_exchange_n(&sync->barrier[which].state,
+						 &state, mine, false,
+						 __ATOMIC_RELEASE,
+						 __ATOMIC_ACQUIRE))
+			return false;
 	} else {
-		while (__atomic_load_n(&sync->barrier[which].sense,
-				       __ATOMIC_ACQUIRE) != mine) {
-			if (__atomic_load_n(&sync->aborted, __ATOMIC_ACQUIRE))
+		for (;;) {
+			uint32_t state = __atomic_load_n(
+				&sync->barrier[which].state, __ATOMIC_ACQUIRE);
+
+			if (state & BARRIER_ABORTED)
 				return false;
+			if (state == mine)
+				break;
+			if (__atomic_load_n(&sync->aborted, __ATOMIC_ACQUIRE)) {
+				if (!barrier_abort(sync, which, open))
+					return false;
+				break;
+			}
 			if (++spins % 512 == 0) {
 				if (race_past_hard_deadline(sync->ctx)) {
-					__atomic_store_n(&sync->aborted, 1,
-							 __ATOMIC_RELEASE);
-					return false;
+					if (!barrier_abort(sync, which, open))
+						return false;
+					break;
 				}
 				(void)sched_yield();
 			}
 		}
 	}
-	sync->local_sense[which][role] = mine ^ 1;
-	return !__atomic_load_n(&sync->aborted, __ATOMIC_ACQUIRE);
+	sync->local_sense[which][role] = open;
+	return true;
 }
 
 bool race_workers_done(struct race_thread *t, unsigned int round)

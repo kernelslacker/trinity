@@ -555,6 +555,131 @@ static enum race_body_result body_roles(struct race_ctx *ctx)
 TEST_OPS(ops_roles, body_roles);
 
 /*
+ * The hard deadline landing on a start barrier: role 1 arrives first and
+ * is in its spin's deadline check, its view of the barrier loaded, when
+ * role 0 arrives last.  The clock hook stages the two orders.  Role 0's
+ * barrier entry, its fourth read after race_run_roles()'s three, waits
+ * for role 1's second read, that check.  Release first: the check waits
+ * for role 0's burst to start, then reads past the deadline.  Abort
+ * first: the check reads past the deadline at once, and role 0's entry,
+ * which saw no abort yet, waits for role 1 to have left.  Either way the
+ * roles run the round together or not at all; role 0's burst counts a
+ * partner that never ran.
+ */
+enum straddle_order { RELEASE_FIRST, ABORT_FIRST };
+
+static __thread bool straddle_main;
+static __thread unsigned int straddle_reads;
+static enum straddle_order straddle_order;
+static uint64_t straddle_hard_deadline_ns;
+static pid_t straddle_partner_tid;
+static uint32_t straddle_checking;
+static uint32_t straddle_bursting;
+static uint32_t straddle_late;
+static uint32_t straddle_partner_ran;
+static uint32_t straddle_unstaged;
+
+/* On sleeps, not the clock, which the hook would answer itself. */
+static bool straddle_await(uint32_t *flag, unsigned int tenths_ms)
+{
+	struct timespec ts = { 0, 100000L };
+	unsigned int i;
+
+	for (i = 0; i < tenths_ms; i++) {
+		if (__atomic_load_n(flag, __ATOMIC_ACQUIRE))
+			return true;
+		(void)nanosleep(&ts, NULL);
+	}
+	return false;
+}
+
+/* Role 1's thread is gone, its abort with it. */
+static bool straddle_partner_gone(void)
+{
+	struct timespec ts = { 0, 100000L };
+	unsigned int i;
+
+	for (i = 0; i < 10000; i++) {
+		if (syscall(SYS_tgkill, getpid(), straddle_partner_tid, 0) != 0 &&
+		    errno == ESRCH)
+			return true;
+		(void)nanosleep(&ts, NULL);
+	}
+	return false;
+}
+
+static bool straddle_clock(clockid_t clk, struct timespec *ts)
+{
+	uint64_t late_ns = straddle_hard_deadline_ns + 1;
+	unsigned int n;
+
+	if (clk != CLOCK_MONOTONIC)
+		return false;
+	n = ++straddle_reads;
+	if (straddle_main && n == 4) {
+		if (!straddle_await(&straddle_checking, 10000))
+			__atomic_store_n(&straddle_unstaged, 1, __ATOMIC_RELAXED);
+		if (straddle_order == ABORT_FIRST) {
+			__atomic_store_n(&straddle_late, 1, __ATOMIC_RELEASE);
+			if (!straddle_partner_gone())
+				__atomic_store_n(&straddle_unstaged, 1,
+						 __ATOMIC_RELAXED);
+			return false;
+		}
+	} else if (!straddle_main && n == 2) {
+		straddle_partner_tid = (pid_t)syscall(SYS_gettid);
+		__atomic_store_n(&straddle_checking, 1, __ATOMIC_RELEASE);
+		if (!straddle_await(straddle_order == RELEASE_FIRST
+				    ? &straddle_bursting : &straddle_late, 10000))
+			__atomic_store_n(&straddle_unstaged, 1, __ATOMIC_RELAXED);
+		__atomic_store_n(&straddle_late, 1, __ATOMIC_RELEASE);
+	}
+	if (!__atomic_load_n(&straddle_late, __ATOMIC_ACQUIRE))
+		return false;
+	ts->tv_sec = (time_t)(late_ns / 1000000000ULL);
+	ts->tv_nsec = (long)(late_ns % 1000000000ULL);
+	return true;
+}
+
+static void straddle_lead(struct race_thread *t, unsigned int round)
+{
+	(void)round;
+	__atomic_store_n(&straddle_bursting, 1, __ATOMIC_RELEASE);
+	/* Counted, as the grandchild's stderr is /dev/null. */
+	if (!straddle_await(&straddle_partner_ran, 2000))
+		race_count(t->ctx, RC_MM_FAULTS, 1);
+}
+
+static void straddle_partner(struct race_thread *t, unsigned int round)
+{
+	(void)t;
+	(void)round;
+	__atomic_store_n(&straddle_partner_ran, 1, __ATOMIC_RELEASE);
+}
+
+static enum race_body_result body_straddle(struct race_ctx *ctx)
+{
+	static const struct race_role roles[] = {
+		{ straddle_lead, false }, { straddle_partner, false },
+	};
+	int err;
+
+	ctx->report->ready = 1;
+	ctx->burst_ms = 2000;
+	ctx->pin_roles = false;
+	straddle_order = (enum straddle_order)(intptr_t)ctx->arg;
+	straddle_hard_deadline_ns = ctx->hard_deadline_ns;
+	straddle_main = true;
+	fake_clock_read_hook = straddle_clock;
+	err = race_run_roles(ctx, roles, 2, NULL, 3);
+	fake_clock_read_hook = NULL;
+	/* Unstaged: the reads before role 0's barrier entry moved. */
+	return err == 0 && !straddle_unstaged
+		? RACE_BODY_OK : RACE_BODY_PROLOGUE_FAILED;
+}
+TEST_OPS(ops_straddle, body_straddle);
+
+/*
  * Which setup errnos are a host refusing a customer, per customer.
  * Common: ENOMEM and ENOSPC (memory, shmem), EAGAIN (pids.max,
  * RLIMIT_NPROC, vm.max_map_count), EMFILE and ENFILE (a hard NOFILE
@@ -703,6 +828,14 @@ void grandchild_self_check(void)
 	GC_CHECK(result.report.threads == 3);
 	GC_CHECK(result.report.counters[RC_MM_FAULTS] == 20);
 	GC_CHECK(result.causal_moved == (result.report.rounds_proved > 0));
+
+	/* A deadline on a start barrier releases both roles or neither. */
+	GC_CHECK(run_body(&ops_straddle, (void *)(intptr_t)RELEASE_FIRST,
+			  2000, &result) == GRANDCHILD_CLEAN);
+	GC_CHECK(result.report.counters[RC_MM_FAULTS] == 0);
+	GC_CHECK(run_body(&ops_straddle, (void *)(intptr_t)ABORT_FIRST,
+			  2000, &result) == GRANDCHILD_CLEAN);
+	GC_CHECK(result.report.counters[RC_MM_FAULTS] == 0);
 
 	check_prologues();
 	fake_parent_reset();
