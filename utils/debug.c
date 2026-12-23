@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <limits.h>
 #include <fcntl.h>		// O_RDONLY / O_CLOEXEC for partial-log tail check
+#include <sys/stat.h>		// S_ISREG for the same
 #include <unistd.h>
 #include "child.h"
 #include "debug.h"
@@ -541,7 +542,8 @@ void dump_child_fault_beacon(struct childdata *child, unsigned int childno)
  *               died before reaching the buglog open call.
  *
  *  unreadable:  log file is present but parent open() or read() failed,
- *               or read() returned 0 bytes (zero-byte log, e.g. child
+ *               it is not a regular file (a planted FIFO or device), or
+ *               read() returned 0 bytes (zero-byte log, e.g. child
  *               SIGKILLed between open() and first write()).  Worst-case
  *               truncation is the most dangerous outcome; tracked
  *               separately from partial to keep the re-faulted-mid-write
@@ -598,9 +600,17 @@ void classify_child_buglog(struct childdata *child, pid_t pid)
 		return;
 	}
 
-	/* Log file present: open and read the tail for the sentinel. */
+	/*
+	 * Log file present: open and read the tail for the sentinel.  The
+	 * tmp dir is world-writable, so the name can be a FIFO, whose
+	 * blocking open waits for a writer for good, or a symlink to
+	 * anything.  O_NONBLOCK and O_NOFOLLOW keep the open from either,
+	 * and only a regular file is read.
+	 */
 	{
-		int tfd = open(logpath, O_RDONLY | O_CLOEXEC);
+		int tfd = open(logpath,
+			       O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+		struct stat st;
 
 		if (tfd < 0) {
 			/* Parent-side open() failure. */
@@ -610,6 +620,13 @@ void classify_child_buglog(struct childdata *child, pid_t pid)
 				  "unreadable: %u/%u)\n",
 				  logpath, errno,
 				  unreadable_buglog_beacons,
+				  total_beacon_dumps);
+		} else if (fstat(tfd, &st) != 0 || !S_ISREG(st.st_mode)) {
+			close(tfd);
+			unreadable_buglog_beacons++;
+			outputerr("FAULT!:  (unreadable bug log at %s -- "
+				  "not a regular file; unreadable: %u/%u)\n",
+				  logpath, unreadable_buglog_beacons,
 				  total_beacon_dumps);
 		} else {
 			enum { TAIL_BYTES = 64 };
