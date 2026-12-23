@@ -410,9 +410,6 @@ void account_transition_reward(struct childdata *child,
 	if (capped > TRANSITION_PER_CALL_REWARD_CAP)
 		capped = TRANSITION_PER_CALL_REWARD_CAP;
 	__atomic_fetch_add(
-		&shm->stats.transition_edge.calls_by_strategy[strat],
-		1UL, __ATOMIC_RELAXED);
-	__atomic_fetch_add(
 		&shm->stats.transition_edge.count_by_strategy[strat],
 		capped, __ATOMIC_RELAXED);
 }

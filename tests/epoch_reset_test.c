@@ -457,14 +457,12 @@ static void reset_reseeds_every_window_start(void)
 	shm->pc_edge_calls_by_strategy[arm] = 101;
 	shm->pc_edge_count_by_strategy[arm] = 102;
 	shm->bandit_cmp_new_constants[arm] = 103;
-	te->calls_by_strategy[arm] = 104;
 	te->count_by_strategy[arm] = 105;
 	kcov->kmsg.kmsg_warn_fires = 106;
 
 	shm->pc_edge_calls_at_window_start = 1;
 	shm->pc_edge_count_at_window_start = 1;
 	shm->bandit_cmp_at_window_start = 1;
-	te->calls_at_window_start = 1;
 	te->count_at_window_start = 1;
 	shm->kmsg_warn_fires_at_window_start = 1;
 
@@ -474,9 +472,8 @@ static void reset_reseeds_every_window_start(void)
 	    shm->pc_edge_count_at_window_start != 102 ||
 	    shm->bandit_cmp_at_window_start != 103)
 		BUG("epoch reset: the edge and CMP window starts were not reseeded");
-	if (te->calls_at_window_start != 104 ||
-	    te->count_at_window_start != 105)
-		BUG("epoch reset: the transition window starts were not reseeded");
+	if (te->count_at_window_start != 105)
+		BUG("epoch reset: the transition window start was not reseeded");
 	if (shm->kmsg_warn_fires_at_window_start != 106)
 		BUG("epoch reset: the WARN window start was not reseeded");
 

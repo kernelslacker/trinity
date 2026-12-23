@@ -450,21 +450,6 @@ ALLOWLIST_PATTERNS=(
 
 	# --- nested: ORACLE_ANOMALY_ROW bespoke emit ---
 	'diag\.statmount_setup_fail'
-
-	# --- internal bookkeeping fields: not counters for external reports ---
-	# transition_edge.calls_at_window_start: per-strategy window-start
-	#   snapshot (atomic_store, not monotonic counter); internal bandit
-	#   bookkeeping, not an externally reportable metric.
-	# transition_edge.calls_by_strategy: per-strategy accumulated call
-	#   counter (array, one slot per strategy).  Written from
-	#   per-syscall-edges.c; read ONLY to seed calls_at_window_start via
-	#   __atomic_load_n inside strategy-rotate.c's __atomic_store_n
-	#   call.  The load+store appear on a single joined line after the
-	#   continuation fix, so the __atomic_store_n filter correctly
-	#   excludes the line from the consumer-read set.  Internal bandit
-	#   window-delta bookkeeping; not an externally reportable metric.
-	'transition_edge\.calls_at_window_start'
-	'transition_edge\.calls_by_strategy'
 )
 
 allow_re="^($(IFS='|'; echo "${ALLOWLIST_PATTERNS[*]}"))\$"

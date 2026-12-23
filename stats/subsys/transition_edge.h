@@ -14,14 +14,6 @@ struct transition_edge_stats {
 	 * after kcov_collect, using child->strategy_at_pick when
 	 * transitions_this_call > 0.
 	 *
-	 * calls_by_strategy[strat]
-	 *     Bumps by 1 per kcov_collect() call that flipped >=1 new
-	 *     transition slot (matching the per_syscall_transition_edges
-	 *     call-count semantics).  Window delta against
-	 *     calls_at_window_start gives the per-strategy "how many calls
-	 *     under this arm produced a transition this window" — symmetric
-	 *     to the PC-edge call-count rotation reads.
-	 *
 	 * count_by_strategy[strat]
 	 *     Bumps by min(transitions_this_call, TRANSITION_PER_CALL_
 	 *     REWARD_CAP) per kcov_collect() call (raw real-flip count,
@@ -41,18 +33,9 @@ struct transition_edge_stats {
 	 *     to compute the per-window transition delta the COMBINED-mode
 	 *     reward folds in.  Lives here (not in shm_s) — semantically
 	 *     equivalent to the shm-side window-start snapshots since the
-	 *     rotation handler is the single writer.
-	 *
-	 * calls_at_window_start
-	 *     Companion snapshot for the calls-by-strategy counter.  Same
-	 *     reseed cadence; consumers that want a "productive call rate"
-	 *     numerator (per-strategy calls-with-transitions / total calls)
-	 *     read this snapshot the same way the bandit reads the count
-	 *     snapshot. */
-	unsigned long calls_by_strategy[NR_STRATEGIES];
+	 *     rotation handler is the single writer. */
 	unsigned long count_by_strategy[NR_STRATEGIES];
 	unsigned long count_at_window_start;
-	unsigned long calls_at_window_start;
 };
 
 #endif /* _TRINITY_STATS_SUBSYS_TRANSITION_EDGE_H */

@@ -193,7 +193,7 @@ void reseed_window_start(int next)
 			 __atomic_load_n(&shm->bandit_cmp_new_constants[next],
 					 __ATOMIC_RELAXED),
 			 __ATOMIC_RELAXED);
-	/* Reseed the transition reward window-start snapshots so the per-
+	/* Reseed the transition reward window-start snapshot so the per-
 	 * window delta bandit_record_pull reads on the next rotation
 	 * matches the (next, this-window) cohort.  Same RELAXED cadence
 	 * and single-writer ordering as the pc_edge_*_at_window_start
@@ -205,10 +205,6 @@ void reseed_window_start(int next)
 	 * mid-run without the bandit reading a stale window-start. */
 	__atomic_store_n(&shm->stats.transition_edge.count_at_window_start,
 			 __atomic_load_n(&shm->stats.transition_edge.count_by_strategy[next],
-					 __ATOMIC_RELAXED),
-			 __ATOMIC_RELAXED);
-	__atomic_store_n(&shm->stats.transition_edge.calls_at_window_start,
-			 __atomic_load_n(&shm->stats.transition_edge.calls_by_strategy[next],
 					 __ATOMIC_RELAXED),
 			 __ATOMIC_RELAXED);
 	/* Reseed the kmsg_warn_fires snapshot from the live counter (not a
