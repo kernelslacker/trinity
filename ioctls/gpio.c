@@ -7,6 +7,7 @@
 
 #include <linux/gpio.h>
 #include <linux/ioctl.h>
+#include <stddef.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <string.h>
@@ -85,6 +86,44 @@ static int gpio_fd_test(int fd, const struct stat *st)
 	if (strncmp(target, "/dev/gpiochip", 13) != 0)
 		return -1;
 	return 0;
+}
+
+/*
+ * The line request cmds take the lines they name and write the fd that
+ * holds them into the request: the one thing that closes the lines is that
+ * fd, and the call returns 0, so nothing else sees it.  The request is the
+ * scratch the sanitiser drew it in; @req is read only when it still is.
+ */
+int gpio_line_request_fd(unsigned long cmd, unsigned long req)
+{
+	size_t size, off;
+
+	switch ((unsigned int) cmd) {
+#ifdef GPIO_V2_GET_LINE_IOCTL
+	case GPIO_V2_GET_LINE_IOCTL:
+		size = sizeof(struct gpio_v2_line_request);
+		off = offsetof(struct gpio_v2_line_request, fd);
+		break;
+#endif
+#ifdef GPIO_GET_LINEHANDLE_IOCTL
+	case GPIO_GET_LINEHANDLE_IOCTL:
+		size = sizeof(struct gpiohandle_request);
+		off = offsetof(struct gpiohandle_request, fd);
+		break;
+#endif
+#ifdef GPIO_GET_LINEEVENT_IOCTL
+	case GPIO_GET_LINEEVENT_IOCTL:
+		size = sizeof(struct gpioevent_request);
+		off = offsetof(struct gpioevent_request, fd);
+		break;
+#endif
+	default:
+		return -1;
+	}
+
+	if (!range_in_writable_pool(req, size))
+		return -1;
+	return *(const int *) (req + off);
 }
 
 static void sanitise_chipinfo(struct syscallrecord *rec)

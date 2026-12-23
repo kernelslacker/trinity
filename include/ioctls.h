@@ -103,6 +103,13 @@ bool pidfd_ns_getter(unsigned long cmd);
  * return value is the nsfd they made. */
 bool nsfs_getter(unsigned long cmd);
 
+/* The fd the gpio line request @cmd, as the kernel reads it, left in the
+ * request at @req, or -1 when @cmd is no such request or @req is not writable
+ * scratch of ours.  The three line requests, a v2 line, a v1 handle and a v1
+ * event, hand the fd of the line they took back through the request, and
+ * return 0. */
+int gpio_line_request_fd(unsigned long cmd, unsigned long req);
+
 /* Whether @fd is a file on nsfs, which is what a namespace getter makes.
  * statfs()'s answer: a namespace file is a regular file with no size, like
  * many others, and nothing else tells them apart. */

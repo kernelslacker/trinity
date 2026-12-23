@@ -29,6 +29,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <linux/gpio.h>
+
 #include "arg_coupling.h"	/* validate_arg_coupling */
 #include "bpf.h"		/* BPF_PROG_STREAM_OPEN */
 #include "fake_objects.h"	/* fake_get_objhead */
@@ -75,6 +77,7 @@ extern bool fake_rand_bitmask_draws;	/* genl_ops_test.c */
 extern bool stomps_expected;		/* post_oracle_test.c */
 extern bool (*fake_syscall)(long number, const unsigned long a[6],
 			    long *ret);	/* landlock_test.c */
+extern const struct ioctl_group *fake_linked_ioctl_group;	/* ioctl_sanitise_test.c */
 
 /* Numbers no fd table in the test holds, so the post handlers' fstat()
  * oracle finds nothing to compare. */
@@ -4114,6 +4117,183 @@ static void ioctl_leaves_a_desynced_return_alone(void)
 	}
 }
 
+/* The cmds of the gpio group that make a line, by table name.  The fd of the
+ * line comes back in the request, and the call returns 0. */
+static const char *const gpio_line_requests[] = {
+	"GPIO_V2_GET_LINE_IOCTL", "GPIO_GET_LINEHANDLE_IOCTL",
+	"GPIO_GET_LINEEVENT_IOCTL",
+};
+
+static unsigned long gpio_request_cmd(const char *name)
+{
+	const struct ioctl_group *grp = fake_ioctl_group("gpio");
+	size_t i;
+
+	if (grp == NULL)
+		BUG("fd pool: the gpio ioctl group is not linked");
+	for (i = 0; i < grp->ioctls_cnt; i++)
+		if (strcmp(grp->ioctls[i].name, name) == 0)
+			return grp->ioctls[i].request;
+	BUG("fd pool: the gpio group has no such line request");
+}
+
+/* The kernel's write of the line's fd into the request. */
+static void gpio_request_returns(unsigned long cmd, unsigned long req, int fd)
+{
+	switch ((unsigned int) cmd) {
+	case GPIO_V2_GET_LINE_IOCTL:
+		((struct gpio_v2_line_request *) req)->fd = fd;
+		break;
+	case GPIO_GET_LINEHANDLE_IOCTL:
+		((struct gpiohandle_request *) req)->fd = fd;
+		break;
+	case GPIO_GET_LINEEVENT_IOCTL:
+		((struct gpioevent_request *) req)->fd = fd;
+		break;
+	}
+}
+
+/*
+ * Run the gpio group's sanitiser for @cmd, as sanitise_ioctl() does, then
+ * the post handler on a call that returned @retval with @fd in the request;
+ * @snapshot false is a call whose snapshot is gone.
+ */
+static void run_gpio_request(unsigned long cmd, unsigned long retval, int fd,
+			     bool snapshot)
+{
+	static struct syscallrecord rec;
+	int tries;
+
+	fake_linked_ioctl_group = fake_ioctl_group("gpio");
+	fake_ioctl_request = cmd;
+	for (tries = 0; tries < 64; tries++) {
+		memset(&rec, 0, sizeof(rec));
+		rec.entry = &syscall_ioctl;
+		syscall_ioctl.sanitise(&rec);
+		/* One call in a hundred draws a group at random instead. */
+		if (rec.a2 == cmd)
+			break;
+		syscall_ioctl.cleanup(&rec);
+	}
+	fake_linked_ioctl_group = NULL;
+	if (rec.a2 != cmd)
+		BUG("fd pool: the gpio line request was never drawn");
+
+	gpio_request_returns(cmd, rec.a3, fd);
+	rec.retval = retval;
+	rec.errno_post = (retval == (unsigned long) -1L) ? EBUSY : 0;
+	if (!snapshot) {
+		syscall_ioctl.cleanup(&rec);
+		rec.post_state = 0;
+	}
+
+	forget_calls();
+	syscall_ioctl.post(&rec);
+	syscall_ioctl.cleanup(&rec);
+}
+
+/* The line fd a gpio request wrote into its request is owned by nothing
+ * else: it is pooled like what a namespace getter returns, and stays open;
+ * the number's old object is retired first. */
+static void ioctl_pools_the_line_fd_a_gpio_request_made(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(gpio_line_requests); i++) {
+		unsigned long cmd = gpio_request_cmd(gpio_line_requests[i]);
+		struct pool_entry *e;
+		int peer, fd;
+
+		reset();
+		fd = open_kind(FILE_REG, &peer);
+		pool_add(true, fd, OBJ_FD_SOCKET);
+		run_gpio_request(cmd, 0, fd, true);
+		e = pool_find(fd, OBJ_FD_TESTFILE);
+		check("the line fd a request made was not pooled",
+		      gpio_line_requests[i],
+		      e != NULL && e->local && published == 1);
+		check("the object the number held is still pooled",
+		      gpio_line_requests[i],
+		      pool_find(fd, OBJ_FD_SOCKET) == NULL &&
+		      pool_count(fd) == 1);
+		check("a pooled line fd was closed", gpio_line_requests[i],
+		      fcntl(fd, F_GETFD) != -1);
+
+		/* The pool refuses it: nothing else will close it. */
+		reset();
+		no_destructor = true;
+		run_gpio_request(cmd, 0, fd, true);
+		check("a line fd the pool refused was left open",
+		      gpio_line_requests[i], fcntl(fd, F_GETFD) == -1);
+		no_destructor = false;
+	}
+}
+
+/* A call that failed made no line, and one that left no snapshot, or no
+ * number a fd table holds, is no request this handler can read: whatever
+ * the request holds is a value, not a number to pool or close. */
+static void ioctl_owns_no_line_fd_a_gpio_request_did_not_make(void)
+{
+	unsigned long cmd = gpio_request_cmd("GPIO_V2_GET_LINE_IOCTL");
+	int peer, fd, i;
+
+	for (i = 0; i < 3; i++) {
+		reset();
+		fd = open_kind(FILE_REG, &peer);
+		switch (i) {
+		case 0:	/* the call failed */
+			run_gpio_request(cmd, (unsigned long) -1L, fd, true);
+			break;
+		case 1:	/* the snapshot is gone */
+			run_gpio_request(cmd, 0, fd, false);
+			break;
+		case 2:	/* the request still holds the sanitiser's -1 */
+			close(fd);
+			fd = -1;
+			run_gpio_request(cmd, 0, -1, true);
+			break;
+		}
+		check("a call that made no line changed the pool",
+		      "ioctl", published == 0 && retires == 0 &&
+		      destroys == 0 && (fd < 0 || pool_count(fd) == 0));
+		check("a call that made no line closed an fd", "ioctl",
+		      fd < 0 || fcntl(fd, F_GETFD) != -1);
+		if (fd >= 0)
+			close(fd);
+	}
+
+	/* The number is stdio, or a protected fd. */
+	for (i = 0; i < 2; i++) {
+		reset();
+		fd = open_kind(FILE_REG, &peer);
+		if (i == 0) {
+			save_stdio(1);
+			close(fd);
+			fd = STDOUT_FILENO;
+		} else {
+			fake_child.fail_nth_fd = fd;
+		}
+		run_gpio_request(cmd, 0, fd, true);
+		check("a line fd on a stdio or protected number was pooled",
+		      "ioctl", published == 0 && retires == 0 &&
+		      destroys == 0);
+		check("a line fd on a stdio or protected number was closed",
+		      "ioctl", fcntl(fd, F_GETFD) != -1);
+		if (i == 0)
+			restore_stdio(1);
+		else
+			fake_child.fail_nth_fd = -1;
+		if (i != 0)
+			close(fd);
+	}
+
+	/* No request: the cmd is not one, or the pointer is not scratch. */
+	check("a cmd that is no line request named a fd", "ioctl",
+	      gpio_line_request_fd(OTHER_CMD, (unsigned long) &fd) == -1);
+	check("a request outside the writable pool named a fd", "ioctl",
+	      gpio_line_request_fd(cmd, (unsigned long) &fd) == -1);
+}
+
 /* A namespace file that sits on a stdio or a protected number is not a new
  * fd either: the kernel only hands out a free number, so it names
  * somebody's descriptor.  It is left alone, open and unpooled. */
@@ -4791,6 +4971,8 @@ void dup_pool_self_check(void)
 		ioctl_that_returned_no_fd_owns_nothing();
 		ioctl_leaves_a_desynced_return_alone();
 		ioctl_leaves_a_ns_fd_on_a_number_that_is_not_free();
+		ioctl_pools_the_line_fd_a_gpio_request_made();
+		ioctl_owns_no_line_fd_a_gpio_request_did_not_make();
 		ioctl_closes_a_ns_fd_the_pool_cannot_take();
 		ioctl_fds_are_all_pooled_or_closed();
 	}

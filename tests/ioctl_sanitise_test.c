@@ -216,14 +216,16 @@ static const struct ioctl_group random_grp = {
 	.sanitise = random_sanitise,
 };
 
-/* A linked group the lookup hands back in place of the stand-ins. */
-static const struct ioctl_group *linked_grp;
+/* A linked group the lookup hands back in place of the stand-ins;
+ * dup_pool_test.c sets it to run a group's sanitiser ahead of its post
+ * handler. */
+const struct ioctl_group *fake_linked_ioctl_group;
 
 const struct ioctl_group *find_ioctl_group(int fd)
 {
 	(void)fd;
-	if (linked_grp != NULL)
-		return linked_grp;
+	if (fake_linked_ioctl_group != NULL)
+		return fake_linked_ioctl_group;
 	if (fd_arg_held)
 		return &arg_held_grp;
 	if (fd_held)
@@ -378,7 +380,7 @@ static void gpio_holds_its_request(void)
 	if (grp == NULL)
 		BUG("ioctl: the gpio group is not linked");
 
-	linked_grp = grp;
+	fake_linked_ioctl_group = grp;
 	for (i = 0; i < grp->ioctls_cnt; i++) {
 		bool drawn = false;
 
@@ -401,7 +403,7 @@ static void gpio_holds_its_request(void)
 		if (!drawn)
 			BUG("ioctl: a gpio cmd was never drawn");
 	}
-	linked_grp = NULL;
+	fake_linked_ioctl_group = NULL;
 }
 
 /*

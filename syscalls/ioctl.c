@@ -189,6 +189,32 @@ static void sanitise_ioctl(struct syscallrecord *rec)
 }
 
 /*
+ * A gpio line request that succeeded wrote the fd that holds its lines into
+ * the request and returned 0, which nothing else reads: pool it as the
+ * getters' below, or close it, since an fd left to the child keeps the lines
+ * requested until the child dies.  The request is the one the snapshot
+ * names, which a group that holds its arg has vet_final_ioctl() keep intact;
+ * a call without a snapshot, or one the helper reads no fd from, owns
+ * nothing.  Stdio and protected numbers are no new fd, and are left alone.
+ */
+static void own_gpio_line_fd(struct syscallrecord *rec)
+{
+	struct ioctl_post_state *snap;
+	int fd;
+
+	snap = post_state_claim_owned(rec, IOCTL_POST_STATE_MAGIC, __func__);
+	if (snap == NULL)
+		return;
+
+	fd = gpio_line_request_fd(snap->cmd, snap->arg);
+	if (fd <= 2 || fd >= FD_NR_MAX || fd_is_protected(fd))
+		return;
+
+	if (!pool_returned_fd(fd))
+		close(fd);
+}
+
+/*
  * A pidfs or nsfs namespace getter returns the nsfd it made, and nothing
  * else owns it: pool it, so the pool's cap closes it in time.  Left alone,
  * every getter that succeeds would leak one in the child.  The vfio, vduse
@@ -210,6 +236,11 @@ static void sanitise_ioctl(struct syscallrecord *rec)
 static void post_ioctl(struct syscallrecord *rec)
 {
 	int fd = rec->retval;
+
+	if (rec->retval == 0 && rec->post_state != 0) {
+		own_gpio_line_fd(rec);
+		return;
+	}
 
 	if ((!pidfd_ns_getter(rec->a2) && !nsfs_getter(rec->a2)) ||
 	    (long) rec->retval < 0 || (long) rec->retval >= FD_NR_MAX)
