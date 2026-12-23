@@ -60,16 +60,19 @@ extern enum kcov_transition_coverage_mode kcov_transition_coverage_mode;
  *                  per-strategy attribution counters in shm->stats so
  *                  the operator can read the divergence, but DO NOT
  *                  change live picker behaviour: frontier_cold_weight()
- *                  returns the pre-transition weight, bandit_record_
- *                  pull() drops the transition term from the reward
- *                  total, and the frontier-edge ring is bumped only by
- *                  the PC-edge hook.  Selecting this mode leaves
- *                  selection byte-identical to the pre-knob baseline;
- *                  kept as a rollback path now that COMBINED is the
- *                  default.
+ *                  returns the pre-transition weight (the blend arm
+ *                  gets the blend without the term; only the blend's
+ *                  A/B counters see it), bandit_record_pull() drops the
+ *                  transition term from the reward total, and the
+ *                  frontier-edge ring is bumped only by the PC-edge
+ *                  hook.  Selecting this mode leaves selection byte-
+ *                  identical to the pre-knob baseline; kept as a
+ *                  rollback path now that COMBINED is the default.
  *   COMBINED     - default.  Feed the capped transition reward into
  *                  live selection: frontier_cold_weight() returns the
- *                  transition-blended weight, bandit_record_pull()
+ *                  transition-blended weight to the children stamped
+ *                  frontier_blend_arm_b (the rest keep the call-count
+ *                  weight in every mode), bandit_record_pull()
  *                  folds the transition window delta into the per-arm
  *                  reward total, and the transition-discovery hook
  *                  bumps the frontier-edge ring alongside the PC-edge

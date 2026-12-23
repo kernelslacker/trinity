@@ -20,12 +20,13 @@
 #include "kcov.h"
 #include "picker-context.h"	/* PICKER_CTX_INIT */
 #include "random-syscall-internal.h"
+#include "shm.h"
 
 #define NR	3
 
-/* Owned by kcov/kcov.c in production.  OFF keeps the transition term
- * out of the blend, as under the default mode, until the check that
- * turns it on. */
+/* Owned by kcov/kcov.c in production, where COMBINED is the default.
+ * A check about the transition term sets the mode it needs and puts
+ * back OFF, which keeps the term out of the blend. */
 enum kcov_transition_reward_mode kcov_transition_reward_mode =
 	KCOV_TRANSITION_REWARD_OFF;
 
@@ -44,6 +45,24 @@ static void check_weight(bool do32, struct childdata *child,
 		fprintf(stderr, "\n    frontier cold weight: %s: %lu, want %lu",
 			what, got, want);
 		BUG("frontier cold weight: a syscall got the wrong weight");
+	}
+}
+
+/* As check_weight(), and the blend the A/B note recorded must be
+ * @want_noted. */
+static void check_noted_weight(bool do32, struct childdata *child,
+			       unsigned long want, unsigned long want_noted,
+			       const char *what)
+{
+	unsigned long before = shm->stats.frontier.plateau.blend_new_weight_sum;
+	unsigned long noted;
+
+	check_weight(do32, child, want, what);
+	noted = shm->stats.frontier.plateau.blend_new_weight_sum - before;
+	if (noted != want_noted) {
+		fprintf(stderr, "\n    frontier cold weight: %s: noted %lu, want %lu",
+			what, noted, want_noted);
+		BUG("frontier cold weight: the A/B note saw the wrong blend");
 	}
 }
 
@@ -103,17 +122,31 @@ void frontier_cold_weight_self_check(void)
 	kcov_shm->per_syscall_cmp.per_syscall_diag[NR][1].bucket_bits_real = 1UL << 20;
 	kcov_transition_reward_mode = KCOV_TRANSITION_REWARD_OFF;
 
-	/* With the transition term on, a twin's new transitions must not
+	/* With the transition term live, a twin's new transitions must not
 	 * lower the weight either, while the syscall's own do: 2^20 of
 	 * them add an ilog2 of 20 to its 250 productive calls. */
-	kcov_transition_reward_mode = KCOV_TRANSITION_REWARD_SHADOW_ONLY;
+	kcov_transition_reward_mode = KCOV_TRANSITION_REWARD_COMBINED;
 	kcov_shm->transitions.per_syscall_transition_edges_real_local[NR][1] = 1UL << 20;
 	check_weight(false, blend_child, FRONTIER_COLD_SCALE * 3 / 4,
 		     "blend of a native syscall beside a twin's transitions");
 	kcov_shm->transitions.per_syscall_transition_edges_real_local[NR][0] = 1UL << 20;
-	check_weight(false, blend_child,
-		     FRONTIER_COLD_SCALE - 270 * FRONTIER_COLD_SCALE / 1000,
-		     "blend of a native syscall's own transitions");
+	check_noted_weight(false, blend_child,
+			   FRONTIER_COLD_SCALE - 270 * FRONTIER_COLD_SCALE / 1000,
+			   FRONTIER_COLD_SCALE - 270 * FRONTIER_COLD_SCALE / 1000,
+			   "blend of a native syscall's own transitions");
+
+	/* Shadow-only measures the transitions without acting on them:
+	 * the A/B note gets the blend with them, the blend arm the weight
+	 * OFF gives it.  That leaves a compat syscall whose only discovery
+	 * is transitions in the zero, though the note credits its 2^20
+	 * bucket bits, trace width and transitions with an ilog2 of 80. */
+	kcov_transition_reward_mode = KCOV_TRANSITION_REWARD_SHADOW_ONLY;
+	check_noted_weight(false, blend_child, FRONTIER_COLD_SCALE * 3 / 4,
+			   FRONTIER_COLD_SCALE - 270 * FRONTIER_COLD_SCALE / 1000,
+			   "shadow blend of a native syscall's own transitions");
+	check_noted_weight(true, blend_child, 0,
+			   FRONTIER_COLD_SCALE - 80 * FRONTIER_COLD_SCALE / 1000,
+			   "shadow blend of a compat syscall that found only transitions");
 	kcov_transition_reward_mode = KCOV_TRANSITION_REWARD_OFF;
 
 	free(blend_child);

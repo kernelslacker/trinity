@@ -105,31 +105,23 @@
  * cannot underflow -- same invariant the OLD branch in
  * frontier_cold_weight() relies on for the productive range.
  *
- * The transition term is folded only when kcov_transition_reward_
- * mode != OFF.  Under SHADOW_ONLY the term IS folded into
- * blend_weight (so the A/B counters measure the divergence
- * the COMBINED switch would activate); frontier_cold_weight() still
- * returns old_weight, so live selection stays byte-identical.  Under OFF
- * the term is zeroed so blend_weight reproduces the legacy formula
- * exactly, keeping the A/B counters comparable to baseline runs. */
+ * @transition_edges_real_local is the count the caller folds in, by
+ * kcov_transition_reward_mode.  Under OFF it is 0, so the blend
+ * reproduces the pre-transition formula exactly, keeping the A/B
+ * counters comparable to baseline runs.  Under SHADOW_ONLY
+ * frontier_cold_weight() folds it into the blend the A/B note records
+ * (so the counters measure the divergence the COMBINED switch would
+ * activate) but hands arm B the blend without it, the weight OFF
+ * gives, so live selection does not move. */
 static unsigned long frontier_blend_weight(unsigned int nr, bool do32,
 					   unsigned long edges,
-					   unsigned long calls)
+					   unsigned long calls,
+					   unsigned long transition_edges_real_local)
 {
 	unsigned long bucket_bits, distinct_pcs;
-	unsigned long transition_edges_real_local;
 	unsigned long blend_productivity;
 	unsigned long blend_weight;
-	enum kcov_transition_reward_mode trew_mode;
 
-	trew_mode = __atomic_load_n(&kcov_transition_reward_mode,
-				    __ATOMIC_RELAXED);
-
-	transition_edges_real_local =
-		(trew_mode == KCOV_TRANSITION_REWARD_OFF) ? 0UL :
-		__atomic_load_n(
-			&kcov_shm->transitions.per_syscall_transition_edges_real_local[nr][do32],
-			__ATOMIC_RELAXED);
 	if (edges == 0 && transition_edges_real_local == 0)
 		return 0;
 
@@ -367,9 +359,10 @@ static unsigned long frontier_reach_band_adjust(unsigned int nr, bool do32,
 unsigned long frontier_cold_weight(unsigned int nr, bool do32,
 				   struct childdata *child)
 {
-	unsigned long edges, calls;
+	unsigned long edges, calls, transitions;
 	unsigned long old_weight, blend_weight;
 	unsigned long picked_weight;
+	enum kcov_transition_reward_mode trew_mode;
 
 	if (kcov_shm == NULL || nr >= MAX_NR_SYSCALL)
 		return FRONTIER_COLD_SCALE;
@@ -409,25 +402,38 @@ unsigned long frontier_cold_weight(unsigned int nr, bool do32,
 		old_weight = FRONTIER_COLD_SCALE -
 			     (edges * FRONTIER_COLD_SCALE) / calls;
 
-	blend_weight = frontier_blend_weight(nr, do32, edges, calls);
+	trew_mode = __atomic_load_n(&kcov_transition_reward_mode,
+				    __ATOMIC_RELAXED);
+	transitions = (trew_mode == KCOV_TRANSITION_REWARD_OFF) ? 0UL :
+		__atomic_load_n(
+			&kcov_shm->transitions.per_syscall_transition_edges_real_local[nr][do32],
+			__ATOMIC_RELAXED);
+	blend_weight = frontier_blend_weight(nr, do32, edges, calls,
+					     transitions);
 
 	frontier_blend_ab_note(old_weight, blend_weight);
 
-	/* Per-child A/B arm promotes the blend (now including the
-	 * transition term) to the live picker for half the children
-	 * (Arm B); the other half (Arm A) returns the historical OLD
-	 * weight so the picker's per-syscall distribution stays byte-
-	 * identical to the pre-blend baseline for that cohort.  The
-	 * frontier_blend_* shm counters above record the would-be
-	 * divergence for both arms in lock-step, so the operator can
-	 * read the live promotion delta off a single run instead of
-	 * gating it on a fleet-wide mode flip.  child==NULL (parent
-	 * context, should not reach here under the FRONTIER picker)
-	 * falls back to the OLD weight to preserve baseline behaviour. */
-	if (child != NULL && child->frontier_blend_arm_b)
-		picked_weight = blend_weight;
-	else
+	/* Per-child A/B arm promotes the blend to the live picker for
+	 * half the children (Arm B); the other half (Arm A) returns the
+	 * historical OLD weight so the picker's per-syscall distribution
+	 * stays byte-identical to the pre-blend baseline for that cohort.
+	 * Arm B's blend carries the transition term only under COMBINED:
+	 * SHADOW_ONLY hands it the blend OFF does, so that mode leaves
+	 * selection where OFF has it while the note above records the
+	 * transition-inclusive blend.  The frontier_blend_* shm counters
+	 * record the would-be divergence for both arms in lock-step, so
+	 * the operator can read the live promotion delta off a single run
+	 * instead of gating it on a fleet-wide mode flip.  child==NULL
+	 * (parent context, should not reach here under the FRONTIER
+	 * picker) falls back to the OLD weight to preserve baseline
+	 * behaviour. */
+	if (child == NULL || !child->frontier_blend_arm_b)
 		picked_weight = old_weight;
+	else if (trew_mode == KCOV_TRANSITION_REWARD_SHADOW_ONLY)
+		picked_weight = frontier_blend_weight(nr, do32, edges, calls,
+						      0UL);
+	else
+		picked_weight = blend_weight;
 
 	return frontier_reach_band_adjust(nr, do32, edges, picked_weight);
 }
