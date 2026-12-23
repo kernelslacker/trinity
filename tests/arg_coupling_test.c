@@ -6307,9 +6307,58 @@ int get_random_sysv_msg(void)
 	return 0;
 }
 
+/* The pool's segment, 0 for an empty pool, unless a test sets one. */
+static int fake_sysv_shm_id;
+
 int get_random_sysv_shm(void)
 {
-	return 0;
+	return fake_sysv_shm_id;
+}
+
+/* shmat()'s stand-in, armed: it records the segment it was asked for and
+ * attaches nothing. */
+static bool shmat_armed;
+static int shmat_asked = -1;
+static char shmat_page[4096] __attribute__((aligned(4096)));
+
+void *__real_shmat(int shmid, const void *shmaddr, int shmflg);
+void *__wrap_shmat(int shmid, const void *shmaddr, int shmflg);
+void *__wrap_shmat(int shmid, const void *shmaddr, int shmflg)
+{
+	if (!shmat_armed)
+		return __real_shmat(shmid, shmaddr, shmflg);
+	shmat_asked = shmid;
+	return shmat_page;
+}
+
+/* shmdt detaches only what a shmat() returned, so its sanitiser attaches a
+ * segment for it: one of the child's pool, as shmat()'s stand-in sees it
+ * asked for, and none at all when the pool has none, whose answer, 0, may
+ * be another program's segment. */
+static void shmdt_attaches_a_pooled_segment(void)
+{
+	struct syscallrecord r;
+
+	shmat_armed = true;
+	fake_sysv_shm_id = 0x18003;
+	memset(&r, 0, sizeof(r));
+	r.a1 = 0x1234;
+	syscall_shmdt.sanitise(&r);
+	if (shmat_asked != 0x18003 || r.a1 != (unsigned long) shmat_page)
+		BUG("shmdt: the sanitiser attached another segment than the pool's");
+	r.retval = 0;
+	syscall_shmdt.post(&r);
+
+	fake_sysv_shm_id = 0;
+	shmat_asked = -1;
+	memset(&r, 0, sizeof(r));
+	r.a1 = 0x1234;
+	syscall_shmdt.sanitise(&r);
+	if (shmat_asked != -1 || r.a1 != 0x1234)
+		BUG("shmdt: the sanitiser attached a segment with nothing pooled");
+	r.retval = 0;
+	syscall_shmdt.post(&r);
+	shmat_armed = false;
 }
 
 /* ipc()'s call numbers and the SEMCTL commands, flags and fields the tests
@@ -7399,6 +7448,7 @@ void arg_coupling_self_check(void);
 void arg_coupling_self_check(void)
 {
 	shmat_remap_held_to_mapping();
+	shmdt_attaches_a_pooled_segment();
 	get_mempolicy_addr_names_mapping();
 	recv_buffer_names_mapping();
 	send_buffer_names_mapping();

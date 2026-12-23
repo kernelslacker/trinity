@@ -2,22 +2,30 @@
  * SYSCALL_DEFINE1(shmdt, char __user *, shmaddr)
  */
 #include <sys/shm.h>
-#include "rnd.h"
 #include "sanitise.h"
 
 /*
  * shmdt requires shmaddr to be a return value from a prior shmat call.
- * Attempt shmat with a random shmid; if it succeeds, pass the returned
- * address to shmdt so the kernel actually exercises the detach path.
+ * Attach a segment of the child's own pool, or failing that one of the
+ * startup segments; if that works, pass the returned address to shmdt
+ * so the kernel actually exercises the detach path.  A random id misses:
+ * ids are seq << 15 | idx (ipc/util.h), the sequence growing as the index
+ * wraps, and one that does match may be another program's segment.
  */
 static void *shmdt_shmat_addr;
 
 static void sanitise_shmdt(struct syscallrecord *rec)
 {
 	void *addr;
+	int shmid;
 
 	shmdt_shmat_addr = NULL;
-	addr = shmat(rnd_modulo_u32(65536), NULL, 0);
+	/* What an empty pool answers, and the id of whatever segment the
+	 * host made first. */
+	shmid = get_random_sysv_shm();
+	if (shmid == 0)
+		return;
+	addr = shmat(shmid, NULL, 0);
 	if (addr != (void *) -1) {
 		shmdt_shmat_addr = addr;
 		rec->a1 = (unsigned long) addr;

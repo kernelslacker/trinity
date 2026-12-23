@@ -329,6 +329,10 @@ LDFLAGS		+= -Wl,--wrap=seed_aio_ctx_if_empty
 # control message.
 LDFLAGS		+= -Wl,--wrap=pick_cmsg_kind -Wl,--wrap=cmsg_build
 
+# shmat() stand-in: arg_coupling_test.c wraps it so shmdt's sanitiser
+# attaches nothing of the host's; unarmed, it forwards.
+LDFLAGS		+= -Wl,--wrap=shmat
+
 # get_writable_address() refusal: listmount_test.c wraps it so a test can
 # fail a sanitiser's buffer draw, which the pools never refuse once made.
 # The wrapper forwards to the real call unless armed.
@@ -1268,9 +1272,11 @@ PARENT_SRCS	+= $(TOP)/syscalls/fs/write.c \
 # semctl, whose array-building sanitiser it runs too, msgctl.c msgctl,
 # whose IPC_SET buffer it checks, and ipc-common.c the post-state helpers
 # their post handlers reach.  shmctl.c brings shmctl, whose untouched-
-# buffer check post_oracle_test.c runs with semctl's and msgctl's, and
-# msgsnd.c msgsnd, whose flag draw arg_coupling_test.c checks.
-PARENT_SRCS	+= $(TOP)/syscalls/ipc/sysv/shmat.c \
+# buffer check post_oracle_test.c runs with semctl's and msgctl's,
+# msgsnd.c msgsnd, whose flag draw arg_coupling_test.c checks, and shmdt.c
+# shmdt, whose sanitiser it runs against a stand-in for shmat().
+PARENT_SRCS	+= $(TOP)/syscalls/ipc/sysv/shmdt.c \
+		   $(TOP)/syscalls/ipc/sysv/shmat.c \
 		   $(TOP)/syscalls/ipc/sysv/ipc.c \
 		   $(TOP)/syscalls/ipc/sysv/semctl.c \
 		   $(TOP)/syscalls/ipc/sysv/msgctl.c \
