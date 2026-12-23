@@ -3,15 +3,20 @@
  * (main/reap-watchdog.c): __do_syscall() stamps which fd arguments hold an
  * fd the child inherited from the pool, with no stale stamp while a call is
  * vetted, and the watchdog retires the parent's object for those alone, as
- * any other number is the child's own.  The walk over a call's fd arguments
- * those paths share keeps to the six argument slots, whatever bits an
- * entry's mask carries.
+ * any other number is the child's own.  It does so only for a task whose
+ * /proc state it read and found not in D, whose fds a close() could hang
+ * the parent on; the kill goes out whatever the state says.  The walk over
+ * a call's fd arguments those paths share keeps to the six argument slots,
+ * whatever bits an entry's mask carries.
  */
 
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "child.h"
 #include "debug.h"		/* BUG */
@@ -80,6 +85,61 @@ static void record_eviction(int fd)
 	nr_evicted++;
 }
 
+/* The stat file get_pid_state() reads for a task in @state. */
+static int fake_pidstat_fd(unsigned int slot, char state)
+{
+	char line[64];
+	int fd = memfd_create("fake-pidstat", MFD_CLOEXEC);
+	int len = snprintf(line, sizeof(line), "%d (probe) %c 1 1 1 0 -1\n",
+			   (int) FAKE_FORK_PID(slot), state);
+
+	if (fd < 0 || write(fd, line, len) != len)
+		BUG("watchdog evict: cannot make a stat file to read");
+	return fd;
+}
+
+/*
+ * One watchdog pass over @slot's child, past the stall threshold in a call
+ * whose first fd argument is the inherited one, with /proc saying its task
+ * is in @state.  '?' is a slot with no stat fd, as spawn_child() leaves one
+ * whose open failed.  Returns how many objects it evicted.
+ */
+static unsigned int stalled_pass(unsigned int slot, char state)
+{
+	struct childdata *child = children[slot];
+	struct timespec now;
+	unsigned int evictions;
+
+	if (state != '?')
+		pidstatfiles[slot] = fake_pidstat_fd(slot, state);
+
+	/* As if the child were still in the call past the stall threshold.
+	 * The /proc narrative is latched off: the pid is not a real task. */
+	__atomic_store_n(&child->syscall.state, BEFORE, __ATOMIC_RELAXED);
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	child->tp.tv_sec = now.tv_sec - (REAP_STALL_THRESHOLD_S + 1);
+	child->op_type = CHILD_OP_SYSCALL;
+	child->dstate_diag_dumped = true;
+	child->kill_in_flight = false;
+	child->kill_count = 0;
+	pids[slot] = FAKE_FORK_PID(slot);
+	fake_killed_pid = 0;
+	nr_evicted = 0;
+	fake_remove_object_by_fd = record_eviction;
+
+	check_children_progressing();
+
+	fake_remove_object_by_fd = NULL;
+	evictions = nr_evicted;
+	if (pidstatfiles[slot] >= 0) {
+		close(pidstatfiles[slot]);
+		pidstatfiles[slot] = -1;
+	}
+	if (fake_killed_pid != FAKE_FORK_PID(slot) || child->kill_count != 1)
+		BUG("watchdog evict: a stalled child was not killed once");
+	return evictions;
+}
+
 /* getppid() ignores its arguments: the two fd slots are only stamped. */
 static void watchdog_evicts_inherited_fds_only(void)
 {
@@ -96,7 +156,6 @@ static void watchdog_evicts_inherited_fds_only(void)
 	unsigned long saved_nr_wedges = shm->stats.syscall_wedge.count[__NR_getppid][0];
 	struct childdata *child;
 	struct syscallrecord *rec;
-	struct timespec now;
 
 	fake_parent_reset();
 	child = children[slot];
@@ -122,22 +181,18 @@ static void watchdog_evicts_inherited_fds_only(void)
 	if (rec->inherited_fd_args != 0x01)
 		BUG("watchdog evict: the dispatcher did not stamp the inherited fd argument alone");
 
-	/* As if the child were still in the call past the stall threshold.
-	 * The /proc narrative is latched off: the pid is not a real task. */
-	__atomic_store_n(&rec->state, BEFORE, __ATOMIC_RELAXED);
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	child->tp.tv_sec = now.tv_sec - (REAP_STALL_THRESHOLD_S + 1);
-	child->op_type = CHILD_OP_SYSCALL;
-	child->dstate_diag_dumped = true;
-	pids[slot] = FAKE_FORK_PID(slot);
-	nr_evicted = 0;
-	fake_remove_object_by_fd = record_eviction;
-
-	check_children_progressing();
-
-	fake_remove_object_by_fd = NULL;
-	if (nr_evicted != 1 || evicted[0] != INHERITED)
+	if (stalled_pass(slot, 'S') != 1 || evicted[0] != INHERITED)
 		BUG("watchdog evict: the parent's object under a stuck call's own fd number was evicted");
+
+	/* A task in D state keeps its fds in the pool: close() on one
+	 * calls ->flush, which a wedged server holds the parent in. */
+	if (stalled_pass(slot, 'D') != 0)
+		BUG("watchdog evict: evicted the fds of a task in D state");
+
+	/* No state read says nothing about D: the stat fd was never opened
+	 * or its read failed, and the task may sleep in D all the same. */
+	if (stalled_pass(slot, '?') != 0)
+		BUG("watchdog evict: evicted the fds of a task whose state was not read");
 
 	syscalls_64bit = NULL;
 	max_nr_64bit_syscalls = 0;

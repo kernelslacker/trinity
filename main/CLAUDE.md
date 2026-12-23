@@ -59,12 +59,13 @@ repeatedly calls `main_loop()`; none of this fuzzes anything itself.
   ran for a wedge that got this far). Removing the object closes the
   parent's copy, and `close()` calls the file's `->flush` (FUSE, NFS and
   CIFS flush through the server), so the eviction runs after the kill and is
-  skipped for a task in D state, which `-D` says. If still alive at 40s it
-  repeats SIGKILL every tick. `kill_count >= 10` routes the slot into
-  zombie-pending regardless of D/S state, since SIGKILL cannot preempt
-  D-state. If every running child is simultaneously stalled,
-  `stall_genocide()` randomly SIGKILLs ~1/4 of the fleet to break a
-  fleet-wide wedge.
+  skipped for a task in D state, which `-D` says, and for one whose state
+  could not be read (no stat fd, a failed read), which says nothing about
+  D. If still alive at 40s it repeats SIGKILL every tick. `kill_count >= 10`
+  routes the slot into zombie-pending regardless of D/S state, since
+  SIGKILL cannot preempt D-state. If every running child is simultaneously
+  stalled, `stall_genocide()` randomly SIGKILLs ~1/4 of the fleet to break
+  a fleet-wide wedge.
 - **Pacing**: no sleep-based pacing in the steady state — `handle_children()`
   returns the drain count and `main_loop()` only ppoll()s (25 ms timeout,
   cgroup memory.events inotify fd for early wake) when the tick reaped

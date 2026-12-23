@@ -258,7 +258,8 @@ static void stuck_collect_fd(int fd, unsigned int slot, void *ctx)
  * copy, and close() calls the file's ->flush on every close, which
  * FUSE, NFS and CIFS answer through the server, so it can block on the
  * very wedge that holds the child.  The caller skips it for a task in
- * D state, where that is most likely.
+ * D state, where that is most likely, and for one whose state it could
+ * not read, which may be in D all the same.
  */
 static void stuck_evict_fds(struct childdata *child,
 			    const struct stuck_fds *held)
@@ -749,7 +750,8 @@ static bool is_child_making_progress(struct childdata *child, int childno)
 		__atomic_add_fetch(&child->kill_count, 1, __ATOMIC_RELAXED);
 		child->kill_in_flight = true;
 		kill_pid(pid);
-		stuck_evict_fds(child, &held);
+		if (state != '?')
+			stuck_evict_fds(child, &held);
 	}
 
 	/* if we're still around after 40s, repeatedly send SIGKILLs every second. */
