@@ -1736,6 +1736,46 @@ static void get_mempolicy_untouched(void)
 	}
 }
 
+/* vmsplice's post handler judges the iovec array the kernel was handed,
+ * from the slots shadowed at dispatch, not one a sibling's write to the
+ * record names since, and copies it out before reading it: an array it
+ * cannot prove readable is not walked. */
+static void vmsplice_judges_its_snapshot(void)
+{
+	static struct iovec handed[2], stomped[2];
+	struct syscallrecord rec;
+
+	handed[0].iov_base = (void *) 0x1000;
+	handed[0].iov_len = 16;
+	handed[1].iov_base = (void *) KERNEL_ADDR;
+	handed[1].iov_len = 8;
+	stomped[0].iov_base = (void *) 0x1000;
+	stomped[0].iov_len = 16;
+	stomped[1].iov_base = (void *) 0x2000;
+	stomped[1].iov_len = 8;
+
+	memset(&rec, 0, sizeof(rec));
+	rec.a2 = (unsigned long) stomped;
+	rec.a3 = 2;
+	rec.arg_snapshot_mask = syscall_vmsplice.arg_snapshot_mask;
+	rec.arg_shadow[1] = (unsigned long) handed;
+	rec.arg_shadow[2] = 2;
+	rec.retval = 24;
+	bumps = 0;
+	stomps_expected = true;
+	syscall_vmsplice.post(&rec);
+	stomps_expected = false;
+	expect("vmsplice, a kernel base in the array the kernel was handed, the slot rewritten since",
+	       bumps, 1);
+
+	rec.a2 = (unsigned long) handed;
+	bumps = 0;
+	snapshot_refused = handed;
+	syscall_vmsplice.post(&rec);
+	snapshot_refused = NULL;
+	expect("vmsplice, an array that cannot be proved readable", bumps, 0);
+}
+
 #ifdef ARCH_IS_BIARCH
 /* No compat base is a kernel address: x86-64's access_ok() passes
  * 0xffffffff, and iter_to_pipe() returns the bytes the segments before
@@ -2263,6 +2303,7 @@ void post_oracle_self_check(void)
 	count_rewritten();
 	mmsg_count();
 	msg_names_freed_on_bad_count();
+	vmsplice_judges_its_snapshot();
 #ifdef ARCH_IS_BIARCH
 	vmsplice_compat_iovec();
 #endif
