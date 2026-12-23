@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include "child-api.h"
+#include "kcov-api.h"		/* childop_kcov_sample_n */
 #include "shm.h"
 #include "stats.h"
 #include "stats-internal.h"
@@ -294,20 +295,28 @@ static void dump_stats_render_childop_setup_bound_permille(void)
 
 /* Per-childop data-path-cold scorecard: for ops that
  * reached the kernel data path at all, rank ASCENDING by
- * calls_with_edges / data_path, rendered as a permille
+ * clean_edge_calls / data_path, rendered as a permille
  * (0..1000) integer to avoid float in the stats path.  A
  * low ratio means many kernel-facing calls but no new
  * edges -- those ops want generator / state work or
- * demotion.  Skip-zero is implicit via the
- * childop_data_path[op] > 0 filter, which also guards the
- * divide.  CHILD_OP_SYSCALL is skipped for the same
- * reason as the sibling tables, and a counter-judged op
- * because no bracket credits it an edge: its ratio would
- * read cold however much causal work it did. */
+ * demotion.  The numerator counts the invocations whose own
+ * bracket found an edge: calls_with_edges[] moves for any
+ * edge the fleet found meanwhile, so in a busy fleet it ran
+ * past data_path and every op read warm.  Only one invocation
+ * in childop_kcov_sample_n is bracketed, so the count is
+ * scaled back up by it, as the kcov-api.h note on the sample
+ * asks of a bracket signal set against an unsampled one.
+ * Skip-zero is implicit via the childop_data_path[op] > 0
+ * filter, which also guards the divide.  CHILD_OP_SYSCALL is
+ * skipped for the same reason as the sibling tables, and a
+ * counter-judged op because no bracket credits it an edge: its
+ * ratio would read cold however much causal work it did. */
 static void dump_stats_render_childop_data_path_cold_permille(void)
 {
 	struct { unsigned int op; unsigned long ratio; }
 		ranked[NR_CHILD_OP_TYPES];
+	const unsigned long sample_n =
+		childop_kcov_sample_n > 1U ? childop_kcov_sample_n : 1UL;
 	unsigned int op, nranked = 0, ri, rj;
 	char metric[40];
 
@@ -321,7 +330,7 @@ static void dump_stats_render_childop_data_path_cold_permille(void)
 		    op_canary_judge((enum child_op_type)op) ==
 			    CHILDOP_JUDGE_COUNTERS)
 			continue;
-		ce = shm->stats.childop.calls_with_edges[op];
+		ce = shm->stats.childop.clean_edge_calls[op] * sample_n;
 		ranked[nranked].op = op;
 		ranked[nranked].ratio = ce * 1000UL / dp;
 		nranked++;
@@ -338,10 +347,19 @@ static void dump_stats_render_childop_data_path_cold_permille(void)
 		}
 	}
 	for (ri = 0; ri < nranked; ri++) {
+		unsigned long r = ranked[ri].ratio;
+
+		/* A bracketed invocation that found an edge in its setup
+		 * and bailed before the data path is in the numerator and
+		 * not the denominator, so the raw ratio can pass 1000.
+		 * Clamp at the render site, as the setup-bound table does,
+		 * to keep the documented 0..1000 permille invariant. */
+		if (r > 1000UL)
+			r = 1000UL;
 		snprintf(metric, sizeof(metric), "%s",
 			 alt_op_name((enum child_op_type)ranked[ri].op));
 		stat_row("childop_data_path_cold_permille",
-			 metric, ranked[ri].ratio);
+			 metric, r);
 	}
 }
 

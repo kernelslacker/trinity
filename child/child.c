@@ -1095,6 +1095,10 @@ void child_process(struct childdata *child, int childno)
 				__atomic_fetch_add(
 					&shm->stats.childop.edges_clean[op],
 					edges_this_call, __ATOMIC_RELAXED);
+				if (edges_this_call > 0)
+					__atomic_fetch_add(
+						&shm->stats.childop.clean_edge_calls[op],
+						1, __ATOMIC_RELAXED);
 				/* SHADOW: feed the decaying-recency ring with
 				 * the bracketed clean-edge delta.  Sibling of
 				 * the wall bump above; same shadow contract. */

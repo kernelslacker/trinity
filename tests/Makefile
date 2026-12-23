@@ -1863,6 +1863,13 @@ FAKE_SRCS	+= strategy_dump_test.c
 PARENT_SRCS	+= $(TOP)/stats/dump/syscall.c
 FAKE_SRCS	+= wedge_topn_test.c
 
+# stats/childop/ranked.c brings the ranked childop tables, whose data-path
+# cold scorecard childop_ranked_test.c holds to the invocations that found
+# an edge in their own bracket.  alt_op_name() is fake_parent.c's and
+# op_canary_judge() canary_window_test.c's.
+PARENT_SRCS	+= $(TOP)/stats/childop/ranked.c
+FAKE_SRCS	+= childop_ranked_test.c
+
 # dispatch/syscall-return.c brings handle_syscall_ret(), whose shadow
 # errno gradient errno_gradient_test.c holds to the ABI of the call.
 PARENT_SRCS	+= $(TOP)/dispatch/syscall-return.c

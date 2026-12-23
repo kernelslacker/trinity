@@ -82,6 +82,19 @@ struct childop_stats {
 	 * cumulative diagnostic, not an event log. */
 	unsigned long edges_clean[NR_CHILD_OP_TYPES];
 
+	/* Per-childop count of bracketed invocations whose own KCOV
+	 * bracket found a new edge (edges_this_call > 0), indexed by enum
+	 * child_op_type.  Bumped beside edges_clean[] in child_process()'s
+	 * post-call block, so it counts calls where edges_clean[] sums
+	 * edges, and like it stays at zero for an invocation that was not
+	 * bracketed: one in childop_kcov_sample_n is, so a reader scales it
+	 * back up by that.  The numerator of the data-path cold scorecard:
+	 * calls_with_edges[] counts any invocation during which the fleet-
+	 * wide edge counter moved, a sibling's edges and invocations that
+	 * bailed before the data path included.  RELAXED add-fetch: a
+	 * cumulative diagnostic, not an event log. */
+	unsigned long clean_edge_calls[NR_CHILD_OP_TYPES];
+
 	/* Per-op invocation count: incremented once per alt-op iteration
 	 * in child_process()'s post-call block, parallel to
 	 * childop_edges_discovered[].  Indexed by child_op_type.
