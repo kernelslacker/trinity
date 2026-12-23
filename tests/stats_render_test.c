@@ -27,6 +27,7 @@
 #include "minicorpus.h"
 #include "params.h"
 #include "picker-context.h"	/* PICKER_CTX_INIT */
+#include "pids.h"		/* EMPTY_PIDSLOT */
 #include "sequence.h"		/* chain_corpus_shm */
 #include "shm.h"
 #include "stats.h"
@@ -215,9 +216,9 @@ static void fill_block(void *p, size_t bytes, unsigned long base,
 }
 
 /*
- * Every counter at window @win.  The 32-bit cohort populations share a
- * word with a neighbour, which the word fill would leave at zero, so
- * they get a value of their own.
+ * Every counter at window @win.  The 32-bit mode populations share a word
+ * with a neighbour, which the word fill would leave at zero, so they get a
+ * value of their own.
  */
 static void fill_state(unsigned int win)
 {
@@ -231,19 +232,9 @@ static void fill_state(unsigned int win)
 
 	kcov_shm->child_mode.pc_mode_children = 7 + win;
 	kcov_shm->child_mode.cmp_mode_children = 9 + win;
-	kcov_shm->cohorts.cmp_inject_arm_a_children = 11 + win;
-	kcov_shm->cohorts.cmp_inject_arm_b_children = 13 + win;
-	kcov_shm->cohorts.prop_ring_argop_arm_a_children = 15 + win;
-	kcov_shm->cohorts.prop_ring_argop_arm_b_children = 17 + win;
-	kcov_shm->cohorts.frontier_blend_arm_a_children = 19 + win;
-	kcov_shm->cohorts.frontier_blend_arm_b_children = 21 + win;
-	kcov_shm->cohorts.remote_adaptive_arm_a_children = 23 + win;
-	kcov_shm->cohorts.remote_adaptive_arm_b_children = 25 + win;
 
 	minicorpus_shm->mut_structured_shadow_samples = 500000 + 4000 * win;
 	minicorpus_shm->mut_structured_shadow_divergences = 510000 + 700 * win;
-	minicorpus_shm->mut_structured_arm_a_children = 27 + win;
-	minicorpus_shm->mut_structured_arm_b_children = 29 + win;
 
 	/* Two occupied pools, so the typed-hypothesis blocks have rows. */
 	for (n = 0; n < 2; n++) {
@@ -267,6 +258,43 @@ static void fill_state(unsigned int win)
 }
 
 /*
+ * Seven live children and two empty slots that still carry the stamps of
+ * children that are gone.  The cohort rows count the arm stamps of the live
+ * ones: a = 1, 6, 2, 5 and 4 and b = 6, 1, 5, 2 and 3 for the inject,
+ * prop_ring, frontier blend, adaptive remote and structure-aware cohorts, in
+ * that order: no split is even and no two are alike, so a swapped or merged
+ * count shows.  A stale stamp is on in every cohort, so a row that counted
+ * the empty slots would show a bigger b.
+ */
+#define NLIVE_SLOTS	9
+#define NLIVE_CHILDREN	7
+
+static struct childdata live_kid[NLIVE_SLOTS];
+static struct childdata *live_children[NLIVE_SLOTS];
+static pid_t live_pids[NLIVE_SLOTS];
+
+static void fake_live_children(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < NLIVE_SLOTS; i++) {
+		struct childdata *c = &live_kid[i];
+		bool live = i < NLIVE_CHILDREN;
+
+		live_children[i] = c;
+		live_pids[i] = live ? (pid_t)(1000 + i) : EMPTY_PIDSLOT;
+		c->cmp_hint_inject_arm_b = !live || i < 6;
+		c->prop_ring_argop_arm_b = !live || i == 0;
+		c->frontier_blend_arm_b = !live || i < 5;
+		c->remote_adaptive_arm_b = !live || i < 2;
+		c->mut_structured_arm_b = !live || i < 3;
+	}
+	children = live_children;
+	pids = live_pids;
+	max_children = NLIVE_SLOTS;
+}
+
+/*
  * What a fresh child sees: a fake clock, a short syscall table, and the
  * shared regions the renderers read, all zero.  The globals the earlier
  * suites left in shm and parent_stats are cleared too.
@@ -274,6 +302,8 @@ static void fill_state(unsigned int win)
 static void scenario_setup(void)
 {
 	unsigned int i;
+
+	fake_live_children();
 
 	fake_clock_start();
 	fake_sleep_hook = NULL;
@@ -412,7 +442,7 @@ static void scenario_cmp_totals(void)
 	DUMP(0, "the arming call", "");
 	st->remote_adaptive.would_demote += 5;
 	st->arg.meta_addr_with_meta += 5;
-	kcov_shm->cohorts.cmp_inject_arm_a_children += 2;
+	live_kid[0].cmp_hint_inject_arm_b = !live_kid[0].cmp_hint_inject_arm_b;
 	DUMP(600, "totals alone", stats_golden_cmp_probe_levels);
 	parent_stats.cmp_hints_try_get_attempts += 6;
 	DUMP(600, "cmp_hints_try_get_attempts alone",

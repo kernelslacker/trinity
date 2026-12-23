@@ -8,9 +8,11 @@
 
 #include <stddef.h>
 #include <time.h>
+#include "child.h"
 #include "cmp_hints.h"
 #include "kcov.h"
 #include "minicorpus.h"
+#include "pids.h"
 #include "shm.h"
 #include "stats.h"
 #include "stats-internal.h"
@@ -281,6 +283,57 @@ static void emit_rate_rows(long elapsed, const struct cmp_window *cur,
 				   *(const unsigned long *)((const char *)cur + rows[i].off));
 }
 
+/*
+ * The cohort populations: the stamps of the children that are live now,
+ * counted per arm.  The per-arm counters in kcov_shm are bumped once per
+ * child at init and never decremented, so they count spawns since the run
+ * began, and an arm whose children die and respawn more often reads as the
+ * bigger population and its per-child rate comes out low.  A slot is live
+ * when it holds a pid; the stamps are fields its child wrote at init, so a
+ * child still in init counts as arm A for the one window it is caught in.
+ */
+static void cmp_count_live_arms(struct cmp_levels *lvl)
+{
+	unsigned int i;
+
+	lvl->cmp_inject_arm_a_children = lvl->cmp_inject_arm_b_children = 0;
+	lvl->prop_ring_argop_arm_a_children = lvl->prop_ring_argop_arm_b_children = 0;
+	lvl->frontier_blend_arm_a_children = lvl->frontier_blend_arm_b_children = 0;
+	lvl->remote_adaptive_arm_a_children = lvl->remote_adaptive_arm_b_children = 0;
+	lvl->mut_structured_arm_a_children = lvl->mut_structured_arm_b_children = 0;
+
+	for_each_child(i) {
+		struct childdata *child;
+
+		if (__atomic_load_n(&pids[i], __ATOMIC_RELAXED) == EMPTY_PIDSLOT)
+			continue;
+		child = __atomic_load_n(&children[i], __ATOMIC_ACQUIRE);
+		if (child == NULL)
+			continue;
+
+		if (child->cmp_hint_inject_arm_b)
+			lvl->cmp_inject_arm_b_children++;
+		else
+			lvl->cmp_inject_arm_a_children++;
+		if (child->prop_ring_argop_arm_b)
+			lvl->prop_ring_argop_arm_b_children++;
+		else
+			lvl->prop_ring_argop_arm_a_children++;
+		if (child->frontier_blend_arm_b)
+			lvl->frontier_blend_arm_b_children++;
+		else
+			lvl->frontier_blend_arm_a_children++;
+		if (child->remote_adaptive_arm_b)
+			lvl->remote_adaptive_arm_b_children++;
+		else
+			lvl->remote_adaptive_arm_a_children++;
+		if (child->mut_structured_arm_b)
+			lvl->mut_structured_arm_b_children++;
+		else
+			lvl->mut_structured_arm_a_children++;
+	}
+}
+
 static void cmp_window_snapshot(struct cmp_window *cur, struct cmp_levels *lvl)
 {
 	cur->records       = __atomic_load_n(&kcov_shm->cmp_records.cmp_records_collected,   __ATOMIC_RELAXED);
@@ -370,27 +423,17 @@ static void cmp_window_snapshot(struct cmp_window *cur, struct cmp_levels *lvl)
 	cur->cmp_inject_arm_a_baseline_fires = __atomic_load_n(&kcov_shm->cohorts.cmp_inject_arm_a_baseline_fires, __ATOMIC_RELAXED);
 	cur->cmp_inject_arm_b_baseline_fires = __atomic_load_n(&kcov_shm->cohorts.cmp_inject_arm_b_baseline_fires, __ATOMIC_RELAXED);
 	cur->cmp_inject_denom_diverged       = __atomic_load_n(&kcov_shm->cohorts.cmp_inject_denom_diverged,       __ATOMIC_RELAXED);
-	lvl->cmp_inject_arm_a_children       = __atomic_load_n(&kcov_shm->cohorts.cmp_inject_arm_a_children,       __ATOMIC_RELAXED);
-	lvl->cmp_inject_arm_b_children       = __atomic_load_n(&kcov_shm->cohorts.cmp_inject_arm_b_children,       __ATOMIC_RELAXED);
 	cur->prop_ring_argop_arm_b_fires     = __atomic_load_n(&kcov_shm->cohorts.prop_ring_argop_arm_b_fires,     __ATOMIC_RELAXED);
-	lvl->prop_ring_argop_arm_a_children  = __atomic_load_n(&kcov_shm->cohorts.prop_ring_argop_arm_a_children,  __ATOMIC_RELAXED);
-	lvl->prop_ring_argop_arm_b_children  = __atomic_load_n(&kcov_shm->cohorts.prop_ring_argop_arm_b_children,  __ATOMIC_RELAXED);
 	/* frontier_blend_samples lives in shm->stats (bumped per fire from
-	 * both arms in lock-step), the cohort children counters live in
-	 * kcov_shm (bumped once per child).  Read both here so the cohort
-	 * dump row can be delta-gated on the fire counter, matching the
-	 * prop_ring_argop template. */
+	 * both arms in lock-step), so the cohort dump row can be delta-gated
+	 * on the fire counter, matching the prop_ring_argop template. */
 	cur->frontier_blend_samples          = __atomic_load_n(&shm->stats.frontier.plateau.blend_samples,         __ATOMIC_RELAXED);
-	lvl->frontier_blend_arm_a_children   = __atomic_load_n(&kcov_shm->cohorts.frontier_blend_arm_a_children,   __ATOMIC_RELAXED);
-	lvl->frontier_blend_arm_b_children   = __atomic_load_n(&kcov_shm->cohorts.frontier_blend_arm_b_children,   __ATOMIC_RELAXED);
 	cur->remote_adaptive_samples         = __atomic_load_n(&shm->stats.remote_adaptive.samples,        __ATOMIC_RELAXED);
 	lvl->remote_adaptive_would_demote    = __atomic_load_n(&shm->stats.remote_adaptive.would_demote,   __ATOMIC_RELAXED);
 	lvl->remote_adaptive_would_promote   = __atomic_load_n(&shm->stats.remote_adaptive.would_promote,  __ATOMIC_RELAXED);
 	lvl->remote_adaptive_would_force     = __atomic_load_n(&shm->stats.remote_adaptive.would_force,    __ATOMIC_RELAXED);
 	lvl->remote_adaptive_would_gate_promote = __atomic_load_n(&shm->stats.remote_adaptive.would_gate_promote, __ATOMIC_RELAXED);
 	lvl->remote_adaptive_agree           = __atomic_load_n(&shm->stats.remote_adaptive.agree,          __ATOMIC_RELAXED);
-	lvl->remote_adaptive_arm_a_children  = __atomic_load_n(&kcov_shm->cohorts.remote_adaptive_arm_a_children,  __ATOMIC_RELAXED);
-	lvl->remote_adaptive_arm_b_children  = __atomic_load_n(&kcov_shm->cohorts.remote_adaptive_arm_b_children,  __ATOMIC_RELAXED);
 	lvl->arg_meta_addr_with_meta            = __atomic_load_n(&shm->stats.arg.meta_addr_with_meta,            __ATOMIC_RELAXED);
 	lvl->arg_meta_addr_without_meta         = __atomic_load_n(&shm->stats.arg.meta_addr_without_meta,         __ATOMIC_RELAXED);
 	lvl->arg_meta_argtype_stale             = __atomic_load_n(&shm->stats.arg.meta_argtype_stale,             __ATOMIC_RELAXED);
@@ -406,14 +449,11 @@ static void cmp_window_snapshot(struct cmp_window *cur, struct cmp_levels *lvl)
 	if (minicorpus_shm != NULL) {
 		lvl->mut_structured_shadow_samples     = __atomic_load_n(&minicorpus_shm->mut_structured_shadow_samples,     __ATOMIC_RELAXED);
 		cur->mut_structured_shadow_divergences = __atomic_load_n(&minicorpus_shm->mut_structured_shadow_divergences, __ATOMIC_RELAXED);
-		lvl->mut_structured_arm_a_children     = __atomic_load_n(&minicorpus_shm->mut_structured_arm_a_children,     __ATOMIC_RELAXED);
-		lvl->mut_structured_arm_b_children     = __atomic_load_n(&minicorpus_shm->mut_structured_arm_b_children,     __ATOMIC_RELAXED);
 	} else {
 		lvl->mut_structured_shadow_samples     = 0;
 		cur->mut_structured_shadow_divergences = 0;
-		lvl->mut_structured_arm_a_children     = 0;
-		lvl->mut_structured_arm_b_children     = 0;
 	}
+	cmp_count_live_arms(lvl);
 }
 
 static void kcov_cmp_render_window_deltas(long elapsed,

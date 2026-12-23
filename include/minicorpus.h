@@ -323,7 +323,9 @@ struct minicorpus_shared {
 	 * lopsided).  No symmetric arm_a fire counter exists by design: the
 	 * control arm skips the shadow, so the only
 	 * fire-side counter is mut_structured_shadow_divergences above (which
-	 * is itself Arm-B-only because samples is Arm-B-only). */
+	 * is itself Arm-B-only because samples is Arm-B-only).  Like the
+	 * cohorts' counters these count spawns, respawns included; the dump
+	 * counts the arm stamps of the live children. */
 	unsigned int  mut_structured_arm_a_children;
 	unsigned int  mut_structured_arm_b_children;
 

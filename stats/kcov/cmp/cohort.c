@@ -19,13 +19,16 @@ void kcov_cmp_render_ab_baseline_inject_denom(long elapsed,
 						     unsigned int cur_cmp_inject_arm_b_children)
 {
 	/* A/B baseline inject denom (Arm A = 16, Arm B = 12).  Print
-	 * the realised cohort split + per-arm baseline-fire deltas +
+	 * the live cohort split + per-arm baseline-fire deltas +
 	 * the per-call divergence count so the operator can size the
 	 * A/B effect on PC-edge yield against population-normalised
-	 * fire rates without recomputing from cmp_hint_callsite[]. */
+	 * fire rates without recomputing from cmp_hint_callsite[].  The
+	 * split is the children alive when the row is printed, the
+	 * population a window's rate is divided by; spawns since the run
+	 * began would read an arm that respawns more often as the larger. */
 	if (delta_cmp_inject_arm_a_baseline_fires) {
 		unsigned long rate_milli = (delta_cmp_inject_arm_a_baseline_fires * 1000UL) / (unsigned long)elapsed;
-		stats_log_write("  %-32s +%lu  (%lu.%03lu/s, total %lu, children %u)\n",
+		stats_log_write("  %-32s +%lu  (%lu.%03lu/s, total %lu, live %u)\n",
 				"cmp_inject_arm_a_baseline_fires",
 				delta_cmp_inject_arm_a_baseline_fires,
 				rate_milli / 1000, rate_milli % 1000,
@@ -34,7 +37,7 @@ void kcov_cmp_render_ab_baseline_inject_denom(long elapsed,
 	}
 	if (delta_cmp_inject_arm_b_baseline_fires) {
 		unsigned long rate_milli = (delta_cmp_inject_arm_b_baseline_fires * 1000UL) / (unsigned long)elapsed;
-		stats_log_write("  %-32s +%lu  (%lu.%03lu/s, total %lu, children %u)\n",
+		stats_log_write("  %-32s +%lu  (%lu.%03lu/s, total %lu, live %u)\n",
 				"cmp_inject_arm_b_baseline_fires",
 				delta_cmp_inject_arm_b_baseline_fires,
 				rate_milli / 1000, rate_milli % 1000,
@@ -57,7 +60,7 @@ void kcov_cmp_render_handle_arg_op_prop_ring_cohort(long elapsed,
 	 * arm skips the pull entirely). */
 	if (delta_prop_ring_argop_arm_b_fires) {
 		unsigned long rate_milli = (delta_prop_ring_argop_arm_b_fires * 1000UL) / (unsigned long)elapsed;
-		stats_log_write("  %-32s +%lu  (%lu.%03lu/s, total %lu, children a=%u b=%u)\n",
+		stats_log_write("  %-32s +%lu  (%lu.%03lu/s, total %lu, live a=%u b=%u)\n",
 				"prop_ring_argop_arm_b_fires",
 				delta_prop_ring_argop_arm_b_fires,
 				rate_milli / 1000, rate_milli % 1000,
@@ -83,7 +86,7 @@ void kcov_cmp_render_frontier_cold_weight_blend_cohort(long elapsed,
 	 * untouched. */
 	if (delta_frontier_blend_samples) {
 		unsigned long rate_milli = (delta_frontier_blend_samples * 1000UL) / (unsigned long)elapsed;
-		stats_log_write("  %-32s +%lu  (%lu.%03lu/s, total %lu, children a=%u b=%u)\n",
+		stats_log_write("  %-32s +%lu  (%lu.%03lu/s, total %lu, live a=%u b=%u)\n",
 				"frontier_blend_samples",
 				delta_frontier_blend_samples,
 				rate_milli / 1000, rate_milli % 1000,
@@ -116,7 +119,7 @@ void kcov_cmp_render_adaptive_remote_kcov_cohort(long elapsed,
 	 * itself is the diagnostic signal). */
 	if (delta_remote_adaptive_samples) {
 		unsigned long rate_milli = (delta_remote_adaptive_samples * 1000UL) / (unsigned long)elapsed;
-		stats_log_write("  %-32s +%lu  (%lu.%03lu/s, total %lu, children a=%u b=%u)\n",
+		stats_log_write("  %-32s +%lu  (%lu.%03lu/s, total %lu, live a=%u b=%u)\n",
 				"remote_adaptive_samples",
 				delta_remote_adaptive_samples,
 				rate_milli / 1000, rate_milli % 1000,
@@ -195,7 +198,7 @@ void kcov_cmp_render_structure_aware_picker_cohort(long elapsed,
 	 * samples and divergences are both Arm-B-only accumulators. */
 	if (delta_mut_structured_shadow_divergences) {
 		unsigned long rate_milli = (delta_mut_structured_shadow_divergences * 1000UL) / (unsigned long)elapsed;
-		stats_log_write("  %-32s +%lu  (%lu.%03lu/s, total %lu, samples %lu, children a=%u b=%u)\n",
+		stats_log_write("  %-32s +%lu  (%lu.%03lu/s, total %lu, samples %lu, live a=%u b=%u)\n",
 				"mut_structured_shadow_divergences",
 				delta_mut_structured_shadow_divergences,
 				rate_milli / 1000, rate_milli % 1000,

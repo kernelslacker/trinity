@@ -1,7 +1,12 @@
 #pragma once
 
 /* Sub-struct of struct kcov_shared, embedded as .cohorts.
- * Layout is offset-sensitive; do not reorder fields. */
+ * Layout is offset-sensitive; do not reorder fields.
+ *
+ * The *_arm_{a,b}_children words count the children stamped into each arm
+ * since the run began: a respawn counts again and nothing decrements, so
+ * they are no population.  The CMP dump's cohort rows count the arm stamps
+ * of the live children instead (cmp_count_live_arms()). */
 
 struct kcov_ab_cohorts {
 /* A/B cohort split + per-arm baseline-injection fire counts +
