@@ -6,9 +6,10 @@
  * 8-byte struct compat_iovec its kernel reads; and a cmd that changes the
  * keyring a slot names for every holder of it never names one that
  * processes outside the run hold, the session keyring included until
- * join_own_session_keyring() has given the process one of its own.
- * add_key's post handler arms an expiry on a key it linked into a user
- * keyring, which it reads off the ring id the kernel was handed.
+ * join_own_session_keyring() has given the process one of its own, by
+ * id or by serial.  add_key's post handler arms an expiry on a key it
+ * linked into a user keyring, which it reads off the ring id the kernel
+ * was handed.
  */
 
 #include <errno.h>
@@ -125,6 +126,60 @@ static void destructive_slots_skip_shared_keyrings(bool lane, bool own_session)
 		BUG("keyctl: LINK stopped drawing the user keyring");
 }
 
+/* The keys the KEYCTL_DESCRIBE stand-in knows, by serial: their
+ * "type;uid;gid;perm;description", or NULL for one the child may not
+ * view.  The GET_KEYRING_ID stand-in names SESSION_SERIAL the session
+ * keyring.  The kernel has no other key. */
+#define SESSION_SERIAL	0x1008
+
+static const struct {
+	int32_t serial;
+	const char *info;
+} described[] = {
+	{ 0x1001, "keyring;1000;1000;3f3f0000;_uid.1000" },
+	{ 0x1002, "keyring;1000;1000;3f3f0000;_uid_ses.1000" },
+	{ 0x1003, "keyring;1000;1000;3f010000;_persistent.1000" },
+	{ 0x1004, "keyring;1000;1000;3f3f0000;trinity_ring" },
+	{ 0x1005, "user;1000;1000;3f010000;_uid.1000" },
+	{ 0x1006, NULL },
+	{ 0x1007, "keyring;1000;1000;3f3f0000;_uid.1000 and a description "
+		  "longer than any buffer the vet holds it in, which the kernel "
+		  "copies nowhere then" },
+	{ SESSION_SERIAL, "keyring;1000;1000;3f1b0000;_ses" },
+};
+
+static bool answer_describe(long number, const unsigned long a[6], long *ret)
+{
+	unsigned int i;
+
+	if (number != __NR_keyctl)
+		return false;
+	if (a[0] == KEYCTL_GET_KEYRING_ID &&
+	    (int32_t) a[1] == KEY_SPEC_SESSION_KEYRING && a[2] == 0) {
+		*ret = SESSION_SERIAL;
+		return true;
+	}
+	if (a[0] != KEYCTL_DESCRIBE)
+		return false;
+	*ret = -ENOKEY;
+	for (i = 0; i < ARRAY_SIZE(described); i++) {
+		size_t len;
+
+		if (described[i].serial != (int32_t) a[1])
+			continue;
+		if (described[i].info == NULL) {
+			*ret = -EACCES;
+			break;
+		}
+		len = strlen(described[i].info) + 1;
+		if (a[2] != 0 && a[3] >= len)
+			memcpy((void *) a[2], described[i].info, len);
+		*ret = (long) len;
+		break;
+	}
+	return true;
+}
+
 #define USER_RING	((unsigned long) KEY_SPEC_USER_KEYRING)
 #define THREAD_RING	((unsigned long) KEY_SPEC_THREAD_KEYRING)
 
@@ -177,7 +232,10 @@ static void rewrites_kept_off_shared_keyrings(void)
 	};
 	unsigned int i;
 
+	/* A serial the sanitiser draws, which the vet asks the kernel about,
+	 * names no key here. */
 	fake_get_objhead = fake_no_objhead;
+	fake_syscall = answer_describe;
 	for (i = 0; i < 2000; i++) {
 		struct syscallrecord rec;
 
@@ -186,6 +244,7 @@ static void rewrites_kept_off_shared_keyrings(void)
 		if (validate_arg_coupling(&rec, &syscall_keyctl) != 0)
 			BUG("keyctl: a call the sanitiser drew was refused");
 	}
+	fake_syscall = NULL;
 	fake_get_objhead = NULL;
 
 	for (i = 0; i < ARRAY_SIZE(cases); i++) {
@@ -206,6 +265,78 @@ static void rewrites_kept_off_shared_keyrings(void)
 		}
 	}
 	fake_lane_active = false;
+}
+
+/* A shared keyring's own serial is refused in a destructive slot, as its
+ * KEY_SPEC_* id is: the vet asks the kernel what a serial names.  The
+ * per-uid keyrings go by the names the kernel gives them, whoever owns
+ * them, in the lane too, and the session keyring by its serial while it
+ * is the login's.  A key that is no keyring, a keyring of another name,
+ * one the child may not view or whose description outruns the vet's
+ * buffer, and one the kernel does not have pass, as does any serial in a
+ * slot that changes nothing. */
+static void shared_keyring_serials_refused(bool own_session)
+{
+	static const struct {
+		const char *name;
+		unsigned long cmd, a2, a3;
+		bool lane, refused;
+	} cases[] = {
+		{ "REVOKE(user)", KEYCTL_REVOKE, 0x1001, 0, false, true },
+		{ "REVOKE(user), high bits", KEYCTL_REVOKE, (1UL << 32) | 0x1001,
+		  0, false, true },
+		{ "CLEAR(user session)", KEYCTL_CLEAR, 0x1002, 0, false, true },
+		{ "INVALIDATE(persistent)", KEYCTL_INVALIDATE, 0x1003, 0,
+		  false, true },
+		{ "SET_TIMEOUT(user)", KEYCTL_SET_TIMEOUT, 0x1001, 60, false, true },
+		{ "SETPERM(persistent)", KEYCTL_SETPERM, 0x1003, 0, false, true },
+		{ "RESTRICT_KEYRING(user session)", KEYCTL_RESTRICT_KEYRING,
+		  0x1002, 0, false, true },
+		{ "UNLINK(from user)", KEYCTL_UNLINK, 0x1004, 0x1001, false, true },
+		{ "MOVE(from persistent)", KEYCTL_MOVE, 0x1004, 0x1003, false, true },
+		{ "lane REVOKE(user)", KEYCTL_REVOKE, 0x1001, 0, true, true },
+		{ "lane CLEAR(user session)", KEYCTL_CLEAR, 0x1002, 0, true, true },
+		{ "REVOKE(a keyring of trinity's)", KEYCTL_REVOKE, 0x1004, 0,
+		  false, false },
+		{ "REVOKE(a key named for the user keyring)", KEYCTL_REVOKE,
+		  0x1005, 0, false, false },
+		{ "REVOKE(unviewable)", KEYCTL_REVOKE, 0x1006, 0, false, false },
+		{ "REVOKE(long description)", KEYCTL_REVOKE, 0x1007, 0,
+		  false, false },
+		{ "REVOKE(no such key)", KEYCTL_REVOKE, 0x2000, 0, false, false },
+		{ "UNLINK(user from a keyring of trinity's)", KEYCTL_UNLINK,
+		  0x1001, 0x1004, false, false },
+		{ "LINK(into user)", KEYCTL_LINK, 0x1004, 0x1001, false, false },
+		{ "DESCRIBE(user)", KEYCTL_DESCRIBE, 0x1001, 0, false, false },
+	};
+	struct syscallrecord rec;
+	unsigned int i;
+
+	fake_syscall = answer_describe;
+	for (i = 0; i < ARRAY_SIZE(cases); i++) {
+		memset(&rec, 0, sizeof(rec));
+		rec.a1 = cases[i].cmd;
+		rec.a2 = cases[i].a2;
+		rec.a3 = cases[i].a3;
+		fake_lane_active = cases[i].lane;
+		if ((validate_arg_coupling(&rec, &syscall_keyctl) != 0) !=
+		    cases[i].refused) {
+			fprintf(stderr, "keyctl: %s\n", cases[i].name);
+			BUG(cases[i].refused ?
+			    "keyctl: a destructive cmd on a shared keyring's serial was passed" :
+			    "keyctl: a cmd on a serial that names no shared keyring was refused");
+		}
+	}
+	fake_lane_active = false;
+
+	memset(&rec, 0, sizeof(rec));
+	rec.a1 = KEYCTL_REVOKE;
+	rec.a2 = SESSION_SERIAL;
+	if ((validate_arg_coupling(&rec, &syscall_keyctl) != 0) == own_session)
+		BUG(own_session ?
+		    "keyctl: a REVOKE of the process's own session keyring by serial was refused" :
+		    "keyctl: a REVOKE of the login's session keyring by serial was passed");
+	fake_syscall = NULL;
 }
 
 /* What the join stand-in answers, a serial or -errno, and what it was
@@ -377,7 +508,9 @@ void keyctl_self_check(void)
 	destructive_slots_skip_shared_keyrings(false, false);
 	destructive_slots_skip_shared_keyrings(true, false);
 	rewrites_kept_off_shared_keyrings();
+	shared_keyring_serials_refused(false);
 	add_key_expires_keys_on_user_keyrings();
 	/* Last: the process keeps the session keyring it joins. */
 	session_keyring_named_once_own();
+	shared_keyring_serials_refused(true);
 }

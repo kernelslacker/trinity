@@ -143,6 +143,66 @@ static bool keyring_is_shared(unsigned long id)
 	}
 }
 
+/* What the kernel names the keyrings every process of a uid holds: the
+ * user, user-session and persistent keyrings (security/keys/
+ * process_keys.c, persistent.c). */
+static const char *const per_uid_keyrings[] = {
+	"_uid.", "_uid_ses.", "_persistent.",
+};
+
+static bool per_uid_keyring_name(const char *name)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(per_uid_keyrings); i++) {
+		if (strncmp(name, per_uid_keyrings[i],
+			    strlen(per_uid_keyrings[i])) == 0)
+			return true;
+	}
+	return false;
+}
+
+/*
+ * Whether the serial @id, not a KEY_SPEC_* id, is that of a keyring that
+ * processes outside the run hold: a per-uid one, of any uid or user
+ * namespace, which its owner may change by serial from any namespace, the
+ * userns-admin lane's included; or the session keyring while it is the
+ * login's.  Chain substitution of a GET_KEYRING_ID or GET_PERSISTENT
+ * result, and a RedQueen pin of a serial key_lookup() compared on its walk
+ * of the serial tree, put one in a slot after the sanitiser.  The kernel
+ * is asked at vet time, outside the KCOV window, by bare syscall() for the
+ * reason join_own_session_keyring() gives.  A key the child may not view
+ * is none of these, which their owner may.
+ */
+static bool serial_is_shared_keyring(int32_t id)
+{
+	char info[128];
+	const char *desc = info;
+	unsigned int fields;
+	long len;
+
+	if (!own_session_keyring &&
+	    syscall(SYS_keyctl, KEYCTL_GET_KEYRING_ID,
+		    KEY_SPEC_SESSION_KEYRING, 0) == id)
+		return true;
+
+	/* "type;uid;gid;perm;description" and its NUL, which the kernel
+	 * copies only into a buffer that holds them all. */
+	len = syscall(SYS_keyctl, KEYCTL_DESCRIBE, id, info, sizeof(info));
+	if (len <= 0 || len > (long) sizeof(info))
+		return false;
+	info[len - 1] = '\0';
+	if (strncmp(info, "keyring;", strlen("keyring;")) != 0)
+		return false;
+	for (fields = 0; fields < 4; fields++) {
+		desc = strchr(desc, ';');
+		if (desc == NULL)
+			return false;
+		desc++;
+	}
+	return per_uid_keyring_name(desc);
+}
+
 /*
  * random_key_id() for a slot whose keyring the call changes for every
  * holder of it: the key REVOKE, CLEAR, INVALIDATE, SET_TIMEOUT, SETPERM
@@ -717,7 +777,8 @@ static void post_keyctl(struct syscallrecord *rec)
  * into one that changes what a slot already names: chain substitution
  * hands any slot a number, and a RedQueen pin of a REEXEC_OK arm can land
  * any of the KEY_SPEC_* cases lookup_user_key() switches on, which KCOV's
- * switch tracing hands it.  The kernel reads the cmd as an int.
+ * switch tracing hands it, or a shared keyring's own serial
+ * (serial_is_shared_keyring()).  The kernel reads the cmd as an int.
  */
 static int vet_final_keyctl(struct syscallrecord *rec,
 			    const struct syscallentry *entry)
@@ -740,7 +801,8 @@ static int vet_final_keyctl(struct syscallrecord *rec,
 	default:
 		return 0;
 	}
-	if (!keyring_is_shared(id))
+	if (!keyring_is_shared(id) &&
+	    ((int32_t) id <= 0 || !serial_is_shared_keyring((int32_t) id)))
 		return 0;
 	outputerr("arg-coupling: %s rejected: cmd %d would change keyring %d, which processes outside the run hold\n",
 		  entry->name, (int) rec->a1, (int32_t) id);
