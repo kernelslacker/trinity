@@ -1,5 +1,6 @@
 
 #include <inttypes.h>
+#include <limits.h>
 #include <linux/types.h>
 #include <linux/ioctl.h>
 #include <sound/asound.h>
@@ -30,25 +31,90 @@ static const int snd_pcm_stream_vals[] = {
 	SNDRV_PCM_STREAM_CAPTURE,
 };
 
+static const unsigned int snd_pcm_access_vals[] = {
+	SNDRV_PCM_ACCESS_MMAP_INTERLEAVED,
+	SNDRV_PCM_ACCESS_MMAP_NONINTERLEAVED,
+	SNDRV_PCM_ACCESS_MMAP_COMPLEX,
+	SNDRV_PCM_ACCESS_RW_INTERLEAVED,
+	SNDRV_PCM_ACCESS_RW_NONINTERLEAVED,
+};
+
+static const unsigned int snd_pcm_format_vals[] = {
+	SNDRV_PCM_FORMAT_S8,
+	SNDRV_PCM_FORMAT_U8,
+	SNDRV_PCM_FORMAT_S16_LE,
+	SNDRV_PCM_FORMAT_S16_BE,
+	SNDRV_PCM_FORMAT_U16_LE,
+	SNDRV_PCM_FORMAT_S24_LE,
+	SNDRV_PCM_FORMAT_S24_3LE,
+	SNDRV_PCM_FORMAT_S32_LE,
+	SNDRV_PCM_FORMAT_FLOAT_LE,
+	SNDRV_PCM_FORMAT_FLOAT64_LE,
+};
+
+/*
+ * constrain_mask_params() (sound/core/pcm_native.c) answers -EINVAL to an
+ * empty mask whether rmask names it or not, and snd_interval_refine() to an
+ * interval that refines to empty, which one left at [0, 0] does against any
+ * constraint with a minimum.  So start from what alsa-lib's
+ * snd_pcm_hw_params_any() sends: every mask all ones (snd_mask_empty() reads
+ * 64 bits of it) and every interval [0, UINT_MAX] with no flags.  Then
+ * narrow ACCESS to one access type, FORMAT to one or two formats and rate
+ * and channels to one value.  One call in eight leaves a mask empty or an
+ * interval at [0, 0], for the rejects.
+ */
 static void fill_snd_pcm_hw_params(struct snd_pcm_hw_params *p)
 {
-	unsigned int rate;
-	unsigned int channels;
+	struct snd_mask *access = &p->masks[SNDRV_PCM_HW_PARAM_ACCESS -
+					    SNDRV_PCM_HW_PARAM_FIRST_MASK];
+	struct snd_mask *format = &p->masks[SNDRV_PCM_HW_PARAM_FORMAT -
+					    SNDRV_PCM_HW_PARAM_FIRST_MASK];
 	/* index within intervals[]: param - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL */
 	unsigned int rate_idx = SNDRV_PCM_HW_PARAM_RATE - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL;
 	unsigned int chan_idx = SNDRV_PCM_HW_PARAM_CHANNELS - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL;
+	unsigned int rate;
+	unsigned int channels;
+	unsigned int bit, n, k;
+
+	for (k = 0; k < ARRAY_SIZE(p->masks); k++) {
+		p->masks[k].bits[0] = ~0U;
+		p->masks[k].bits[1] = ~0U;
+	}
+	for (k = 0; k < ARRAY_SIZE(p->intervals); k++) {
+		p->intervals[k].min = 0;
+		p->intervals[k].max = UINT_MAX;
+	}
+	p->rmask = ~0U;		/* request all params */
+
+	memset(access, 0, sizeof(*access));
+	bit = RAND_ARRAY(snd_pcm_access_vals);
+	access->bits[bit / 32] |= 1U << (bit % 32);
+
+	memset(format, 0, sizeof(*format));
+	for (n = 1 + RAND_BOOL(); n > 0; n--) {
+		bit = RAND_ARRAY(snd_pcm_format_vals);
+		format->bits[bit / 32] |= 1U << (bit % 32);
+	}
 
 	rate = pcm_rates[rnd_modulo_u32(pcm_rates_count)];
 	channels = rnd_modulo_u32(8) + 1;
-
-	p->rmask = ~0U;		/* request all params */
 	p->intervals[rate_idx].min = rate;
 	p->intervals[rate_idx].max = rate;
 	p->intervals[rate_idx].integer = 1;
 	p->intervals[chan_idx].min = channels;
 	p->intervals[chan_idx].max = channels;
 	p->intervals[chan_idx].integer = 1;
-	/* leave format mask zero: kernel will open it up */
+
+	if (ONE_IN(8)) {
+		if (RAND_BOOL()) {
+			k = rnd_modulo_u32(ARRAY_SIZE(p->masks));
+			memset(&p->masks[k], 0, sizeof(p->masks[k]));
+		} else {
+			k = rnd_modulo_u32(ARRAY_SIZE(p->intervals));
+			p->intervals[k].min = 0;
+			p->intervals[k].max = 0;
+		}
+	}
 }
 
 static void snd_pcm_sanitise_info(struct syscallrecord *rec)

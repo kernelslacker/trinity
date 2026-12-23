@@ -1191,6 +1191,12 @@ FAKE_SRCS	+= iommufd_args_test.c
 PARENT_SRCS	+= $(TOP)/ioctls/vhost.c
 FAKE_SRCS	+= vhost_args_test.c
 
+# ioctls/snd-pcm.c brings the PCM sanitiser, whose hw_params snd_pcm_test.c
+# holds to a model of the kernel's mask and interval checks.  pcm_rates, which
+# ioctls/snd.c defines, is the test's.
+PARENT_SRCS	+= $(TOP)/ioctls/snd-pcm.c
+FAKE_SRCS	+= snd_pcm_test.c
+
 # syscalls/sched/sched_setattr.c brings syscall_sched_setattr, whose
 # utilization clamps sched_setattr_test.c holds to what uclamp_validate()
 # takes.
