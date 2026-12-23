@@ -188,6 +188,9 @@ void chain_zero_stale_args(struct chain_step *steps, unsigned int len)
  * and comparing against the per-(reason, nr) stamp turns that into "first
  * winner this window admits, the rest are dropped" without needing a
  * separate per-window counter that has to be reset on rotation.
+ *
+ * Returns whether a slot was written: a chain the replay filter refuses,
+ * or one over the window cap, is not, though a duplicate shape is.
  */
 /* lookback depth for chain_corpus_save's duplicate-shape scan */
 #define CHAIN_CORPUS_DUP_LOOKBACK 8
@@ -213,7 +216,7 @@ static uint32_t chain_shape_hash(const struct chain_step *steps,
 	return h;
 }
 
-void chain_corpus_save(const struct chain_step *steps, unsigned int len,
+bool chain_corpus_save(const struct chain_step *steps, unsigned int len,
 		       unsigned int reason, unsigned int trigger_nr)
 {
 	struct chain_corpus_ring *ring = chain_corpus_shm;
@@ -224,13 +227,13 @@ void chain_corpus_save(const struct chain_step *steps, unsigned int len,
 	bool dup_seen = false;
 
 	if (ring == NULL || len == 0 || len > MAX_SEQ_LEN)
-		return;
+		return false;
 
 	if (reason >= CHAIN_SAVE_NR_REASONS || trigger_nr >= MAX_NR_SYSCALL)
-		return;
+		return false;
 
 	if (!chain_is_replay_safe(steps, len))
-		return;
+		return false;
 
 	/* Per-(reason, nr) per-window cap.  Racing children in the same
 	 * window may both observe a stale stamp and both admit -- the cap is
@@ -242,7 +245,7 @@ void chain_corpus_save(const struct chain_step *steps, unsigned int len,
 		&ring->chain_save_window_id[reason][trigger_nr],
 		__ATOMIC_RELAXED);
 	if (prev_window == window_id && window_id != 0)
-		return;
+		return false;
 	__atomic_store_n(&ring->chain_save_window_id[reason][trigger_nr],
 			 window_id, __ATOMIC_RELAXED);
 
@@ -310,6 +313,7 @@ void chain_corpus_save(const struct chain_step *steps, unsigned int len,
 	else
 		__atomic_fetch_add(&shm->stats.chain_corpus.save_unique_shape,
 				   1UL, __ATOMIC_RELAXED);
+	return true;
 }
 
 bool chain_corpus_pick(struct chain_entry *out)

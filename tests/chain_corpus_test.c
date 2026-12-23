@@ -14,6 +14,7 @@
 #include "arch.h"		/* biarch, ARCH_IS_BIARCH */
 #include "debug.h"		/* BUG */
 #include "sequence.h"
+#include "shm.h"			/* syscalls_at_last_switch */
 #include "syscall.h"
 #include "tables.h"		/* syscalls_{32,64}bit, max_nr_{32,64}bit_syscalls */
 #include "utils.h"		/* ARRAY_SIZE */
@@ -177,7 +178,8 @@ static void save_zeroes_stale_slots(void)
 
 	fresh_ring();
 	raw_scrub_chain(&raw);
-	chain_corpus_save(raw.steps, raw.len, SCRUB_REASON, NR_MIX);
+	if (!chain_corpus_save(raw.steps, raw.len, SCRUB_REASON, NR_MIX))
+		BUG("chain scrub: save said it wrote nothing");
 	if (!ring_holds_scrubbed_chain())
 		BUG("chain scrub: save kept a stale slot or lost a plain one");
 }
@@ -235,6 +237,8 @@ static void admit_chain(unsigned int c, struct chain_entry *e)
 	}
 }
 
+/* Save says whether it wrote a slot, so a caller counting saves counts
+ * only the chains the ring took. */
 static void save_admits_by_the_replay_filter(void)
 {
 	unsigned int c, admitted = 0;
@@ -242,14 +246,38 @@ static void save_admits_by_the_replay_filter(void)
 	fresh_ring();
 	for (c = 0; c < ARRAY_SIZE(admit_cases); c++) {
 		struct chain_entry e;
+		bool saved;
 
 		admit_chain(c, &e);
-		chain_corpus_save(e.steps, e.len, e.save_reason, e.steps[0].nr);
+		saved = chain_corpus_save(e.steps, e.len, e.save_reason,
+					  e.steps[0].nr);
 		if (admit_cases[c].admitted)
 			admitted++;
-		if (chain_corpus_shm->count != admitted)
+		if (chain_corpus_shm->count != admitted ||
+		    saved != admit_cases[c].admitted)
 			BUG("chain admit: save judged a chain wrongly");
 	}
+}
+
+/* One admit per (reason, trigger nr) per rotation window: the second is
+ * refused and says so.  A chain of a shape the ring already holds is
+ * still written. */
+static void save_reports_the_window_cap(void)
+{
+	unsigned long saved_window = shm->syscalls_at_last_switch;
+	struct chain_entry e;
+
+	fresh_ring();
+	shm->syscalls_at_last_switch = 7;
+	admit_chain(0, &e);
+	if (!chain_corpus_save(e.steps, e.len, CHAIN_SAVE_PC, NR_SHARED) ||
+	    chain_corpus_save(e.steps, e.len, CHAIN_SAVE_PC, NR_SHARED) ||
+	    chain_corpus_shm->count != 1)
+		BUG("chain cap: a second admit in one window was taken or not refused");
+	if (!chain_corpus_save(e.steps, e.len, CHAIN_SAVE_CMP, NR_SHARED) ||
+	    chain_corpus_shm->count != 2)
+		BUG("chain cap: a duplicate shape under another reason was not written");
+	shm->syscalls_at_last_switch = saved_window;
 }
 
 /* The loader asks the same filter of what is on disk, so a chain an
@@ -315,6 +343,7 @@ void chain_corpus_self_check(void)
 	save_zeroes_stale_slots();
 	load_zeroes_stale_slots(path);
 	save_admits_by_the_replay_filter();
+	save_reports_the_window_cap();
 	load_admits_by_the_replay_filter(path);
 
 	/* Back to the empty uniarch tables fake_parent.c provides. */

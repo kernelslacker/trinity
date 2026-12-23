@@ -506,6 +506,7 @@ static void record_chain_outcome(const struct chain_run_state *s)
 	unsigned int reason;
 	unsigned int trigger_nr;
 	bool admit = true;
+	bool saved = false;
 
 	/* Save chains that produced any novelty signal in any step.  The
 	 * historical PC-only gate (chain_found_new) saved ~zero chains under
@@ -543,8 +544,8 @@ static void record_chain_outcome(const struct chain_run_state *s)
 	}
 
 	if (admit)
-		chain_corpus_save(s->steps, s->steps_recorded, reason,
-				  trigger_nr);
+		saved = chain_corpus_save(s->steps, s->steps_recorded, reason,
+					  trigger_nr);
 
 	/* Per-resource-kind chain_restype_save / chain_restype_replay_win
 	 * accounting.  Gated on pair_kinds_seen (producer + consumer of
@@ -554,13 +555,16 @@ static void record_chain_outcome(const struct chain_run_state *s)
 	 * did not exercise the pair the LIVE bias is trying to build,
 	 * and counting it toward chain_restype_save would inflate the
 	 * denominator that chain_restype_replay_win is measuring
-	 * productivity against.  OFF mode's classifier never runs, so
+	 * productivity against.  A save counts only when the ring took
+	 * the chain: chain_corpus_save() refuses one its replay filter
+	 * or the window cap turns away, and replay_win can only come of
+	 * a chain the ring holds.  OFF mode's classifier never runs, so
 	 * pair_kinds_seen is zero and both loops skip -- no
 	 * shm->stats mutation on the OFF path. */
 	if (s->pair_kinds_seen != 0) {
 		unsigned int k;
 
-		if (admit) {
+		if (saved) {
 			for (k = 0; k < CHAIN_RESTYPE_NR; k++) {
 				if ((s->pair_kinds_seen & (1u << k)) == 0)
 					continue;

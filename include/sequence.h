@@ -177,7 +177,8 @@ struct chain_corpus_ring {
 extern struct chain_corpus_ring *chain_corpus_shm;
 
 void chain_corpus_init(void);
-void chain_corpus_save(const struct chain_step *steps, unsigned int len,
+/* Returns whether the chain went into a ring slot. */
+bool chain_corpus_save(const struct chain_step *steps, unsigned int len,
 		       unsigned int reason, unsigned int trigger_nr);
 
 /*
