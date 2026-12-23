@@ -41,7 +41,7 @@ unsigned long random_ioctl_arg(void)
  *     (TCGETS-style 0x5401, sockios) and _IO()-encoded ioctls that
  *     secretly take a pointer carry no shape information in the
  *     request.  Probe at runtime by calling with a bogus arg and
- *     watching errno; cache the verdict per (group, request) in shm
+ *     watching errno; cache the verdict per (group, request, kind of fd) in shm
  *     so every other child reuses it.  See efault_cache.c.
  *
  *   Tier 3 — legacy 50/50.  When the probe is opted out (vhost,

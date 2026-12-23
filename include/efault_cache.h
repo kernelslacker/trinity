@@ -6,17 +6,20 @@
 struct ioctl_group;
 
 /*
- * Capacity of the (group_idx, request) cache that backs the EFAULT
- * probe.  Open-addressing with linear probe; defined here because the
+ * Capacity of the (group_idx, request, kind of fd) cache that backs the
+ * EFAULT probe.  Open-addressing with linear probe; defined here because the
  * shm-resident array lives in struct shm_s and the access path lives
- * in ioctls/efault_cache.c.  4096 slots covers ~10x the registered
- * ioctl count across all groups, with comfortable headroom for
- * collision chains.
+ * in ioctls/efault_cache.c.  The registered groups hold about 1500
+ * requests, and the vfs and socket groups key each of theirs once per kind
+ * of fd they claim, a few dozen address families for sockets, so 16384
+ * slots leave the table under a quarter full with room for collision
+ * chains.
  */
-#define IOCTL_EFAULT_CACHE_SIZE	4096u
+#define IOCTL_EFAULT_CACHE_SIZE	16384u
 
 /*
- * Classification produced by the EFAULT-probe pass over (group, request).
+ * Classification produced by the EFAULT-probe pass over (group, request)
+ * for one kind of fd.
  * Cached values live in shm so a verdict reached by one child applies
  * to every other child without re-running the side-effecting probe.
  *

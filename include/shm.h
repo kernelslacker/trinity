@@ -651,7 +651,7 @@ struct shm_s {
 	unsigned int frontier_max_weight_cached;
 
 	/* EFAULT-probe cache for ioctl arg classification; open-addressing
-	 * hashmap keyed on (group_idx, request).  Lives in shm so a verdict
+	 * hashmap keyed on (group_idx, request, kind of fd).  Lives in shm so a verdict
 	 * reached by one child is reused by all the others (the kernel's
 	 * ioctl tables are global and the probe has side effects worth
 	 * amortising).  packed == 0 is the empty-slot sentinel; see

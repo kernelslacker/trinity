@@ -9,10 +9,15 @@
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/timerfd.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <linux/if_bridge.h>
@@ -509,25 +514,29 @@ static int probe_answers_efault(int fd, unsigned long request, void *arg)
 static void filtered_children_send_no_probe(void)
 {
 	const struct ioctl_group *grp = group_listing(SIOCGIFMTU);
+	int fd = open("/dev/null", O_RDONLY);
 
 	if (grp == NULL)
 		BUG("ioctl args: the socket group is not linked");
+	if (fd < 0)
+		BUG("ioctl args: cannot open /dev/null");
 	memset(shm->ioctl_efault_cache, 0, sizeof(shm->ioctl_efault_cache));
 	fake_ioctl_hook = probe_answers_efault;
 	probes_sent = 0;
 
 	seccomp_own_filter = true;
-	if (ioctl_efault_classify(grp, 0, SIOCGIFMTU) != IOCTL_ARG_UNKNOWN ||
+	if (ioctl_efault_classify(grp, fd, SIOCGIFMTU) != IOCTL_ARG_UNKNOWN ||
 	    probes_sent != 0)
 		BUG("ioctl args: a child with a seccomp filter of its own sent the EFAULT probe");
 
 	seccomp_own_filter = false;
-	if (ioctl_efault_classify(grp, 0, SIOCGIFMTU) != IOCTL_ARG_POINTER ||
+	if (ioctl_efault_classify(grp, fd, SIOCGIFMTU) != IOCTL_ARG_POINTER ||
 	    probes_sent != 2)
 		BUG("ioctl args: a filtered child's call left a verdict, or the next child sent no probe");
 
 	fake_ioctl_hook = NULL;
 	memset(shm->ioctl_efault_cache, 0, sizeof(shm->ioctl_efault_cache));
+	close(fd);
 }
 
 /* The driver of an fd the group does not claim, which knows no such request. */
@@ -553,34 +562,137 @@ static int probe_answers_enotty(int fd, unsigned long request, void *arg)
 static void unclaimed_fds_send_no_probe(void)
 {
 	const struct ioctl_group *grp = group_listing(SIOCGIFMTU);
+	int fd = open("/dev/null", O_RDONLY);
 
 	if (grp == NULL)
 		BUG("ioctl args: the socket group is not linked");
+	if (fd < 0)
+		BUG("ioctl args: cannot open /dev/null");
 	memset(shm->ioctl_efault_cache, 0, sizeof(shm->ioctl_efault_cache));
 	probes_sent = 0;
 
 	ioctl_fd_claimed = false;
 	fake_ioctl_hook = probe_answers_enotty;
-	if (ioctl_efault_classify(grp, 0, SIOCGIFMTU) != IOCTL_ARG_UNKNOWN ||
+	if (ioctl_efault_classify(grp, fd, SIOCGIFMTU) != IOCTL_ARG_UNKNOWN ||
 	    probes_sent != 0)
 		BUG("ioctl args: an fd the group does not claim was probed");
 
 	ioctl_fd_claimed = true;
 	fake_ioctl_hook = probe_answers_efault;
-	if (ioctl_efault_classify(grp, 0, SIOCGIFMTU) != IOCTL_ARG_POINTER ||
+	if (ioctl_efault_classify(grp, fd, SIOCGIFMTU) != IOCTL_ARG_POINTER ||
 	    probes_sent != 2)
 		BUG("ioctl args: an unclaimed call's probe left a verdict, or the claimed call sent none");
 
 	ioctl_fd_claimed = false;
 	fake_ioctl_hook = probe_answers_enotty;
 	probes_sent = 0;
-	if (ioctl_efault_classify(grp, 0, SIOCGIFMTU) != IOCTL_ARG_POINTER ||
+	if (ioctl_efault_classify(grp, fd, SIOCGIFMTU) != IOCTL_ARG_POINTER ||
 	    probes_sent != 0)
 		BUG("ioctl args: an unclaimed call did not read the cached verdict");
 
 	ioctl_fd_claimed = true;
 	fake_ioctl_hook = NULL;
 	memset(shm->ioctl_efault_cache, 0, sizeof(shm->ioctl_efault_cache));
+	close(fd);
+}
+
+/*
+ * The driver of an fd answers for the kind of fd it is: do_vfs_ioctl()
+ * serves FIOQSIZE for a directory, a symlink and a regular file, and
+ * answers a pipe or a device ENOTTY, and a socket whose proto_ops->ioctl is
+ * sock_no_ioctl() (AF_UNIX's has no ifreq request) answers EOPNOTSUPP before
+ * it reads a pointer, where AF_INET reads one.  The hook is such a driver.
+ */
+static int answers_by_kind(int fd, unsigned long request, void *arg)
+{
+	struct stat st;
+	socklen_t len;
+	int domain;
+
+	(void) request;
+	(void) arg;
+	probes_sent++;
+	if (fstat(fd, &st) != 0) {
+		errno = EBADF;
+		return -1;
+	}
+	if (S_ISSOCK(st.st_mode)) {
+		len = sizeof(domain);
+		if (getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &domain, &len) != 0)
+			domain = AF_UNSPEC;
+		errno = domain == AF_INET ? EFAULT : EOPNOTSUPP;
+		return -1;
+	}
+	/* An anon inode file has no type in its mode: not a regular file. */
+	errno = S_ISREG(st.st_mode) ? EFAULT : ENOTTY;
+	return -1;
+}
+
+/*
+ * The probe's verdict is the kernel's answer for that kind of fd and request,
+ * not for the group's whole range of fds: a pipe's ENOTTY would stand as
+ * SCALAR for a regular file that takes a pointer, and a PF_UNIX socket's
+ * EOPNOTSUPP as INCONCLUSIVE for every inet socket, for the rest of the run.
+ * Each kind probes for itself and then reads its own verdict from the cache.
+ */
+static void verdicts_are_per_kind_of_fd(void)
+{
+	const struct ioctl_group *grp = group_listing(SIOCGIFMTU);
+	int pipefd[2], file, timer, unix_sock, inet_sock;
+
+	if (grp == NULL)
+		BUG("ioctl args: the socket group is not linked");
+	file = memfd_create("efault-kind", 0);
+	timer = timerfd_create(CLOCK_MONOTONIC, 0);
+	unix_sock = socket(AF_UNIX, SOCK_DGRAM, 0);
+	inet_sock = socket(AF_INET, SOCK_DGRAM, 0);
+	if (pipe(pipefd) != 0 || file < 0 || timer < 0 || unix_sock < 0 ||
+	    inet_sock < 0)
+		BUG("ioctl args: cannot make the fds of each kind");
+
+	memset(shm->ioctl_efault_cache, 0, sizeof(shm->ioctl_efault_cache));
+	fake_ioctl_hook = answers_by_kind;
+	probes_sent = 0;
+
+	if (ioctl_efault_classify(grp, pipefd[0], FIOQSIZE) != IOCTL_ARG_SCALAR ||
+	    probes_sent != 2)
+		BUG("ioctl args: a pipe was not probed as a scalar");
+	if (ioctl_efault_classify(grp, file, FIOQSIZE) != IOCTL_ARG_POINTER ||
+	    probes_sent != 4)
+		BUG("ioctl args: a regular file read the verdict a pipe cached");
+	if (ioctl_efault_classify(grp, pipefd[1], FIOQSIZE) != IOCTL_ARG_SCALAR ||
+	    probes_sent != 4)
+		BUG("ioctl args: a pipe's verdict was not served from the cache");
+	if (ioctl_efault_classify(grp, timer, FIOQSIZE) != IOCTL_ARG_SCALAR ||
+	    probes_sent != 6)
+		BUG("ioctl args: an anon inode file, which has no type, was not probed for itself");
+	if (ioctl_efault_classify(grp, file, FIOQSIZE) != IOCTL_ARG_POINTER ||
+	    probes_sent != 6)
+		BUG("ioctl args: a regular file's verdict was not served from the cache");
+
+	if (ioctl_efault_classify(grp, unix_sock, SIOCGIFMTU) !=
+	    IOCTL_ARG_INCONCLUSIVE || probes_sent != 8)
+		BUG("ioctl args: a PF_UNIX socket was not probed");
+	if (ioctl_efault_classify(grp, inet_sock, SIOCGIFMTU) != IOCTL_ARG_POINTER ||
+	    probes_sent != 10)
+		BUG("ioctl args: an inet socket read the verdict a PF_UNIX socket cached");
+	if (ioctl_efault_classify(grp, unix_sock, SIOCGIFMTU) !=
+	    IOCTL_ARG_INCONCLUSIVE || probes_sent != 10)
+		BUG("ioctl args: a PF_UNIX socket's verdict was not served from the cache");
+
+	/* An fd that is not open has no kind, and nothing to probe. */
+	close(pipefd[0]);
+	close(pipefd[1]);
+	if (ioctl_efault_classify(grp, pipefd[0], FIOQSIZE + 1) !=
+	    IOCTL_ARG_UNKNOWN || probes_sent != 10)
+		BUG("ioctl args: a closed fd was probed");
+
+	fake_ioctl_hook = NULL;
+	memset(shm->ioctl_efault_cache, 0, sizeof(shm->ioctl_efault_cache));
+	close(file);
+	close(timer);
+	close(unix_sock);
+	close(inet_sock);
 }
 
 /*
@@ -1016,6 +1128,7 @@ void ioctl_args_self_check(void)
 	size0_pointer_requests_get_a_buffer();
 	filtered_children_send_no_probe();
 	unclaimed_fds_send_no_probe();
+	verdicts_are_per_kind_of_fd();
 	userfaultfd_api_always_asks_sigbus();
 	socket_bridge_requests_name_one_bridge();
 	socket_tunnel_requests_name_their_device();
