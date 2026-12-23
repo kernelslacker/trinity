@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <linux/if_ether.h>
 #include <linux/netfilter/nfnetlink.h>
 #include <linux/netfilter/nfnetlink_acct.h>
 #include <linux/netfilter/nfnetlink_conntrack.h>
@@ -1752,7 +1753,7 @@ static struct pslot cthelper_find[] = {
 	PS(IPSET_ATTR_MARK, false, NLA_KIND_U32), \
 	PS(IPSET_ATTR_MARKMASK, false, NLA_KIND_U32), \
 	PS(IPSET_ATTR_BITMASK, false, NLA_KIND_NESTED), \
-	PS(IPSET_ATTR_ETHER, false, NLA_KIND_BINARY), \
+	PSB(IPSET_ATTR_ETHER, false, NLA_KIND_BINARY, ETH_ALEN, ETH_ALEN), \
 	PS(IPSET_ATTR_NAME, false, NLA_KIND_STRING), \
 	PS(IPSET_ATTR_NAMEREF, false, NLA_KIND_STRING), \
 	PS(IPSET_ATTR_IP2, false, NLA_KIND_NESTED), \
@@ -2096,8 +2097,8 @@ static void check_ctnetlink_filter(void)
 static struct pslot tuple_ip_pol[] = {
 	PS(1, false, NLA_KIND_U32),
 	PS(2, false, NLA_KIND_U32),
-	PS(3, false, NLA_KIND_BINARY),
-	PS(4, false, NLA_KIND_BINARY),
+	PSB(3, false, NLA_KIND_BINARY, 16, 16),
+	PSB(4, false, NLA_KIND_BINARY, 16, 16),
 };
 static struct pslot tuple_proto_pol[] = {
 	PS(1, false, NLA_KIND_U8),
@@ -2152,6 +2153,45 @@ static void check_ctnetlink_tuples(void)
 		    sub->attrs[i].type == CTA_EXPECT_MASK)
 			check_tuple_spec(&sub->attrs[i], "CTA_EXPECT_TUPLE");
 	}
+}
+
+/*
+ * The flat ipset table, which a command without a table of its own and
+ * the IP nests draw from, holds the two binary attributes the policies
+ * above do not cover: IPSET_ATTR_IPADDR_IPV6, which ipaddr_policy in
+ * ip_set_core.c takes at exactly the 16 bytes of a struct in6_addr, and
+ * IPSET_ATTR_ETHER, which the set types that read it turn away at any
+ * length but ETH_ALEN.
+ */
+static void check_ipset_addrs(void)
+{
+	const struct nfnl_subsys_grammar *sub = nfnl_lookup_by_subsys(NFNL_SUBSYS_IPSET);
+	unsigned int found = 0;
+	size_t i;
+
+	if (sub == NULL)
+		BUG("nfnl grammar: ipset is not registered");
+	for (i = 0; i < sub->n_attrs; i++) {
+		const struct nla_attr_spec *spec = &sub->attrs[i];
+		unsigned int len;
+
+		if (spec->kind != NLA_KIND_BINARY)
+			continue;
+		if (spec->type == IPSET_ATTR_IPADDR_IPV6)
+			len = 16;
+		else if (spec->type == IPSET_ATTR_ETHER)
+			len = ETH_ALEN;
+		else
+			continue;
+		found++;
+		if (spec->min_len != len || spec->max_len != len) {
+			fprintf(stderr, "ipset: attribute %u is drawn from %u to %u bytes, the kernel takes %u\n",
+				spec->type, spec->min_len, spec->max_len, len);
+			BUG("nfnl grammar: an ipset address is drawn at other lengths");
+		}
+	}
+	if (found != 2)
+		BUG("nfnl grammar: the flat ipset table lacks an address attribute");
 }
 
 /*
@@ -2570,6 +2610,7 @@ void nfnl_gen_self_check(void)
 		check_cmd_row(&cmd_rows[i]);
 	check_ctnetlink_filter();
 	check_ctnetlink_tuples();
+	check_ipset_addrs();
 	for (i = 0; i < ARRAY_SIZE(word_slots); i++)
 		check_word_slot(&word_slots[i]);
 }

@@ -76,8 +76,8 @@ static const struct nla_attr_spec ctnetlink_filter_attrs[] = {
 static const struct nla_attr_spec ctnetlink_tuple_ip_attrs[] = {
 	{ CTA_IP_V4_SRC, NLA_KIND_U32,    4 },
 	{ CTA_IP_V4_DST, NLA_KIND_U32,    4 },
-	{ CTA_IP_V6_SRC, NLA_KIND_BINARY, 16 },
-	{ CTA_IP_V6_DST, NLA_KIND_BINARY, 16 },
+	{ CTA_IP_V6_SRC, NLA_KIND_BINARY, 16, 16 },
+	{ CTA_IP_V6_DST, NLA_KIND_BINARY, 16, 16 },
 };
 
 static const struct nla_attr_spec ctnetlink_tuple_proto_attrs[] = {

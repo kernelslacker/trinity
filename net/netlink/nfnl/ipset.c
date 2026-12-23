@@ -46,7 +46,7 @@ static const struct nla_attr_spec ipset_data_attrs[] = {
 	{ IPSET_ATTR_MARK,        NLA_KIND_U32,    4 },
 	{ IPSET_ATTR_MARKMASK,    NLA_KIND_U32,    4 },
 	{ IPSET_ATTR_BITMASK,     NLA_KIND_NESTED, 0 },
-	{ IPSET_ATTR_ETHER,       NLA_KIND_BINARY, 6 },
+	{ IPSET_ATTR_ETHER,       NLA_KIND_BINARY, 6, 6 },
 	{ IPSET_ATTR_NAME,        NLA_KIND_STRING, IPSET_MAXNAMELEN - 1, 1 },
 	{ IPSET_ATTR_NAMEREF,     NLA_KIND_STRING, IPSET_MAXNAMELEN - 1, 1 },
 	{ IPSET_ATTR_IP2,         NLA_KIND_NESTED, 0 },
@@ -263,7 +263,7 @@ static const struct nla_attr_spec ipset_attrs[] = {
 
 	/* ADT-only attrs (hash:mac ETHER; list:set NAME/NAMEREF;
 	 * hash:net,iface IFACE; hash:net,net IP2/CIDR2/IP2_TO). */
-	{ IPSET_ATTR_ETHER,       NLA_KIND_BINARY, 6 },
+	{ IPSET_ATTR_ETHER,       NLA_KIND_BINARY, 6, 6 },
 	{ IPSET_ATTR_NAME,        NLA_KIND_STRING, IPSET_MAXNAMELEN - 1, 1 },
 	{ IPSET_ATTR_NAMEREF,     NLA_KIND_STRING, IPSET_MAXNAMELEN - 1, 1 },
 	{ IPSET_ATTR_IP2,         NLA_KIND_NESTED, 0 },
@@ -274,7 +274,7 @@ static const struct nla_attr_spec ipset_attrs[] = {
 	/* Inner IPSET_ATTR_IP / IP_TO / IP2 / IP2_TO nest — the addr
 	 * block that carries IPADDR_IPV4 (already collides with the
 	 * outer PROTOCOL slot, id=1) plus the IPv6 counterpart. */
-	{ IPSET_ATTR_IPADDR_IPV6, NLA_KIND_BINARY, 16 },
+	{ IPSET_ATTR_IPADDR_IPV6, NLA_KIND_BINARY, 16, 16 },
 };
 
 struct nfnl_subsys_grammar sub_ipset = {
