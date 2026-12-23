@@ -573,21 +573,19 @@ static void childop_note_invocation(enum child_op_type op, int ret)
 		&shm->stats.childop.invocations[op],
 		1UL, __ATOMIC_RELAXED);
 
-	/* Per-op "last successful dispatch" timestamp, sampled
+	/* Per-op "last completed dispatch" timestamp, sampled
 	 * from the fleet clock the parent publishes for the
-	 * strategy rotation.  Only stamped when the
-	 * op returned SUCCESS -- a FAIL return covers throttled
-	 * / setup-failed / skipped paths and must not refresh
-	 * the timestamp, otherwise the dormancy signal collapses
-	 * to "this op was attempted recently" (which the
-	 * invocation counter above already encodes) instead of
-	 * "this op did useful work recently".  RELAXED store: a
-	 * single dispatch is a single writer to its op's slot;
-	 * cross-op sibling races are tolerated -- last writer
-	 * wins, which is the "most recent observed success"
-	 * semantics dump_stats consumes for dormancy detection.
-	 * 0 stays "never succeeded" because we only store here
-	 * (the create_shm() memset already zeroed the array). */
+	 * strategy rotation.  Childops return true for
+	 * throttled, setup-failed and skipped runs alike, and
+	 * FAIL only to end the child (io_uring_churn does so to
+	 * shed an fd it cannot account for), so this marks the
+	 * op's last completed dispatch, not its last useful one:
+	 * for "did useful work recently" read setup_accepted or
+	 * the edge counters.  RELAXED store: a single dispatch
+	 * is a single writer to its op's slot; sibling races are
+	 * tolerated -- last writer wins.  0 stays "never
+	 * completed" because we only store here (the create_shm()
+	 * memset already zeroed the array). */
 	if (ret != FAIL && shm_published != NULL) {
 		__atomic_store_n(
 			&shm->stats.childop.last_success_ts[op],

@@ -99,11 +99,13 @@ struct childop_stats {
 	 * not an event log. */
 	unsigned long invocations[NR_CHILD_OP_TYPES];
 
-	/* Per-childop "last successful dispatch" logical timestamp, indexed
-	 * by enum child_op_type.  Stored as shm_published->fleet_op_count
-	 * sampled at the moment the alt-op dispatch returned success (ret
-	 * != FAIL), i.e. the fleet clock the strategy rotation reads.  Set to
-	 * 0 by the create_shm() memset; 0 is the "never succeeded" sentinel
+	/* Per-childop "last completed dispatch" logical timestamp, indexed
+	 * by enum child_op_type.  Stored as shm_published->fleet_op_count,
+	 * the fleet clock the strategy rotation reads, sampled at the
+	 * moment the alt-op dispatch returned true.  Childops return true
+	 * for setup failures and skips too (FAIL only ends the child), so
+	 * this is no success signal.  Set to
+	 * 0 by the create_shm() memset; 0 is the "never completed" sentinel
 	 * that dump_stats() interprets as a never-fired op (and so omits
 	 * from the ranked table -- never-zero rows are skipped, matching
 	 * the surrounding childop_edges_discovered[] / childop_calls_with_
@@ -116,7 +118,7 @@ struct childop_stats {
 	 * and consumers decide what "dormant" means.  Multiple
 	 * siblings dispatching the same op race on this slot; the last
 	 * RELAXED store wins, which is exactly the "most recent observed
-	 * success across the fleet" semantics dump_stats wants. */
+	 * dispatch across the fleet" semantics dump_stats wants. */
 	unsigned long last_success_ts[NR_CHILD_OP_TYPES];
 
 	/* Per-childop "setup reached its accepted point" counter, indexed

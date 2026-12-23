@@ -90,15 +90,17 @@ static void dump_stats_render_childop_calls_with_edges(void)
 	}
 }
 
-/* Per-childop "last successful dispatch" fleet-clock
- * timestamp, rendered alongside the per-op edge / call
- * tables above so the operator sees calls, productive
- * calls, and last-success-ts side-by-side per op.  Sorted
+/* Per-childop "last completed dispatch" fleet-clock
+ * timestamp (a setup failure or skip completes too, so it
+ * is no success signal), rendered alongside the per-op
+ * edge / call tables above so the operator sees calls,
+ * productive calls, and last-success-ts side-by-side per
+ * op.  Sorted
  * by timestamp descending -- the most recently active op
  * lands first, the oldest survivors trail it, and ops
  * whose stamp is far behind shm_published->fleet_op_count
  * are the dormancy candidates.  0 means "never
- * succeeded" and is skipped (rendered as absent), matching
+ * completed" and is skipped (rendered as absent), matching
  * the skip-zero convention in the two ranked dumps above.
  * CHILD_OP_SYSCALL is skipped for the same reason as the
  * sibling tables: the syscall path attributes its own
