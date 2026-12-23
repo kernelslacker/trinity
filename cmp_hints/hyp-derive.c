@@ -467,55 +467,27 @@ static void cmp_hyp_sign_switch_shadow_probe(const struct cmp_hypothesis *picked
 /*
  * CMP_HYP_EXACT arm of cmp_hyp_derive_value().
  *
- * Rotate uniformly among {N-1, N, N+1}, mirroring
- * cmp_hint_apply_transform's CMP_HINT_BOUNDARY case.
- * Before this rotation the derive always returned the
- * exemplar unchanged -- the compile-time const the kernel
- * had already observed -- so every LIVE typed EXACT inject
- * re-fed the site the byte-identical value that got recorded
- * there in the first place: the equality gate the const
- * originally passed still passed, but strict-inequality
- * gates ("x < N", "x > N", the pattern documented in
- * derive_boundary() and in include/kcov.h's
- * cmp_hyp_boundary_* commentary) stayed unsatisfied and
- * pc_wins was structurally starved on this arm.  The raw
- * cmp-hint arm applies this same +/-1 rotation at the same
- * callsites via cmp_hint_apply_transform's CMP_HINT_BOUNDARY
- * case, so pre-rotation the LIVE typed EXACT arm was a
- * strict downgrade of the raw arm's conversion (the raw
- * arm's own comment at the transform notes "the equality
- * slot -- C unchanged -- is retained in the rotation, so
- * the worst case is a 3x slowdown on a purely
- * equality-dominated callsite, while
- * length-/cap-/extent-dominated syscalls ... get the
- * boundary edges they were missing").  The rotation restores
- * parity with the raw arm and lets the strict-inequality
- * boundary gates convert on the typed arm too.
+ * Rotate uniformly among {N-1, N, N+1}, as cmp_hint_apply_transform's
+ * CMP_HINT_BOUNDARY case does on the raw hint arm: N alone passes only
+ * the equality gate its constant came from, and the +/-1 arms pass the
+ * strict-inequality gates ("x < N", "x > N") at the same site, at worst
+ * a 3x slowdown on a purely equality-dominated callsite.
  *
- * Credit attribution: all three arms credit this EXACT
- * hypothesis -- the typed credit follows the slot the
- * inject arm derived from, not the value.
+ * All three arms credit this EXACT hypothesis -- the typed credit
+ * follows the slot the inject arm derived from, not the value.
  *
- * Unsigned wrap at the extremes (N == 0 -> N-1 ==
- * ULONG_MAX; N == ULONG_MAX -> N+1 == 0) is intentional
- * and unclamped, matching the raw transform's rationale:
- * both wrapped values are themselves useful probes
- * (underflow exercises length-cap validators; overflow
- * exercises zero-length rejection paths), and the
- * downstream accept-range gate in cmp_hints_try_get_ex
- * rejects any that overshoot the caller's bounds and
- * counts them under
+ * Unsigned wrap at the extremes (N == 0 -> N-1 == ULONG_MAX;
+ * N == ULONG_MAX -> N+1 == 0) is intentional and unclamped: both
+ * wrapped values are useful probes (underflow exercises length-cap
+ * validators, overflow zero-length rejection paths), and the
+ * accept-range gate in cmp_hints_try_get_ex rejects any that overshoot
+ * the caller's bounds, counted under
  * CMP_HYP_LIVE_INJECT_REASON_ACCEPT_REJECT.
  *
- * Probe-class histogram: the +/-1 arms bump the shared
- * CMP_HYP_PROBE_CLASS_BOUNDARY_MINUS1 / _PLUS1 buckets by
- * *probe shape* rather than by originating hypothesis --
- * a "constant nudged down/up by 1" probe reached the
- * kernel, which is what a downstream reader wants to
- * measure.  Splitting these into dedicated
- * EXACT_MINUS1 / _PLUS1 buckets would need an
- * include/kcov.h enum extension deferred to a follow-up if
- * the shared bucket becomes ambiguous in practice.
+ * The +/-1 arms bump the shared CMP_HYP_PROBE_CLASS_BOUNDARY_MINUS1 /
+ * _PLUS1 buckets by probe shape rather than by originating hypothesis:
+ * a constant nudged by one reached the kernel, which is what the
+ * histogram measures.
  */
 static void derive_exact(const struct cmp_hypothesis *picked,
 			 unsigned long *out,

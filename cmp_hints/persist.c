@@ -54,28 +54,12 @@
  * different function layout.
  */
 #define CMP_HINTS_FILE_MAGIC	0x4348505FU	/* "CHP_" */
-/* Bumped to 2 when CMP_HINTS_PER_SYSCALL halved from 32 to 16: the on-
- * disk pool slice is a fixed CMP_HINTS_PER_SYSCALL-wide array, so the
- * payload layout is not backward-compatible.  The per_syscall mismatch
- * gate in cmp_hints_load_file would also catch this on its own, but a
- * version-level guard makes the cold-start reason explicit in the log
- * and leaves a hook for any future schema changes that don't ride on
- * top of a constant change. */
-/* Bumped to 3 (2026-05-26): the per-entry last_used field widened
- * from uint32_t to uint64_t to match the in-memory pool clock that
- * no longer wraps on long-running fuzz sessions.  The on-disk struct
- * grew by 4 bytes, so the payload layout is not backward-compatible;
- * older snapshots are rejected via this version gate and trigger a
- * cold start (which the warm-start path treats as benign). */
-/* Bumped to 4 (2026-05-30): the pool array gained an arch dimension
- * (pools[MAX_NR_SYSCALL][2]), so the payload now carries 2 * MAX_NR_SYSCALL
- * pool slots laid out as the natural interleaving of the 2D array
- * (pools[i][0] followed by pools[i][1] for each i).  Existing v3
- * snapshots are uniarch-shaped and are rejected via this version
- * gate; cold start is treated as benign by the warm-start path. */
-/* Bumped to 5: the header grew by 8 bytes, kaslr_base appended after
- * kallsyms_sha256 (see the field); the payload layout
- * (cmp_hints_pool_ondisk / cmp_hints_entry_ondisk) is unchanged. */
+/* Bumped on any change to the header or to the payload's layout: the
+ * payload is 2 * MAX_NR_SYSCALL pool slots, pools[i][0] then pools[i][1]
+ * for each i, each a fixed CMP_HINTS_PER_SYSCALL-wide array of entries.
+ * A snapshot of another version is refused and the run cold-starts,
+ * which the warm-start path treats as benign; the version names the
+ * reason in the log where a constant mismatch alone would not. */
 #define CMP_HINTS_FILE_VERSION	5U
 
 struct cmp_hints_entry_ondisk {
@@ -99,7 +83,7 @@ struct cmp_hints_file_header {
 	uint32_t per_syscall;		/* CMP_HINTS_PER_SYSCALL at file-build time */
 	uint32_t entry_size;		/* sizeof(struct cmp_hints_entry_ondisk) */
 	uint32_t payload_crc32;
-	uint64_t payload_bytes;		/* sizeof(struct cmp_hints_pool_ondisk) * max_syscall */
+	uint64_t payload_bytes;		/* sizeof(struct cmp_hints_pool_ondisk) * 2 * max_syscall */
 	uint8_t  kallsyms_sha256[32];
 	uint64_t kaslr_base;		/* v5.  Zero: cmp_ip values are
 					 * comparison sites as KCOV reports

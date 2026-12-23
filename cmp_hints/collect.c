@@ -32,29 +32,6 @@
 #include "utils.h"
 
 /*
- * Read ts->tv_sec / ts->tv_nsec under a sigsetjmp recovery point and
- * report which (if either) matches @arg2.
- *
- * The caller has already proved @ts readable via range_readable_user()
- * -- but that gate consults cached VMA state (tracked shared regions
- * + heap snapshots), and a sibling raw munmap/mremap that bypasses
- * untrack_shared_region() can stale the cache between the gate and
- * this read.  The sigsetjmp slot lets child_fault_handler longjmp
- * back here when a SIGSEGV/SIGBUS fires inside the read window,
- * degrading the fault to a counted skip instead of killing the whole
- * child mid-CMP-harvest.
- *
- * Lives in its own function (not inlined into cmp_hints_collect)
- * because sigsetjmp forces -Wclobbered to flag every local of the
- * containing function -- cmp_hints_collect has many.  Marked
- * noinline so the compiler can't undo the isolation.
- *
- * Returns true on a successful read (*@out_kind set, possibly to
- * REEXEC_FIELD_NONE if neither field matched).  Returns false on a
- * recovered fault -- caller should bump the shared skip counter and
- * move to the next field.
- */
-/*
  * Non-const relational shadow classifier.
  *
  * Per-record readout of a would-be relational-attribution lane sitting
@@ -113,6 +90,29 @@ cmp_nonconst_shadow_classify(unsigned int rec_num_args,
 	return r;
 }
 
+/*
+ * Read ts->tv_sec / ts->tv_nsec under a sigsetjmp recovery point and
+ * report which (if either) matches @arg2.
+ *
+ * The caller has already proved @ts readable via range_readable_user()
+ * -- but that gate consults cached VMA state (tracked shared regions
+ * + heap snapshots), and a sibling raw munmap/mremap that bypasses
+ * untrack_shared_region() can stale the cache between the gate and
+ * this read.  The sigsetjmp slot lets child_fault_handler longjmp
+ * back here when a SIGSEGV/SIGBUS fires inside the read window,
+ * degrading the fault to a counted skip instead of killing the whole
+ * child mid-CMP-harvest.
+ *
+ * Lives in its own function (not inlined into cmp_hints_collect)
+ * because sigsetjmp forces -Wclobbered to flag every local of the
+ * containing function -- cmp_hints_collect has many.  Marked
+ * noinline so the compiler can't undo the isolation.
+ *
+ * Returns true on a successful read (*@out_kind set, possibly to
+ * REEXEC_FIELD_NONE if neither field matched).  Returns false on a
+ * recovered fault -- caller should bump the shared skip counter and
+ * move to the next field.
+ */
 static __attribute__((noinline)) bool
 cmp_field_match_timespec(const struct timespec *ts, unsigned long arg2,
 			 enum reexec_field_kind *out_kind)

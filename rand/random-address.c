@@ -528,9 +528,9 @@ static bool iov_entry_needs_scrub(unsigned long base, unsigned long len)
  *
  * alloc_iovec() already runs avoid_shared_buffer() per iov_base at
  * build time (which covers both alloc_shared regions and the libc brk
- * arena), but the iovec array lives in the per-child
- * heap as a vlen * sizeof(struct iovec) zmalloc().  A sibling syscall
- * that scribbles bytes into that allocation between the sanitiser
+ * arena), but the iovec array itself is a slice of iovec_pool, plain
+ * writable memory of this child's.  A sibling syscall
+ * that scribbles bytes into that slice between the sanitiser
  * returning and the kernel reading the array can replace any iov_base
  * with a fuzzed value -- and a value landing in the libc brk arena
  * lets the kernel write on top of a glibc chunk header, surfacing
@@ -1038,21 +1038,13 @@ void low_pool_init(void)
 void alloc_iovec_init(void)
 {
 	/*
-	 * Dedicated MAP_PRIVATE|MAP_ANON mapping for the iov[] array.
-	 *
-	 * Earlier iterations of this code drew the buffer from
-	 * get_writable_address(), which hands back a slot from the
-	 * writable pool of MAP_SHARED / shmem-backed regions.  Those
-	 * slots are eligible targets for fuzzed madvise(MADV_REMOVE) /
-	 * ftruncate hole-punching, both of which strip the page's
-	 * physical backing without changing the VMA's protection bits.
-	 * The next write into the slot then SIGBUSes (BUS_ADRERR) at
-	 * the freshly-punched page even though the mapping looks fully
-	 * writable.  MAP_PRIVATE|MAP_ANON cannot be hole-punched
-	 * (MADV_REMOVE / fallocate(PUNCH_HOLE) both reject anonymous
-	 * VMAs with EINVAL) and the kernel always supplies a fresh zero
-	 * page on the first write to any page in the mapping, so the
-	 * SIGBUS class collapses entirely.
+	 * Dedicated MAP_PRIVATE|MAP_ANON mapping for the iov[] arrays,
+	 * sliced so one call's iovec args land in disjoint arrays (see
+	 * iovec_pool).  Anonymous private memory cannot be hole-punched:
+	 * MADV_REMOVE refuses a VMA with no file (EINVAL) and
+	 * fallocate(PUNCH_HOLE) has no file to reach, so a fuzzed punch
+	 * cannot strip a page under a later write into the array and
+	 * SIGBUS it.
 	 *
 	 * The mapping is registered with the shared-region tracker so
 	 * the mm-syscall sanitisers (munmap / mremap / mprotect /
@@ -1115,8 +1107,9 @@ struct iovec * alloc_iovec(unsigned int num, enum iov_direction dir)
 	 * num == 0 is a legal bucket from handle_arg_iovec (the iov_iter
 	 * "no segments" arm).  Both downstream walkers --
 	 * scrub_iovec_for_kernel_write() and the deferred-free path --
-	 * are already NULL-safe (see the early returns at random-
-	 * address.c:487 and the io_uring_register post-handler).
+	 * are already NULL-safe (see the early return in
+	 * scrub_iovec_for_kernel_write() and the io_uring_register
+	 * post-handler).
 	 */
 	if (num == 0)
 		return NULL;

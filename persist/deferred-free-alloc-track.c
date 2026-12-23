@@ -149,8 +149,8 @@ static void alloc_track_hash_remove(void *ptr)
  * callers below assume (all of them leak-on-miss rather than
  * free-on-miss, so a false negative just leaks the chunk until child
  * exit -- but that leak still shows up as bad user-visible
- * behaviour: rejected enqueues at :1446, bpf_free_filter inner-buffer
- * skips at net/bpf/bpf.c:516, cleanup_release_post_state drops at :939).
+ * behaviour: deferred_free_enqueue() rejects, bpf_free_filter()
+ * inner-buffer skips, cleanup_release_post_state() drops).
  * The hash-repair path is intentionally NOT walked here -- the lookup
  * hot path executes against the PROT_READ steady state, and an
  * mprotect RW bracket to reinsert the missing entry would eat the

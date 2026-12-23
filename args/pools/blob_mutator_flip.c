@@ -53,10 +53,9 @@ void havoc_set_interesting(unsigned char *buf, size_t len,
 		width = 1;
 
 	max_pos = len - width;
-	/* Full-width u64 draw so any pos in [0, max_pos] is reachable; an
-	 * earlier version clamped to rnd_modulo_u32(UINT32_MAX) on the
-	 * max_pos > UINT32_MAX branch, silently biasing away from the tail.
-	 * +1 because the position is inclusive of max_pos. */
+	/* Full-width u64 draw so any pos in [0, max_pos] is reachable,
+	 * the tail past UINT32_MAX included; +1 because the position is
+	 * inclusive of max_pos. */
 	pos = (size_t) rnd_modulo_u64((uint64_t) max_pos + 1u);
 
 	/* Mix the two interesting-numbers pools so HAVOC reaches both
