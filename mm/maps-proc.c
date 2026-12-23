@@ -34,6 +34,15 @@ bool proc_maps_check(unsigned long addr, unsigned long len,
 	    (personality(0xffffffff) & READ_IMPLIES_EXEC))
 		judged &= ~PROT_EXEC;
 
+#ifdef __riscv
+	/* riscv turns PROT_WRITE into VM_READ | VM_WRITE, VM_WRITE alone
+	 * naming a shadow stack (arch_calc_vm_prot_bits(), for mmap and
+	 * mprotect alike), so a write request shows 'r' too; an older
+	 * kernel's '-w-' passes as well. */
+	if (expected_prot & PROT_WRITE)
+		judged &= ~PROT_READ;
+#endif
+
 	f = fopen("/proc/self/maps", "r");
 	if (!f)
 		return true;
