@@ -23,8 +23,10 @@
  * to the same struct, so all commands in a group share the same
  * _IOC_SIZE.
  *
- * RTC_IRQP_{READ,SET} and RTC_EPOCH_{READ,SET} take a bare
- * unsigned long; RTC_VL_READ takes a bare unsigned int; the
+ * RTC_IRQP_READ and RTC_EPOCH_READ write a bare unsigned long through
+ * the arg, and RTC_IRQP_SET and RTC_EPOCH_SET take one as the value
+ * itself, which the table lists by value; RTC_VL_READ takes a bare
+ * unsigned int; the
  * RTC_{AIE,UIE,PIE,WIE}_{ON,OFF} and RTC_VL_CLR entries are
  * _IO() with no arg; RTC_PARAM_{GET,SET} carry struct rtc_param
  * whose _IOC_SIZE is deliberately not asserted here (not touched
@@ -115,9 +117,7 @@ static void rtc_sanitise(const struct ioctl_group *grp, struct syscallrecord *re
 		break;
 
 	case RTC_IRQP_READ:
-	case RTC_IRQP_SET:
-	case RTC_EPOCH_READ:
-	case RTC_EPOCH_SET: {
+	case RTC_EPOCH_READ: {
 		unsigned long *p = (unsigned long *) get_writable_struct(sizeof(unsigned long));
 		if (p) {
 			*p = rnd_u32();
@@ -168,9 +168,9 @@ static const struct ioctl rtc_ioctls[] = {
 	IOCTL(RTC_RD_TIME),
 	IOCTL(RTC_SET_TIME),
 	IOCTL(RTC_IRQP_READ),
-	IOCTL(RTC_IRQP_SET),
+	IOCTL_VALUE(RTC_IRQP_SET, 64),
 	IOCTL(RTC_EPOCH_READ),
-	IOCTL(RTC_EPOCH_SET),
+	IOCTL_VALUE(RTC_EPOCH_SET, 2100),
 	IOCTL(RTC_WKALM_SET),
 	IOCTL(RTC_WKALM_RD),
 	IOCTL(RTC_PLL_GET),

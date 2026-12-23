@@ -33,6 +33,7 @@
 #include <linux/hidraw.h>
 #include <linux/input.h>
 #include <linux/joystick.h>
+#include <linux/rtc.h>
 #include <linux/uinput.h>
 
 #include "arch.h"		/* page_size */
@@ -792,6 +793,45 @@ static void uinput_bit_requests_take_a_value(void)
 }
 
 /*
+ * rtc_dev_ioctl() passes the arg of RTC_IRQP_SET to rtc_irq_set_freq() as
+ * the frequency, and refuses one above rtc->max_user_freq, 64 unless the
+ * driver says otherwise, with -EACCES to a task without CAP_SYS_RESOURCE.  The
+ * epoch request is a value too.  The READ requests write theirs through the
+ * arg, a buffer the sanitiser makes, and the setters get none.
+ */
+static void rtc_setters_take_a_value(void)
+{
+	static const struct by_value cases[] = {
+		{ RTC_IRQP_SET, 64 },
+		{ RTC_EPOCH_SET, 2100 },
+	};
+	static const unsigned long setters[] = { RTC_IRQP_SET, RTC_EPOCH_SET };
+	static const unsigned long getters[] = { RTC_IRQP_READ, RTC_EPOCH_READ };
+	const struct ioctl_group *grp = group_listing(RTC_IRQP_SET);
+	static struct syscallrecord rec;
+	unsigned int i, round;
+
+	requests_that_take_a_value("rtc", cases, ARRAY_SIZE(cases));
+
+	for (i = 0; i < ARRAY_SIZE(setters); i++) {
+		for (round = 0; round < 16; round++) {
+			memset(&rec, 0, sizeof(rec));
+			fake_ioctl_request = setters[i];
+			grp->sanitise(grp, &rec);
+			if (rec.a3 != FAKE_IOCTL_JUNK_ARG)
+				BUG("ioctl args: an rtc setter's value was replaced by a buffer");
+		}
+	}
+	for (i = 0; i < ARRAY_SIZE(getters); i++) {
+		memset(&rec, 0, sizeof(rec));
+		fake_ioctl_request = getters[i];
+		grp->sanitise(grp, &rec);
+		if (!range_in_writable_pool(rec.a3, sizeof(unsigned long)))
+			BUG("ioctl args: an rtc getter got no buffer to write its answer in");
+	}
+}
+
+/*
  * The kernel arms a uffd once, with the first UFFDIO_API that succeeds,
  * and nothing reads these fds: one armed without UFFD_FEATURE_SIGBUS
  * leaves a later fault on a range it registered asleep in
@@ -1226,6 +1266,7 @@ void ioctl_args_self_check(void)
 	unclaimed_fds_send_no_probe();
 	verdicts_are_per_kind_of_fd();
 	uinput_bit_requests_take_a_value();
+	rtc_setters_take_a_value();
 	userfaultfd_api_always_asks_sigbus();
 	socket_bridge_requests_name_one_bridge();
 	socket_tunnel_requests_name_their_device();

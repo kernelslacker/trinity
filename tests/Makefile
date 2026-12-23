@@ -1163,6 +1163,10 @@ PARENT_SRCS	+= $(TOP)/ioctls/gpio.c
 # as the arg ioctl_args_test.c holds to a number in the kernel's range.
 PARENT_SRCS	+= $(TOP)/ioctls/uinput.c
 
+# ioctls/rtc.c brings the rtc group, whose setters that take a value as the
+# arg ioctl_args_test.c holds to one in the kernel's range.
+PARENT_SRCS	+= $(TOP)/ioctls/rtc.c
+
 # ioctls/cec.c brings the cec group, which registers itself at load time;
 # ioctl_hw_claim_test.c holds the chips the gpio group above takes, and the
 # adapters this one does, to the ones a simulator made, with the kernel's
