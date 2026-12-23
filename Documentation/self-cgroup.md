@@ -69,6 +69,19 @@ Failures degrade gracefully:
    containment rather than refusing to start.  Losing the cap is
    preferable to losing the run.
 
+## Teardown at exit
+
+A scope systemd started is removed by it, with everything under it, once
+trinity exits, so split mode leaves that scope to it
+(`scope_removed_by_systemd()`: a `.scope` carrying systemd's
+invocation-id xattr).  Anywhere else -- a cgroup made by hand, a
+container's root -- nothing would remove `trinity-<pid>/` or the
+`+memory` delegated onto the scope, which would stay barred to
+processes.  `self_cgroup_cleanup()` there drops the container's
+`+memory`, then runs the single-cgroup teardown: the scope's `+memory`
+goes, trinity-main moves back into the scope, and the sub-cgroups are
+removed, each step best-effort.
+
 The header's `validate_cgroup_size_arg()` catches malformed
 `--memory-max` / `--memory-high` / `--memory-swap-max` values at
 parse time, before setup runs, so a bad argument aborts before any

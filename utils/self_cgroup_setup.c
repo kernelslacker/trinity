@@ -563,12 +563,27 @@ void self_cgroup_cleanup(void)
 	}
 
 	/*
-	 * Split (dance) mode only runs in trinity's own solo systemd-run
-	 * scope, where we delegated +memory onto the scope itself.  v2
-	 * forbids moving trinity-main back into a scope that now distributes
-	 * a controller, and unwinding the nested delegation by hand is
-	 * fragile -- systemd reaps the whole scope (and our sub-cgroups with
-	 * it) when trinity exits, so leave teardown to it.
+	 * Split (dance) mode only runs in a scope that is trinity's alone,
+	 * where we moved trinity-main under the container and delegated
+	 * +memory onto the scope itself, and v2 forbids moving trinity-main
+	 * back into a scope that now distributes a controller.  Nothing
+	 * outside systemd removes the tree or the +memory afterwards, and
+	 * the scope would stay barred to processes.  So outside a systemd
+	 * scope drop the container's +memory, which lets the single-cgroup
+	 * teardown below drop the scope's, take trinity-main back in and
+	 * remove the tree.
+	 */
+	if (cg_split_mode && cg_original != NULL &&
+	    !scope_removed_by_systemd(cg_original)) {
+		(void)write_cg_file(cg_container, "cgroup.subtree_control",
+				    "-memory");
+		cg_memory_scope = strdup(cg_original);
+		cg_split_mode = false;
+	}
+
+	/*
+	 * A scope systemd started is removed by it, our sub-cgroups with it,
+	 * when trinity exits, so leave that teardown to it.
 	 */
 	if (cg_split_mode) {
 		free(cg_workload);  cg_workload = NULL;

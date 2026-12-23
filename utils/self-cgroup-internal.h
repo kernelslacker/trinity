@@ -115,3 +115,12 @@ bool enable_memory_subtree(const char *container_path);
  * process that can be present.
  */
 bool scope_can_delegate(const char *scope_path);
+
+/*
+ * Whether systemd removes the cgroup at @scope_path, and every cgroup under
+ * it, when it stops the scope's unit: a .scope it started carries the
+ * unit's invocation id in an xattr.  Split mode is left for systemd to
+ * tear down in such a scope; anywhere else nothing would remove what
+ * trinity left in it.
+ */
+bool scope_removed_by_systemd(const char *scope_path);

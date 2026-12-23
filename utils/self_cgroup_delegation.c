@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include "pids.h"
@@ -161,4 +162,20 @@ bool scope_can_delegate(const char *scope_path)
 	}
 	fclose(f);
 	return descendants == 1;
+}
+
+/*
+ * systemd records the invocation id of a unit it starts in an xattr of the
+ * unit's cgroup: trusted. from the system manager, user. from a user one.
+ * A cgroup made by hand, or a container's root, carries neither.
+ */
+bool scope_removed_by_systemd(const char *scope_path)
+{
+	size_t len = strlen(scope_path);
+	char id[64];
+
+	if (len < 6 || strcmp(scope_path + len - 6, ".scope") != 0)
+		return false;
+	return getxattr(scope_path, "trusted.invocation_id", id, sizeof(id)) > 0 ||
+	       getxattr(scope_path, "user.invocation_id", id, sizeof(id)) > 0;
 }
