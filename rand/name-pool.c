@@ -7,7 +7,6 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "arch.h"
 #include "name-pool.h"
 #include "random.h"
 #include "rnd.h"
@@ -38,6 +37,17 @@ struct name_pool {
 static struct name_pool *g_pool;
 
 /*
+ * get_pool()'s own copy of the pointer it published, complemented.  A
+ * fuzzed value-result write can stomp g_pool with a wild address whose
+ * ASAN shadow still reads addressable, and a pool access would then fault
+ * on unmapped memory instead of tripping a poison check: a stomped g_pool
+ * disagrees with this, even when one write lays the same bytes over both.
+ * Alignment proves nothing: a --guard-shared=pools build end-aligns the
+ * pool against its trailing guard page, so it never starts on a page.
+ */
+static uintptr_t g_pool_check;
+
+/*
  * Allocated lazily on a child's first use: g_pool is process-private, so each
  * child gets its own region and children do not share a pool, and a child is
  * single-threaded, so the first-use check and store need no atomics.  That
@@ -63,6 +73,7 @@ static struct name_pool *get_pool(void)
 	memset(p, 0, sizeof(*p));
 
 	g_pool = p;
+	g_pool_check = ~(uintptr_t) p;
 	return p;
 }
 
@@ -82,16 +93,10 @@ void name_pool_record(enum name_kind kind, const char *name, size_t len)
 		len = NAME_POOL_MAX_NAME_LEN;
 
 	pool = get_pool();
-	/*
-	 * g_pool is a private .bss pointer to a page-aligned shared region.
-	 * A fuzzed value-result write can stomp it with a wild address whose
-	 * ASAN shadow still reads addressable, so the write_idx atomic below
-	 * would fault on unmapped memory (SEGV_MAPERR) instead of tripping a
-	 * poison check.  A scribbled value is effectively never page-aligned;
-	 * skip the record rather than dereference a wild pointer.  Same guard
-	 * on the read path in name_pool_draw_mutated().
-	 */
-	if (((uintptr_t)pool & (page_size - 1)) != 0)
+	/* Skip the record rather than dereference a stomped g_pool; see
+	 * g_pool_check.  Same guard on the read path in
+	 * name_pool_draw_mutated(). */
+	if ((uintptr_t) pool != ~g_pool_check)
 		return;
 	ring = &pool->per_kind[kind];
 
@@ -262,8 +267,8 @@ size_t name_pool_draw_mutated(enum name_kind kind, char *out, size_t out_cap)
 	pool = g_pool;
 	if (pool == NULL)
 		return 0;
-	/* Reject a scribbled (non-page-aligned) g_pool -- see name_pool_record. */
-	if (((uintptr_t)pool & (page_size - 1)) != 0)
+	/* Reject a stomped g_pool -- see g_pool_check. */
+	if ((uintptr_t) pool != ~g_pool_check)
 		return 0;
 	ring = &pool->per_kind[kind];
 

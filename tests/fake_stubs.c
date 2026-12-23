@@ -67,16 +67,21 @@ void outputerr(const char *fmt, ...)
 	va_end(ap);
 }
 
+/* Set by a test that wants the next allocations off a page boundary, as
+ * a --guard-shared build's end-aligned buffers are. */
+size_t fake_alloc_shared_offset;
+
 void *__wrap_alloc_shared(size_t size)
 {
-	void *p = mmap(NULL, size, PROT_READ | PROT_WRITE,
-		       MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+	void *p = mmap(NULL, size + fake_alloc_shared_offset,
+		       PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE,
+		       -1, 0);
 
 	if (p == MAP_FAILED) {
 		fprintf(stderr, "fake alloc_shared mmap %zu failed\n", size);
 		abort();
 	}
-	return p;
+	return (char *) p + fake_alloc_shared_offset;
 }
 
 /* The same (file, func, line, msg) payload as the production __BUG, so a

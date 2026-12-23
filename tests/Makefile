@@ -2130,6 +2130,13 @@ PARENT_SRCS	+= $(TOP)/syscalls/hardware/pciconfig_read.c \
 		   $(TOP)/syscalls/kexec/kexec_load.c \
 		   $(TOP)/syscalls/kexec/kexec_file_load.c
 
+# rand/name-pool.c brings the per-kind name pool, which name_pool_test.c
+# runs through __real_ on a pool off a page boundary; every other caller
+# gets fake_objects.c's empty pool through the wrappers.
+PARENT_SRCS	+= $(TOP)/rand/name-pool.c
+FAKE_SRCS	+= name_pool_test.c
+LDFLAGS		+= -Wl,--wrap=name_pool_record -Wl,--wrap=name_pool_draw_mutated
+
 # map_walk_test.c holds map_walk_size(), the extent the walkers take, and
 # the read walker, both of the mm/fault-read.c linked above, to a file it
 # cuts under a mapping.

@@ -250,6 +250,7 @@ void heap_bounds_self_check(void);
 void corrupt_ptr_shape_self_check(void);
 void user_va_ceiling_self_check(void);
 void map_walk_self_check(void);
+void name_pool_self_check(void);
 void corrupt_ptr_attr_self_check(void);
 void spsc_ring_self_check(void);
 void netlink_fallback_self_check(void);
@@ -1464,6 +1465,11 @@ int main(int argc, char **argv)
 	printf("  map_walk_self_check ... ");
 	fflush(stdout);
 	map_walk_self_check();
+	printf("OK\n");
+
+	printf("  name_pool_self_check ... ");
+	fflush(stdout);
+	name_pool_self_check();
 	printf("OK\n");
 
 	printf("  corrupt_ptr_attr_self_check ... ");

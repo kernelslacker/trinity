@@ -143,13 +143,21 @@ struct objhead *__wrap_get_objhead(enum obj_scope scope, enum objecttype type)
 	abort();
 }
 
-size_t name_pool_draw_mutated(enum name_kind kind, char *out, size_t out_cap)
+/* Wrapped at link time: every caller but name_pool_test.c, which takes the
+ * real rand/name-pool.c through __real_, sees an empty pool. */
+size_t __wrap_name_pool_draw_mutated(enum name_kind kind, char *out,
+				     size_t out_cap);
+size_t __wrap_name_pool_draw_mutated(enum name_kind kind, char *out,
+				     size_t out_cap)
 {
 	(void)kind; (void)out; (void)out_cap;
 	return 0;
 }
 
-void name_pool_record(enum name_kind kind, const char *name, size_t len)
+void __wrap_name_pool_record(enum name_kind kind, const char *name,
+			     size_t len);
+void __wrap_name_pool_record(enum name_kind kind, const char *name,
+			     size_t len)
 {
 	(void)kind; (void)name; (void)len;
 }
