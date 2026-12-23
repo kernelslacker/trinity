@@ -1905,6 +1905,75 @@ static void timer_create_id(void)
 	fake_publish_resource = NULL;
 }
 
+/* The context io_setup's registrar hands the pool last, and how many it
+ * has handed it. */
+static unsigned long aio_ctx_pooled;
+static unsigned int aio_ctxs_pooled;
+
+static struct object *pool_aio_ctx(enum objecttype type, unsigned long id,
+				   const struct resource_meta *meta)
+{
+	(void) meta;
+	if (type != OBJ_AIO_CTX)
+		BUG("io_setup published to another pool than the aio contexts'");
+	aio_ctx_pooled = id;
+	aio_ctxs_pooled++;
+	return NULL;
+}
+
+/* io_setup refuses a ctxp that does not hold 0 (fs/aio.c), so the
+ * sanitiser leaves 0 there.  A success writes the context it made, which
+ * is never 0: a ctx still 0 after one is a buffer the kernel never wrote,
+ * and goes to no pool. */
+static void io_setup_ctx(void)
+{
+	static const unsigned long made = 0x7f2a0000c000UL;
+	static struct syscallrecord rec;
+	unsigned int written;
+
+	fake_publish_resource = pool_aio_ctx;
+	for (written = 0; written < 2; written++) {
+		const char *what = written ? "io_setup, the context written" :
+					     "io_setup, nothing written";
+		unsigned long *ctxp;
+		unsigned long untouched;
+
+		memset(&rec, 0, sizeof(rec));
+		syscall_io_setup.sanitise(&rec);
+		ctxp = (unsigned long *) rec.a2;
+		if (ctxp == NULL)
+			BUG("io_setup: the sanitiser drew no ctxp");
+		if (*ctxp != 0) {
+			fprintf(stderr, "%s: the sanitiser left %#lx at ctxp, which the kernel refuses\n",
+				what, *ctxp);
+			failed++;
+		}
+
+		if (written)
+			*ctxp = made;
+		rec.arg_shadow[1] = rec.a2;
+		rec.arg_snapshot_mask = syscall_io_setup.arg_snapshot_mask;
+		rec.retval = 0;
+		aio_ctx_pooled = 0;
+		aio_ctxs_pooled = 0;
+		bumps = 0;
+		untouched = shm->stats.post_handler_untouched_out_buf;
+		syscall_io_setup.ret_objtype_via_post(&rec);
+		syscall_io_setup.post(&rec);
+		untouched = shm->stats.post_handler_untouched_out_buf - untouched;
+
+		expect(what, bumps, 0);
+		if (untouched != !written || aio_ctxs_pooled != written ||
+		    aio_ctx_pooled != (written ? made : 0)) {
+			fprintf(stderr, "%s: %lu untouched, %u pooled, the last %#lx\n",
+				what, untouched, aio_ctxs_pooled,
+				aio_ctx_pooled);
+			failed++;
+		}
+	}
+	fake_publish_resource = NULL;
+}
+
 /* The fd the last invalidate_obj_mmap_by_fd() named, which mm/maps-proc.c
  * implements outside this binary; -1 for none. */
 static int invalidated_fd = -1;
@@ -2186,6 +2255,7 @@ void post_oracle_self_check(void)
 	io_uring_register_answers();
 	fd_tag_rewritten();
 	timer_create_id();
+	io_setup_ctx();
 	cut_fd_rewritten();
 	sigpending_cases();
 	count_rewritten();

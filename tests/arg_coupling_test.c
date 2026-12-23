@@ -6823,7 +6823,8 @@ extern int (*fake_random_fd_draw)(void);	/* fake_stubs.c */
 
 /* No aio context is set up here, so io_submit's sanitiser leaves ctx_id
  * alone. */
-unsigned long seed_aio_ctx_if_empty(void)
+unsigned long __wrap_seed_aio_ctx_if_empty(void);
+unsigned long __wrap_seed_aio_ctx_if_empty(void)
 {
 	return 0;
 }

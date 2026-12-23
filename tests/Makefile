@@ -317,6 +317,12 @@ LDFLAGS		+= -Wl,--wrap=trinity_stderr_memfd -Wl,--wrap=trinity_buglog_dir_fd
 # gen_arg_time_test.c wraps it to leave that pool empty.
 LDFLAGS		+= -Wl,--wrap=seed_timerid_if_empty
 
+# seed_aio_ctx_if_empty() stand-in: syscalls/aio/io_setup.c is linked, and
+# the real call would make an aio context for a pool the AIO sanitisers
+# arg_coupling_test.c runs never build.  arg_coupling_test.c wraps it to
+# leave ctx_id alone.
+LDFLAGS		+= -Wl,--wrap=seed_aio_ctx_if_empty
+
 # pick_cmsg_kind() and cmsg_build() stand-ins: lib/cmsg_build.c is linked
 # for cmsg_build_test.c, which runs the builder through __real_, and the
 # send.c sanitisers get arg_coupling_test.c's wrappers, which build no
@@ -1146,6 +1152,11 @@ PARENT_SRCS	+= $(TOP)/syscalls/signal/rt_sigpending.c
 # arg_coupling_test.c reads at the call's width, with no aio context set
 # up and the post handler's pool publishes hooked.
 PARENT_SRCS	+= $(TOP)/syscalls/aio/io_submit.c
+
+# syscalls/aio/io_setup.c brings io_setup, whose untouched-buffer check
+# post_oracle_test.c runs, counting the contexts its registrar pools
+# through landlock_test.c's publish_resource() hook.
+PARENT_SRCS	+= $(TOP)/syscalls/aio/io_setup.c
 
 # syscalls/lsm/lsm_get_self_attr.c brings lsm_get_self_attr, whose re-call
 # selector_recall_test.c runs against a fake of the syscall.
