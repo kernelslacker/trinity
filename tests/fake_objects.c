@@ -1,7 +1,8 @@
 /*
  * Object pool and name pool stand-ins for the sanitisers that
- * sanitiser_owned_mask_test.c runs.  The name pool is empty, and the real
- * pool readers find the pools a test installs through get_objhead().
+ * sanitiser_owned_mask_test.c runs.  The name pool is empty unless a test
+ * hands it a name, and the real pool readers find the pools a test
+ * installs through get_objhead().
  * What only a post handler or a pool initialiser reaches aborts the test,
  * unless a test installs a hook for the call it drives: dup_pool_test.c
  * hooks find_local_object_by_fd() and get_objhead(), maps_name_test.c
@@ -13,6 +14,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "fake_objects.h"
 #include "name-pool.h"
@@ -144,14 +146,24 @@ struct objhead *__wrap_get_objhead(enum obj_scope scope, enum objecttype type)
 }
 
 /* Wrapped at link time: every caller but name_pool_test.c, which takes the
- * real rand/name-pool.c through __real_, sees an empty pool. */
+ * real rand/name-pool.c through __real_, sees an empty pool, unless a test
+ * sets a name for it to hand out, as keyctl_test.c does the names of the
+ * per-uid keyrings. */
+const char *fake_name_pool_name;
+
 size_t __wrap_name_pool_draw_mutated(enum name_kind kind, char *out,
 				     size_t out_cap);
 size_t __wrap_name_pool_draw_mutated(enum name_kind kind, char *out,
 				     size_t out_cap)
 {
-	(void)kind; (void)out; (void)out_cap;
-	return 0;
+	size_t len;
+
+	(void)kind;
+	if (fake_name_pool_name == NULL)
+		return 0;
+	len = strnlen(fake_name_pool_name, out_cap);
+	memcpy(out, fake_name_pool_name, len);
+	return len;
 }
 
 void __wrap_name_pool_record(enum name_kind kind, const char *name,

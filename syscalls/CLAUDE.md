@@ -203,7 +203,9 @@ literals `tables/` copies into shared memory.
    the slot a REVOKE-class, UNLINK or MOVE cmd changes draws no
    `KEY_SPEC_*` keyring shared outside the run (`random_owned_key_id()`),
    and the `.vet_final` refuses one there by id or by serial, asking the
-   kernel at vet time what a serial names (`serial_is_shared_keyring()`);
+   kernel at vet time what a serial names (`serial_is_shared_keyring()`),
+   and a join by a per-uid keyring's name, which would make it the
+   child's session keyring;
    `bpf.c` (`#ifdef USE_BPF`) builds both classic and eBPF
    programs and drives
    `BPF_PROG_LOAD`/`BPF_MAP_CREATE`-shaped `union bpf_attr` payloads.

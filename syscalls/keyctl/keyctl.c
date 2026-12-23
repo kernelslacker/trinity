@@ -296,9 +296,11 @@ static void sanitise_keyctl_join_session_keyring(struct syscallrecord *rec)
 				if (got >= 32)
 					got = 31;
 				buf[got] = '\0';
-				goto sess_done;
+				if (!per_uid_keyring_name(buf))
+					goto sess_done;
 			}
-			/* empty pool -- fall through to constant */
+			/* An empty pool, or a per-uid keyring's name, which
+			 * vet_final_keyctl() refuses: the constant. */
 		}
 		strncpy(buf, "trinity_sess", 31);
 		buf[31] = '\0';
@@ -798,6 +800,28 @@ static int vet_final_keyctl(struct syscallrecord *rec,
 	case KEYCTL_MOVE:
 		id = rec->a3;
 		break;
+	case KEYCTL_JOIN_SESSION_KEYRING: {
+		/*
+		 * find_keyring_by_name() hands a named join any keyring of
+		 * that name whose owner may search it, the user and
+		 * user-session keyrings among them (security/keys/keyring.c),
+		 * and the session keyring is then that one, which no slot
+		 * check reaches.  The name is read where the kernel reads it,
+		 * a compat call's pointer being its low 32 bits; one that
+		 * cannot be proved readable is no join.
+		 */
+		const char *name = (const char *) (rec->do32bit ?
+			(unsigned long) (uint32_t) rec->a2 : rec->a2);
+		char copy[32];
+
+		if (name == NULL ||
+		    !post_snapshot_str(copy, sizeof(copy), name) ||
+		    !per_uid_keyring_name(copy))
+			return 0;
+		outputerr("arg-coupling: %s rejected: a join by the name of a per-uid keyring\n",
+			  entry->name);
+		return -1;
+	}
 	default:
 		return 0;
 	}

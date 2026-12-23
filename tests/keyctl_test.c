@@ -7,9 +7,9 @@
  * keyring a slot names for every holder of it never names one that
  * processes outside the run hold, the session keyring included until
  * join_own_session_keyring() has given the process one of its own, by
- * id or by serial.  add_key's post handler arms an expiry on a key it
- * linked into a user keyring, which it reads off the ring id the kernel
- * was handed.
+ * id or by serial, nor does a join name a per-uid keyring.  add_key's
+ * post handler arms an expiry on a key it linked into a user keyring,
+ * which it reads off the ring id the kernel was handed.
  */
 
 #include <errno.h>
@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 
 #include "arg_coupling.h"	/* validate_arg_coupling */
@@ -339,6 +340,91 @@ static void shared_keyring_serials_refused(bool own_session)
 	fake_syscall = NULL;
 }
 
+extern const char *fake_name_pool_name;	/* fake_objects.c */
+extern bool fake_snapshot_str_copies;	/* arg_coupling_test.c */
+
+/* The names the kernel gives the per-uid keyrings, of one uid. */
+static const char *const per_uid_names[] = {
+	"_uid.1000", "_uid_ses.1000", "_persistent.1000",
+};
+
+/* find_keyring_by_name() hands a join any keyring of the name whose owner
+ * may search it, the user and user-session keyrings among them, so no
+ * join names a per-uid keyring: not one the sanitiser draws from the name
+ * pool, which still hands it other names, and not one a rewrite leaves,
+ * read where the kernel reads it. */
+static void joins_skip_per_uid_keyrings(void)
+{
+	static const char trinity_name[] = "trinity_pooled";
+	unsigned int i, k, pooled;
+	struct syscallrecord rec;
+
+	fake_get_objhead = fake_no_objhead;
+	for (k = 0; k <= ARRAY_SIZE(per_uid_names); k++) {
+		fake_name_pool_name = k < ARRAY_SIZE(per_uid_names) ?
+				      per_uid_names[k] : trinity_name;
+		for (i = 0, pooled = 0; i < 20000; i++) {
+			const char *name;
+
+			memset(&rec, 0, sizeof(rec));
+			syscall_keyctl.sanitise(&rec);
+			if (rec.a1 != KEYCTL_JOIN_SESSION_KEYRING || rec.a2 == 0)
+				continue;
+			name = (const char *) rec.a2;
+			if (strncmp(name, "_uid", 4) == 0 ||
+			    strncmp(name, "_persistent", 11) == 0)
+				BUG("keyctl: a join drew the name of a per-uid keyring");
+			pooled += strcmp(name, trinity_name) == 0;
+		}
+		if (fake_name_pool_name == trinity_name && pooled == 0)
+			BUG("keyctl: no join drew a name from the pool");
+	}
+	fake_name_pool_name = NULL;
+	fake_get_objhead = NULL;
+
+	fake_snapshot_str_copies = true;
+	for (k = 0; k < ARRAY_SIZE(per_uid_names); k++) {
+		memset(&rec, 0, sizeof(rec));
+		rec.a1 = KEYCTL_JOIN_SESSION_KEYRING;
+		rec.a2 = (unsigned long) per_uid_names[k];
+		if (validate_arg_coupling(&rec, &syscall_keyctl) == 0)
+			BUG("keyctl: a join by the name of a per-uid keyring was passed");
+	}
+	memset(&rec, 0, sizeof(rec));
+	rec.a1 = KEYCTL_JOIN_SESSION_KEYRING;
+	rec.a2 = (unsigned long) trinity_name;
+	if (validate_arg_coupling(&rec, &syscall_keyctl) != 0)
+		BUG("keyctl: a join by a name of trinity's was refused");
+	rec.a2 = 0;
+	if (validate_arg_coupling(&rec, &syscall_keyctl) != 0)
+		BUG("keyctl: an anonymous join was refused");
+#ifdef __x86_64__
+	{
+		/* A compat call's kernel reads the name at the low 32 bits
+		 * of the slot. */
+		char *low = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+				 MAP_PRIVATE | MAP_ANONYMOUS | MAP_32BIT, -1, 0);
+
+		if (low == MAP_FAILED)
+			BUG("keyctl: no low page for a compat join's name");
+		strcpy(low, per_uid_names[0]);
+		memset(&rec, 0, sizeof(rec));
+		rec.do32bit = true;
+		rec.a1 = KEYCTL_JOIN_SESSION_KEYRING;
+		rec.a2 = (1UL << 32) | (unsigned long) low;
+		if (validate_arg_coupling(&rec, &syscall_keyctl) == 0)
+			BUG("keyctl: a compat join by the name of a per-uid keyring was passed");
+		munmap(low, 4096);
+	}
+#endif
+	fake_snapshot_str_copies = false;
+	memset(&rec, 0, sizeof(rec));
+	rec.a1 = KEYCTL_JOIN_SESSION_KEYRING;
+	rec.a2 = (unsigned long) per_uid_names[0];
+	if (validate_arg_coupling(&rec, &syscall_keyctl) != 0)
+		BUG("keyctl: a join whose name cannot be read was refused");
+}
+
 /* What the join stand-in answers, a serial or -errno, and what it was
  * asked. */
 static long join_answer;
@@ -509,6 +595,7 @@ void keyctl_self_check(void)
 	destructive_slots_skip_shared_keyrings(true, false);
 	rewrites_kept_off_shared_keyrings();
 	shared_keyring_serials_refused(false);
+	joins_skip_per_uid_keyrings();
 	add_key_expires_keys_on_user_keyrings();
 	/* Last: the process keeps the session keyring it joins. */
 	session_keyring_named_once_own();
