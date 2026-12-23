@@ -67,11 +67,13 @@ _Static_assert(REEXEC_PENDING_PICK_HIST_NR == MAX_REEXEC_PENDING,
  * carried through to the inner_new_cmp > 0 success block so the
  * per-pending-index success counter (kcov_shm->reexec_pending_hist.reexec_pending_pick_success[])
  * can be bumped at the chosen index without retaining the index in
- * per-child scratch.
+ * per-child scratch.  plateau_burst says whether the drain runs in a
+ * plateau burst, the only drains the burst-drain arms count.
  */
 static bool redqueen_reexec_step(struct childdata *child,
 				 const struct reexec_pending *p,
-				 unsigned int pending_idx);
+				 unsigned int pending_idx,
+				 bool plateau_burst);
 
 /*
  * Return-class buckets used by classify_strategy_return_class() and the
@@ -481,9 +483,9 @@ static void redqueen_reexec_tail(struct childdata *child,
 			 * keeps draining to MAX_REEXEC_PENDING with
 			 * no early break so the two arms measure
 			 * "surgical top-K drain during plateau" vs
-			 * "greedy drain-all during plateau" on
-			 * distinct-edge lift per attempt (see the
-			 * per-arm counter block below the drain). */
+			 * "greedy drain-all during plateau" on new
+			 * comparison operands per attempt (see
+			 * redqueen_reexec_account()). */
 			unsigned int count = child->reexec_pending_count;
 			unsigned int i;
 			bool burst_drain_arm =
@@ -501,7 +503,8 @@ static void redqueen_reexec_tail(struct childdata *child,
 					child->reexec_pending[i];
 				bool fired;
 
-				fired = redqueen_reexec_step(child, &p, i);
+				fired = redqueen_reexec_step(child, &p, i,
+							     plateau_burst);
 				if (burst_drain_arm && !fired)
 					break;
 			}
@@ -1126,41 +1129,31 @@ static struct syscallentry *redqueen_reexec_gate(struct childdata *child,
 }
 
 /*
- * Count a re-exec attempt, and the distinct edges it opened, against its
- * plateau_burst arm; one that turned up new comparison operands also
- * counts as a win, by operands, arm, pinned slot and pending entry.
+ * Count a re-exec attempt that turned up new comparison operands as a
+ * win, by operands, pinned slot and pending entry.  A plateau burst's
+ * attempts, and their operands, also count against the child's
+ * burst-drain arm: only a burst drains differently per arm.
  */
 static void redqueen_reexec_account(struct childdata *child,
 				    const struct reexec_pending *p,
 				    unsigned int pending_idx,
 				    unsigned long inner_new_cmp,
-				    unsigned long inner_new_edges)
+				    bool plateau_burst)
 {
-	if (kcov_shm != NULL) {
-		unsigned int arm = child->burst_drain_arm_b ? 1U : 0U;
+	unsigned int arm = child->burst_drain_arm_b ? 1U : 0U;
 
+	if (kcov_shm != NULL && plateau_burst) {
 		/* Per-arm attempt denominator for the plateau_burst
 		 * A/B measure.  Bumped on every attempt regardless of
 		 * inner_new_cmp so the per-arm ratio
-		 *   reexec_new_edges_by_arm[arm] /
+		 *   reexec_new_cmps_by_arm[arm] /
 		 *   reexec_attempts_by_arm[arm]
 		 * has a clean denominator on both cohorts. */
 		__atomic_fetch_add(&kcov_shm->reexec_arms.reexec_attempts_by_arm[arm],
 				   1UL, __ATOMIC_RELAXED);
-
-		/* Per-arm distinct-edge lift for the plateau_burst
-		 * A/B measure.  Bumped unconditionally by the inner
-		 * transition-edge delta (0 attempts contribute 0 --
-		 * cheaper than a branch that skips the add). */
-		__atomic_fetch_add(&kcov_shm->reexec_arms.reexec_new_edges_by_arm[arm],
-				   inner_new_edges, __ATOMIC_RELAXED);
-		__atomic_fetch_add(&kcov_shm->reexec_arms.reexec_new_edges_total,
-				   inner_new_edges, __ATOMIC_RELAXED);
 	}
 
 	if (kcov_shm != NULL && inner_new_cmp > 0) {
-		unsigned int arm = child->burst_drain_arm_b ? 1U : 0U;
-
 		/* Discrete count of attempts that produced novelty
 		 * (PHASE 0 measurement).  Sibling of reexec_attempts
 		 * (the denominator) and reexec_new_cmps_total (the
@@ -1171,12 +1164,12 @@ static void redqueen_reexec_account(struct childdata *child,
 				   1UL, __ATOMIC_RELAXED);
 		__atomic_fetch_add(&kcov_shm->reexec_flat.reexec_new_cmps_total,
 				   inner_new_cmp, __ATOMIC_RELAXED);
-		/* Per-arm CMP-novelty lift for the plateau_burst A/B
-		 * measure: sibling of reexec_new_edges_by_arm above so
-		 * a run can compare arm ratios on either the edge-lift
-		 * (primary) or the CMP-novelty (secondary) axis. */
-		__atomic_fetch_add(&kcov_shm->reexec_arms.reexec_new_cmps_by_arm[arm],
-				   inner_new_cmp, __ATOMIC_RELAXED);
+		/* Per-arm CMP-novelty lift, the plateau_burst A/B
+		 * measure's metric: a CMP-mode re-exec collects no PC
+		 * edges, so new operands are the lift it can show. */
+		if (plateau_burst)
+			__atomic_fetch_add(&kcov_shm->reexec_arms.reexec_new_cmps_by_arm[arm],
+					   inner_new_cmp, __ATOMIC_RELAXED);
 		/* per-slot success counter.  Pair
 		 * with reexec_attribution_slot_hist (the per-slot
 		 * attempt-attribution histogram) to read per-slot
@@ -1231,7 +1224,8 @@ static void redqueen_reexec_account(struct childdata *child,
  */
 static bool redqueen_reexec_step(struct childdata *child,
 				 const struct reexec_pending *p,
-				 unsigned int pending_idx)
+				 unsigned int pending_idx,
+				 bool plateau_burst)
 {
 	struct syscallrecord *rec = &child->syscall;
 	struct syscallentry *entry;
@@ -1327,7 +1321,6 @@ static bool redqueen_reexec_step(struct childdata *child,
 
 	{
 		unsigned long inner_new_cmp = 0;
-		unsigned long inner_new_edges = 0;
 
 		/* The re-exec's lift signal is the inner dispatch's per-call
 		 * bloom-novel CMP count -- the authoritative value
@@ -1337,19 +1330,11 @@ static bool redqueen_reexec_step(struct childdata *child,
 		 * loads race other CMP children's increments (over-attributing
 		 * their records to this re-exec) and count raw duplicate
 		 * records (not just novel ones), the same bug class avoided
-		 * for PC edges via kcov_collect()'s new_edge_count out-param.
-		 *
-		 * The 5th param (inner_new_edges) reports the inner call's
-		 * pcres.transition_edges_real_local; distinct transition-edge
-		 * lift is the go/no-go metric for the plateau_burst measure
-		 * arm because a fresh CMP record that opens no new distinct
-		 * edge is invisible to the 85k distinct-PC-edge wall the
-		 * intensification is meant to break. */
-		ok = dispatch_step(child, entry, NULL, &inner_new_cmp,
-				   &inner_new_edges);
+		 * for PC edges via kcov_collect()'s new_edge_count out-param. */
+		ok = dispatch_step(child, entry, NULL, &inner_new_cmp, NULL);
 
 		redqueen_reexec_account(child, p, pending_idx, inner_new_cmp,
-					inner_new_edges);
+					plateau_burst);
 	}
 
 	/* Restore the dispatched-call state so downstream readers (the

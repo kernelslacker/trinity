@@ -205,26 +205,23 @@ zero.
 
 RedQueen plateau_burst per-call drain-cap A/B measure arm counters.
 
-The go/no-go metric for the `burst_drain_arm_b` measure lives in the
-**distinct-edge lift domain**, not the CMP-record domain: the 85k
-distinct-PC-edge wall is what the plateau intensification is meant to
-break, but `reexec_new_cmps_total` counts bloom-novel CMP records and
-a fresh CMP that opens no new distinct edge is invisible to that
-wall.  `reexec_new_edges_total` accumulates the `new_transition_out`
-out-param of `dispatch_step()` (`pcres.transition_edges_real_local`
-in `random_syscall/dispatch-step.c`) after every re-exec dispatch in
-`redqueen_reexec_step()`, whether or not the inner call found a novel
-CMP record, so a run can be scored on transition-distinct-edge lift
-instead of CMP-record lift.
+The metric for the `burst_drain_arm_b` measure is new comparison
+operands per attempt.  Re-exec only runs in CMP-mode children, which
+never enable the PC fd, so a re-exec has no edge lift to show: the
+inner `dispatch_step()` collects CMP records, and the bloom-novel
+`KCOV_CMP_CONST` count `kcov_collect_cmp()` returns is the lift.
 
-The `_by_arm[2]` triplet partitions each numerator by the child's
-`burst_drain_arm_b` stamp (arm A = index 0, arm B = index 1), bumped
-from `redqueen_reexec_step()` right after the inner `dispatch_step()`
-returns: attempts and edge lift on every attempt, CMP lift only when
-the inner call found a novel record.  `reexec_attempts_by_arm`
-supplies the per-arm denominator; a per-arm distinct-edge ratio is then
+Both arrays are indexed by the child's `burst_drain_arm_b` stamp
+(arm A = index 0, arm B = index 1) and bumped from
+`redqueen_reexec_step()` right after the inner `dispatch_step()`
+returns, and only for the re-execs of a plateau burst
+(`CMP_RISING_PC_FLAT`): outside a burst both arms drain alike, and
+counting those attempts would only dilute the comparison.
+`reexec_attempts_by_arm` counts every burst attempt and supplies the
+denominator; `reexec_new_cmps_by_arm` sums the operands, so the
+per-arm ratio is
 
-    reexec_new_edges_by_arm[B] / reexec_attempts_by_arm[B]
+    reexec_new_cmps_by_arm[B] / reexec_attempts_by_arm[B]
 
 versus the same ratio for arm A -- the shadow success criterion is
 arm-B >= arm-A.

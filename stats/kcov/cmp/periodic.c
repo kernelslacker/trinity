@@ -23,26 +23,22 @@
 static void kcov_cmp_render_reexec_burst_drain_cohort(const unsigned long delta_reexec_attempts_by_arm[2],
 						      const unsigned long cur_reexec_attempts_by_arm[2],
 						      const unsigned long delta_reexec_new_cmps_by_arm[2],
-						      const unsigned long cur_reexec_new_cmps_by_arm[2],
-						      const unsigned long delta_reexec_new_edges_by_arm[2],
-						      const unsigned long cur_reexec_new_edges_by_arm[2])
+						      const unsigned long cur_reexec_new_cmps_by_arm[2])
 {
 	/* Plateau-burst per-call drain-cap A/B cohort split.  Renders
 	 * arm-A (control, drain-all baseline) and arm-B (measure,
 	 * capped at REDQUEEN_REEXEC_BURST_DRAIN during plateau) side-
 	 * by-side so the shadow success criterion
-	 *   (edges/attempt B) >= (edges/attempt A)
-	 * can be read directly off the periodic dump.  Attempts are
-	 * the denominator across both novelty axes; the block only
-	 * fires when at least one arm bumped an attempt this window
-	 * to keep the render quiet under CMP-off / non-plateau runs. */
+	 *   (cmps/attempt B) >= (cmps/attempt A)
+	 * can be read directly off the periodic dump.  Only plateau-
+	 * burst re-execs are counted, so the block only fires when at
+	 * least one arm bumped this window and stays quiet under
+	 * CMP-off / non-plateau runs. */
 	if (delta_reexec_attempts_by_arm[0] |
 	    delta_reexec_attempts_by_arm[1] |
 	    delta_reexec_new_cmps_by_arm[0] |
-	    delta_reexec_new_cmps_by_arm[1] |
-	    delta_reexec_new_edges_by_arm[0] |
-	    delta_reexec_new_edges_by_arm[1]) {
-		stats_log_write("  reexec burst_drain_arm cohort (A=drain-all, B=drain<=%u during plateau):\n",
+	    delta_reexec_new_cmps_by_arm[1]) {
+		stats_log_write("  reexec burst_drain_arm cohort, plateau bursts (A=drain-all, B=drain<=%u):\n",
 				REDQUEEN_REEXEC_BURST_DRAIN);
 		stats_log_write("    %-20s A +%lu (total %lu)   B +%lu (total %lu)\n",
 				"attempts_by_arm",
@@ -56,12 +52,6 @@ static void kcov_cmp_render_reexec_burst_drain_cohort(const unsigned long delta_
 				cur_reexec_new_cmps_by_arm[0],
 				delta_reexec_new_cmps_by_arm[1],
 				cur_reexec_new_cmps_by_arm[1]);
-		stats_log_write("    %-20s A +%lu (total %lu)   B +%lu (total %lu)\n",
-				"new_edges_by_arm",
-				delta_reexec_new_edges_by_arm[0],
-				cur_reexec_new_edges_by_arm[0],
-				delta_reexec_new_edges_by_arm[1],
-				cur_reexec_new_edges_by_arm[1]);
 	}
 }
 
@@ -161,10 +151,9 @@ struct cmp_window {
 	unsigned long reexec_attempts, reexec_attempts_with_new_cmp;
 	unsigned long reexec_attribution_found, reexec_attribution_ambiguous;
 	unsigned long reexec_attribution_width_match;
-	unsigned long reexec_new_cmps_total, reexec_new_edges_total;
+	unsigned long reexec_new_cmps_total;
 	unsigned long reexec_attempts_by_arm[2];
 	unsigned long reexec_new_cmps_by_arm[2];
-	unsigned long reexec_new_edges_by_arm[2];
 	unsigned long reexec_skipped_destructive, reexec_skipped_validate_silent;
 	unsigned long reexec_window_cap_hit, reexec_pending_dropped;
 	unsigned long reexec_gate_skip_in_reexec, reexec_gate_skip_disabled;
@@ -264,7 +253,6 @@ static const struct rate_row reexec_rows[] = {
 	{ "reexec_attribution_ambiguous", offsetof(struct cmp_window, reexec_attribution_ambiguous) },
 	{ "reexec_attribution_width_match", offsetof(struct cmp_window, reexec_attribution_width_match) },
 	{ "reexec_new_cmps_total", offsetof(struct cmp_window, reexec_new_cmps_total) },
-	{ "reexec_new_edges_total", offsetof(struct cmp_window, reexec_new_edges_total) },
 };
 
 static const struct rate_row reexec_drop_rows[] = {
@@ -318,13 +306,10 @@ static void cmp_window_snapshot(struct cmp_window *cur, struct cmp_levels *lvl)
 	cur->reexec_attribution_ambiguous   = __atomic_load_n(&kcov_shm->reexec_flat.reexec_attribution_ambiguous,   __ATOMIC_RELAXED);
 	cur->reexec_attribution_width_match = __atomic_load_n(&kcov_shm->reexec_flat.reexec_attribution_width_match, __ATOMIC_RELAXED);
 	cur->reexec_new_cmps_total          = __atomic_load_n(&kcov_shm->reexec_flat.reexec_new_cmps_total,          __ATOMIC_RELAXED);
-	cur->reexec_new_edges_total         = __atomic_load_n(&kcov_shm->reexec_arms.reexec_new_edges_total,         __ATOMIC_RELAXED);
 	cur->reexec_attempts_by_arm[0]      = __atomic_load_n(&kcov_shm->reexec_arms.reexec_attempts_by_arm[0],      __ATOMIC_RELAXED);
 	cur->reexec_attempts_by_arm[1]      = __atomic_load_n(&kcov_shm->reexec_arms.reexec_attempts_by_arm[1],      __ATOMIC_RELAXED);
 	cur->reexec_new_cmps_by_arm[0]      = __atomic_load_n(&kcov_shm->reexec_arms.reexec_new_cmps_by_arm[0],      __ATOMIC_RELAXED);
 	cur->reexec_new_cmps_by_arm[1]      = __atomic_load_n(&kcov_shm->reexec_arms.reexec_new_cmps_by_arm[1],      __ATOMIC_RELAXED);
-	cur->reexec_new_edges_by_arm[0]     = __atomic_load_n(&kcov_shm->reexec_arms.reexec_new_edges_by_arm[0],     __ATOMIC_RELAXED);
-	cur->reexec_new_edges_by_arm[1]     = __atomic_load_n(&kcov_shm->reexec_arms.reexec_new_edges_by_arm[1],     __ATOMIC_RELAXED);
 	cur->reexec_skipped_destructive     = __atomic_load_n(&kcov_shm->reexec_flat.reexec_skipped_destructive,     __ATOMIC_RELAXED);
 	cur->reexec_skipped_validate_silent = __atomic_load_n(&kcov_shm->reexec_flat.reexec_skipped_validate_silent, __ATOMIC_RELAXED);
 	cur->reexec_window_cap_hit          = __atomic_load_n(&kcov_shm->reexec_flat.reexec_window_cap_hit,          __ATOMIC_RELAXED);
@@ -469,9 +454,7 @@ static void kcov_cmp_render_window_deltas(long elapsed,
 	kcov_cmp_render_reexec_burst_drain_cohort(delta.reexec_attempts_by_arm,
 						  cur.reexec_attempts_by_arm,
 						  delta.reexec_new_cmps_by_arm,
-						  cur.reexec_new_cmps_by_arm,
-						  delta.reexec_new_edges_by_arm,
-						  cur.reexec_new_edges_by_arm);
+						  cur.reexec_new_cmps_by_arm);
 	emit_rate_rows(elapsed, &cur, &delta, reexec_drop_rows, ARRAY_SIZE(reexec_drop_rows));
 	kcov_cmp_render_reexec_skip_reason_breakdown(elapsed,
 						     delta.reexec_gate_skip_in_reexec, cur.reexec_gate_skip_in_reexec,

@@ -1990,6 +1990,14 @@ PARENT_SRCS	+= $(TOP)/kcov/enable.c $(TOP)/kcov/collect.c
 FAKE_SRCS	+= kcov_enable_test.c
 LDFLAGS		+= -Wl,--wrap=kcov_note_extrafork
 
+# redqueen_arm_test.c runs the real dispatch_step() through
+# __real_dispatch_step(), and with it the RedQueen re-exec tail, faking
+# the CMP collect and the logging and attribution steps it reaches.
+FAKE_SRCS	+= redqueen_arm_test.c
+# The step ends in maybe_rotate_strategy(), whose file is in the link for
+# reset_epoch_state(), so the test wraps it.
+LDFLAGS		+= -Wl,--wrap=maybe_rotate_strategy
+
 # main/reap-watchdog.c brings check_children_progressing(), whose eviction
 # of a stuck call's fds watchdog_evict_test.c holds to the arguments
 # __do_syscall() stamped as inherited from the pool; dup_pool_test.c's

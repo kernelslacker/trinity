@@ -87,8 +87,8 @@ struct reexec_pending {
  * control arm (burst_drain_arm_b == false) is unaffected and continues to
  * drain up to MAX_REEXEC_PENDING per the greedy drain-all baseline.
  * K=4 is half the producer-side buffer cap: the measurement asks whether
- * a surgical top-K drain converts to more distinct-edge lift per attempt
- * than the greedy drain during the exact plateau where the greedy drain
- * has the most fuel to burn.
+ * a surgical top-K drain turns up more new comparison operands per
+ * attempt than the greedy drain during the exact plateau where the
+ * greedy drain has the most fuel to burn.
  */
 #define REDQUEEN_REEXEC_BURST_DRAIN	4U

@@ -557,7 +557,7 @@ struct childdata {
 	 * breaks on a helper FAIL (per-window ceiling hit).  Arm A (false)
 	 * leaves the greedy drain-all baseline untouched so
 	 * the two arms measure "surgical top-K drain during plateau" vs
-	 * "greedy drain-all during plateau" on distinct-edge lift per
+	 * "greedy drain-all during plateau" on new comparison operands per
 	 * attempt.  Independent of redqueen_enabled (an arm-B child with
 	 * redqueen_enabled == false still bumps its cohort denominators but
 	 * no burst fires because the outer redqueen_enabled gate short-
