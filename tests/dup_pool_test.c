@@ -1181,9 +1181,6 @@ static void getfd_pools_nothing_it_should_not(void)
 #define CR_EXCEPT		(1U << 3)
 #define CR_CLOEXEC_ONLY		(1U << 4)
 
-/* How far past the first number of a span close_range reports. */
-#define REPORT_CAP		1024
-
 /* The snapshot syscalls/fs/close_range.c installs and its post handler
  * reads back.  A drift in either makes the handler skip the call, which
  * the cases below report as a retire that did not happen. */
@@ -1363,6 +1360,21 @@ static void close_range_retires_the_range(void)
 		      retires == 0);
 	}
 
+	/* A span the protected-fd guard cut to just below 60000, from a
+	 * close_range(lo, ~0U), closed every number in it: the report, which
+	 * evicts the child's fd-hash and live-fd ring entries, covers it
+	 * whole, and so does one that runs on to the largest fd number. */
+	reset();
+	run_close_range(500, 59999, 0, 0);
+	check("a wide closed span was not reported whole", "close_range",
+	      range_closes == 1 && closed_lo[0] == 500 &&
+	      closed_hi[0] == 59999);
+	reset();
+	run_close_range(500, UINT_MAX, 0, 0);
+	check("a span to ~0U was not reported up to INT_MAX", "close_range",
+	      range_closes == 1 && closed_lo[0] == 500 &&
+	      closed_hi[0] == INT_MAX);
+
 	/* The kernel's zero is the whole answer for a plain close: a pooled
 	 * number the test never closed goes all the same. */
 	live = open("/dev/null", O_RDONLY);
@@ -1378,8 +1390,9 @@ static void close_range_retires_the_range(void)
 
 /* EXCEPT closes everything outside [lo, hi]: those numbers are what gets
  * retired and what gets reported, as the span below lo and the span above
- * hi, each capped like any other report.  A span no fd can be in is not
- * reported, and an object inside [lo, hi] is not the call's to retire. */
+ * hi, whole up to INT_MAX, as far as an fd's number goes.  A span no fd can
+ * be in is not reported, and an object inside [lo, hi] is not the call's to
+ * retire. */
 static void close_range_except_retires_the_complement(void)
 {
 	static const int numbers[] = {
@@ -1392,17 +1405,17 @@ static void close_range_except_retires_the_complement(void)
 		int span_lo[2], span_hi[2];
 	} cases[] = {
 		{ "EXCEPT [90020, 90030]", 90020, 90030, CR_EXCEPT, 2,
-		  { 0, 90031 }, { REPORT_CAP, 90031 + REPORT_CAP } },
+		  { 0, 90031 }, { 90019, INT_MAX } },
 		{ "EXCEPT|UNSHARE [90020, 90030]", 90020, 90030,
 		  CR_EXCEPT | CR_UNSHARE, 2,
-		  { 0, 90031 }, { REPORT_CAP, 90031 + REPORT_CAP } },
+		  { 0, 90031 }, { 90019, INT_MAX } },
 		{ "EXCEPT [0, 90030]", 0, 90030, CR_EXCEPT, 1,
-		  { 90031 }, { 90031 + REPORT_CAP } },
+		  { 90031 }, { INT_MAX } },
 		{ "EXCEPT [90020, ~0U]", 90020, UINT_MAX, CR_EXCEPT, 1,
-		  { 0 }, { REPORT_CAP } },
+		  { 0 }, { 90019 } },
 		{ "EXCEPT [0, ~0U]", 0, UINT_MAX, CR_EXCEPT, 0 },
 		{ "EXCEPT [1 << 31, ~0U]", 1U << 31, UINT_MAX, CR_EXCEPT, 1,
-		  { 0 }, { REPORT_CAP } },
+		  { 0 }, { INT_MAX } },
 		{ "EXCEPT [10, (1 << 31) + 5]", 10, (1U << 31) + 5, CR_EXCEPT,
 		  1, { 0 }, { 9 } },
 		{ "EXCEPT [10, INT_MAX - 100]", 10, INT_MAX - 100, CR_EXCEPT,

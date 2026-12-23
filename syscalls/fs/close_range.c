@@ -60,10 +60,8 @@ static unsigned long close_range_flags[] = {
  *      range, so the post handler reports a close of fds the kernel
  *      never touched -- this child's fd snapshots then lose live fds.
  *   2. A sibling makes max_fd < fd between syscall return and post
- *      entry.  The unsigned `max_fd - fd > 1024` comparison underflows
- *      to a huge value, the clamp kicks in setting max_fd = fd + 1024,
- *      and the post reports a close of 1025 fds that were never in the
- *      original syscall's range.
+ *      entry, and the post reports a close of fds that were never in
+ *      the original syscall's range.
  *
  * The scribble-class here is the same one many recent post handlers
  * have been hardened against; treat it the same way.
@@ -417,9 +415,9 @@ static void close_span(unsigned int lo, unsigned int hi, unsigned int flags)
 	/*
 	 * Trinity routinely fuzzes this syscall with negative values.
 	 * The bounds are unsigned bit patterns, so a well-formed range of
-	 * negatives (hi just above lo as signed ints) glides through the
-	 * 1024-fd clamp below and ends up enqueueing a CLOSE_RANGE whose
-	 * lower end casts back to a negative fd.  The parent ring rejects
+	 * negatives (hi just above lo as signed ints) would end up
+	 * enqueueing a CLOSE_RANGE whose lower end casts back to a
+	 * negative fd.  The parent ring rejects
 	 * it via fd_event_payload_valid(), but each rejection is logged, so
 	 * a stream of such calls spams corrupt-event messages.  Bail --
 	 * the parent has nothing to do with negative fds anyway.
@@ -434,25 +432,22 @@ static void close_span(unsigned int lo, unsigned int hi, unsigned int flags)
 		return;
 	}
 
-	/*
-	 * A local object under a closed number names a file that is gone.
-	 * The span is not capped like the report below: the pool is what
-	 * gets walked, and hi can be as large as ~0U.
-	 */
+	/* A local object under a closed number names a file that is gone;
+	 * the pool is what gets walked, and hi can be as large as ~0U. */
 	remove_local_objects_in_range(lo, hi, NULL);
 
-	/* Sanity: cap the reported span at 1025 fds */
-	if (hi - lo > 1024)
-		hi = lo + 1024;
+	/* The fd-hash and live-fd ring removals take ints, and no fd
+	 * number runs past INT_MAX. */
 	if (hi > INT_MAX)
 		hi = INT_MAX;
 
 	child = this_child();
 
-	/* Publish one CLOSE_RANGE event and drop this child's local
-	 * snapshots for the whole range in one shot.  Single pass over
-	 * fd_hash[] and the 16-slot live-fd ring instead of per-fd
-	 * walks. */
+	/* Publish one CLOSE_RANGE event, which the parent only counts, and
+	 * drop this child's local snapshots for the whole range in one
+	 * shot: a single pass over fd_hash[] and the 16-slot live-fd ring,
+	 * whatever the width of the range, so a stale entry above a cut
+	 * cannot hand out a closed number later. */
 	if (child != NULL)
 		notify_child_fd_closed_range(child, (int) lo, (int) hi);
 }
@@ -503,13 +498,11 @@ static void post_close_range(struct syscallrecord *rec)
 		goto out_free;
 
 	/*
-	 * Guard the unsigned subtraction in close_span().  A snapshot with
-	 * max_fd < fd is either a kernel that accepted an inverted range
-	 * (it should not) or a snapshot whose inner fields were
-	 * wholesale-stomped after the magic check; either way, skip the
-	 * close report rather than underflow `max_fd - fd` into a huge
-	 * value that the 1024 clamp then turns into a 1025-fd span
-	 * starting at a fd the original syscall never touched.
+	 * A snapshot with max_fd < fd is either a kernel that accepted an
+	 * inverted range (it should not) or a snapshot whose inner fields
+	 * were wholesale-stomped after the magic check; either way, skip
+	 * the close report rather than report a span the original syscall
+	 * never touched.
 	 */
 	if (max_fd < fd)
 		goto out_free;
