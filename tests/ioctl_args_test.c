@@ -34,6 +34,7 @@
 #include <linux/hidraw.h>
 #include <linux/input.h>
 #include <linux/joystick.h>
+#include <linux/perf_event.h>
 #include <linux/rtc.h>
 #include <linux/uinput.h>
 
@@ -897,6 +898,152 @@ static void hidraw_rdesc_gets_a_bounded_length(void)
 }
 
 /*
+ * _perf_ioctl() reads the arg of PERF_EVENT_IOC_SET_OUTPUT as an fd, -1 for
+ * none, and answers -EBADF to any number that is not a perf event; takes
+ * PERF_EVENT_IOC_PAUSE_OUTPUT as !!arg, so a pointer pauses and never
+ * resumes; reads a perf_event_attr from MODIFY_ATTRIBUTES, which
+ * perf_event_modify_attr() takes only of a breakpoint event of the same type
+ * and hw_breakpoint_parse() only with a length of 1, 2, 4 or 8, an address
+ * aligned to it and an execute breakpoint as long as a long; reads a string
+ * from SET_FILTER; and answers QUERY_BPF -EPERM before the copy unless the
+ * caller has CAP_PERFMON, which no child does, so what matters there is the
+ * struct perf_event_query_bpf.
+ */
+extern int fake_typed_fd;	/* ioctl_sanitise_test.c */
+
+#define PERF_POOLED_FD	77
+
+static unsigned long perf_arg(const struct ioctl_group *grp,
+			      unsigned long request)
+{
+	static struct syscallrecord rec;
+
+	memset(&rec, 0, sizeof(rec));
+	fake_ioctl_request = request;
+	grp->sanitise(grp, &rec);
+	return rec.a3;
+}
+
+static void perf_set_output_and_pause(const struct ioctl_group *grp)
+{
+	unsigned int i, none = 0, pooled = 0, paused = 0, resumed = 0;
+
+	fake_typed_fd = PERF_POOLED_FD;
+	for (i = 0; i < ROUNDS; i++) {
+		unsigned long arg = perf_arg(grp, PERF_EVENT_IOC_SET_OUTPUT);
+
+		if (arg == (unsigned long) -1L)
+			none++;
+		else if (arg == PERF_POOLED_FD)
+			pooled++;
+		else
+			BUG("ioctl args: a perf set-output arg is neither -1 nor a pooled perf fd");
+	}
+	if (none < ROUNDS * 9 / 100 || none > ROUNDS * 16 / 100)
+		BUG("ioctl args: perf set-output is not -1 one call in eight");
+	if (pooled == 0)
+		BUG("ioctl args: perf set-output never names another event");
+	fake_typed_fd = -1;
+
+	for (i = 0; i < ROUNDS; i++) {
+		unsigned long arg = perf_arg(grp, PERF_EVENT_IOC_PAUSE_OUTPUT);
+
+		if (arg == 0)
+			resumed++;
+		else if (arg == 1)
+			paused++;
+		else
+			BUG("ioctl args: a perf pause-output arg is not 0 or 1");
+	}
+	if (paused == 0 || resumed == 0)
+		BUG("ioctl args: perf pause-output never pauses, or never resumes");
+}
+
+static void perf_modify_attributes(const struct ioctl_group *grp)
+{
+	unsigned int i, types = 0;
+
+	for (i = 0; i < ROUNDS; i++) {
+		unsigned long arg = perf_arg(grp, PERF_EVENT_IOC_MODIFY_ATTRIBUTES);
+		const struct perf_event_attr *a = (const void *) arg;
+		struct perf_event_attr want;
+
+		if (!range_in_writable_pool(arg, sizeof(*a)))
+			BUG("ioctl args: perf modify-attributes got no struct");
+		memset(&want, 0, sizeof(want));
+		want.size = sizeof(want);
+		want.type = PERF_TYPE_BREAKPOINT;
+		want.bp_type = a->bp_type;
+		want.bp_len = a->bp_len;
+		want.bp_addr = a->bp_addr;
+		if (memcmp(a, &want, sizeof(want)) != 0)
+			BUG("ioctl args: perf modify-attributes is more than a sized breakpoint attr");
+		if (a->bp_type < 1 || a->bp_type > 4 ||
+		    (a->bp_len != 1 && a->bp_len != 2 && a->bp_len != 4 &&
+		     a->bp_len != 8) ||
+		    a->bp_addr == 0 || a->bp_addr % a->bp_len != 0 ||
+		    (a->bp_type == 4 && a->bp_len != sizeof(long)))
+			BUG("ioctl args: a breakpoint hw_breakpoint_parse() refuses");
+		types |= 1U << a->bp_type;
+	}
+	if (types != (2U | 4U | 8U | 16U))
+		BUG("ioctl args: perf modify-attributes does not reach every breakpoint type");
+}
+
+static void perf_filter_and_query(const struct ioctl_group *grp)
+{
+	unsigned int i, known = 0, ids_seen = 0, ids_max = 0;
+
+	for (i = 0; i < ROUNDS; i++) {
+		unsigned long arg = perf_arg(grp, PERF_EVENT_IOC_SET_FILTER);
+		const char *f = (const char *) arg;
+
+		if (!range_in_writable_pool(arg, page_size))
+			BUG("ioctl args: a perf filter is not a page of our own");
+		if (strncmp(f, "common_pid", 10) == 0 ||
+		    strncmp(f, "filter 0x", 9) == 0 ||
+		    strncmp(f, "start 0x", 8) == 0 ||
+		    strncmp(f, "stop 0x", 7) == 0) {
+			/* A short string with its NUL, not one that runs on
+			 * into what the page held before. */
+			if (memchr(f, '\0', 64) == NULL)
+				BUG("ioctl args: a perf filter is not a short NUL-terminated string");
+			known++;
+		}
+	}
+	/* Seven calls in eight; the random page is never one of them. */
+	if (known < ROUNDS * 84 / 100 || known > ROUNDS * 91 / 100)
+		BUG("ioctl args: perf filters are not seven in eight valid ones");
+
+	for (i = 0; i < ROUNDS; i++) {
+		unsigned long arg = perf_arg(grp, PERF_EVENT_IOC_QUERY_BPF);
+		const struct perf_event_query_bpf *q = (const void *) arg;
+
+		if (!range_in_writable_pool(arg, sizeof(*q)))
+			BUG("ioctl args: perf query-bpf got no struct");
+		if (q->ids_len > 16 || q->prog_cnt != 0)
+			BUG("ioctl args: a perf query-bpf struct asks for more than 16 ids, or starts with a count");
+		ids_seen |= 1U << q->ids_len;
+		if (q->ids_len > ids_max)
+			ids_max = q->ids_len;
+	}
+	if (ids_max != 16 || __builtin_popcount(ids_seen) < 8)
+		BUG("ioctl args: perf query-bpf does not ask for a range of ids");
+}
+
+static void perf_requests_take_what_the_kernel_reads(void)
+{
+	const struct ioctl_group *grp = group_listing(PERF_EVENT_IOC_SET_OUTPUT);
+
+	if (grp == NULL)
+		BUG("ioctl args: the perf_event group is not linked");
+
+	perf_set_output_and_pause(grp);
+	perf_modify_attributes(grp);
+	perf_filter_and_query(grp);
+}
+
+/*
  * The kernel arms a uffd once, with the first UFFDIO_API that succeeds,
  * and nothing reads these fds: one armed without UFFD_FEATURE_SIGBUS
  * leaves a later fault on a range it registered asleep in
@@ -1335,6 +1482,7 @@ void ioctl_args_self_check(void)
 	evdev_requests_take_a_value();
 	hidraw_revoke_takes_a_value();
 	hidraw_rdesc_gets_a_bounded_length();
+	perf_requests_take_what_the_kernel_reads();
 	userfaultfd_api_always_asks_sigbus();
 	socket_bridge_requests_name_one_bridge();
 	socket_tunnel_requests_name_their_device();

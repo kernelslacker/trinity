@@ -458,11 +458,12 @@ static void fd_held_to_the_one_drawn(void)
  * The group-first draw.  The class group claims the one fd in
  * class_claims, publishes RET_FD like the groups that return an fd, and
  * records the a1 its sanitiser ran with.  get_typed_fd() answers
- * typed_fd whatever the class, as it does when the pool is empty and it
+ * fake_typed_fd whatever the class, as it does when the pool is empty and it
  * falls back to an fd of any kind.
  */
 static bool class_registered;
-static int typed_fd = -1;
+/* Exported: ioctl_args_test.c sets what the pick of a pooled fd answers. */
+int fake_typed_fd = -1;
 static int class_claims = -1;
 static enum argtype class_asked;
 static unsigned int class_runs;
@@ -501,7 +502,7 @@ int __wrap_get_typed_fd(enum argtype type);
 int __wrap_get_typed_fd(enum argtype type)
 {
 	class_asked = type;
-	return typed_fd;
+	return fake_typed_fd;
 }
 
 /* The a1 the generator left, and what a call that does not take the
@@ -542,8 +543,8 @@ static unsigned long run_first_picks(unsigned long *random)
 			BUG("ioctl group first: one call counted twice");
 		if (class_runs != runs + 1)
 			BUG("ioctl group first: the drawn group did not run");
-		if (class_a1 != (unsigned long) typed_fd ||
-		    rec.a1 != (unsigned long) typed_fd)
+		if (class_a1 != (unsigned long) fake_typed_fd ||
+		    rec.a1 != (unsigned long) fake_typed_fd)
 			BUG("ioctl group first: the class fd did not reach a1 before the group ran");
 		if (rec.rettype != RET_FD)
 			BUG("ioctl group first: a group drawn with its fd lost its RET_FD");
@@ -568,7 +569,7 @@ static void group_first_pick(void)
 
 	/* A claimed fd of the class: the pick runs at its rate, asks for the
 	 * group's class, and the random draw keeps its own. */
-	typed_fd = fd;
+	fake_typed_fd = fd;
 	class_claims = fd;
 	class_asked = ARG_UNDEFINED;
 	first = run_first_picks(&random);
@@ -586,25 +587,25 @@ static void group_first_pick(void)
 	}
 
 	/* No fd of the class: the lookup returns -1. */
-	typed_fd = -1;
+	fake_typed_fd = -1;
 	if (run_first_picks(&random) != 0)
 		BUG("ioctl group first: picked a group with no fd of its class");
 
 	/* An fd the group does not claim, as when the class pool is empty
 	 * and the lookup hands back any fd. */
-	typed_fd = fd;
+	fake_typed_fd = fd;
 	class_claims = -1;
 	if (run_first_picks(&random) != 0)
 		BUG("ioctl group first: picked an fd its group does not claim");
 
 	/* An fd the group claims that must not be fuzzed. */
-	typed_fd = STDERR_FILENO;
+	fake_typed_fd = STDERR_FILENO;
 	class_claims = STDERR_FILENO;
 	if (run_first_picks(&random) != 0)
 		BUG("ioctl group first: picked a protected fd");
 
 	/* No group names a class. */
-	typed_fd = fd;
+	fake_typed_fd = fd;
 	class_claims = fd;
 	class_registered = false;
 	if (run_first_picks(&random) != 0)
