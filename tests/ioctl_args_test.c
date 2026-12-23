@@ -862,6 +862,41 @@ static void hidraw_revoke_takes_a_value(void)
 }
 
 /*
+ * HIDIOCGRDESC reads the length from the first word of its struct, refuses
+ * one past HID_MAX_DESCRIPTOR_SIZE - 1 with -EINVAL, and writes that many
+ * bytes from value[], which sits four bytes in: a length that fits the page
+ * the buffer is capped at.
+ */
+static void hidraw_rdesc_gets_a_bounded_length(void)
+{
+	const struct ioctl_group *grp = group_listing(HIDIOCGRDESC);
+	static struct syscallrecord rec;
+	unsigned int round, past = 0, zero = 0;
+
+	if (grp == NULL)
+		BUG("ioctl args: the hidraw group is not linked");
+	for (round = 0; round < ROUNDS; round++) {
+		const struct hidraw_report_descriptor *d;
+
+		memset(&rec, 0, sizeof(rec));
+		fake_ioctl_request = HIDIOCGRDESC;
+		grp->sanitise(grp, &rec);
+		d = (const struct hidraw_report_descriptor *) rec.a3;
+		if (rec.a3 == FAKE_IOCTL_JUNK_ARG ||
+		    !range_in_writable_pool(rec.a3, page_size))
+			BUG("ioctl args: HIDIOCGRDESC got no page of its own");
+		if (d->size > page_size - offsetof(struct hidraw_report_descriptor, value))
+			past++;
+		if (d->size == 0)
+			zero++;
+	}
+	if (past != 0)
+		BUG("ioctl args: a HIDIOCGRDESC length runs the write past the buffer");
+	if (zero == ROUNDS)
+		BUG("ioctl args: HIDIOCGRDESC always asks for nothing");
+}
+
+/*
  * The kernel arms a uffd once, with the first UFFDIO_API that succeeds,
  * and nothing reads these fds: one armed without UFFD_FEATURE_SIGBUS
  * leaves a later fault on a range it registered asleep in
@@ -1299,6 +1334,7 @@ void ioctl_args_self_check(void)
 	rtc_setters_take_a_value();
 	evdev_requests_take_a_value();
 	hidraw_revoke_takes_a_value();
+	hidraw_rdesc_gets_a_bounded_length();
 	userfaultfd_api_always_asks_sigbus();
 	socket_bridge_requests_name_one_bridge();
 	socket_tunnel_requests_name_their_device();

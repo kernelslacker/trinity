@@ -2,10 +2,12 @@
 
 #include <linux/ioctl.h>
 #include <linux/hidraw.h>
+#include <stddef.h>
 
 #include "ioctls.h"
 #include "random.h"
 #include "rnd.h"
+#include "sanitise.h"
 #include "shm.h"
 #include "syscall.h"
 #include "utils.h"
@@ -91,6 +93,26 @@ static const char *const hidraw_devs[] = {
 };
 
 /*
+ * HIDIOCGRDESC takes the length to copy from the first word of the struct,
+ * refuses one past HID_MAX_DESCRIPTOR_SIZE - 1, and copies it to value[],
+ * four bytes in.  The pick's buffer is a page, which a read request leaves
+ * unseeded, so the length is whatever the pool held: draw one that fits.
+ */
+#ifdef HIDIOCGRDESC
+static void sanitise_report_descriptor(struct syscallrecord *rec)
+{
+	struct hidraw_report_descriptor *d;
+
+	d = (struct hidraw_report_descriptor *) get_writable_address(page_size);
+	if (d == NULL)
+		return;
+	d->size = rnd_modulo_u32(page_size -
+				 offsetof(struct hidraw_report_descriptor, value) + 1);
+	rec->a3 = (unsigned long) d;
+}
+#endif
+
+/*
  * The HIDIOC[GS]{RAWNAME,RAWPHYS,RAWUNIQ,FEATURE,INPUT,OUTPUT}
  * commands encode a userspace-chosen length in the _IOC_SIZE field of
  * the request.  Each entry above carries length 0; rewrite a2 with a
@@ -108,6 +130,11 @@ static void hidraw_sanitise(const struct ioctl_group *grp,
 	picked = rec->a2;
 
 	switch (rec->a2) {
+#ifdef HIDIOCGRDESC
+	case HIDIOCGRDESC:
+		sanitise_report_descriptor(rec);
+		break;
+#endif
 #ifdef HIDIOCGRAWNAME
 	case HIDIOCGRAWNAME(0):
 		u = rnd_modulo_u32(page_size + 1);
