@@ -82,11 +82,7 @@ enum frontier_pick_regime {
  *
  * Telemetry-only.  No policy decision reads this record; no field has
  * back-pressure on the picker, canary queue, or promote / demote
- * heuristic.  Fields without a backing per-childop counter today
- * (direct_syscalls, transition_edges, crashes, dstate_wedges,
- * asan_runtime_failure) stay at 0 / false until producers are wired,
- * mirroring the skip-zero convention the existing per-childop dumps
- * use.
+ * heuristic.  Every field has a backing per-childop counter.
  *
  * Counter mapping for the populated fields (see include/stats.h):
  *   clean_edges       shm->stats.childop.edges_clean[op]
@@ -115,14 +111,10 @@ struct childop_outcome {
 	uint64_t direct_syscalls;
 	uint64_t clean_edges;
 	uint64_t noisy_edges;
-	uint64_t transition_edges;
-	uint32_t crashes;
 	uint32_t wedges;
-	uint32_t dstate_wedges;
 	uint32_t setup_failures;
 	uint32_t timeout_observed;
 	uint32_t timeout_missed;
-	bool asan_runtime_failure;
 	bool taint_transition;
 };
 

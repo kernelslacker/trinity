@@ -25,11 +25,11 @@
  * instead of scraping a dozen parallel arrays.
  *
  * Telemetry-only: no scheduler decision currently reads this snapshot.
- * Fields whose producer is not yet wired stay at 0 / false; the
- * subtraction-derived slots clamp at zero because the source counters
- * race under multi-producer RELAXED updates and a few childops bump
- * setup_accepted more than once per dispatch (the existing setup-yield
- * permille dump in dump_stats() clamps for the same reason).
+ * The subtraction-derived slots clamp at zero because the source
+ * counters race under multi-producer RELAXED updates and a few childops
+ * bump setup_accepted more than once per dispatch (the existing
+ * setup-yield permille dump in dump_stats() clamps for the same
+ * reason).
  */
 void childop_outcome_snapshot(enum child_op_type op,
 			      struct childop_outcome *out)
@@ -98,14 +98,14 @@ void childop_outcome_window_dump(void)
 				__ATOMIC_RELAXED);
 
 		output(1,
-		       "childop_window %s: invocations=%lu wall_ns=%lu cpu_ns=%lu direct_syscalls=%lu clean_edges=%lu noisy_edges=%lu wedges=%u crashes=%u setup_failures=%u timeout_observed=%u timeout_missed=%u latch=%lu\n",
+		       "childop_window %s: invocations=%lu wall_ns=%lu cpu_ns=%lu direct_syscalls=%lu clean_edges=%lu noisy_edges=%lu wedges=%u setup_failures=%u timeout_observed=%u timeout_missed=%u latch=%lu\n",
 		       alt_op_name(op), invocations,
 		       (unsigned long)rec.wall_ns,
 		       (unsigned long)rec.cpu_ns,
 		       (unsigned long)rec.direct_syscalls,
 		       (unsigned long)rec.clean_edges,
 		       (unsigned long)rec.noisy_edges,
-		       rec.wedges, rec.crashes, rec.setup_failures,
+		       rec.wedges, rec.setup_failures,
 		       rec.timeout_observed, rec.timeout_missed, latch);
 	}
 }
@@ -153,9 +153,7 @@ void childop_direct_syscalls_add(enum child_op_type op, unsigned long n)
  * noisy_edges.  Both clamp to 0 when wall_ns is 0 (an op that has
  * never run yet).
  *
- * bad_score sums the wedge / dstate / crash / setup-failure /
- * asan-failure accumulators.  These have producers today, so the
- * bad-utility table surfaces immediately.
+ * bad_score sums the wedge and setup-failure counts.
  *
  * Under __SANITIZE_ADDRESS__ a third "asan" table is emitted that
  * re-weights bad_score against the failure classes whose runtime cost
@@ -166,16 +164,15 @@ void childop_direct_syscalls_add(enum child_op_type op, unsigned long n)
  * the weighting tracks observed behaviour rather than a hand-curated
  * deny-list:
  *
- *   asan_runtime_failure         -> poisoning CHECK abort (weight x8)
  *   setup_failures > 0           -> allocator / mmap reservation fail
  *                                   against the shadow steal (x3)
  *   wedges && clean_edges == 0   -> no-return-from-sigaltstack, the
  *                                   child wedged without producing
  *                                   any canary edge (per-wedge x4)
  *
- * The non-ASAN weights for wedge / dstate / crash / setup-failure are
- * 1 / 1 / 1 / 1 (matching bad_score); the ASAN profile is strictly an
- * additive re-weight on top.  Under a non-ASAN build this entire
+ * The non-ASAN weights for wedge / setup-failure are 1 / 1 (matching
+ * bad_score); the ASAN profile is strictly an additive re-weight on
+ * top.  Under a non-ASAN build this entire
  * compute-and-emit block is omitted, the bad_score table is unchanged,
  * and there is no behavioural difference from before this commit.
  */
@@ -203,9 +200,7 @@ void childop_direct_syscalls_add(enum child_op_type op, unsigned long n)
 
 #ifdef __SANITIZE_ADDRESS__
 #define CHILDOP_ASAN_W_WEDGE_NOEDGE	4UL
-#define CHILDOP_ASAN_W_CRASH		2UL
 #define CHILDOP_ASAN_W_SETUP_FAIL	3UL
-#define CHILDOP_ASAN_W_RUNTIME_FAIL	8UL
 #define CHILDOP_ASAN_WALL_BUDGET_DIV	3ULL
 #endif
 
@@ -226,10 +221,7 @@ struct score_row {
 	uint64_t wall_per_clean_edge;
 	unsigned long long wedge_wall_us;
 	unsigned int wedges;
-	unsigned int dstate_wedges;
-	unsigned int crashes;
 	unsigned int setup_failures;
-	bool asan_runtime_failure;
 	bool would_demote_utility;
 #ifdef __SANITIZE_ADDRESS__
 	unsigned long asan_bad_score;
@@ -259,11 +251,9 @@ static void score_emit_good(const struct score_row *r)
 static void score_emit_bad(const struct score_row *r)
 {
 	output(1,
-	       "childop_score_bad %s: wedges=%u dstate_wedges=%u crashes=%u setup_failures=%u asan_runtime_failure=%d total=%lu\n",
+	       "childop_score_bad %s: wedges=%u setup_failures=%u total=%lu\n",
 	       alt_op_name(r->op),
-	       r->wedges, r->dstate_wedges,
-	       r->crashes, r->setup_failures,
-	       r->asan_runtime_failure ? 1 : 0,
+	       r->wedges, r->setup_failures,
 	       r->bad_score);
 }
 
@@ -284,11 +274,9 @@ static void score_emit_util(const struct score_row *r)
 static void score_emit_asan(const struct score_row *r)
 {
 	output(1,
-	       "childop_score_asan %s: wedges=%u dstate_wedges=%u crashes=%u setup_failures=%u asan_runtime_failure=%d clean_edges=%lu wall_budget_ns=%lu total=%lu\n",
+	       "childop_score_asan %s: wedges=%u setup_failures=%u clean_edges=%lu wall_budget_ns=%lu total=%lu\n",
 	       alt_op_name(r->op),
-	       r->wedges, r->dstate_wedges,
-	       r->crashes, r->setup_failures,
-	       r->asan_runtime_failure ? 1 : 0,
+	       r->wedges, r->setup_failures,
 	       (unsigned long)r->clean_edges,
 	       (unsigned long)r->asan_wall_budget_ns,
 	       r->asan_bad_score);
@@ -324,9 +312,7 @@ static bool score_row_compute(enum child_op_type op, struct score_row *r)
 		(uint64_t)(((__uint128_t)rec.noisy_edges *
 			    CHILDOP_SCORE_SCALE) / rec.wall_ns) : 0;
 	r->good_score = r->clean_score + r->noisy_score;
-	r->bad_score = (unsigned long)rec.wedges + rec.dstate_wedges +
-		       rec.crashes + rec.setup_failures +
-		       (rec.asan_runtime_failure ? 1UL : 0UL);
+	r->bad_score = (unsigned long)rec.wedges + rec.setup_failures;
 	r->clean_edges = rec.clean_edges;
 	r->noisy_edges = rec.noisy_edges;
 	r->wall_ns = rec.wall_ns;
@@ -347,10 +333,7 @@ static bool score_row_compute(enum child_op_type op, struct score_row *r)
 		(r->clean_score < CHILDOP_UTIL_FLOOR) &&
 		(rec.wall_ns >= CHILDOP_UTIL_WALL_MIN);
 	r->wedges = rec.wedges;
-	r->dstate_wedges = rec.dstate_wedges;
-	r->crashes = rec.crashes;
 	r->setup_failures = rec.setup_failures;
-	r->asan_runtime_failure = rec.asan_runtime_failure;
 
 #ifdef __SANITIZE_ADDRESS__
 	{
@@ -358,13 +341,8 @@ static bool score_row_compute(enum child_op_type op, struct score_row *r)
 			? CHILDOP_ASAN_W_WEDGE_NOEDGE : 1UL;
 		r->asan_bad_score =
 			(unsigned long)rec.wedges * wedge_w +
-			rec.dstate_wedges +
-			(unsigned long)rec.crashes *
-				CHILDOP_ASAN_W_CRASH +
 			(unsigned long)rec.setup_failures *
-				CHILDOP_ASAN_W_SETUP_FAIL +
-			(rec.asan_runtime_failure
-				? CHILDOP_ASAN_W_RUNTIME_FAIL : 0UL);
+				CHILDOP_ASAN_W_SETUP_FAIL;
 		r->asan_wall_budget_ns =
 			rec.wall_ns / CHILDOP_ASAN_WALL_BUDGET_DIV;
 	}
