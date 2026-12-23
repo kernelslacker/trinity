@@ -63,18 +63,22 @@ static unsigned long rlimit_resources[] = {
 };
 
 /*
- * Trinity-owned pid set.  prlimit64 treats pid 0 as "current process",
- * mypid() / cached_pid is the explicit self path, mainpid is the
- * trinity main process, and pids[] holds every sibling fuzz child.
- * Lowering a fragile rlimit against any of these self-poisons us; the
- * kernel's per-resource legality gate does not catch it because the
- * call is genuinely legal -- the damage lands on our own runtime, not
- * the kernel.  setrlimit has no pid argument (always self), so this
+ * The pids whose limits a call may change: this process (pid 0 or
+ * mypid()) and its siblings in pids[].  check_prlimit_permission()
+ * (kernel/sys.c) asks only for a uid/gid match against the target, or
+ * CAP_SYS_RESOURCE over its user namespace, and lowering a limit needs
+ * nothing more, so every other pid of the run's uid would take a new
+ * limit as readily: the parent, whose NPROC {0,0} would fail every fork
+ * of the fleet and whose FSIZE {0,0} every file write it makes, a pidns
+ * init, an EXTRA_FORK grandchild, the operator's own processes (a lane
+ * child's uid 0 maps back to the operator's), and in a root run every
+ * nobody process.  A caller without CAP_SYS_RESOURCE cannot raise a hard
+ * limit back.  setrlimit has no pid argument (always self), so this
  * helper stays local to prlimit64.
  */
-static bool pid_is_harness_owned(pid_t pid)
+static bool pid_takes_new_limits(pid_t pid)
 {
-	if (pid == 0 || pid == mypid() || pid == mainpid)
+	if (pid == 0 || pid == mypid())
 		return true;
 	return find_childno(pid) != CHILD_NOT_FOUND;
 }
@@ -91,7 +95,7 @@ static rlim64_t random_rlim64(void)
 }
 
 /*
- * Self-poison guard.  prlimit64 against a trinity-owned pid with a
+ * Self-poison guard.  prlimit64 against this process or a sibling with a
  * harness-fragile resource lowers our own CPU / NOFILE / AS /
  * DATA / STACK / RSS / MEMLOCK -- the kernel accepts the call as
  * legal (the safe-dictionary draws are cur<=max + within per-
@@ -102,16 +106,15 @@ static rlim64_t random_rlim64(void)
  * posix-cpu-timer SIGKILL.  In the non-CPU cases the child does
  * not crash; it limps on with broken heap-tracking and fd
  * machinery for the rest of its life (silent coverage loss).
- * Re-roll the resource to a non-fragile one for harness targets,
+ * Re-roll the resource to a non-fragile one for those targets,
  * keeping the full safe/random value range against FSIZE / NPROC /
- * NICE / RTPRIO / LOCKS / SIGPENDING / MSGQUEUE / CORE.  Full-
- * range fragile-resource fuzzing (incl. CPU {0,0}) is preserved
- * for the non-harness "random nearby pid" bucket above, where
- * the tiny-limit kernel coverage path actually wants to land.
+ * NICE / RTPRIO / LOCKS / SIGPENDING / MSGQUEUE / CORE.  Any other
+ * pid gets no new limit at all (see sanitise_prlimit64()), so a
+ * fragile resource is read there, never set.
  */
 static void sanitise_prlimit64_guard_resource(struct syscallrecord *rec)
 {
-	if (pid_is_harness_owned((pid_t) rec->a1) &&
+	if (pid_takes_new_limits((pid_t) rec->a1) &&
 	    resource_is_fragile(rec->a2))
 		rec->a2 = pick_nonfragile_rlimit_resource(
 				rlimit_resources,
@@ -141,7 +144,7 @@ static void sanitise_prlimit64_fill_rlim(struct syscallrecord *rec,
 {
 	unsigned int bucket = rnd_modulo_u32(10);
 	unsigned long long safe_cur, safe_max;
-	bool harness_target = pid_is_harness_owned((pid_t) rec->a1);
+	bool harness_target = pid_takes_new_limits((pid_t) rec->a1);
 
 	if (bucket < 7 &&
 	    rlimit_pick_safe_pair((unsigned int) rec->a2,
@@ -189,11 +192,11 @@ static void sanitise_prlimit64(struct syscallrecord *rec)
 
 	/*
 	 * pid (a1): ARG_PID via get_pid() already biases self/child heavy.
-	 * A small bucket retargets at a "random nearby pid" so the kernel's
-	 * privilege-check path (ptrace_may_access -> __ptrace_may_access)
-	 * stays exercised against PIDs we are unlikely to own.  Resolve
-	 * this before resource selection so the harness-owned guard below
-	 * sees the real target.
+	 * A small bucket retargets at a "random nearby pid", most likely
+	 * not ours, so check_prlimit_permission() judges a foreign task:
+	 * its uid/gid match, or CAP_SYS_RESOURCE over its user namespace,
+	 * plus the LSM hook.  Resolve this before resource selection so the
+	 * guard below sees the real target.
 	 */
 	if (ONE_IN(20))
 		rec->a1 = (unsigned long)(int)(mypid() +
@@ -203,18 +206,24 @@ static void sanitise_prlimit64(struct syscallrecord *rec)
 
 	sanitise_prlimit64_fill_rlim(rec, rlim);
 
-	rec->a3 = (unsigned long) rlim;
+	/* A pid not ours to change gets a pure read: no new_rlim. */
+	if (pid_takes_new_limits((pid_t) rec->a1)) {
+		rec->a3 = (unsigned long) rlim;
 
-	/*
-	 * new_rlim (a3) is the curated input the kernel reads.  ARG_ADDRESS
-	 * slots are subject to the post-sanitise blanket address scrub, which
-	 * relocates the pointer to a fresh pool page; the plain _out variant
-	 * would publish the new pointer without the curated bytes and the
-	 * kernel would read pool garbage.  _inout relocates AND memcpys the
-	 * payload, so the scrub no-ops on a3 and the kernel sees the real
-	 * (rlim_cur, rlim_max) pair we built above.
-	 */
-	avoid_shared_buffer_inout(&rec->a3, sizeof(struct rlimit64));
+		/*
+		 * new_rlim (a3) is the curated input the kernel reads.
+		 * ARG_ADDRESS slots are subject to the post-sanitise blanket
+		 * address scrub, which relocates the pointer to a fresh pool
+		 * page; the plain _out variant would publish the new pointer
+		 * without the curated bytes and the kernel would read pool
+		 * garbage.  _inout relocates AND memcpys the payload, so the
+		 * scrub no-ops on a3 and the kernel sees the real
+		 * (rlim_cur, rlim_max) pair we built above.
+		 */
+		avoid_shared_buffer_inout(&rec->a3, sizeof(struct rlimit64));
+	} else {
+		rec->a3 = 0;
+	}
 
 	/*
 	 * old_rlim (a4) is the kernel's writeback target for the previous
@@ -287,15 +296,15 @@ static void sanitise_prlimit64(struct syscallrecord *rec)
  *     syscall return and our post-hook re-read.
  *
  * Mode A (new_rlim != NULL) is gated out by the a3 != 0 check: the
- * sanitiser always wires a non-NULL rlim into a3 today, so only a
- * RedQueen pin that cleared it reaches mode B, but if a future sanitiser
- * revision starts emitting mode-B calls the oracle picks them up
- * automatically.  Other-pid targets (pid != 0 && pid != gettid()) are
- * gated out -- another task's limits can be legitimately mutated by a
- * sibling between our two reads, which would surface as a benign
- * divergence storm.  RLIMIT_NLIMITS is checked defensively in case a
- * future kernel/glibc adds resource constants the sanitiser table does
- * not yet know about.
+ * sanitiser wires a non-NULL rlim into a3 for this process and its
+ * siblings and leaves it NULL for any other pid, which the pid gate
+ * below turns away, so on a self-targeted call only a RedQueen pin that
+ * cleared a3 reaches mode B.  Other-pid targets (pid != 0 &&
+ * pid != gettid()) are gated out -- another task's limits can be
+ * legitimately mutated by a sibling between our two reads, which would
+ * surface as a benign divergence storm.  RLIMIT_NLIMITS is checked
+ * defensively in case a future kernel/glibc adds resource constants the
+ * sanitiser table does not yet know about.
  *
  * TOCTOU defeat: the old_rlim pointer is snapshotted at sanitise time
  * into a heap struct in rec->post_state, so a sibling that scribbles
@@ -422,6 +431,34 @@ out_free:
 }
 #endif
 
+/*
+ * A rewrite after the sanitiser can retarget a new limit: chain
+ * substitution hands the pid or the resource slot a number, and the entry
+ * is REEXEC_SANITISE_OK, so a RedQueen pin can land in either.  Refuse a
+ * call that would set a limit of a pid outside pid_takes_new_limits(), the
+ * parent included, or a fragile limit of one inside it.  The kernel reads
+ * the pid as a pid_t and the resource as an unsigned int; a NULL new_rlim
+ * only reads.
+ */
+static int vet_final_prlimit64(struct syscallrecord *rec,
+			       const struct syscallentry *entry)
+{
+	pid_t pid = (pid_t) rec->a1;
+
+	if (rec->a3 == 0)
+		return 0;
+	if (!pid_takes_new_limits(pid)) {
+		outputerr("arg-coupling: %s rejected: a new limit for pid %d, which is not this child or a sibling\n",
+			  entry->name, (int) pid);
+		return -1;
+	}
+	if (!resource_is_fragile((unsigned int) rec->a2))
+		return 0;
+	outputerr("arg-coupling: %s rejected: a new limit on resource %u, which the harness cannot run under\n",
+		  entry->name, (unsigned int) rec->a2);
+	return -1;
+}
+
 struct syscallentry syscall_prlimit64 = {
 	.name = "prlimit64",
 	.num_args = 4,
@@ -430,6 +467,7 @@ struct syscallentry syscall_prlimit64 = {
 	.arg_params[1].list = ARGLIST(rlimit_resources),
 	.group = GROUP_PROCESS,
 	.sanitise = sanitise_prlimit64,
+	.vet_final = vet_final_prlimit64,
 #ifdef HAVE_SYS_PRLIMIT64
 	.post = post_prlimit64,
 #endif

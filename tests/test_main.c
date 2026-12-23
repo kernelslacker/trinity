@@ -150,6 +150,7 @@ void io_uring_enter_self_check(void);
 void gen_arg_time_self_check(void);
 void futex_self_check(void);
 void keyctl_self_check(void);
+void prlimit_self_check(void);
 void rt_sigaction_self_check(void);
 void sigaltstack_self_check(void);
 void chain_bias_self_check(void);
@@ -934,6 +935,11 @@ int main(int argc, char **argv)
 	printf("  keyctl_self_check ... ");
 	fflush(stdout);
 	keyctl_self_check();
+	printf("OK\n");
+
+	printf("  prlimit_self_check ... ");
+	fflush(stdout);
+	prlimit_self_check();
 	printf("OK\n");
 
 	printf("  rt_sigaction_self_check ... ");

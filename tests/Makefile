@@ -1458,6 +1458,11 @@ LDFLAGS		+= -Wl,--wrap=setpriority
 PARENT_SRCS	+= $(TOP)/syscalls/keyctl/add_key.c
 FAKE_SRCS	+= keyctl_test.c
 
+# prlimit_test.c runs the sanitiser and .vet_final of the
+# syscalls/process/prlimit64.c linked above against a fleet of its own in
+# pids[], with mainpid pointed elsewhere.
+FAKE_SRCS	+= prlimit_test.c
+
 # syscalls/signal/sigaction.c brings rt_sigaction's sanitiser, whose act
 # rt_sigaction_test.c reads at the kernel's offsets for each ABI.
 PARENT_SRCS	+= $(TOP)/syscalls/signal/sigaction.c

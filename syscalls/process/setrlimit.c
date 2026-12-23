@@ -53,9 +53,9 @@ static void sanitise_setrlimit(struct syscallrecord *rec)
 	 * non-fragile one before the bucket decides cur/max, keeping the
 	 * full value range against FSIZE / CORE / NPROC / LOCKS /
 	 * SIGPENDING / MSGQUEUE / NICE / RTPRIO / RTTIME.  prlimit64
-	 * preserves full-range fragile-resource coverage (incl. CPU) via
-	 * its "random nearby pid" bucket; setrlimit has no equivalent
-	 * escape hatch because the target is always us.
+	 * never sets a fragile limit either: it changes only this
+	 * process's and its siblings' limits, and only reads any other
+	 * pid's.
 	 */
 	if (resource_is_fragile(rec->a1))
 		rec->a1 = pick_nonfragile_rlimit_resource(
@@ -74,8 +74,8 @@ static void sanitise_setrlimit(struct syscallrecord *rec)
 	 * Bucket-7/9 re-pick the resource; gate those picks through the
 	 * harness-fragile filter too so a re-roll does not undo the
 	 * self-poison guard above.  rand32() in bucket 9 is replaced by
-	 * a non-fragile pick because, unlike prlimit64's "random nearby
-	 * pid" bucket, every setrlimit call is self-targeted.
+	 * a non-fragile pick because every setrlimit call is
+	 * self-targeted.
 	 */
 	{
 		unsigned int bucket = rnd_modulo_u32(10);
