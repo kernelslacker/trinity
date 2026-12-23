@@ -26,12 +26,8 @@ static void sanitise_io_destroy(struct syscallrecord *rec)
 	 * generator -- it picks a real pool entry most of the time and
 	 * still keeps the 1/8 raw rand64 path for -EINVAL coverage.
 	 *
-	 * The per-child OBJ_AIO_CTX destructor (aio_ctx_destructor in
-	 * io_setup.c) calls real io_destroy(2) at child teardown and does
-	 * not check the return value; a second io_destroy on an already-
-	 * destroyed ctx returns -EINVAL from lookup_ioctx() with no
-	 * double-free, so the freshly seeded-and-destroyed pool entry is
-	 * safe to leave in place.
+	 * A context the call takes down leaves the pool in
+	 * post_io_destroy(), so the next AIO call seeds a live one.
 	 */
 	if (objects_pool_empty(OBJ_LOCAL, OBJ_AIO_CTX) == false)
 		return;
@@ -39,6 +35,37 @@ static void sanitise_io_destroy(struct syscallrecord *rec)
 	ctx = seed_aio_ctx_if_empty();
 	if (ctx != 0)
 		rec->a1 = ctx;
+}
+
+/*
+ * A context io_destroy took down is dead for good: drop it from the pool,
+ * or every later AIO call that draws it stops in lookup_ioctx().  The
+ * head's destructor issues io_destroy() once more, which lookup_ioctx()
+ * refuses now that the ring it reads the id from is unmapped.  The ctx is
+ * the one the kernel was handed, shadowed at dispatch, so a sibling stomp
+ * of the slot cannot steer the drop at a context still alive.
+ */
+static void post_io_destroy(struct syscallrecord *rec)
+{
+	struct objhead *head;
+	struct object *obj;
+	unsigned long ctx;
+	unsigned int idx;
+
+	if ((long) rec->retval != 0)
+		return;
+
+	ctx = get_arg_snapshot(rec, 1);
+	head = get_objhead(OBJ_LOCAL, OBJ_AIO_CTX);
+	for_each_obj(head, obj, idx) {
+		/* A stray write can leave a slot naming no aio context. */
+		if (!objpool_check(obj, OBJ_AIO_CTX))
+			continue;
+		if (obj->aioobj.ctx == ctx) {
+			destroy_object(obj, OBJ_LOCAL, OBJ_AIO_CTX);
+			break;
+		}
+	}
 }
 
 struct syscallentry syscall_io_destroy = {
@@ -49,5 +76,9 @@ struct syscallentry syscall_io_destroy = {
 	.rettype = RET_ZERO_SUCCESS,
 	.group = GROUP_VFS_IO,
 	.sanitise = sanitise_io_destroy,
+	.post = post_io_destroy,
+	/* ctx (a1), which chain substitution can rewrite after the
+	 * sanitiser, names the context the post handler drops. */
+	.arg_snapshot_mask = (1u << 0),
 	.flags = REEXEC_SANITISE_OK,
 };

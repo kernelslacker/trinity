@@ -7069,6 +7069,74 @@ static void io_submit_iocbs_skip_protected_fds(bool compat)
 	fake_this_child = NULL;
 }
 
+/* The child's aio contexts, two of them, for io_destroy's post handler
+ * to look its own up among. */
+static struct object aio_ctx_objs[2];
+static struct object *aio_ctx_array[2];
+static struct objhead aio_ctx_head;
+
+static struct objhead *aio_ctx_pool(enum obj_scope scope,
+				    enum objecttype type)
+{
+	if (scope != OBJ_LOCAL || type != OBJ_AIO_CTX)
+		BUG("io_destroy: a pool other than the child's aio contexts was looked in");
+	return &aio_ctx_head;
+}
+
+/* A context io_destroy took down is dead for good, so it leaves the pool,
+ * and the next AIO call seeds a live one instead of drawing it; a failed
+ * call leaves the pool be.  The context dropped is the one the kernel was
+ * handed, whatever a sibling has left in the slot since: dropping that
+ * one instead hands destroy_object() an object it does not expect. */
+static void io_destroy_drops_its_ctx(void)
+{
+	static const unsigned long ctxs[2] = { 0x7f2a0000c000UL, 0x7f2a0000e000UL };
+	struct syscallrecord *r;
+	unsigned int i;
+
+	if (syscall_io_destroy.post == NULL)
+		BUG("io_destroy: no post handler drops a destroyed context from the pool");
+
+	memset(&aio_ctx_head, 0, sizeof(aio_ctx_head));
+	for (i = 0; i < ARRAY_SIZE(aio_ctx_objs); i++) {
+		memset(&aio_ctx_objs[i], 0, sizeof(aio_ctx_objs[i]));
+		aio_ctx_objs[i].obj_type = OBJ_AIO_CTX;
+		aio_ctx_objs[i].array_idx = i;
+		aio_ctx_objs[i].aioobj.ctx = ctxs[i];
+		aio_ctx_array[i] = &aio_ctx_objs[i];
+	}
+	aio_ctx_head.array = aio_ctx_array;
+	aio_ctx_head.num_entries = ARRAY_SIZE(aio_ctx_array);
+	aio_ctx_head.array_capacity = ARRAY_SIZE(aio_ctx_array);
+	fake_get_objhead = aio_ctx_pool;
+	fake_destroy_expected = &aio_ctx_objs[1];
+
+	r = child_call(&syscall_io_destroy, false);
+	r->a1 = ctxs[1];
+	r->arg_shadow[0] = r->a1;
+	r->arg_snapshot_mask = syscall_io_destroy.arg_snapshot_mask;
+	r->retval = -1UL;
+	fake_destroyed_type = OBJ_NONE;
+	syscall_io_destroy.post(r);
+	if (fake_destroyed_type != OBJ_NONE)
+		BUG("io_destroy: a context a failed call left alive was dropped from the pool");
+
+	r = child_call(&syscall_io_destroy, false);
+	r->arg_shadow[0] = ctxs[1];
+	r->a1 = ctxs[0];
+	r->arg_snapshot_mask = syscall_io_destroy.arg_snapshot_mask;
+	r->retval = 0;
+	stomps_expected = true;
+	syscall_io_destroy.post(r);
+	stomps_expected = false;
+	if (fake_destroyed_type != OBJ_AIO_CTX)
+		BUG("io_destroy: a destroyed context was left in the pool");
+
+	fake_destroy_expected = NULL;
+	fake_get_objhead = NULL;
+	fake_this_child = NULL;
+}
+
 extern bool fake_pid_draws;	/* dup_pool_test.c */
 
 /* prctl's sanitiser run until it draws @option, a PR_FUTEX_HASH as a
@@ -7278,6 +7346,7 @@ void arg_coupling_self_check(void)
 	io_submit_iocbpp_follows_abi(false);
 	io_submit_post_walks_its_snapshot(false);
 	io_submit_iocbs_skip_protected_fds(false);
+	io_destroy_drops_its_ctx();
 #ifdef ARCH_IS_BIARCH
 	io_submit_iocbpp_follows_abi(true);
 	io_submit_post_walks_its_snapshot(true);

@@ -1158,6 +1158,11 @@ PARENT_SRCS	+= $(TOP)/syscalls/aio/io_submit.c
 # through landlock_test.c's publish_resource() hook.
 PARENT_SRCS	+= $(TOP)/syscalls/aio/io_setup.c
 
+# syscalls/aio/io_destroy.c brings io_destroy, whose post handler
+# arg_coupling_test.c has drop the context the call took down from a pool
+# of the test's own.
+PARENT_SRCS	+= $(TOP)/syscalls/aio/io_destroy.c
+
 # syscalls/lsm/lsm_get_self_attr.c brings lsm_get_self_attr, whose re-call
 # selector_recall_test.c runs against a fake of the syscall.
 PARENT_SRCS	+= $(TOP)/syscalls/lsm/lsm_get_self_attr.c
