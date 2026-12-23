@@ -35,6 +35,7 @@ extern struct object *(*fake_find_local_object_by_fd)(enum objecttype type,
 						       int fd);	/* fake_objects.c */
 
 #define ROUNDS		3
+#define GPIO_ROUNDS	16
 #define PICK_ROUNDS	4000
 #define FIRST_ROUNDS	8000
 
@@ -215,9 +216,14 @@ static const struct ioctl_group random_grp = {
 	.sanitise = random_sanitise,
 };
 
+/* A linked group the lookup hands back in place of the stand-ins. */
+static const struct ioctl_group *linked_grp;
+
 const struct ioctl_group *find_ioctl_group(int fd)
 {
 	(void)fd;
+	if (linked_grp != NULL)
+		return linked_grp;
 	if (fd_arg_held)
 		return &arg_held_grp;
 	if (fd_held)
@@ -355,6 +361,47 @@ static void arg_held_to_the_one_drawn(void)
 	fd_held = false;
 	if (held == 0 || cmd_only == 0)
 		BUG("ioctl: a group holding its arg, or only its cmd, was never drawn");
+}
+
+/*
+ * The gpio group builds a request struct for the cmd it drew, which a
+ * rewritten arg would hand to another cmd: it holds its arg, so a final a3
+ * other than the pointer it drew is refused.
+ */
+static void gpio_holds_its_request(void)
+{
+	static struct syscallrecord rec;
+	const struct ioctl_group *grp = fake_ioctl_group("gpio");
+	size_t i;
+	int round;
+
+	if (grp == NULL)
+		BUG("ioctl: the gpio group is not linked");
+
+	linked_grp = grp;
+	for (i = 0; i < grp->ioctls_cnt; i++) {
+		bool drawn = false;
+
+		/* One call in a hundred draws a group at random instead. */
+		for (round = 0; round < GPIO_ROUNDS && !drawn; round++) {
+			memset(&rec, 0, sizeof(rec));
+			rec.entry = &syscall_ioctl;
+			fake_ioctl_request = grp->ioctls[i].request;
+			syscall_ioctl.sanitise(&rec);
+			if (rec.a2 == grp->ioctls[i].request) {
+				drawn = true;
+				if (validate_arg_coupling(&rec, &syscall_ioctl) != 0)
+					BUG("ioctl: the request a gpio call drew was refused");
+				rec.a3 += 8;
+				if (validate_arg_coupling(&rec, &syscall_ioctl) != -1)
+					BUG("ioctl: a gpio call's request was rewritten and kept");
+			}
+			syscall_ioctl.cleanup(&rec);
+		}
+		if (!drawn)
+			BUG("ioctl: a gpio cmd was never drawn");
+	}
+	linked_grp = NULL;
 }
 
 /*
@@ -930,4 +977,5 @@ void ioctl_sanitise_self_check(void)
 	cmd_held_to_the_one_drawn();
 	arg_held_to_the_one_drawn();
 	fd_held_to_the_one_drawn();
+	gpio_holds_its_request();
 }

@@ -1148,6 +1148,11 @@ PARENT_SRCS	+= $(TOP)/ioctls/vt.c \
 		   $(TOP)/ioctls/vt-vt.c
 FAKE_SRCS	+= vt_ioctl_test.c
 
+# ioctls/gpio.c brings the gpio group, which registers itself at load time;
+# ioctl_sanitise_test.c holds the arg its sanitiser draws to the one the
+# final call carries.
+PARENT_SRCS	+= $(TOP)/ioctls/gpio.c
+
 # syscalls/sched/sched_setattr.c brings syscall_sched_setattr, whose
 # utilization clamps sched_setattr_test.c holds to what uclamp_validate()
 # takes.
