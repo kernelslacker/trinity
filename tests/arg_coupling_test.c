@@ -5944,6 +5944,9 @@ static void mmap_fixed_held_to_vetted_call(void)
 	mmap2_entry.is_mmap2 = true;
 	fake_random_fd_empty = true;
 	fake_rand_bitmask_draws = true;
+	/* No mapping of the child's to aim a MAP_FIXED into: each starts
+	 * from 0. */
+	fake_get_objhead = fake_no_objhead;
 	for (e = 0; e < ARRAY_SIZE(entries); e++) {
 		mmap_sanitised_call_passes(entries[e]);
 		mmap_fixed_held(entries[e]);
@@ -5953,6 +5956,7 @@ static void mmap_fixed_held_to_vetted_call(void)
 #if defined(__x86_64__)
 	mmap_arg_struct_held(&mmap_entry, &mmap2_entry);
 #endif
+	fake_get_objhead = NULL;
 	fake_rand_bitmask_draws = false;
 	fake_random_fd_empty = false;
 	fake_this_child = NULL;
@@ -5987,6 +5991,9 @@ static void mmap_fixed_off_image(void)
 	memcpy(mapping_sizes, sizes, sizeof(sizes));
 	fake_random_fd_empty = true;
 	fake_rand_bitmask_draws = true;
+	/* No mapping of the child's to aim a MAP_FIXED into: each starts
+	 * from 0. */
+	fake_get_objhead = fake_no_objhead;
 	for (i = 0; i < MM_DRAWS; i++) {
 		struct syscallrecord *mrec = mm_call(&mmap_entry);
 
@@ -6001,6 +6008,7 @@ static void mmap_fixed_off_image(void)
 	if (kept == 0)
 		BUG("mmap: the sanitiser never kept a MAP_FIXED");
 	memcpy(mapping_sizes, saved, sizeof(saved));
+	fake_get_objhead = NULL;
 	fake_rand_bitmask_draws = false;
 	fake_random_fd_empty = false;
 	fake_this_child = NULL;
@@ -6047,6 +6055,9 @@ static void mmap_fixed_held_to_huge_extent(void)
 	memcpy(mapping_sizes, sizes, sizeof(sizes));
 	fake_random_fd_empty = true;
 	fake_rand_bitmask_draws = true;
+	/* No mapping of the child's to aim a MAP_FIXED into: each starts
+	 * from 0. */
+	fake_get_objhead = fake_no_objhead;
 	fake_untrack_regions();
 	fake_track_region(huge / 2, page_size);
 	for (i = 0; i < 4 * MM_DRAWS; i++) {
@@ -6068,6 +6079,7 @@ static void mmap_fixed_held_to_huge_extent(void)
 		BUG("mmap: the sanitiser never built an anonymous MAP_HUGETLB call");
 	fake_untrack_regions();
 	memcpy(mapping_sizes, saved, sizeof(saved));
+	fake_get_objhead = NULL;
 	fake_rand_bitmask_draws = false;
 	fake_random_fd_empty = false;
 	fake_this_child = NULL;
@@ -6121,6 +6133,352 @@ static void post_mmap_records_huge_size(void)
 	if (hugetlbfs >= 0)
 		close(hugetlbfs);
 	close(plain);
+	fake_this_child = NULL;
+}
+
+/* The entry of a mapping the child made, @len bytes long at @p, which owns
+ * its VMA, as the one entry of its local anon pool (entry_pool()), after
+ * mm_call(). */
+static void own_mapping_entry(char *p, unsigned long len)
+{
+	pool_obj.obj_type = OBJ_MMAP_ANON;
+	pool_obj.map.ptr = p;
+	pool_obj.map.size = pool_obj.map.tracked_size = len;
+	pool_obj.map.huge_size = 0;
+	pool_obj.map.owns_vma = true;
+}
+
+/* The sizes production draws mmap()'s length from, which this binary
+ * otherwise leaves zero. */
+static const unsigned long production_sizes[NR_MAPPING_SIZES] = {
+	4096, 64UL * 1024, 256UL * 1024, MB(1), MB(2),
+	MB(4), MB(16), MB(64), GB(1),
+};
+
+/* A MAP_FIXED or MAP_FIXED_NOREPLACE call at the address 0 the sanitiser
+ * starts from only meets cap_mmap_addr()'s refusal, so most are aimed at a
+ * page range of a mapping the child made itself: the range starts on a
+ * boundary of the huge page size the call maps with and, rounded up to it
+ * as the kernel rounds the length, ends inside the mapping, and a call that
+ * replaces passes its vetting.  Some are left at 0, where the refusal is
+ * still met.  The mapping is a real one, eight huge pages of the default
+ * size long, which reserves nothing and which nothing touches. */
+static void mmap_fixed_aimed_into_own_mapping(void)
+{
+	const unsigned long huge = hugetlb_flag_size(MAP_HUGETLB);
+	const unsigned long len = 8 * (huge > page_size ? huge : MB(2));
+	struct syscallentry mmap_entry = syscall_mmap;
+	unsigned long saved[NR_MAPPING_SIZES];
+	unsigned int i, fixed = 0, aimed = 0, huge_aimed = 0;
+	char *p;
+
+	p = mmap(NULL, len, PROT_NONE,
+		 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+	if (p == MAP_FAILED)
+		BUG("mmap: no mapping to aim into");
+	memcpy(saved, mapping_sizes, sizeof(saved));
+	memcpy(mapping_sizes, production_sizes, sizeof(production_sizes));
+	fake_random_fd_empty = true;
+	fake_rand_bitmask_draws = true;
+	fake_get_objhead = entry_pool;
+	for (i = 0; i < 8 * MM_DRAWS; i++) {
+		struct syscallrecord *mrec = mm_call(&mmap_entry);
+		unsigned long flags, a1, step, extent;
+
+		own_mapping_entry(p, len);
+		mmap_entry.sanitise(mrec);
+		flags = mrec->a4;
+		a1 = mrec->a1;
+		if (flags & (MAP_FIXED | MAP_FIXED_NOREPLACE))
+			fixed++;
+		if (!(flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) || a1 == 0) {
+			mmap_entry.cleanup(mrec);
+			continue;
+		}
+		step = map_vma_len(page_size, mmap_huge_size(flags, (int) mrec->a5));
+		extent = map_vma_len(mrec->a2, mmap_huge_size(flags, (int) mrec->a5));
+		if (a1 < (unsigned long) p || (a1 & (step - 1)) != 0 ||
+		    extent > (unsigned long) p + len - a1) {
+			fprintf(stderr, "mmap: flags %#lx aimed %#lx bytes at %#lx, the mapping %p, %#lx bytes\n",
+				flags, mrec->a2, a1, p, len);
+			BUG("mmap: a MAP_FIXED was aimed off the mapping, or off a boundary its length is rounded to");
+		}
+		if ((flags & MAP_FIXED) && !(flags & MAP_FIXED_NOREPLACE) &&
+		    validate_arg_coupling(mrec, mrec->entry) != 0)
+			BUG("mmap: a MAP_FIXED aimed into the child's own mapping was refused");
+		aimed++;
+		if (step > page_size)
+			huge_aimed++;
+		mmap_entry.cleanup(mrec);
+	}
+	if (fixed < MM_DRAWS)
+		BUG("mmap: the sanitiser drew too few MAP_FIXED calls to judge");
+	if (aimed < fixed * 3 / 4)
+		BUG("mmap: most MAP_FIXED calls were not aimed into the child's own mapping");
+	if (aimed == fixed)
+		BUG("mmap: no MAP_FIXED call was left at 0");
+	if (huge > page_size && huge_aimed == 0)
+		BUG("mmap: no huge page MAP_FIXED call was aimed");
+	munmap(p, len);
+	memcpy(mapping_sizes, saved, sizeof(saved));
+	fake_get_objhead = NULL;
+	fake_rand_bitmask_draws = false;
+	fake_random_fd_empty = false;
+	fake_this_child = NULL;
+}
+
+/* None is aimed at a mapping the child cannot replace part of: one whose
+ * VMA it does not own, one a syscall already took part of, a hugetlb one,
+ * which a range off its huge page boundaries cannot split, or for a compat
+ * call one past 4 GiB.  mmap2 keeps the address in a1 for a compat call. */
+static void mmap_fixed_aims_only_at_own_vma(void)
+{
+	enum { NOT_OWNED, HOLED, HUGETLB, COMPAT_HIGH, NR_CASES };
+	const unsigned long len = 16 * page_size;
+	struct syscallentry mmap2_entry = syscall_mmap2;
+	unsigned long saved[NR_MAPPING_SIZES];
+	unsigned int c, i;
+	char *p;
+
+	p = mmap(NULL, len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (p == MAP_FAILED)
+		BUG("mmap: no mapping to aim into");
+	/* As copy_syscall_table() stamps the copy. */
+	mmap2_entry.is_mmap2 = true;
+	memcpy(saved, mapping_sizes, sizeof(saved));
+	memcpy(mapping_sizes, production_sizes, sizeof(production_sizes));
+	fake_random_fd_empty = true;
+	fake_rand_bitmask_draws = true;
+	fake_get_objhead = entry_pool;
+	for (c = 0; c < NR_CASES; c++) {
+		if (c == COMPAT_HIGH && (unsigned long) p + len <= (1UL << 32))
+			continue;
+		for (i = 0; i < MM_DRAWS; i++) {
+			struct syscallrecord *mrec = mm_call(&mmap2_entry);
+
+			own_mapping_entry(p, len);
+			switch (c) {
+			case NOT_OWNED:
+				pool_obj.map.owns_vma = false;
+				break;
+			case HOLED:
+				pool_obj.map.holed = true;
+				break;
+			case HUGETLB:
+				pool_obj.map.huge_size = MB(2);
+				break;
+			case COMPAT_HIGH:
+				mrec->do32bit = true;
+				break;
+			}
+			mmap2_entry.sanitise(mrec);
+			if ((mrec->a4 & (MAP_FIXED | MAP_FIXED_NOREPLACE)) &&
+			    mrec->a1 != 0) {
+				fprintf(stderr, "mmap: case %u aimed at %#lx\n",
+					c, mrec->a1);
+				BUG("mmap: a MAP_FIXED was aimed at a mapping the child cannot replace part of");
+			}
+			mmap2_entry.cleanup(mrec);
+		}
+	}
+	munmap(p, len);
+	memcpy(mapping_sizes, saved, sizeof(saved));
+	fake_get_objhead = NULL;
+	fake_rand_bitmask_draws = false;
+	fake_random_fd_empty = false;
+	fake_this_child = NULL;
+}
+
+/* The entry post_mmap() makes for the mapping a MAP_FIXED call made, apart
+ * from the entry of the mapping it was aimed into. */
+static struct object fixed_new_obj;
+
+static struct object *fixed_new_obj_alloc(void)
+{
+	memset(&fixed_new_obj, 0, sizeof(fixed_new_obj));
+	return &fixed_new_obj;
+}
+
+/* An anonymous MAP_FIXED call that replaces, aimed into the mapping
+ * own_mapping_entry() makes @len bytes long at @p and mapping pages of
+ * size @huge, 0 for ordinary ones, redrawn until the sanitiser builds one;
+ * with @tail, one that leaves part of the mapping past what it replaces. */
+static struct syscallrecord *mmap_aimed(struct syscallentry *entry, char *p,
+					unsigned long len, unsigned long huge,
+					bool tail)
+{
+	unsigned int i;
+
+	for (i = 0; i < 4000; i++) {
+		struct syscallrecord *mrec = mm_call(entry);
+		unsigned long flags;
+
+		own_mapping_entry(p, len);
+		entry->sanitise(mrec);
+		flags = mrec->a4;
+		if ((flags & (MAP_FIXED | MAP_FIXED_NOREPLACE | MAP_ANONYMOUS)) ==
+		    (MAP_FIXED | MAP_ANONYMOUS) && mrec->a1 != 0 &&
+		    mmap_huge_size(flags, -1) == huge &&
+		    (!tail || mrec->a1 + map_vma_len(mrec->a2, huge) <
+			      (unsigned long) p + len))
+			return mrec;
+		entry->cleanup(mrec);
+	}
+	BUG("mmap: the sanitiser never aimed the call the case needs");
+}
+
+/* A MAP_FIXED aimed into the child's own mapping took the range it
+ * replaced out of the VMA the entry describes, so the post handler retires
+ * the entry as a munmap's is: the rest of the VMA is unmapped at once, the
+ * entry is marked holed and leaves its pool, and the mapping the call made
+ * gets an entry of its own.  A call that failed but left a gap where the
+ * range was, as one does whose mapping fails once the kernel has cleared
+ * the range, is retired the same way; one that failed with the range still
+ * mapped took nothing, and its entry stays.  The mapping is real, and the
+ * kernel's part, the replacement or the gap, is done here. */
+static void mmap_fixed_retires_its_target(void)
+{
+	enum { REPLACED, FAILED_EARLY, FAILED_LATE, NR_CASES };
+	const unsigned long len = 16 * page_size;
+	struct syscallentry mmap_entry = syscall_mmap;
+	unsigned long saved[NR_MAPPING_SIZES];
+	unsigned int c;
+
+	memcpy(saved, mapping_sizes, sizeof(saved));
+	memcpy(mapping_sizes, production_sizes, sizeof(production_sizes));
+	fake_random_fd_empty = true;
+	fake_rand_bitmask_draws = true;
+	fake_get_objhead = entry_pool;
+	for (c = 0; c < NR_CASES; c++) {
+		struct syscallrecord *mrec;
+		unsigned long start, extent, off;
+		unsigned char vec[16];
+		char *p;
+
+		p = mmap(NULL, len, PROT_READ | PROT_WRITE,
+			 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		if (p == MAP_FAILED)
+			BUG("mmap: no mapping to aim into");
+		mrec = mmap_aimed(&mmap_entry, p, len, 0, false);
+		start = mrec->a1;
+		extent = map_vma_len(mrec->a2, 0);
+		if (validate_arg_coupling(mrec, mrec->entry) != 0)
+			BUG("mmap: a MAP_FIXED aimed into the child's own mapping was refused");
+		mrec->retval = (unsigned long) -1L;
+		if (c == REPLACED) {
+			if (mmap((void *) start, mrec->a2, PROT_READ,
+				 MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED,
+				 -1, 0) != (void *) start)
+				BUG("mmap: the kernel's replacement failed");
+			mrec->retval = start;
+		} else if (c == FAILED_LATE) {
+			munmap((void *) start, extent);
+		}
+		fake_destroy_expected = &pool_obj;
+		fake_destroyed_type = OBJ_NONE;
+		fixed_new_obj.map.ptr = NULL;
+		fake_alloc_object = fixed_new_obj_alloc;
+		fake_add_object = pool_obj_add;
+		mmap_entry.post(mrec);
+		fake_alloc_object = NULL;
+		fake_add_object = NULL;
+		fake_destroy_expected = NULL;
+
+		if (c == FAILED_EARLY) {
+			if (pool_obj.map.holed || fake_destroyed_type != OBJ_NONE)
+				BUG("mmap: an entry a failed MAP_FIXED took nothing from was retired");
+			if (mincore(p, len, vec) != 0)
+				BUG("mmap: a mapping a failed MAP_FIXED took nothing from lost pages");
+		} else {
+			if (!pool_obj.map.holed ||
+			    fake_destroyed_type != OBJ_MMAP_ANON)
+				BUG("mmap: an entry a MAP_FIXED took a range from was left for a pick");
+			for (off = 0; off < len; off += page_size) {
+				bool in_range = (unsigned long) p + off >= start &&
+						(unsigned long) p + off < start + extent;
+
+				if (!in_range &&
+				    mincore(p + off, page_size, vec) == 0)
+					BUG("mmap: a retired entry left part of the VMA it owns mapped");
+				if (in_range && c == REPLACED &&
+				    mincore(p + off, page_size, vec) != 0)
+					BUG("mmap: the retirement unmapped the mapping the call made");
+			}
+			if (c == REPLACED && fixed_new_obj.map.ptr != (void *) start)
+				BUG("mmap: the mapping a MAP_FIXED made was not recorded");
+		}
+		mmap_entry.cleanup(mrec);
+		munmap(p, len);
+	}
+	memcpy(mapping_sizes, saved, sizeof(saved));
+	fake_get_objhead = NULL;
+	fake_rand_bitmask_draws = false;
+	fake_random_fd_empty = false;
+	fake_this_child = NULL;
+}
+
+/* A huge page MAP_FIXED replaces as far as its length rounded up to the
+ * huge page size, so the retirement of the entry it was aimed into unmaps
+ * what is left of that VMA only from there on: an unmap that started
+ * short of it would split the hugetlb mapping the call made, which the
+ * kernel refuses (hugetlb_vm_op_split()), and leave the rest mapped.  The
+ * lengths are all shorter than a huge page, the mapping is real, four huge
+ * pages long, and so is the kernel's replacement, which reserves no huge
+ * page. */
+static void mmap_fixed_retires_past_huge_extent(void)
+{
+	static const unsigned long sizes[NR_MAPPING_SIZES] = {
+		4096, 8192, 16384, 32768, 65536, 131072, 262144, 393216, 524288,
+	};
+	const unsigned long huge = hugetlb_flag_size(MAP_HUGETLB);
+	const unsigned long len = 4 * huge;
+	struct syscallentry mmap_entry = syscall_mmap;
+	unsigned long saved[NR_MAPPING_SIZES];
+	struct syscallrecord *mrec;
+	unsigned long start;
+	char *p, *q = MAP_FAILED;
+
+	if (huge < MB(2)) {
+		printf("(no default huge page size, skipping mmap's huge retirement) ");
+		return;
+	}
+	p = mmap(NULL, len, PROT_READ | PROT_WRITE,
+		 MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+	if (p == MAP_FAILED)
+		BUG("mmap: no mapping to aim into");
+	memcpy(saved, mapping_sizes, sizeof(saved));
+	memcpy(mapping_sizes, sizes, sizeof(sizes));
+	fake_random_fd_empty = true;
+	fake_rand_bitmask_draws = true;
+	fake_get_objhead = entry_pool;
+	mrec = mmap_aimed(&mmap_entry, p, len, huge, true);
+	start = mrec->a1;
+	if (validate_arg_coupling(mrec, mrec->entry) != 0)
+		BUG("mmap: a huge page MAP_FIXED aimed into the child's own mapping was refused");
+	q = mmap((void *) start, mrec->a2, PROT_READ | PROT_WRITE,
+		 HUGETLB_NORESERVE | MAP_FIXED, -1, 0);
+	if (q == MAP_FAILED) {
+		printf("(no hugetlb mapping, skipping mmap's huge retirement) ");
+	} else {
+		mrec->retval = start;
+		fake_destroy_expected = &pool_obj;
+		fake_alloc_object = fixed_new_obj_alloc;
+		fake_add_object = pool_obj_add;
+		mmap_entry.post(mrec);
+		fake_alloc_object = NULL;
+		fake_add_object = NULL;
+		fake_destroy_expected = NULL;
+		if (vma_left_mapped((char *) start + huge,
+				    (unsigned long) p + len - start - huge))
+			BUG("mmap: a retired entry left the VMA past a huge page MAP_FIXED mapped");
+		munmap(q, huge);
+	}
+	mmap_entry.cleanup(mrec);
+	munmap(p, len);
+	memcpy(mapping_sizes, saved, sizeof(saved));
+	fake_get_objhead = NULL;
+	fake_rand_bitmask_draws = false;
+	fake_random_fd_empty = false;
 	fake_this_child = NULL;
 }
 
@@ -7520,6 +7878,10 @@ void arg_coupling_self_check(void)
 	hugetlb_flag_size_read();
 	mmap_fixed_held_to_huge_extent();
 	post_mmap_records_huge_size();
+	mmap_fixed_aimed_into_own_mapping();
+	mmap_fixed_aims_only_at_own_vma();
+	mmap_fixed_retires_its_target();
+	mmap_fixed_retires_past_huge_extent();
 	shmat_remap_held_to_vetted_call();
 	ipc_shmat_held();
 	ipc_semget_nsems_held();

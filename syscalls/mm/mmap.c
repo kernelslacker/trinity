@@ -6,7 +6,8 @@
  * sys_mmap2 (unsigned long addr, unsigned long len, int prot, int flags, int fd, long pgoff)
  *
  * A MAP_FIXED that replaces is the one the sanitiser vetted, final slots
- * included (vet_final_mmap()).
+ * included (vet_final_mmap()), and most are aimed into a mapping the child
+ * made, whose entry the post handler retires.
  */
 #include <stdint.h>
 #include <sys/mman.h>
@@ -112,13 +113,28 @@ unsigned long get_rand_mmap_flags(void)
 }
 
 /*
+ * A page range of a mapping the child made, which a MAP_FIXED call is aimed
+ * at (aim_fixed_mmap()): the mapping's entry, NULL for a call aimed at
+ * none, the OBJ_MMAP_* pool the entry is in, where the range starts, and
+ * how long it is, the call's length rounded up to the huge page size of
+ * what it maps.
+ */
+struct mmap_target {
+	struct map *map;
+	enum objecttype type;
+	unsigned long start;
+	unsigned long extent;
+};
+
+/*
  * The call the sanitiser vetted, for vet_final_mmap(): the slots that place
  * and size what a MAP_FIXED replaces, and for a call that takes its
  * arguments from a struct, every slot.  Kept for a call that replaces, or
- * that takes a struct, since no other call is held.  Lives in
+ * that takes a struct, since no other call is held, with the range it was
+ * aimed at, whose entry the post handler retires.  Lives in
  * rec->post_state, a slot the syscall ABI does not expose, so a rewrite of
- * rec->aN cannot move what the call is held to.  Nothing reads it after
- * dispatch, and .cleanup releases it.
+ * rec->aN can move neither what the call is held to nor what is retired.
+ * The post handler releases it, and .cleanup when no post handler runs.
  */
 #define MMAP_POST_STATE_MAGIC	0x4D4D41505F564554UL	/* "MMAP_VET" */
 struct mmap_post_state {
@@ -129,6 +145,7 @@ struct mmap_post_state {
 	unsigned long flags;
 	unsigned long fd;
 	unsigned long off;
+	struct mmap_target target;
 };
 
 /*
@@ -208,9 +225,85 @@ static int vet_final_mmap(struct syscallrecord *rec,
 	return -1;
 }
 
+/*
+ * A MAP_FIXED or MAP_FIXED_NOREPLACE call at the address 0 the sanitiser
+ * starts from meets only cap_mmap_addr()'s -EPERM, as a child holds no
+ * CAP_SYS_RAWIO.  So most are aimed at a page range of a mapping the child
+ * made itself, an entry post_mmap() made, which owns its VMA and lies on no
+ * tracked region: MAP_FIXED replaces that range, and MAP_FIXED_NOREPLACE
+ * meets the -EEXIST of an occupied one.  The range starts on a boundary of
+ * the huge page size the kernel rounds the length up to, as a MAP_FIXED
+ * hugetlb mapping must (hugetlb_get_unmapped_area()), and the length is
+ * cut so that the rounded range ends inside the mapping: whatever lies
+ * past it is no mapping of the child's to replace.  A hugetlb mapping is
+ * passed over, as a range off its huge page boundaries cannot split it,
+ * and for a compat call one that reaches past 4 GiB.  Every other entry of
+ * the anon and file pools is as likely a pick as any.
+ */
+static void aim_fixed_mmap(struct syscallrecord *rec, struct mmap_target *target)
+{
+	static const enum objecttype pools[] = { OBJ_MMAP_ANON, OBJ_MMAP_FILE };
+	unsigned long huge = mmap_huge_size(rec->a4, (int) rec->a5);
+	/* The granule the kernel rounds the length up to. */
+	unsigned long align = map_vma_len(page_size, huge);
+	unsigned long base, end, first, start, room;
+	struct object *pick = NULL;
+	enum objecttype pick_type = OBJ_NONE;
+	unsigned int i, seen = 0;
+
+	for (i = 0; i < ARRAY_SIZE(pools); i++) {
+		struct objhead *head = get_objhead(OBJ_LOCAL, pools[i]);
+		struct object *obj;
+		unsigned int idx;
+
+		if (head == NULL || head->array == NULL)
+			continue;
+		for_each_obj(head, obj, idx) {
+			const struct map *m;
+			unsigned long extent;
+
+			/* Same scribble defence as the sibling pool walks. */
+			if (!objpool_check(obj, pools[i]))
+				continue;
+			m = &obj->map;
+			base = (unsigned long) m->ptr;
+			extent = m->tracked_size ? m->tracked_size : m->size;
+			if (!m->owns_vma || m->holed || m->huge_size != 0 ||
+			    base < 0x10000UL || base >= user_va_ceiling ||
+			    extent == 0 || extent > GB(4UL) ||
+			    (rec->do32bit && base + extent > (1UL << 32)))
+				continue;
+			if (rnd_modulo_u32(++seen) == 0) {
+				pick = obj;
+				pick_type = pools[i];
+			}
+		}
+	}
+	if (pick == NULL)
+		return;
+
+	base = (unsigned long) pick->map.ptr;
+	end = base + map_vma_len(pick->map.tracked_size ? pick->map.tracked_size
+							: pick->map.size, 0);
+	first = (base + align - 1) & ~(align - 1);
+	if (first >= end || end - first < align)
+		return;
+	start = first + rnd_modulo_u64((end - first) / align) * align;
+	room = (end - start) & ~(align - 1);
+	if (rec->a2 > room)
+		rec->a2 = room;
+	rec->a1 = start;
+
+	target->map = &pick->map;
+	target->type = pick_type;
+	target->start = start;
+	target->extent = map_vma_len(rec->a2, huge);
+}
+
 static void sanitise_mmap(struct syscallrecord *rec)
 {
 	struct mmap_post_state *snap;
+	struct mmap_target target = { .map = NULL };
 
 	/* Don't actually set a hint right now. */
 	rec->a1 = 0;
@@ -311,6 +404,10 @@ static void sanitise_mmap(struct syscallrecord *rec)
 			rec->a6 &= PAGE_MASK;
 	}
 
+	/* Once the flags and fd are final, as they set the huge page size. */
+	if ((rec->a4 & (MAP_FIXED | MAP_FIXED_NOREPLACE)) && !ONE_IN(8))
+		aim_fixed_mmap(rec, &target);
+
 	/*
 	 * MAP_FIXED unmaps any existing VMA covering [addr, addr + len)
 	 * before placing the new mapping there.  If that range overlaps
@@ -382,11 +479,12 @@ static void sanitise_mmap(struct syscallrecord *rec)
 		snap->flags = rec->a4;
 		snap->fd    = rec->a5;
 		snap->off   = rec->a6;
+		snap->target = target;
 		post_state_install(rec, snap);
 	}
 }
 
-/* The snapshot was vet_final_mmap()'s alone. */
+/* The snapshot, when no post handler ran to release it. */
 static void cleanup_mmap(struct syscallrecord *rec)
 {
 	struct mmap_post_state *snap;
@@ -558,14 +656,51 @@ static void post_mmap_oracle_proc_maps(char *p, struct syscallrecord *rec)
 	}
 }
 
+/*
+ * A call aimed into a mapping the child made (aim_fixed_mmap()) that
+ * returns the range's address holds the range: it took it out of the VMA
+ * the mapping's entry describes, and the entry cannot say what is left,
+ * so it is retired as a munmap's is (see retire_holed_map()); the mapping
+ * the call made gets an entry of its own.  A call that failed took the
+ * range too if the kernel had cleared it by then, which leaves a gap there
+ * (vms_abort_munmap_vmas()), so it is retired the same way, but one that
+ * failed before it touched the range, or that dispatch refused, leaves the
+ * entry describing all of its VMA, as the range's first page, still
+ * mapped, shows.
+ */
+static void post_mmap_retire_target(struct syscallrecord *rec,
+				    const struct mmap_target *target)
+{
+	unsigned char vec;
+
+	if (looks_like_corrupted_ptr(rec, target->map)) {
+		outputerr("post_mmap: rejected suspicious map=%p (post_state-scribbled?)\n",
+			  (void *) target->map);
+		return;
+	}
+	if (rec->retval != target->start &&
+	    mincore((void *) target->start, page_size, &vec) == 0)
+		return;
+	retire_holed_map(target->map, target->type, target->start,
+			 target->extent, false);
+}
+
 /* Every runtime mapping's pool entry borrows this name (see struct map). */
 static char misc_name[] = "misc";
 
 static void post_mmap(struct syscallrecord *rec)
 {
+	struct mmap_post_state *snap;
 	char *p;
 	struct object *new;
 	bool is_anon;
+
+	/* Before the new mapping's entry joins a pool, whose prune could
+	 * free the target's. */
+	snap = post_state_claim_owned(rec, MMAP_POST_STATE_MAGIC, __func__);
+	if (snap != NULL && snap->target.map != NULL)
+		post_mmap_retire_target(rec, &snap->target);
+	post_state_release(rec, snap);
 
 	p = (void *) rec->retval;
 	if (p == MAP_FAILED)
