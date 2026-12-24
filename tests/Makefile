@@ -795,6 +795,14 @@ PARENT_SRCS	+= $(TOP)/fds/canary.c \
 		   $(TOP)/childops/mm/pagecache-canary-check.c
 FAKE_SRCS	+= canary_path_test.c
 
+# childops/fs/xattr-thrash.c brings the xattr_thrash childop, which
+# xattr_thrash_test.c runs against the testfile names of a tmp/ of its own,
+# with the direct-syscall score taken by the stand-in of canary_path_test.c.
+# It runs before the testfile pool's own test, which leaves the pool's
+# directory set.
+PARENT_SRCS	+= $(TOP)/childops/fs/xattr-thrash.c
+FAKE_SRCS	+= xattr_thrash_test.c
+
 # fds/testfiles.c brings the testfile pool's provider, which registers itself
 # at load time, and fds/files.c the fopen() opener it draws from.
 # testfile_pool_test.c runs the provider's init hook against the object-pool

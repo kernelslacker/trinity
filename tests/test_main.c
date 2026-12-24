@@ -140,6 +140,7 @@ void add_object_self_check(void);
 void objpool_reader_self_check(void);
 void sanitiser_owned_mask_pool_self_check(void);
 void canary_path_self_check(void);
+void xattr_thrash_self_check(void);
 void testfile_pool_self_check(void);
 void planted_name_self_check(void);
 void scratch_block_self_check(void);
@@ -921,6 +922,11 @@ int main(int argc, char **argv)
 	printf("  canary_path_self_check ... ");
 	fflush(stdout);
 	canary_path_self_check();
+	printf("OK\n");
+
+	printf("  xattr_thrash_self_check ... ");
+	fflush(stdout);
+	xattr_thrash_self_check();
 	printf("OK\n");
 
 	printf("  testfile_pool_self_check ... ");
