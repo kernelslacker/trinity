@@ -1286,6 +1286,11 @@ FAKE_SRCS	+= iommufd_args_test.c
 PARENT_SRCS	+= $(TOP)/ioctls/vhost.c
 FAKE_SRCS	+= vhost_args_test.c
 
+# ioctls/vduse.c, linked above for the groups that return an fd, is the group
+# whose create config and device names vduse_args_test.c holds to the driver's
+# checks.
+FAKE_SRCS	+= vduse_args_test.c
+
 # ioctls/snd-pcm.c brings the PCM sanitiser, whose hw_params snd_pcm_test.c
 # holds to a model of the kernel's mask and interval checks.  pcm_rates, which
 # ioctls/snd.c defines, is the test's.

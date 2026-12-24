@@ -1298,6 +1298,33 @@ check_header linux/mctp.h USE_MCTP
 check_header linux/sctp.h USE_SCTP
 
 #############################################################################################
+# struct vduse_dev_config names ngroups and nas from VDUSE API version 1
+# on; an older header keeps the two words in reserved[].  Members are not
+# preprocessor symbols, so compile-test.
+#
+echo -n "[*] Checking if struct vduse_dev_config has ngroups and nas.. "
+rm -f "$TMP" || exit 1
+
+cat >"$TMP.c" << EOF
+#include <linux/vduse.h>
+
+int main(void)
+{
+	struct vduse_dev_config c = { .ngroups = 1, .nas = 1 };
+	return c.ngroups + c.nas;
+}
+EOF
+
+${CC} ${CFLAGS} "$TMP.c" -o "$TMP" &>"$TMP.log"
+if [ ! -x "$TMP" ]; then
+	echo $RED "[NO]" $COL_RESET
+	MISSING_DEFS=1
+else
+	echo $GREEN "[YES]" $COL_RESET
+	echo "#define HAVE_VDUSE_DEV_CONFIG_NGROUPS 1" >> $CONFIGH
+fi
+
+#############################################################################################
 # Optional: guard-page armour for alloc_shared() regions.  Off-by-default
 # hunt instrument that wraps tagged shared regions in PROT_NONE pages so
 # a forward overflow (buf[size]) faults at the writer PC instead of

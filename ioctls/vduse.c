@@ -11,6 +11,10 @@
 
 #include <linux/ioctl.h>
 #include <linux/vduse.h>
+#include <linux/virtio_blk.h>
+#include <linux/virtio_config.h>
+#include <linux/virtio_ids.h>
+#include <linux/virtio_net.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -75,6 +79,20 @@ IOCTL_SIZE_ASSERT(VDUSE_IOTLB_GET_FD2, struct vduse_iotlb_entry_v2);
  */
 #define VDUSE_FUZZ_CONFIG_MAX	1024
 
+/*
+ * A device a create makes stays until a destroy names it, and a name drawn
+ * at random is never drawn again, so both requests take theirs from the same
+ * few: the devices a run leaves are bounded, and a destroy finds the ones a
+ * create made.
+ */
+#define VDUSE_FUZZ_NAMES	8
+#define VDUSE_FUZZ_NAME_FMT	"trinity-vduse-%u"
+
+/* device_is_allowed() in the driver. */
+static const __u32 vduse_device_ids[] = {
+	VIRTIO_ID_BLOCK, VIRTIO_ID_NET, VIRTIO_ID_FS,
+};
+
 static int vduse_fd_test(int fd, const struct stat *st)
 {
 	char path[64];
@@ -133,16 +151,41 @@ static void sanitise_dev_config(struct syscallrecord *rec)
 		return;
 	memset(c, 0, total);
 
-	/* Random NUL-terminated name in the fixed-size name buffer. */
-	for (i = 0; i < VDUSE_NAME_MAX - 1; i++)
-		c->name[i] = 'a' + (rnd_modulo_u32(26));
-	c->name[VDUSE_NAME_MAX - 1] = '\0';
+	(void) snprintf(c->name, sizeof(c->name), VDUSE_FUZZ_NAME_FMT,
+			rnd_modulo_u32(VDUSE_FUZZ_NAMES));
 
+	/*
+	 * vduse_validate_config() refuses a device id the driver does not
+	 * serve, and features_is_valid() a word without
+	 * VIRTIO_F_ACCESS_PLATFORM, a block device's with CONFIG_WCE, and a
+	 * net device's with CTRL_VQ or without VERSION_1.  One config in eight
+	 * keeps a random word so those refusals stay reached.
+	 */
 	c->vendor_id = rnd_u32();
-	c->device_id = rnd_u32();
+	c->device_id = vduse_device_ids[rnd_modulo_u32(ARRAY_SIZE(vduse_device_ids))];
 	c->features = rand64();
+	if (!ONE_IN(8)) {
+		c->features |= 1ULL << VIRTIO_F_ACCESS_PLATFORM;
+		if (c->device_id == VIRTIO_ID_BLOCK)
+			c->features &= ~(1ULL << VIRTIO_BLK_F_CONFIG_WCE);
+		else if (c->device_id == VIRTIO_ID_NET)
+			c->features = (c->features | (1ULL << VIRTIO_F_VERSION_1)) &
+				      ~(1ULL << VIRTIO_NET_F_CTRL_VQ);
+	}
 	c->vq_num = rnd_modulo_u32(64);
-	c->vq_align = 1U << (rnd_modulo_u32(13));	/* 1..4096 */
+	c->vq_align = 1U << (2 + rnd_modulo_u32(11));	/* 4..4096 */
+#ifdef HAVE_VDUSE_DEV_CONFIG_NGROUPS
+	/*
+	 * API version 1 wants both counts non-zero and version 0 wants both
+	 * zero.  The version is the control fd's, which a GET_API_VERSION makes
+	 * 1 and a create on a fd never asked makes 0, so a config cannot know
+	 * which it meets: half of them name groups.
+	 */
+	if (RAND_BOOL()) {
+		c->ngroups = 1 + rnd_modulo_u32(4);
+		c->nas = 1 + rnd_modulo_u32(4);
+	}
+#endif
 	c->config_size = cfgsz;
 	for (i = 0; i < cfgsz; i++)
 		c->config[i] = rnd_u32();
@@ -153,14 +196,13 @@ static void sanitise_dev_config(struct syscallrecord *rec)
 static void sanitise_destroy_dev(struct syscallrecord *rec)
 {
 	char *name;
-	unsigned int i;
 
 	name = (char *) get_writable_struct(VDUSE_NAME_MAX);
 	if (!name)
 		return;
-	for (i = 0; i < VDUSE_NAME_MAX - 1; i++)
-		name[i] = 'a' + (rnd_modulo_u32(26));
-	name[VDUSE_NAME_MAX - 1] = '\0';
+	memset(name, 0, VDUSE_NAME_MAX);
+	(void) snprintf(name, VDUSE_NAME_MAX, VDUSE_FUZZ_NAME_FMT,
+			rnd_modulo_u32(VDUSE_FUZZ_NAMES));
 	rec->a3 = (unsigned long) name;
 }
 
