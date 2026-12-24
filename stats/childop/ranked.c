@@ -305,12 +305,15 @@ static void dump_stats_render_childop_setup_bound_permille(void)
  * past data_path and every op read warm.  Only one invocation
  * in childop_kcov_sample_n is bracketed, so the count is
  * scaled back up by it, as the kcov-api.h note on the sample
- * asks of a bracket signal set against an unsampled one.
- * Skip-zero is implicit via the childop_data_path[op] > 0
- * filter, which also guards the divide.  CHILD_OP_SYSCALL is
- * skipped for the same reason as the sibling tables, and a
- * counter-judged op because no bracket credits it an edge: its
- * ratio would read cold however much causal work it did. */
+ * asks of a bracket signal set against an unsampled one, which
+ * makes a small count an estimate.  With the bracket mode off
+ * nothing is bracketed, so no op has a numerator and every one
+ * would read cold: the table is not printed.  Skip-zero is
+ * implicit via the childop_data_path[op] > 0 filter, which also
+ * guards the divide.  CHILD_OP_SYSCALL is skipped for the same
+ * reason as the sibling tables, and a counter-judged op because no
+ * bracket credits it an edge: its ratio would read cold however
+ * much causal work it did. */
 static void dump_stats_render_childop_data_path_cold_permille(void)
 {
 	struct { unsigned int op; unsigned long ratio; }
@@ -319,6 +322,9 @@ static void dump_stats_render_childop_data_path_cold_permille(void)
 		childop_kcov_sample_n > 1U ? childop_kcov_sample_n : 1UL;
 	unsigned int op, nranked = 0, ri, rj;
 	char metric[40];
+
+	if (childop_kcov_attr_mode == CHILDOP_KCOV_ATTR_OFF)
+		return;
 
 	for (op = CHILD_OP_SYSCALL + 1;
 	     op < NR_CHILD_OP_TYPES; op++) {

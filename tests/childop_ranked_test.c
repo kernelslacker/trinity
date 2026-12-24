@@ -5,7 +5,9 @@
  * those that reached the data path, as a permille: the edges of an op's
  * siblings, which move calls_with_edges[], do not make it read warm, and a
  * ratio past 1000, as an invocation that found its edge before the data
- * path gives, is clamped to it.
+ * path gives, is clamped to it.  With the bracket mode off nothing is
+ * bracketed, so no op has a numerator and every one would read cold: the
+ * table is not printed.
  */
 
 #include <stdio.h>
@@ -69,6 +71,8 @@ void childop_ranked_self_check(void)
 	const enum child_op_type warm = CHILD_OP_PROCFS_WRITER;
 	const enum child_op_type early = CHILD_OP_XATTR_THRASH;
 	const unsigned int saved = childop_kcov_sample_n;
+	const enum childop_kcov_attribution_mode saved_mode =
+		childop_kcov_attr_mode;
 
 	/* Ten invocations of the first op reached the data path and one of
 	 * its brackets found an edge, while the fleet found edges in fifty
@@ -81,6 +85,8 @@ void childop_ranked_self_check(void)
 	c->clean_edge_calls[early] = 3;
 	c->calls_with_edges[early] = 5;
 
+	childop_kcov_attr_mode = CHILDOP_KCOV_ATTR_DUAL;
+
 	/* Every invocation bracketed: the counts are the ratio, 100 and
 	 * 600 permille. */
 	check_cold_rows(1, 100, 600);
@@ -89,6 +95,17 @@ void childop_ranked_self_check(void)
 	 * times as many invocations, 400 permille, and 2400, clamped. */
 	check_cold_rows(4, 400, 1000);
 
+	/* With the bracket mode off no invocation is bracketed and the
+	 * numerators stay at zero, which the table would read as every op
+	 * cold, so it prints nothing. */
+	childop_kcov_attr_mode = CHILDOP_KCOV_ATTR_OFF;
+	memset(c->clean_edge_calls, 0, sizeof(c->clean_edge_calls));
+	fake_output_log[0] = '\0';
+	dump_stats_childop_ranked_tables();
+	if (strstr(fake_output_log, COLD_GROUP) != NULL)
+		BUG("childop ranked: the cold table printed with the bracket mode off");
+
+	childop_kcov_attr_mode = saved_mode;
 	childop_kcov_sample_n = saved;
 	memset(c->data_path, 0, sizeof(c->data_path));
 	memset(c->clean_edge_calls, 0, sizeof(c->clean_edge_calls));
