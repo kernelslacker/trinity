@@ -39,7 +39,7 @@ static unsigned int alloc_track_head;
  * Parallel size storage indexed identically to df_alloc_track[]: each
  * slot records the allocation extent passed to deferred_alloc_track()
  * at registration time, so a consumer that holds a tracked pointer
- * (the nested-address scrub and setsockopt today) can recover the
+ * (setsockopt today) can recover the
  * real allocation length without re-asking the allocator.  Shares the
  * alloc_track_base mmap'd region so the same mprotect bracket covers
  * it -- a fuzzed value-result syscall that aliases these pages hits

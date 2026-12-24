@@ -136,9 +136,8 @@ const struct struct_desc struct_catalog[SC_NR_ENTRIES] = {
  * Set by a test that runs a sanitiser which looks a struct up by name; the
  * lookup then finds the rows above.  Left clear, nothing is cataloged: no
  * other test lands on a live catalog lookup (the depth-cap test installs its
- * own override, and the address-walk test uses hand-built descs with no
- * FT_PTR_STRUCT descent), and NULL satisfies the linker for
- * struct_catalog/{address,variant}.c and args/struct_fill.c.
+ * own override), and NULL satisfies the linker for struct_catalog/variant.c
+ * and args/struct_fill.c.
  */
 bool fake_catalog_lookup;
 

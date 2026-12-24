@@ -312,7 +312,6 @@ static const struct stat_field corruption_fields[] = {
 	STAT_FIELD_JSON_SUB(deferred_free, reject_corrupt_shape, "deferred_free_reject_corrupt_shape"),
 	STAT_FIELD_JSON_SUB(deferred_free, reject_non_heap, "deferred_free_reject_non_heap"),
 	STAT_FIELD_JSON_SUB(deferred_free, reject_untracked, "deferred_free_reject_untracked"),
-	STAT_FIELD_SUB(deferred_free, nested_scrub_reject_untracked),
 	STAT_FIELD_JSON_SUB(deferred_free, reject_shared_region, "deferred_free_reject_shared_region"),
 	STAT_FIELD_JSON_SUB(deferred_free, outstanding_vmas, "deferred_free_outstanding_vmas"),
 	STAT_FIELD_JSON_SUB(deferred_free, vma_fallback_immediate, "deferred_free_vma_fallback_immediate"),

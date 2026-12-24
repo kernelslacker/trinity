@@ -29,9 +29,8 @@ enum corpus_replay {
 	 * An fd is closed or recycled by then, and a zero slot is below
 	 * the stdio floor, so the mutator draws a fresh fd for it.  A
 	 * pointer is an address from the saving run.  A struct buffer is
-	 * a heap chunk the deferred-free queue has since released, and
-	 * nested_address_scrub() accepts any in-heap address, freed
-	 * chunks included.  A writable-pool slot is handed out again once
+	 * a heap chunk the deferred-free queue has since released.  A
+	 * writable-pool slot is handed out again once
 	 * the pool cursor wraps, so it holds some other call's bytes.
 	 * Zero gives the kernel NULL instead.
 	 */

@@ -140,6 +140,14 @@ void arg_meta_init(struct syscallentry *entry, struct syscallrecord *rec)
 	}
 }
 
+/* Default-on scrub: any argtype with default_address_scrub set in the
+ * descriptor table (today ARG_ADDRESS / ARG_NON_NULL_ADDRESS / ARG_RANGE)
+ * that ended up aliasing shared_regions or the libc heap arena gets
+ * redirected to a writable address before the syscall is issued. Catches
+ * the coverage-gap class where per-syscall sanitisers either don't call
+ * avoid_shared_buffer_out() or miss specific slots. Length default is
+ * page_size (conservative; bare ARG_ADDRESS carries no length info
+ * and walking adjacent slots per dispatch is too expensive). */
 void blanket_address_scrub(struct syscallentry *entry, struct syscallrecord *rec)
 {
 	uint8_t mask = entry->address_scrub_mask;
@@ -182,8 +190,6 @@ void blanket_address_scrub(struct syscallentry *entry, struct syscallrecord *rec
 					   1, __ATOMIC_RELAXED);
 		}
 	}
-
-	nested_address_scrub(entry, rec);
 }
 
 void generic_sanitise(struct syscallentry *entry, struct syscallrecord *rec)

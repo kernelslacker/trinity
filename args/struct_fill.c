@@ -84,9 +84,8 @@ void write_field_uint(unsigned char *buf, const struct struct_field *f,
 
 /*
  * Read a 1/2/4/8-byte unsigned field as a uint64_t.  Wider fields
- * return 0 -- the only callers (the FT_ADDRESS scrub recursion and the
- * FT_PTR_ARRAY count read) only care about pointer- and length-sized
- * slots, which are at most 8 bytes wide.
+ * return 0 -- every caller reads a pointer, a length or a scalar value,
+ * none wider than 8 bytes.
  */
 uint64_t read_field_uint(const unsigned char *buf,
 				const struct struct_field *f)

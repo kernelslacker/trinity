@@ -487,14 +487,8 @@ static const struct struct_field perf_event_attr_hw_cache_variant_fields[] = {
  * bp_addr's FT_ADDRESS is latent documentation for perf today
  * because no schema fill runs for the sanitiser-owned rec->a1 and
  * setup_breakpoints() plants its own get_address() value into the
- * csfu buffer.  The reachability walker
- * (struct_desc_has_address_field()) and the runtime nested-address
- * scrub (scrub_struct_addresses() in generate-args.c) are both now
- * variant-aware, so the bp_addr annotation does flow through to the
- * scrub mask -- the perf slot just doesn't currently route through
- * the generic struct buffer the scrub guards.  Any future cataloged
- * struct that places FT_ADDRESS only inside a variant inherits the
- * scrub from this plumbing without extra annotation.
+ * csfu buffer.  A breakpoint address is one the kernel never writes
+ * through, so nothing relocates it out of a shared region.
  *
  * `config` is not listed in the variant -- the shared pass leaves it
  * at FT_RAW, the kernel ignores it for BREAKPOINT, and there is no

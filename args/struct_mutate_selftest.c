@@ -1,7 +1,6 @@
 /*
  * Startup self-checks for args/struct_mutate.c's per-tag primitives and the
- * collector's skip-list / variant-scope / depth-cap invariants, plus the
- * variant-aware FT_ADDRESS reachability walk in struct_catalog/address.c.
+ * collector's skip-list / variant-scope / depth-cap invariants.
  * Run at parent init and from the tests/ binary (fixed RNG seed); every check
  * uses hand-built fields over a sandbox buffer, not the production catalog.
  */
@@ -664,154 +663,6 @@ static void selftest_depth_cap(void)
 		BUG("depth-walk did not visit all three reachable leaves");
 }
 
-/*
- * Variant-aware reachability gate: struct_desc_has_address_field()
- * powers the nested-address-scrub mask, which decides whether the
- * runtime scrub walks a given (syscall, arg) slot at all.  Before the
- * variant walk landed, an FT_ADDRESS that lived only inside a variant
- * (e.g. perf_event_attr.bp_addr on the BREAKPOINT arm) was invisible
- * to the reachability gate -- the mask stayed zero, the scrub never
- * ran, and an in-struct kernel-deref pointer was free to alias the
- * shared sibling buffer.
- *
- * This selftest pins the three variant locations the walker must now
- * follow (variant->fields, variant->base->fields, nested_variant->
- * fields) plus a negative case where no FT_ADDRESS is reachable.  The
- * runtime scrub in scrub_struct_addresses() mirrors the same
- * traversal shape, so guarding the reachability walker also guards
- * the live scrub against the same regression class.
- */
-static void selftest_variant_address_walk(void)
-{
-	static const struct struct_field fields_with_addr[] = {
-		{
-			.name	= "va_addr",
-			.offset	= 8,
-			.size	= sizeof(unsigned long),
-			.tag	= FT_ADDRESS,
-		},
-	};
-	static const struct struct_field fields_no_addr[] = {
-		{
-			.name		= "va_flags",
-			.offset		= 8,
-			.size		= 4,
-			.tag		= FT_FLAGS,
-			.u.flags	= { .mask = 0xFFU },
-		},
-	};
-
-	/* Case A: FT_ADDRESS lives only in variant->fields[]. */
-	{
-		static const struct union_variant variants[] = {
-			{
-				.discrim_value	= 1,
-				.name		= "addr_v",
-				.fields		= fields_with_addr,
-				.num_fields	= ARRAY_SIZE(fields_with_addr),
-			},
-		};
-		static const struct struct_desc desc = {
-			.name			= "selftest_va_variant_addr",
-			.struct_size		= 16,
-			.buffer_discrim_offset	= 0,
-			.buffer_discrim_size	= 1,
-			.variants		= variants,
-			.num_variants		= ARRAY_SIZE(variants),
-		};
-
-		if (!struct_desc_has_address_field(&desc))
-			BUG("variant-only FT_ADDRESS missed by reachability walker");
-	}
-
-	/* Case B: FT_ADDRESS lives only in variant->base->fields[]. */
-	{
-		static const struct union_variant base = {
-			.name		= "addr_base",
-			.fields		= fields_with_addr,
-			.num_fields	= ARRAY_SIZE(fields_with_addr),
-		};
-		static const struct union_variant variants[] = {
-			{
-				.discrim_value	= 1,
-				.name		= "outer_v",
-				.fields		= fields_no_addr,
-				.num_fields	= ARRAY_SIZE(fields_no_addr),
-				.base		= &base,
-			},
-		};
-		static const struct struct_desc desc = {
-			.name			= "selftest_va_base_addr",
-			.struct_size		= 16,
-			.buffer_discrim_offset	= 0,
-			.buffer_discrim_size	= 1,
-			.variants		= variants,
-			.num_variants		= ARRAY_SIZE(variants),
-		};
-
-		if (!struct_desc_has_address_field(&desc))
-			BUG("variant->base FT_ADDRESS missed by reachability walker");
-	}
-
-	/* Case C: FT_ADDRESS lives only in nested_variants[k]->fields[]. */
-	{
-		static const struct union_variant nested[] = {
-			{
-				.discrim_value	= 7,
-				.name		= "nested_addr_v",
-				.fields		= fields_with_addr,
-				.num_fields	= ARRAY_SIZE(fields_with_addr),
-			},
-		};
-		static const struct union_variant variants[] = {
-			{
-				.discrim_value		= 1,
-				.name			= "outer_v",
-				.fields			= fields_no_addr,
-				.num_fields		= ARRAY_SIZE(fields_no_addr),
-				.nested_discrim_offset	= 4,
-				.nested_discrim_size	= 1,
-				.nested_variants	= nested,
-				.num_nested_variants	= ARRAY_SIZE(nested),
-			},
-		};
-		static const struct struct_desc desc = {
-			.name			= "selftest_va_nested_addr",
-			.struct_size		= 16,
-			.buffer_discrim_offset	= 0,
-			.buffer_discrim_size	= 1,
-			.variants		= variants,
-			.num_variants		= ARRAY_SIZE(variants),
-		};
-
-		if (!struct_desc_has_address_field(&desc))
-			BUG("nested_variant FT_ADDRESS missed by reachability walker");
-	}
-
-	/* Case D: no FT_ADDRESS anywhere -- walker must return false. */
-	{
-		static const struct union_variant variants[] = {
-			{
-				.discrim_value	= 1,
-				.name		= "noaddr_v",
-				.fields		= fields_no_addr,
-				.num_fields	= ARRAY_SIZE(fields_no_addr),
-			},
-		};
-		static const struct struct_desc desc = {
-			.name			= "selftest_va_no_addr",
-			.struct_size		= 16,
-			.buffer_discrim_offset	= 0,
-			.buffer_discrim_size	= 1,
-			.variants		= variants,
-			.num_variants		= ARRAY_SIZE(variants),
-		};
-
-		if (struct_desc_has_address_field(&desc))
-			BUG("reachability walker false-positive on variant without FT_ADDRESS");
-	}
-}
-
 void struct_field_mutate_self_check(void)
 {
 	selftest_flags();
@@ -824,5 +675,4 @@ void struct_field_mutate_self_check(void)
 	selftest_variant_scope();
 	selftest_nested_scope();
 	selftest_depth_cap();
-	selftest_variant_address_walk();
 }

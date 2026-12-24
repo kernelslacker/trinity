@@ -163,10 +163,6 @@ static struct syscalltable * copy_syscall_table(struct syscalltable *from, unsig
 		copy[m].fd_arg_mask = compute_fd_arg_mask(&copy[m]);
 		copy[m].len_arg_mask = compute_len_arg_mask(&copy[m]);
 		populate_arglist_all_bits(&copy[m]);
-		copy[m].nested_address_scrub_mask =
-			compute_nested_address_scrub_mask(&copy[m]);
-		if (copy[m].flags & SKIP_BLANKET_SCRUB)
-			copy[m].nested_address_scrub_mask = 0;
 
 		/* The runtime array is memset(0) above, which leaves
 		 * results[].len_score decoding as (min=0, max=0) -- a valid

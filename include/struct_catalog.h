@@ -42,7 +42,7 @@ enum field_tag {
 	FT_FD,			/* fd-shaped slot */
 	FT_MAGIC,		/* pick from a curated constant set */
 	FT_VERSION_MAGIC,	/* pick from a curated size/version set */
-	FT_ADDRESS,		/* writable / scrubbable region */
+	FT_ADDRESS,		/* writable region */
 	FT_TAGGED_UNION,	/* per-discriminator subset of fields */
 	FT_BPF_PROGRAM,		/* eBPF insn buffer; fill delegated to net/bpf/ebpf.c generator */
 	FT_VOCAB,		/* pick a NUL-padded byte string from u.vocab.vocab */
@@ -577,23 +577,3 @@ void struct_field_mutate_self_check(void);
  * Must be called after select_syscall_tables().
  */
 void struct_catalog_init(void);
-
-/*
- * True if desc (or any cataloged struct reachable from desc via
- * FT_PTR_STRUCT / FT_PTR_ARRAY) carries an FT_ADDRESS field.  Used at
- * table-init time to decide whether nested address-scrub needs to walk
- * the struct on every dispatch.  Bounded recursion guards against
- * future catalog entries with cyclic references.
- */
-bool struct_desc_has_address_field(const struct struct_desc *desc);
-
-/*
- * True if ANY syscall_struct_args[] entry for (name, arg_idx) -- the
- * default entry and every discriminator variant -- reaches an
- * FT_ADDRESS field.  The nested-address-scrub mask is a conservative
- * include: if any variant the slot could resolve to carries an address
- * field, the slot must be walked every dispatch.  Suitable for table-
- * init paths that run before struct_catalog_init() has populated the
- * nr-indexed table.
- */
-bool struct_arg_any_has_address_field(const char *name, unsigned int arg_idx);

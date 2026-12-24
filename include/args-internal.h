@@ -186,15 +186,6 @@ unsigned long gen_arg_struct_size(struct syscallentry *entry,
 				  unsigned int argnum);
 
 /*
- * Nested-address scrub entry point.  Definition lives in
- * args/scrub.c; called from blanket_address_scrub in generate-args.c
- * once the per-slot mask signals which cataloged-struct arg slots
- * carry an FT_ADDRESS field reachable through the pointer chain.
- */
-void nested_address_scrub(struct syscallentry *entry,
-			  struct syscallrecord *rec);
-
-/*
  * Top-level per-slot argtype dispatch.  Definition lives in
  * args/argtype_table.c; called from generic_sanitise in
  * generate-args.c to fill each of the up-to-six syscall arg slots.

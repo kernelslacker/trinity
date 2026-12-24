@@ -291,7 +291,6 @@ stats	object
     stats.corruption.deferred_free_reject_corrupt_shape	u64
     stats.corruption.deferred_free_reject_non_heap	u64
     stats.corruption.deferred_free_reject_untracked	u64
-    stats.corruption.nested_scrub_reject_untracked	u64
     stats.corruption.deferred_free_reject_shared_region	u64
     stats.corruption.deferred_free_outstanding_vmas	u64
     stats.corruption.deferred_free_vma_fallback_immediate	u64

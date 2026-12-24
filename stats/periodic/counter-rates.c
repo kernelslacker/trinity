@@ -336,8 +336,6 @@ static const struct {
 	  offsetof(struct stats_s, deferred_free.reject_non_heap) },
 	{ "deferred_free_reject_untracked",
 	  offsetof(struct stats_s, deferred_free.reject_untracked) },
-	{ "nested_scrub_reject_untracked",
-	  offsetof(struct stats_s, deferred_free.nested_scrub_reject_untracked) },
 	{ "deferred_free_reject_shared_region",
 	  offsetof(struct stats_s, deferred_free.reject_shared_region) },
 	{ "deferred_free_outstanding_vmas",

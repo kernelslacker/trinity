@@ -409,7 +409,6 @@ REAL_SRCS	:= \
 	$(TOP)/args/struct_mutate.c \
 	$(TOP)/args/struct_mutate_selftest.c \
 	$(TOP)/struct_catalog/variant.c \
-	$(TOP)/struct_catalog/address.c \
 	$(TOP)/utils/shared_freelist.c \
 	$(TOP)/utils/shared_str_heap.c \
 	$(TOP)/utils/pidstat-probe.c \

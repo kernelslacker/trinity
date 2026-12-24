@@ -2,10 +2,10 @@
 
 Static data + lookup layer describing the field-level shape of kernel-facing
 structs (offset, size, semantic tag, constraints). Consumed by `args/` to
-schema-fill, mutate and scrub struct-pointer syscall arguments. This directory is
+schema-fill and mutate struct-pointer syscall arguments. This directory is
 pure data-plus-resolution: it contains no fill/mutate logic of its own (that
-lives in `args/struct_fill.c`, `args/struct_mutate.c`, `args/struct_validate.c`,
-`args/scrub.c`).
+lives in `args/struct_fill.c`, `args/struct_mutate.c`,
+`args/struct_validate.c`).
 
 ## Registration and lookup flow
 
@@ -18,13 +18,12 @@ lives in `args/struct_fill.c`, `args/struct_mutate.c`, `args/struct_validate.c`,
    `FOR_EACH_SYSCALL_STRUCT_ARG()`. A row's identity is (syscall_name,
    arg_idx) plus any discriminator keys, so group order does not matter.
    A row is read by the struct-pointer generators (`ARG_STRUCT_PTR_*` slots,
-   including the paired-size lookup behind `ARG_STRUCT_SIZE`), by the
-   nested-address scrub, by `sanitise_sched_getattr()`, or by the setsockopt
-   two-key lookup. An `ARG_STRUCT_PTR_IN` slot the entry lists in
+   including the paired-size lookup behind `ARG_STRUCT_SIZE`), by
+   `sanitise_sched_getattr()`, or by the setsockopt two-key lookup. An `ARG_STRUCT_PTR_IN` slot the entry lists in
    `.sanitiser_owned_mask` (clone3, mount_setattr, open_tree_attr,
    perf_event_open) never gets the schema fill: `generic_sanitise()` skips it
    and the sanitiser's own buffer goes to the kernel, so its row serves only
-   the paired-size lookup and the scrub.
+   the paired-size lookup.
 3. `struct_catalog_init()` (called after `select_syscall_tables()`) walks
    every registration group, resolves each `syscall_name` against the active
    syscall table(s) via `search_syscall_table()`, and populates
@@ -54,10 +53,10 @@ lives in `args/struct_fill.c`, `args/struct_mutate.c`, `args/struct_validate.c`,
 1. **Data/logic separation from consumers.** This directory holds only the
    catalog (struct_desc/field tables) and resolution primitives
    (lookup-by-nr, lookup-by-name, variant resolution).
-   The actual schema-aware fill (`struct_field_fill_schema_aware`), post-fill
-   mutation (`struct_field_mutate_one`), and address-scrubbing walkers live
-   in `args/struct_validate.c`, `args/struct_fill.c`, `args/struct_mutate.c`,
-   `args/scrub.c` — those files declare the functions whose *prototypes* live
+   The actual schema-aware fill (`struct_field_fill_schema_aware`) and
+   post-fill mutation (`struct_field_mutate_one`) live in
+   `args/struct_validate.c`, `args/struct_fill.c`, `args/struct_mutate.c` —
+   those files declare the functions whose *prototypes* live
    in `struct_catalog.h` and call back into this directory's lookup/resolve
    API.
 2. **Hard-fail over silent drop.** Every capacity limit in the registry path
@@ -79,11 +78,7 @@ lives in `args/struct_fill.c`, `args/struct_mutate.c`, `args/struct_validate.c`,
 - `args/struct_fill.c` — nested `FT_PTR_STRUCT`/`FT_PTR_ARRAY` fill,
   resolving `struct_catalog_lookup()` by name for sub-structs and array
   elements.
-- `args/struct_mutate.c` — `struct_field_mutate_one()` post-fill mutator plus
-  `struct_desc_has_address_field()` reachability checks used to decide
-  whether nested address-scrub must run every dispatch.
-- `args/scrub.c` — mirrors the fill traversal to scrub/rewrite address-shaped
-  fields; calls `struct_arg_lookup()` directly for top-level dispatch.
+- `args/struct_mutate.c` — `struct_field_mutate_one()` post-fill mutator.
 - `args/gen_arg_struct_ptr.c` — the `ARG_STRUCT_PTR_IN/OUT/INOUT` arg
   generator: `struct_arg_lookup()` → `struct_field_fill_schema_aware()` →
   `struct_field_mutate_one()` per dispatch.

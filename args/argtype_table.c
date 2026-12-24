@@ -9,7 +9,6 @@
 #include "results.h"		// pick_successful_fd
 #include "sanitise.h"
 #include "shm.h"
-#include "struct_catalog.h"
 #include "syscall.h"
 
 enum argtype get_argtype(struct syscallentry *entry, unsigned int argnum)
@@ -495,43 +494,6 @@ uint8_t compute_address_scrub_mask(const struct syscallentry *entry)
 		const struct argtype_ops *ops = argtype_get_ops(entry->argtype[i]);
 
 		if (ops->default_address_scrub)
-			mask |= (uint8_t)(1u << i);
-	}
-	return mask;
-}
-
-/*
- * Bit k set means slot (k+1)'s argtype is ARG_STRUCT_PTR_IN/OUT/INOUT
- * AND the cataloged struct for that (syscall, arg) reaches an
- * FT_ADDRESS field via the pointer chain.  Resolved once at table-init
- * time so the per-dispatch nested_address_scrub() walk short-circuits
- * with a single masked load on the bulk of syscalls (no cataloged
- * struct, or no address-shaped field inside it).
- */
-uint8_t compute_nested_address_scrub_mask(const struct syscallentry *entry)
-{
-	uint8_t mask = 0;
-	unsigned int i;
-
-	if (entry == NULL || entry->name == NULL)
-		return 0;
-
-	for (i = 0; i < entry->num_args && i < 6; i++) {
-		enum argtype t = entry->argtype[i];
-
-		if (t != ARG_STRUCT_PTR_IN &&
-		    t != ARG_STRUCT_PTR_OUT &&
-		    t != ARG_STRUCT_PTR_INOUT)
-			continue;
-
-		/*
-		 * Discriminator-aware: any cataloged variant for this slot
-		 * carrying an FT_ADDRESS field forces the bit on, because the
-		 * live variant resolves per-dispatch and the mask is a
-		 * conservative include.  A single-descriptor lookup can't
-		 * represent that OR-across.
-		 */
-		if (struct_arg_any_has_address_field(entry->name, i + 1))
 			mask |= (uint8_t)(1u << i);
 	}
 	return mask;

@@ -625,18 +625,6 @@ update this section to match `ls scripts/check-static/*.sh`.)
   findings back under a line per unresolved symbol, and the text lookup, the
   header probe and the 64-bit comparison into accusing correct shims or
   passing wrong ones.
-- `variant-address-walk`: verify both the static reachability walker
-  (`struct_desc_has_address_field_depth()` in
-  `struct_catalog/address.c`) and the runtime nested-address scrub
-  (`scrub_struct_addresses()` in `args/scrub.c`) traverse
-  `desc->variants[] / variant->base / variant->nested_variants[]`,
-  not just `desc->fields[]`.  Also asserts the
-  `selftest_variant_address_walk` runtime BUG() gate is wired into
-  the self-check entry point.  Without variant traversal, an
-  `FT_ADDRESS` field inside a tagged-union arm (e.g.
-  `perf_event_attr.bp_addr` on the BREAKPOINT arm) is invisible to
-  the scrub and can alias a shared sibling buffer -- the exact
-  heap-corruption class the scrub exists to close.
 
 ## Tools
 

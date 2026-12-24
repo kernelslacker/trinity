@@ -174,7 +174,7 @@ literals `tables/` copies into shared memory.
   kernel call → `.post` → `.cleanup`.
 - `args/generate-args.c`, `args/argtype_table.c` — read `entry->argtype[]` to drive
   generic per-arg generation before `.sanitise` runs; `blanket_address_scrub()`
-  consults the precomputed `address_scrub_mask`/`nested_address_scrub_mask`.
+  consults the precomputed `address_scrub_mask`.
 - `dispatch/results.c` — reads `.rettype`, `entry->results[6]` scoreboards
   (`success_fds`/`failed_fds`/`len_score`) updated per-call from these entries.
 - `fds/files.c`, `fds/testfiles.c` — path/fd helper consumers referenced by

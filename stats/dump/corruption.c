@@ -274,8 +274,6 @@ static void dump_stats_render_deferred_free_rejects(void)
 		stat_row("corruption", "deferred_free_reject_non_heap",       shm->stats.deferred_free.reject_non_heap);
 	if (shm->stats.deferred_free.reject_untracked)
 		stat_row("corruption", "deferred_free_reject_untracked",      shm->stats.deferred_free.reject_untracked);
-	if (shm->stats.deferred_free.nested_scrub_reject_untracked)
-		stat_row("corruption", "nested_scrub_reject_untracked",       shm->stats.deferred_free.nested_scrub_reject_untracked);
 	if (shm->stats.deferred_free.reject_shared_region)
 		stat_row("corruption", "deferred_free_reject_shared_region",  shm->stats.deferred_free.reject_shared_region);
 	if (shm->stats.deferred_free.outstanding_vmas)

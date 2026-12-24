@@ -29,7 +29,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "args-internal.h"	/* nested_address_scrub */
 #include "arch.h"		/* DO_32_SYSCALL */
 #include "child.h"
 #include "child-internal.h"	/* pidns_note_fork_target, pidns_init_lost */
@@ -69,11 +68,6 @@ void __wrap_kcov_note_extrafork(struct kcov_child *kc, unsigned int nr,
 
 void __wrap_validator_rejected_bump(void);
 void __wrap_validator_rejected_bump(void) { }
-
-void nested_address_scrub(struct syscallentry *entry, struct syscallrecord *rec)
-{
-	(void)entry; (void)rec;
-}
 
 /* Fails do_syscall()'s kernel-entry seal while set. */
 static bool seal_fails;
