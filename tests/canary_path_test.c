@@ -5,13 +5,18 @@
  * chdir() moved still opens its own files and reads no same-named file of the
  * new directory, and one whose root moved still finds them.  A canary/
  * init did not make, a symlink or another uid's dir, gets no pool.  Init
- * runs through the provider's hook, against fake object-pool hooks.
+ * runs through the provider's hook, against fake object-pool hooks.  The
+ * verifier's other arms are held to what they must do: every read path
+ * reports a wrong byte at the end of a file, a file gone from the pool is
+ * no corruption, and a pool cut short by a file init could not make is read
+ * as far as it goes.
  */
 
 #include <fcntl.h>
 #include <ftw.h>
 #include <limits.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +32,7 @@
 #include "fds/fds-internal.h"	/* fd_providers */
 #include "list.h"
 #include "objects.h"
+#include "rnd.h"			/* rnd_state */
 #include "shm.h"
 #include "tmpdir.h"
 #include "utils-macros.h"	/* ARRAY_SIZE */
@@ -59,11 +65,15 @@ static const char *case_name;
 static unsigned int failed;
 
 /* Owned by child/child-altop-score.c in production, where it feeds the op's
- * score; the checks read the stats the verifier bumps itself. */
+ * score; xattr_thrash_test.c and pagemap_wp_scan_test.c read what the ops
+ * report.  An op outside the enum is no one's to score. */
+unsigned long fake_direct_syscalls[NR_CHILD_OP_TYPES];
+
 void childop_direct_syscalls_add(enum child_op_type op, unsigned long n)
 {
-	(void)op;
-	(void)n;
+	if ((int)op < 0 || op >= NR_CHILD_OP_TYPES)
+		BUG("canary path: a childop scored its syscalls under an op outside the enum");
+	fake_direct_syscalls[op] += n;
 }
 
 static struct objhead *head_hook(enum obj_scope scope, enum objecttype type)
@@ -124,9 +134,10 @@ static void release_pool(void)
 	nr_objs = 0;
 }
 
-/* Run the verifier NR_VERIFY times, and count the passes that opened a file
+/* Run the verifier @passes times, and count the passes that opened a file
  * and the corruptions it reported. */
-static void run_verifier(unsigned long *opened, unsigned long *corrupt)
+static void run_verifier(unsigned int passes, unsigned long *opened,
+			 unsigned long *corrupt)
 {
 	const enum child_op_type op = CHILD_OP_PAGECACHE_CANARY_CHECK;
 	unsigned long opened_before = shm->stats.childop.setup_accepted[op];
@@ -135,7 +146,7 @@ static void run_verifier(unsigned long *opened, unsigned long *corrupt)
 	unsigned int i;
 
 	fake_child.op_type = op;
-	for (i = 0; i < NR_VERIFY; i++)
+	for (i = 0; i < passes; i++)
 		pagecache_canary_check(&fake_child);
 
 	*opened = shm->stats.childop.setup_accepted[op] - opened_before;
@@ -175,7 +186,7 @@ static void check_pool(int (*init)(void), const char *run, const char *away,
 	/* A directory with no canary/ in it: the files must still be found. */
 	if (chdir(away) != 0)
 		BUG("canary path: cannot enter the other directory");
-	run_verifier(&opened, &corrupt);
+	run_verifier(NR_VERIFY, &opened, &corrupt);
 	expect(opened == NR_VERIFY,
 	       "passes that could not open a pool file after a chdir",
 	       NR_VERIFY - opened);
@@ -189,7 +200,7 @@ static void check_pool(int (*init)(void), const char *run, const char *away,
 	want[strlen(want) - 1] = '\0';
 	if (rename(want, moved) != 0)
 		BUG("canary path: cannot move the pool's directory");
-	run_verifier(&opened, &corrupt);
+	run_verifier(NR_VERIFY, &opened, &corrupt);
 	expect(opened == NR_VERIFY,
 	       "passes that could not open a pool file once its directory moved",
 	       NR_VERIFY - opened);
@@ -210,7 +221,7 @@ static void check_pool(int (*init)(void), const char *run, const char *away,
 			BUG("canary path: cannot make the decoy files");
 		close(fd);
 	}
-	run_verifier(&opened, &corrupt);
+	run_verifier(NR_VERIFY, &opened, &corrupt);
 	expect(corrupt == 0,
 	       "corruption reported from a file of the new directory", corrupt);
 
@@ -228,7 +239,7 @@ static void check_pool(int (*init)(void), const char *run, const char *away,
 	}
 	if (chdir(away) != 0)
 		BUG("canary path: cannot enter the other directory");
-	run_verifier(&opened, &corrupt);
+	run_verifier(NR_VERIFY, &opened, &corrupt);
 	expect(corrupt > 0,
 	       "no corruption reported for pool files with a wrong byte, "
 	       "after a chdir", corrupt);
@@ -319,6 +330,168 @@ static void check_planted_dir(int (*init)(void))
 		BUG("canary path: cannot leave the planted directory");
 }
 
+/* The read paths pagecache_canary_check() draws from, as it names them in the
+ * corruption it logs. */
+static const char *const read_paths[] = {
+	"read", "pread", "readv", "mmap", "splice", "sendfile",
+};
+
+/* Passes to wait for every read path to have been drawn: the draw is
+ * uniform, bar the O_DIRECT opens that fall back to read for two of them. */
+#define MAX_READ_PATH_PASSES	4000
+
+/*
+ * A wrong byte at the very end of every pool file, which only a read that
+ * goes all the way sees, is reported through each of the six read paths.
+ */
+static void check_every_read_path(void)
+{
+	const unsigned int all = (1U << ARRAY_SIZE(read_paths)) - 1;
+	unsigned int seen = 0, passes = 0, i;
+
+	for (i = 0; i < canary_pool_size(); i++) {
+		const struct canary_file_info *info = canary_file_get(i);
+		unsigned char wrong =
+			canary_expected_byte(i, (off_t)(info->size - 1)) ^ 0xff;
+		int fd = open(info->path, O_WRONLY);
+
+		if (fd < 0 || pwrite(fd, &wrong, 1, (off_t)(info->size - 1)) != 1)
+			BUG("canary path: cannot corrupt the end of a pool file");
+		close(fd);
+	}
+
+	fake_child.op_type = CHILD_OP_PAGECACHE_CANARY_CHECK;
+	while (seen != all && passes++ < MAX_READ_PATH_PASSES) {
+		char path[16];
+		const char *at;
+
+		fake_output_log[0] = '\0';
+		pagecache_canary_check(&fake_child);
+		at = strstr(fake_output_log, "read_path=");
+		if (at == NULL || sscanf(at, "read_path=%15s", path) != 1)
+			continue;
+		for (i = 0; i < ARRAY_SIZE(read_paths); i++) {
+			if (strcmp(path, read_paths[i]) == 0)
+				seen |= 1U << i;
+		}
+	}
+	fake_output_log[0] = '\0';
+	expect(seen == all,
+	       "read paths that never reported a wrong last byte (bitmask)",
+	       all & ~seen);
+}
+
+/*
+ * A pool file that is no longer there, as when a sibling removes it, costs
+ * the pass that drew it its work and nothing else: no corruption is reported.
+ */
+static void check_missing_file(void)
+{
+	const struct canary_file_info *info = canary_file_get(2);
+	unsigned long opened, corrupt;
+
+	if (info == NULL || unlink(info->path) != 0)
+		BUG("canary path: cannot remove a pool file");
+	run_verifier(4 * NR_VERIFY, &opened, &corrupt);
+	expect(opened > 0 && opened < 4 * NR_VERIFY,
+	       "passes that opened a file with one gone from the pool", opened);
+	expect(corrupt == 0, "corruption reported for a pool file that is gone",
+	       corrupt);
+}
+
+/*
+ * An op_type a stray write has put outside the enum indexes no stats array
+ * and scores nothing: the childop stats are as they were.
+ */
+static void check_op_outside_the_enum(void)
+{
+	static const enum child_op_type outside[] = {
+		NR_CHILD_OP_TYPES, (enum child_op_type)-1,
+	};
+	struct childop_stats before;
+	unsigned int i, j;
+
+	memcpy(&before, &shm->stats.childop, sizeof(before));
+	for (i = 0; i < ARRAY_SIZE(outside); i++) {
+		fake_child.op_type = outside[i];
+		for (j = 0; j < NR_VERIFY; j++)
+			pagecache_canary_check(&fake_child);
+	}
+	expect(memcmp(&before, &shm->stats.childop, sizeof(before)) == 0,
+	       "childop stats written for an op_type outside the enum", 1);
+}
+
+/* The verifier's arms, each against a pool made afresh. */
+static void check_verifier_arms(int (*init)(void), const char *run)
+{
+	static const struct {
+		const char *name;
+		void (*check)(void);
+	} arms[] = {
+		{ "every read path, at the end of a file", check_every_read_path },
+		{ "a file gone from the pool", check_missing_file },
+		{ "an op_type outside the enum", check_op_outside_the_enum },
+	};
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(arms); i++) {
+		if (chdir(run) != 0)
+			BUG("canary path: cannot enter the run directory");
+		case_name = arms[i].name;
+		if (!run_init(init) || canary_pool_size() != NR_CANARY_FILES)
+			BUG("canary path: the pool did not come up");
+		arms[i].check();
+		release_pool();
+	}
+}
+
+/*
+ * A file in init's way ends the pool where it stands: the files before it
+ * are the pool, with the sizes and names they were made with, none after it
+ * is handed out, and the verifier reads what there is.
+ */
+static void check_partial_pool(int (*init)(void))
+{
+	const unsigned int stop = 5;
+	unsigned long opened, corrupt;
+	unsigned int i;
+	int ok;
+
+	if (mkdir("partial", 0700) != 0 || chdir("partial") != 0 ||
+	    mkdir("canary", 0700) != 0 || mkdir("canary/5", 0700) != 0)
+		BUG("canary path: cannot set up the partial pool's directory");
+
+	ok = run_init(init);
+	expect(ok, "init failed with a file in its way past the first few", ok);
+	expect(canary_pool_size() == stop,
+	       "files in a pool cut short at file 5", canary_pool_size());
+	expect(nr_objs == stop,
+	       "objects pooled for a pool cut short at file 5", nr_objs);
+	for (i = 0; i < NR_CANARY_FILES; i++) {
+		const struct canary_file_info *info = canary_file_get(i);
+		struct stat st;
+
+		if (i >= stop) {
+			expect(info == NULL,
+			       "a record handed out past the end of a pool", i);
+			continue;
+		}
+		expect(info != NULL && info->idx == i &&
+		       stat(info->path, &st) == 0 &&
+		       (size_t)st.st_size == info->size &&
+		       objs[i].fileobj.filename == info->path,
+		       "a pool record that does not match its file", i);
+	}
+	run_verifier(NR_VERIFY, &opened, &corrupt);
+	expect(opened == NR_VERIFY, "passes that could not open a file of the short pool",
+	       NR_VERIFY - opened);
+	expect(corrupt == 0, "corruption reported in the short pool", corrupt);
+	release_pool();
+
+	if (chdir("..") != 0)
+		BUG("canary path: cannot leave the partial pool's directory");
+}
+
 static int remove_entry(const char *path, const struct stat *sb, int type,
 			struct FTW *ftw)
 {
@@ -337,6 +510,7 @@ void canary_path_self_check(void)
 	char launch[sizeof(base) + sizeof("/launch")];
 	int (*init)(void) = NULL;
 	struct list_head *node;
+	uint64_t state;
 	int cwd;
 
 	cwd = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -377,6 +551,18 @@ void canary_path_self_check(void)
 	change_tmp_dir();
 	case_name = "without a tmp/ dir";
 	check_pool(init, launch, away, decoy, false);
+
+	/* The arms below draw from the suite's one stream, as many times as
+	 * they need; the checks after this one keep the draws they would have
+	 * had without them. */
+	state = rnd_state;
+	check_verifier_arms(init, launch);
+
+	if (chdir(launch) != 0)
+		BUG("canary path: cannot enter the launch directory");
+	case_name = "a pool cut short";
+	check_partial_pool(init);
+	rnd_state = state;
 
 	if (fchdir(cwd) != 0)
 		BUG("canary path: cannot return to the starting directory");
