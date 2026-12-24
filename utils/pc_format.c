@@ -10,6 +10,7 @@
 #include <link.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -31,6 +32,31 @@
  * before the next periodic dump fires.
  */
 #define ADDR2LINE_TIMEOUT_MS	5000
+
+/*
+ * The answers addr2line gave this run, so the PCs the periodic dump asks
+ * for every window cost a fork and an exec the first time only.  One it
+ * could not place is kept as well: that does not change while the binary
+ * runs.  When the table is full the oldest answer goes.
+ */
+#define PC_SRC_CACHE_SLOTS	128
+
+static struct pc_src_answer {
+	void *pc;
+	bool resolved;
+	char line[192];
+} pc_src_cache[PC_SRC_CACHE_SLOTS];
+static unsigned int pc_src_cache_next;
+
+static void pc_src_cache_put(void *pc, bool resolved, const char *line)
+{
+	struct pc_src_answer *a = &pc_src_cache[pc_src_cache_next];
+
+	a->pc = pc;
+	a->resolved = resolved;
+	snprintf(a->line, sizeof(a->line), "%s", line);
+	pc_src_cache_next = (pc_src_cache_next + 1) % PC_SRC_CACHE_SLOTS;
+}
 
 /*
  * Resolve a PC to its containing object and that object's load bias.  The
@@ -190,8 +216,9 @@ static ssize_t addr2line_drain(int fd, pid_t pid,
  * for triage, since the actual source site is in a different file
  * entirely.
  *
- * Cost: one fork+exec per resolved PC.  Acceptable for the periodic
- * defense-counter dump that consumes this -- not for hot paths.
+ * Cost: one fork+exec per PC the first time it is asked, and none after.
+ * Acceptable for the periodic defense-counter dump that consumes this --
+ * not for hot paths.
  */
 const char *pc_to_source_line(void *pc, char *buf, size_t buflen)
 {
@@ -204,10 +231,22 @@ const char *pc_to_source_line(void *pc, char *buf, size_t buflen)
 	int status;
 	ssize_t n;
 	char *nl;
+	unsigned int i;
 
 	if (buf == NULL || buflen == 0)
 		return NULL;
 	buf[0] = '\0';
+
+	for (i = 0; i < PC_SRC_CACHE_SLOTS; i++) {
+		const struct pc_src_answer *a = &pc_src_cache[i];
+
+		if (a->pc != pc)
+			continue;
+		if (!a->resolved)
+			return NULL;
+		snprintf(buf, buflen, "%s", a->line);
+		return buf;
+	}
 
 	/* Latched off after a prior timeout or abnormal exit -- see the
 	 * waitpid() below. */
@@ -342,8 +381,11 @@ const char *pc_to_source_line(void *pc, char *buf, size_t buflen)
 	 * those as misses so the dump falls back to the bare offset
 	 * rather than printing a placeholder that looks like a real
 	 * source coordinate. */
-	if (buf[0] == '?' || buf[0] == '\0')
+	if (buf[0] == '?' || buf[0] == '\0') {
+		pc_src_cache_put(pc, false, "");
 		return NULL;
+	}
 
+	pc_src_cache_put(pc, true, buf);
 	return buf;
 }

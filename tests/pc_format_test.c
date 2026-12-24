@@ -1,9 +1,11 @@
 /*
- * Self-check for pc_to_source_line() (utils/pc_format.c): an addr2line that
+ * Self-check for pc_to_source_line() (utils/pc_format.c): it asks addr2line
+ * once for each PC, whether it was answered or not, and an addr2line that
  * stalls is killed at the timeout, whatever signals the parent takes while
  * it waits, and the resolver then stays off, so the parent's periodic dump
- * does not wait out the timeout again for every PC.  An addr2line that never
- * answers, or answers a byte and stops, sits first on PATH.
+ * does not wait out the timeout again for every PC.  The addr2line that
+ * answers, counting its runs, or never answers, or answers a byte and stops,
+ * sits first on PATH.
  */
 
 #include <limits.h>
@@ -105,16 +107,94 @@ static void the_timeout_holds_under_a_stream_of_signals(void)
 	}
 }
 
+/*
+ * Each PC costs a fork and an exec of addr2line the first time and nothing
+ * after, an unresolved one as much as a resolved one: the periodic dump asks
+ * for the same top PCs every window.  The stand-in appends a line to a file
+ * for each run and answers what the test says.
+ */
+static unsigned int runs_of(const char *count_file)
+{
+	char line[8];
+	unsigned int runs;
+	FILE *f = fopen(count_file, "r");
+
+	if (f == NULL)
+		BUG("pc_format: the stand-in addr2line left no count");
+	for (runs = 0; fgets(line, sizeof(line), f) != NULL; runs++)
+		;
+	fclose(f);
+	return runs;
+}
+
+static void each_pc_is_asked_once(const char *count_file)
+{
+	char buf[256];
+	unsigned int i, runs;
+
+	setenv("TRINITY_TEST_ADDR2LINE_RUNS", count_file, 1);
+
+	setenv("TRINITY_TEST_ADDR2LINE_ANSWER", "src/found.c:42", 1);
+	if (pc_to_source_line((void *) resolve_seconds, buf, sizeof(buf)) == NULL ||
+	    strcmp(buf, "src/found.c:42") != 0)
+		BUG("pc_format: a PC the stand-in addr2line resolved was not");
+	setenv("TRINITY_TEST_ADDR2LINE_ANSWER", "src/other.c:7", 1);
+	if (pc_to_source_line((void *) resolve_seconds, buf, sizeof(buf)) == NULL ||
+	    strcmp(buf, "src/found.c:42") != 0)
+		BUG("pc_format: a PC resolved before was asked again");
+
+	setenv("TRINITY_TEST_ADDR2LINE_ANSWER", "??:0", 1);
+	if (pc_to_source_line((void *) interrupt_only, buf, sizeof(buf)) != NULL)
+		BUG("pc_format: an unresolved PC was given a source line");
+	setenv("TRINITY_TEST_ADDR2LINE_ANSWER", "src/late.c:9", 1);
+	if (pc_to_source_line((void *) interrupt_only, buf, sizeof(buf)) != NULL)
+		BUG("pc_format: a PC addr2line could not place was asked again");
+
+	if (runs_of(count_file) != 2)
+		BUG("pc_format: addr2line was not run once for each PC");
+
+	/* Far more PCs than the table holds: the answers that go are the
+	 * oldest, and the newest stay. */
+	setenv("TRINITY_TEST_ADDR2LINE_ANSWER", "src/many.c:1", 1);
+	for (i = 0; i < 300; i++)
+		pc_to_source_line((char *) pc_to_source_line + 16 + i, buf,
+				  sizeof(buf));
+	runs = runs_of(count_file);
+	pc_to_source_line((char *) pc_to_source_line + 16 + 299, buf, sizeof(buf));
+	if (runs_of(count_file) != runs)
+		BUG("pc_format: the newest answer was dropped from a full table");
+	pc_to_source_line((char *) pc_to_source_line + 16, buf, sizeof(buf));
+	if (runs_of(count_file) != runs + 1)
+		BUG("pc_format: the oldest answer was kept in a full table");
+}
+
 void pc_format_self_check(void)
 {
 	char dir[] = "/tmp/trinity-pc-format-XXXXXX";
 	char script[PATH_MAX], path[PATH_MAX * 2], buf[256];
+	char counter_dir[] = "/tmp/trinity-pc-format-XXXXXX";
+	char counter_script[PATH_MAX], counts[PATH_MAX];
 	const char *old_path = getenv("PATH");
 	char *saved_path = old_path != NULL ? strdup(old_path) : NULL;
 	FILE *f;
 
 	if (mkdtemp(dir) == NULL)
 		BUG("pc_format: mkdtemp failed");
+	if (mkdtemp(counter_dir) == NULL)
+		BUG("pc_format: mkdtemp failed");
+	snprintf(counter_script, sizeof(counter_script), "%s/addr2line",
+		 counter_dir);
+	snprintf(counts, sizeof(counts), "%s/runs", counter_dir);
+	f = fopen(counter_script, "w");
+	if (f == NULL)
+		BUG("pc_format: cannot write the counting addr2line");
+	fputs("#!/bin/sh\n"
+	      "echo run >> \"$TRINITY_TEST_ADDR2LINE_RUNS\"\n"
+	      "echo \"$TRINITY_TEST_ADDR2LINE_ANSWER\"\n", f);
+	fclose(f);
+	if (chmod(counter_script, 0755) != 0)
+		BUG("pc_format: chmod failed");
+
 	snprintf(script, sizeof(script), "%s/addr2line", dir);
 	f = fopen(script, "w");
 	if (f == NULL)
@@ -125,6 +205,11 @@ void pc_format_self_check(void)
 	fclose(f);
 	if (chmod(script, 0755) != 0)
 		BUG("pc_format: chmod failed");
+	snprintf(path, sizeof(path), "%s:%s", counter_dir,
+		 saved_path != NULL ? saved_path : "/usr/bin:/bin");
+	setenv("PATH", path, 1);
+	each_pc_is_asked_once(counts);
+
 	snprintf(path, sizeof(path), "%s:%s", dir,
 		 saved_path != NULL ? saved_path : "/usr/bin:/bin");
 	setenv("PATH", path, 1);
@@ -142,4 +227,7 @@ void pc_format_self_check(void)
 	free(saved_path);
 	unlink(script);
 	rmdir(dir);
+	unlink(counts);
+	unlink(counter_script);
+	rmdir(counter_dir);
 }
