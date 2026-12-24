@@ -119,8 +119,6 @@ garbage named files; just rm -rf tmp afterwards)
      Using this option you can specify a different path.
      (Currently limited to just one path)
 
- -p: Pause after making a syscall
-
  --children/-C: Number of child processes.
 
  -x: Exclude a syscall from being called.  Useful when there's a known kernel bug
