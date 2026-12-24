@@ -59,12 +59,18 @@ static int seccomp_notif_fd_test(int fd, const struct stat *st __attribute__((un
 	return -1;
 }
 
+/*
+ * NOTIF_SET_FLAGS encodes a __u64, but seccomp_notify_set_flags() takes the
+ * arg itself as the flags and answers -EINVAL to any bit but the one, which a
+ * buffer pointer always carries.
+ */
 static const struct ioctl seccomp_notif_ioctls[] = {
 	IOCTL(SECCOMP_IOCTL_NOTIF_RECV),
 	IOCTL(SECCOMP_IOCTL_NOTIF_SEND),
 	IOCTL(SECCOMP_IOCTL_NOTIF_ID_VALID),
 	IOCTL(SECCOMP_IOCTL_NOTIF_ADDFD),
-	IOCTL(SECCOMP_IOCTL_NOTIF_SET_FLAGS),
+	IOCTL_VALUE(SECCOMP_IOCTL_NOTIF_SET_FLAGS,
+		    SECCOMP_USER_NOTIF_FD_SYNC_WAKE_UP),
 };
 
 /*

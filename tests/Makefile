@@ -605,6 +605,7 @@ PARENT_SRCS	:= \
 	$(TOP)/ioctls/cdrom.c \
 	$(TOP)/ioctls/scsi.c \
 	$(TOP)/ioctls/sg.c \
+	$(TOP)/ioctls/seccomp.c \
 	$(TOP)/ioctls/procfs-self.c \
 	$(TOP)/ioctls/nsfs.c \
 	$(TOP)/ioctls/efault_cache.c \

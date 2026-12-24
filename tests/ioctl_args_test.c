@@ -42,6 +42,7 @@
 #include <linux/major.h>
 #include <linux/perf_event.h>
 #include <linux/rtc.h>
+#include <linux/seccomp.h>
 #include <linux/uinput.h>
 #ifdef USE_VFIO
 #include <linux/vfio.h>
@@ -1368,6 +1369,21 @@ static void cdrom_and_scsi_list_no_cmd_without_a_handler(void)
 }
 
 /*
+ * seccomp_notify_set_flags() reads the arg itself as the flags and answers
+ * -EINVAL to any bit but SECCOMP_USER_NOTIF_FD_SYNC_WAKE_UP, though the
+ * request encodes a __u64: the buffer pointer it was given is always such a
+ * bit.  Its arg is 0 or the one flag.
+ */
+static void seccomp_set_flags_takes_a_value(void)
+{
+	static const struct by_value cases[] = {
+		{ SECCOMP_IOCTL_NOTIF_SET_FLAGS, SECCOMP_USER_NOTIF_FD_SYNC_WAKE_UP },
+	};
+
+	requests_that_take_a_value("seccomp-notif", cases, ARRAY_SIZE(cases));
+}
+
+/*
  * hidraw_ioctl() refuses HIDIOCREVOKE with -EINVAL for a non-zero arg, which
  * a pointer is.
  */
@@ -2373,6 +2389,7 @@ void ioctl_args_self_check(void)
 	rtc_setters_take_a_value();
 	evdev_requests_take_a_value();
 	hidraw_revoke_takes_a_value();
+	seccomp_set_flags_takes_a_value();
 #ifdef USE_VFIO
 	vfio_extension_requests_take_a_value();
 #endif
