@@ -379,6 +379,92 @@ static void drm_gamma_and_blob_getters_give_room(void)
 }
 
 /*
+ * The creators the kernel refuses a random struct for.  drm_mode_create_dumb()
+ * answers -EINVAL to a zero width, height or bpp, and drm_syncobj_create_ioctl()
+ * and drm_syncobj_destroy_ioctl() to a flag that is not DRM_SYNCOBJ_CREATE_SIGNALED
+ * and to a non-zero pad.  The handles are the lowest number a file's table has
+ * free, from 1, so the ones a destroy or a map names come from the few the
+ * creates make: a handle drawn at random is almost never one of them.
+ */
+#define DRM_HANDLES_MAX	32
+#define DRM_DUMB_DIM_MAX	128
+
+static unsigned long drm_creator_arg(const struct ioctl_group *grp,
+				     unsigned long request)
+{
+	static struct syscallrecord rec;
+
+	memset(&rec, 0, sizeof(rec));
+	fake_ioctl_request = request;
+	grp->sanitise(grp, &rec);
+	if (rec.a3 == FAKE_IOCTL_JUNK_ARG)
+		BUG("ioctl args: a drm creator got no struct");
+	return rec.a3;
+}
+
+static void drm_creators_build_what_the_driver_takes(void)
+{
+	const struct ioctl_group *grp = fake_ioctl_group("drm");
+	unsigned int depths[4] = { 0 }, handles[DRM_HANDLES_MAX + 1] = { 0 };
+	unsigned int signaled = 0, i;
+
+	if (grp == NULL)
+		BUG("ioctl args: the drm group is not linked");
+
+	for (i = 0; i < ROUNDS; i++) {
+		const struct drm_mode_create_dumb *c;
+		const struct drm_mode_map_dumb *m;
+		const struct drm_mode_destroy_dumb *d;
+		const struct drm_syncobj_create *sc;
+		const struct drm_syncobj_destroy *sd;
+
+		c = (const struct drm_mode_create_dumb *)
+			drm_creator_arg(grp, DRM_IOCTL_MODE_CREATE_DUMB);
+		if (c->width < 1 || c->width > DRM_DUMB_DIM_MAX ||
+		    c->height < 1 || c->height > DRM_DUMB_DIM_MAX ||
+		    c->flags != 0 || c->handle != 0 || c->pitch != 0 || c->size != 0)
+			BUG("ioctl args: MODE_CREATE_DUMB is not a buffer the driver makes");
+		if (c->bpp % 8 != 0 || c->bpp < 8 || c->bpp > 32)
+			BUG("ioctl args: MODE_CREATE_DUMB names a bpp no format has");
+		depths[c->bpp / 8 - 1]++;
+
+		m = (const struct drm_mode_map_dumb *)
+			drm_creator_arg(grp, DRM_IOCTL_MODE_MAP_DUMB);
+		if (m->handle < 1 || m->handle > DRM_HANDLES_MAX || m->pad != 0 ||
+		    m->offset != 0)
+			BUG("ioctl args: MODE_MAP_DUMB does not name a handle a create makes");
+		handles[m->handle]++;
+
+		d = (const struct drm_mode_destroy_dumb *)
+			drm_creator_arg(grp, DRM_IOCTL_MODE_DESTROY_DUMB);
+		if (d->handle < 1 || d->handle > DRM_HANDLES_MAX)
+			BUG("ioctl args: MODE_DESTROY_DUMB does not name a handle a create makes");
+		handles[d->handle]++;
+
+		sc = (const struct drm_syncobj_create *)
+			drm_creator_arg(grp, DRM_IOCTL_SYNCOBJ_CREATE);
+		if (sc->handle != 0 || (sc->flags & ~DRM_SYNCOBJ_CREATE_SIGNALED) != 0)
+			BUG("ioctl args: SYNCOBJ_CREATE carries a flag the driver refuses");
+		signaled += sc->flags & DRM_SYNCOBJ_CREATE_SIGNALED;
+
+		sd = (const struct drm_syncobj_destroy *)
+			drm_creator_arg(grp, DRM_IOCTL_SYNCOBJ_DESTROY);
+		if (sd->handle < 1 || sd->handle > DRM_HANDLES_MAX || sd->pad != 0)
+			BUG("ioctl args: SYNCOBJ_DESTROY does not name a handle a create makes");
+		handles[sd->handle]++;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(depths); i++)
+		if (depths[i] == 0)
+			BUG("ioctl args: MODE_CREATE_DUMB never names a depth");
+	for (i = 1; i <= DRM_HANDLES_MAX; i++)
+		if (handles[i] == 0)
+			BUG("ioctl args: the handles a destroy or a map names do not cover the few a file has");
+	if (signaled == 0 || signaled == ROUNDS)
+		BUG("ioctl args: SYNCOBJ_CREATE never or always asks for a signaled object");
+}
+
+/*
  * drm_ioctl() answers -EINVAL to the DRI1 ioctls, which drm_ioctls[] has had
  * no entry for since Linux 6.8: a core table that lists none of the maps,
  * contexts, buffers, locks, AGP and scatter-gather requests or
@@ -2080,6 +2166,7 @@ void ioctl_args_self_check(void)
 	drm_object_ioctls_name_a_known_object_type();
 	drm_getters_give_room_for_what_they_copy();
 	drm_gamma_and_blob_getters_give_room();
+	drm_creators_build_what_the_driver_takes();
 	drm_lists_no_ioctl_the_core_table_dropped();
 #endif
 	ext_lists_no_cmd_that_rewrites_the_fs();

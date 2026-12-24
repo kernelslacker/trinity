@@ -808,6 +808,93 @@ static void drm_sanitise_mode_obj_setproperty(struct syscallrecord *rec)
 }
 #endif
 
+/*
+ * A GEM or syncobj handle is the lowest number from 1 that its file's table has
+ * free, so the handles a destroy or a map names are the few the creates made
+ * and not the 32 bits a random draw takes.  A dumb buffer this size is 64 KiB
+ * at most, and destroys drawn from the same few free what the creates make, so
+ * a file holds about that many.
+ */
+#define DRM_FUZZ_HANDLES	32
+#define DRM_FUZZ_DUMB_DIM	128
+
+#ifdef DRM_IOCTL_MODE_CREATE_DUMB
+/*
+ * drm_mode_create_dumb() answers -EINVAL to a zero width, height or bpp and to
+ * a size that overflows 32 bits, which a random struct nearly always names.
+ */
+static void drm_sanitise_mode_create_dumb(struct syscallrecord *rec)
+{
+	static const __u32 depths[] = { 8, 16, 24, 32 };
+	struct drm_mode_create_dumb *p = get_writable_struct(sizeof(*p));
+
+	if (!p)
+		return;
+	memset(p, 0, sizeof(*p));
+	p->width = 1 + rnd_modulo_u32(DRM_FUZZ_DUMB_DIM);
+	p->height = 1 + rnd_modulo_u32(DRM_FUZZ_DUMB_DIM);
+	p->bpp = RAND_ARRAY(depths);
+	rec->a3 = (unsigned long) p;
+}
+#endif
+
+#ifdef DRM_IOCTL_MODE_MAP_DUMB
+static void drm_sanitise_mode_map_dumb(struct syscallrecord *rec)
+{
+	struct drm_mode_map_dumb *p = get_writable_struct(sizeof(*p));
+
+	if (!p)
+		return;
+	memset(p, 0, sizeof(*p));
+	p->handle = 1 + rnd_modulo_u32(DRM_FUZZ_HANDLES);
+	rec->a3 = (unsigned long) p;
+}
+#endif
+
+#ifdef DRM_IOCTL_MODE_DESTROY_DUMB
+static void drm_sanitise_mode_destroy_dumb(struct syscallrecord *rec)
+{
+	struct drm_mode_destroy_dumb *p = get_writable_struct(sizeof(*p));
+
+	if (!p)
+		return;
+	memset(p, 0, sizeof(*p));
+	p->handle = 1 + rnd_modulo_u32(DRM_FUZZ_HANDLES);
+	rec->a3 = (unsigned long) p;
+}
+#endif
+
+#ifdef DRM_IOCTL_SYNCOBJ_CREATE
+/*
+ * drm_syncobj_create_ioctl() answers -EINVAL to any flag but
+ * DRM_SYNCOBJ_CREATE_SIGNALED.
+ */
+static void drm_sanitise_syncobj_create(struct syscallrecord *rec)
+{
+	struct drm_syncobj_create *p = get_writable_struct(sizeof(*p));
+
+	if (!p)
+		return;
+	memset(p, 0, sizeof(*p));
+	p->flags = RAND_BOOL() ? DRM_SYNCOBJ_CREATE_SIGNALED : 0;
+	rec->a3 = (unsigned long) p;
+}
+#endif
+
+#ifdef DRM_IOCTL_SYNCOBJ_DESTROY
+/* drm_syncobj_destroy_ioctl() answers -EINVAL to a non-zero pad. */
+static void drm_sanitise_syncobj_destroy(struct syscallrecord *rec)
+{
+	struct drm_syncobj_destroy *p = get_writable_struct(sizeof(*p));
+
+	if (!p)
+		return;
+	memset(p, 0, sizeof(*p));
+	p->handle = 1 + rnd_modulo_u32(DRM_FUZZ_HANDLES);
+	rec->a3 = (unsigned long) p;
+}
+#endif
+
 static void drm_sanitise(const struct ioctl_group *grp, struct syscallrecord *rec)
 {
 	pick_random_ioctl(grp, rec);
@@ -890,6 +977,36 @@ static void drm_sanitise(const struct ioctl_group *grp, struct syscallrecord *re
 #ifdef DRM_IOCTL_MODE_OBJ_SETPROPERTY
 	case DRM_IOCTL_MODE_OBJ_SETPROPERTY:
 		drm_sanitise_mode_obj_setproperty(rec);
+		break;
+#endif
+
+#ifdef DRM_IOCTL_MODE_CREATE_DUMB
+	case DRM_IOCTL_MODE_CREATE_DUMB:
+		drm_sanitise_mode_create_dumb(rec);
+		break;
+#endif
+
+#ifdef DRM_IOCTL_MODE_MAP_DUMB
+	case DRM_IOCTL_MODE_MAP_DUMB:
+		drm_sanitise_mode_map_dumb(rec);
+		break;
+#endif
+
+#ifdef DRM_IOCTL_MODE_DESTROY_DUMB
+	case DRM_IOCTL_MODE_DESTROY_DUMB:
+		drm_sanitise_mode_destroy_dumb(rec);
+		break;
+#endif
+
+#ifdef DRM_IOCTL_SYNCOBJ_CREATE
+	case DRM_IOCTL_SYNCOBJ_CREATE:
+		drm_sanitise_syncobj_create(rec);
+		break;
+#endif
+
+#ifdef DRM_IOCTL_SYNCOBJ_DESTROY
+	case DRM_IOCTL_SYNCOBJ_DESTROY:
+		drm_sanitise_syncobj_destroy(rec);
 		break;
 #endif
 
