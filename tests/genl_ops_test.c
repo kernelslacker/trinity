@@ -117,6 +117,7 @@ extern struct genl_family_grammar fam_net_shaper;
 #define ID_MPTCP_PM	729
 #define ID_L2TP		730
 #define ID_THERMAL	731
+#define ID_NET_DM	732
 #define ID_UNREGISTERED	900
 
 /* Each family whose flags are tallied wants some 3000 messages, and every
@@ -2413,6 +2414,33 @@ static struct cmd_policy l2tp_cmds[] = {
 };
 #endif
 
+#if __has_include(<linux/net_dropmon.h>)
+#include "kernel/net_dropmon.h"
+extern struct genl_family_grammar fam_net_dm;
+
+/*
+ * net/core/drop_monitor.c: net_dm_nl_policy, strict from attribute 1
+ * (strict_start_type), types five ids and the ops refuse any other.
+ * START, STOP and CONFIG read them; CONFIG_GET and STATS_GET read none,
+ * and validate strictly, so a request carrying a reply's attribute is
+ * -EINVAL.
+ */
+static struct slot net_dm_config[] = {
+	S_U8(NET_DM_ATTR_ALERT_MODE),
+	S_U32(NET_DM_ATTR_TRUNC_LEN),
+	S_U32(NET_DM_ATTR_QUEUE_LEN),
+	S_FLAG(NET_DM_ATTR_SW_DROPS),
+	S_FLAG(NET_DM_ATTR_HW_DROPS),
+};
+static struct cmd_policy net_dm_cmds[] = {
+	P_CMD(NET_DM_CMD_START, net_dm_config),
+	P_CMD(NET_DM_CMD_STOP, net_dm_config),
+	P_CMD(NET_DM_CMD_CONFIG, net_dm_config),
+	P_CMD_NONE(NET_DM_CMD_CONFIG_GET),
+	P_CMD_NONE(NET_DM_CMD_STATS_GET),
+};
+#endif
+
 #if __has_include(<linux/thermal.h>)
 #include "kernel/thermal.h"
 extern struct genl_family_grammar fam_thermal;
@@ -2505,6 +2533,9 @@ static struct policy_family policy_families[] = {
 #endif
 #if __has_include(<linux/thermal.h>)
 	{ &fam_thermal, ID_THERMAL, thermal_cmds, ARRAY_SIZE(thermal_cmds) },
+#endif
+#if __has_include(<linux/net_dropmon.h>)
+	{ &fam_net_dm, ID_NET_DM, net_dm_cmds, ARRAY_SIZE(net_dm_cmds) },
 #endif
 };
 
