@@ -301,23 +301,20 @@ static void dump_wall_lever_topn(const char *title)
 	}
 }
 
-/* SHADOW-ONLY wall-lever.  eligible_total / would_suppress_
- * total expose the data-driven gate's projected reclaim share on every
- * plateau-active pick; baseline_calls is the fleet mean per_syscall_
- * calls the predicate scaled WALL_LEVER_HIGH_MULT against.  See the
- * struct-field comment in include/stats.h. */
+/* SHADOW-ONLY wall-lever.  eligible_total exposes the data-driven
+ * gate's projected reclaim share on every plateau-active pick;
+ * baseline_calls is the fleet mean per_syscall_calls the predicate scaled
+ * WALL_LEVER_HIGH_MULT against.  The would-suppress total and its top-N
+ * are the running block's.  See the struct-field comment in
+ * include/stats.h. */
 static void dump_stats_render_wall_lever_eligible(void)
 {
 	if (shm->stats.picker_bandit.wall_lever_eligible_total) {
 		stat_row("strategy", "wall_lever_eligible_total",
 			 shm->stats.picker_bandit.wall_lever_eligible_total);
-		stat_row("strategy", "wall_lever_would_suppress_total",
-			 shm->stats.picker_bandit.wall_lever_would_suppress_total);
 		stat_row("strategy", "wall_lever_baseline_calls",
 			 __atomic_load_n(&shm->wall_lever_baseline_calls,
 					 __ATOMIC_RELAXED));
-		dump_wall_lever_topn("Top wall-lever would-suppress "
-				     "syscalls (shadow-only):\n");
 	}
 }
 
@@ -325,9 +322,9 @@ static void dump_stats_render_wall_lever_eligible(void)
  * sibling block above only renders when the predicate has
  * registered at least one eligible pick (wall_lever_eligible_total
  * != 0); this block surfaces the running would-suppress total and
- * its top-N per-syscall breakdown on EVERY dump so the projected
- * reclaim share + by-syscall attribution stay visible on runs
- * where the eligibility gate has not triggered yet.  The scalar
+ * its top-N per-syscall breakdown, once, on EVERY dump so the
+ * projected reclaim share + by-syscall attribution stay visible on
+ * runs where the eligibility gate has not triggered yet.  The scalar
  * total renders unconditionally so a 0 is an active "nothing
  * accumulated" signal rather than silence. */
 static void dump_stats_render_wall_lever_running(void)

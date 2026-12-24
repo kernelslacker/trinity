@@ -88,6 +88,19 @@ static const char want_wall_lever[] =
 	"  native                   [arch=64] 5\n"
 	"  compat_only              [arch=32] 3\n";
 
+/* How many times @needle is in what the dump printed. */
+static unsigned int occurrences(const char *needle)
+{
+	const char *p = fake_output_log;
+	unsigned int n = 0;
+
+	while ((p = strstr(p, needle)) != NULL) {
+		n++;
+		p += strlen(needle);
+	}
+	return n;
+}
+
 void strategy_dump_self_check(void);
 void strategy_dump_self_check(void)
 {
@@ -178,6 +191,22 @@ void strategy_dump_self_check(void)
 		fprintf(stderr, "\n    strategy summary printed:\n%s", fake_output_log);
 		BUG("strategy dump: a context-suppressed row took its twin's count");
 	}
+
+	/* With the eligibility gate open the eligible block adds its own rows,
+	 * and neither a second would-suppress total nor a second top-N: the
+	 * running block prints those on every dump. */
+	shm->stats.picker_bandit.wall_lever_eligible_total = 4;
+	shm->stats.picker_bandit.wall_lever_would_suppress_total = 15;
+	fake_output_log[0] = '\0';
+	dump_stats_strategy_summary();
+	if (occurrences("wall_lever_eligible_total") != 1 ||
+	    occurrences("wall_lever_would_suppress_total") != 1 ||
+	    occurrences("Top wall-lever would-suppress") != 1) {
+		fprintf(stderr, "\n    strategy summary printed:\n%s", fake_output_log);
+		BUG("strategy dump: the wall-lever total or top-N is printed twice");
+	}
+	shm->stats.picker_bandit.wall_lever_eligible_total = 0;
+	shm->stats.picker_bandit.wall_lever_would_suppress_total = 0;
 
 	memset(shm->stats.picker_bandit.wall_lever_would_suppress, 0,
 	       sizeof(shm->stats.picker_bandit.wall_lever_would_suppress));
