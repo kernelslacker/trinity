@@ -28,6 +28,7 @@
 #include <linux/nl80211.h>
 
 #include "debug.h"		/* BUG */
+#include "fake_parent.h"	/* fake_clock_start, fake_parent_reset */
 #include "kernel/in.h"		/* IPPROTO_L2TP */
 #include "kernel/netlabel.h"	/* NLBL_MGMT_A_PROTOCOL */
 #include "netlink-genl-families.h"
@@ -145,6 +146,8 @@ static const struct reply *serve;	/* what socket() hands out; NULL turns netlink
 static int peer_fd = -1;
 
 extern int (*fake_netlink_socket)(int type, int protocol);	/* fake_net.c */
+extern int fake_recv_errnos[];					/* fake_net.c */
+extern unsigned int fake_recv_errnos_n;				/* fake_net.c */
 
 /*
  * The resolver's socket: a unix datagram socketpair with the canned reply
@@ -4650,17 +4653,79 @@ static void check_cmd_attr_tables(void)
 	expect_tables(&fam, without_family, ARRAY_SIZE(without_family), "no family table");
 }
 
+/*
+ * genl_resolve_families() settles nothing until a dump ends in NLMSG_DONE.
+ * A socket() refused, a recv() that times out, or a dump the kernel ends
+ * with NLMSG_ERROR leaves every family neither resolved nor unavailable,
+ * and the next try waits out a second of CLOCK_MONOTONIC; an EINTR is
+ * retried at once.  The last try takes the canned reply the checks below
+ * read, which ends in NLMSG_DONE.
+ */
+static void resolve_retries_until_done(void)
+{
+	static struct reply errored;
+	struct nlmsgerr err = { .error = -ENOBUFS };
+	struct nlmsghdr nlh = {
+		.nlmsg_len = NLMSG_LENGTH(sizeof(err)),
+		.nlmsg_type = NLMSG_ERROR,
+	};
+
+	fake_parent_reset();
+	fake_clock_start();
+	fake_netlink_socket = genl_socket;
+
+	serve = NULL;		/* genl_socket() turns netlink away */
+	genl_resolve_families();
+	if (fam_taskstats.resolved || fam_taskstats.unavailable)
+		BUG("genl ops: a refused socket() settled a family");
+
+	serve = &canned;
+	genl_resolve_families();
+	if (serve == NULL)
+		BUG("genl ops: the resolver tried again before its backoff ran out");
+
+	sleep(1);
+	fake_recv_errnos[0] = EAGAIN;
+	fake_recv_errnos_n = 1;
+	genl_resolve_families();
+	if (serve != NULL)
+		BUG("genl ops: the resolver did not try again once its backoff ran out");
+	if (fam_taskstats.resolved || fam_taskstats.unavailable)
+		BUG("genl ops: a timed-out dump settled a family");
+	close(peer_fd);
+
+	sleep(1);
+	memcpy(errored.buf, &nlh, NLMSG_HDRLEN);
+	memcpy(errored.buf + NLMSG_HDRLEN, &err, sizeof(err));
+	errored.len = nlh.nlmsg_len;
+	serve = &errored;
+	genl_resolve_families();
+	if (serve != NULL)
+		BUG("genl ops: the resolver did not try again after a timed-out dump");
+	if (fam_taskstats.resolved || fam_taskstats.unavailable)
+		BUG("genl ops: a dump ended by NLMSG_ERROR settled a family");
+	close(peer_fd);
+
+	sleep(1);
+	serve = &canned;
+	fake_recv_errnos[0] = EINTR;
+	fake_recv_errnos_n = 1;
+	genl_resolve_families();
+	if (serve != NULL)
+		BUG("genl ops: the resolver never opened its socket");
+	if (!fam_taskstats.resolved)
+		BUG("genl ops: an interrupted recv() ended the dump");
+
+	fake_netlink_socket = NULL;
+	fake_parent_reset();
+}
+
 void genl_ops_self_check(void);
 void genl_ops_self_check(void)
 {
 	fake_socket_fd = FAKE_SOCKET_FD;
 	build_reply(&canned);
-	serve = &canned;
-	fake_netlink_socket = genl_socket;
-	genl_resolve_families();
-	fake_netlink_socket = NULL;
-	if (serve != NULL)
-		BUG("genl ops: the resolver never opened its socket");
+	resolve_retries_until_done();
 
 	check_reply_parsed();
 	check_flags();

@@ -23,6 +23,7 @@
 #include "rnd.h"
 
 #include "kernel/socket.h"
+#include "mono-time.h"
 extern struct genl_family_grammar fam_devlink;
 extern struct genl_family_grammar fam_nl80211;
 extern struct genl_family_grammar fam_taskstats;
@@ -308,6 +309,10 @@ static struct genl_family_grammar *registry[] = {
 
 static int discovery_done;
 
+/* The CLOCK_MONOTONIC ns before which a resolve that did not finish is not
+ * tried again. */
+static uint64_t discovery_retry_ns;
+
 /*
  * Per-family stats counter offsets.  Kept here (instead of carried by
  * the per-family grammar files) so the family files don't have to
@@ -555,7 +560,10 @@ static void parse_family_response(const struct nlmsghdr *nlh)
  * Send CTRL_CMD_GETFAMILY/NLM_F_DUMP and consume responses until we
  * see NLMSG_DONE / NLMSG_ERROR / recv() timeout.  Each NEWFAMILY
  * message gets passed to parse_family_response() which stamps the
- * matching registry entry's family_id and cmd_caps.
+ * matching registry entry's family_id and cmd_caps.  Returns 1 when
+ * NLMSG_DONE ends the dump, the one sign that every family the kernel
+ * has was heard from, and 0 when anything else does; an EINTR is retried
+ * where it lands.
  */
 static int do_dump(int sock)
 {
@@ -575,22 +583,26 @@ static int do_dump(int sock)
 	req.genl.cmd = CTRL_CMD_GETFAMILY;
 	req.genl.version = 1;
 
-	if (send(sock, &req, req.nlh.nlmsg_len, 0) < 0)
-		return -1;
+	while (send(sock, &req, req.nlh.nlmsg_len, 0) < 0) {
+		if (errno != EINTR)
+			return 0;
+	}
 
 	for (;;) {
 		struct nlmsghdr *nlh;
 		size_t remaining;
 
 		n = recv(sock, buf, sizeof(buf), 0);
+		if (n < 0 && errno == EINTR)
+			continue;
 		if (n <= 0)
-			return 0; /* timeout / EOF — done */
+			return 0;	/* the SO_RCVTIMEO timeout, or EOF */
 
 		nlh = (struct nlmsghdr *)buf;
 		remaining = (size_t)n;
 		while (NLMSG_OK(nlh, remaining)) {
 			if (nlh->nlmsg_type == NLMSG_DONE)
-				return 0;
+				return 1;
 			if (nlh->nlmsg_type == NLMSG_ERROR)
 				return 0;
 			if (nlh->nlmsg_type == GENL_ID_CTRL)
@@ -609,16 +621,28 @@ static int do_dump(int sock)
  * child's picks.  A resolve in the parent before fork runs in init_net
  * on any non-isolated run and would hand them to children that then
  * unshare into their own netns.
+ *
+ * Nothing is settled until a dump ends in NLMSG_DONE: a socket() refused
+ * with EMFILE or ENOMEM, a recv() that times out under load, or a dump cut
+ * short would otherwise cost the child every family it had not heard from
+ * yet for the rest of its life.  Such a try leaves the families as they
+ * stand and the next waits out a second of CLOCK_MONOTONIC, which keeps
+ * a child that cannot finish from paying for the socket on every call.
  */
 void genl_resolve_families(void)
 {
 	struct timeval tv = { .tv_sec = 0, .tv_usec = 250000 };
 	unsigned int i;
+	uint64_t now;
+	int finished;
 	int sock;
 
 	if (discovery_done)
 		return;
-	discovery_done = 1;
+	now = mono_ns();
+	if (now < discovery_retry_ns)
+		return;
+	discovery_retry_ns = now + 1000000000ULL;
 
 	/* Wire up per-family call counters before opening the socket so
 	 * the dispatcher can bump them even on hosts where CTRL_GETFAMILY
@@ -627,16 +651,21 @@ void genl_resolve_families(void)
 	 * idempotent and cheap. */
 	stamp_call_counters();
 
-	if (registry_real_count() == 0)
+	if (registry_real_count() == 0) {
+		discovery_done = 1;
 		return;	/* no families registered yet — nothing to ask about */
+	}
 
 	sock = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_GENERIC);
 	if (sock < 0)
-		return; /* leave every family unavailable; lookups become noops */
+		return;
 	(void)setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
-	(void)do_dump(sock);
+	finished = do_dump(sock);
 	close(sock);
+	if (!finished)
+		return;
+	discovery_done = 1;
 
 	/* Anything we didn't hear back about is missing from this kernel. */
 	for (i = 0; i < ARRAY_SIZE(registry); i++) {

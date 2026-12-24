@@ -41,6 +41,29 @@ int (*fake_vsock_socket)(int type, int protocol);
  */
 int (*fake_any_socket)(int domain, int type, int protocol);
 
+/*
+ * The errnos the next recv() calls fail with, in order, before recv() goes
+ * to the real call again: genl_ops_test.c makes the genl resolver's recv()
+ * time out or be interrupted with it.
+ */
+int fake_recv_errnos[4];
+unsigned int fake_recv_errnos_n;
+
+ssize_t __real_recv(int fd, void *buf, size_t len, int flags);
+ssize_t __wrap_recv(int fd, void *buf, size_t len, int flags);
+ssize_t __wrap_recv(int fd, void *buf, size_t len, int flags)
+{
+	static unsigned int next;
+
+	if (next < fake_recv_errnos_n) {
+		errno = fake_recv_errnos[next++];
+		return -1;
+	}
+	next = 0;
+	fake_recv_errnos_n = 0;
+	return __real_recv(fd, buf, len, flags);
+}
+
 /* net/domains.c is not linked: the probe's log line names no family. */
 const char *get_domain_name(unsigned int domain)
 {

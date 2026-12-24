@@ -91,6 +91,11 @@ LDFLAGS		+= -Wl,--wrap=close
 # one too unless vsock_transport_churn_test.c has set its hook.
 LDFLAGS		+= -Wl,--wrap=socket
 
+# recv() seam: fake_net.c fails the next recv() calls with the errnos a test
+# queues, so genl_ops_test.c can make the genl resolver's recv() time out or
+# be interrupted; unqueued, the real call.
+LDFLAGS		+= -Wl,--wrap=recv
+
 # access() stand-in: procfs_writer_test.c wraps it to answer the discovery
 # walk's writability probe as a root run's would, or for the per-task files
 # alone, and to record each path it is asked about; unarmed, the real call.

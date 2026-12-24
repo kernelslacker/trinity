@@ -92,8 +92,9 @@ struct genl_family_grammar {
 
 /*
  * Open a NETLINK_GENERIC socket and resolve every registered family's
- * family_id via CTRL_CMD_GETFAMILY/NLM_F_DUMP.  Idempotent — first call
- * does the work, subsequent calls are no-ops.  Safe to call from the
+ * family_id via CTRL_CMD_GETFAMILY/NLM_F_DUMP.  Settled once a dump ends
+ * in NLMSG_DONE, after which every call is a no-op; until then a call
+ * tries again at most once a second.  Safe to call from the
  * netlink_gen_msg path on first NETLINK_GENERIC use; runs once per
  * process so a forked child resolves in its own (potentially distinct)
  * netns the first time it builds a NETLINK_GENERIC message.
