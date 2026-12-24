@@ -11,6 +11,38 @@
 #include "utils.h"
 
 /*
+ * The GETs look the mesh interface up by BATADV_ATTR_MESH_IFINDEX, the
+ * doits of the BATADV_FLAG_NEED_MESH ops in batadv_pre_doit() and the dumps
+ * in batadv_netlink_get_meshif(), and answer a request without it -EINVAL
+ * or -ENONET and one whose index names no batadv device -ENODEV.  A lane
+ * child makes a mesh interface with an RTM_NEWLINK of kind "batadv", and
+ * its netns numbers devices from lo's 1, so the index is drawn from 1 to
+ * 16.  GET_HARDIF's doit also needs the hard interface
+ * (BATADV_FLAG_NEED_HARDIF), whose index is drawn the same way, and
+ * GET_VLAN's the vlan id (BATADV_FLAG_NEED_VLAN); a table of one needs no
+ * mark.  The dumps parse nothing else, being GENL_DONT_VALIDATE_DUMP.
+ */
+static const struct nla_attr_spec batadv_mesh_attrs[] = {
+	{ BATADV_ATTR_MESH_IFINDEX,	NLA_KIND_U32_RANGE, 16, 1 },
+};
+
+static const struct nla_attr_spec batadv_hardif_attrs[] = {
+	{ BATADV_ATTR_MESH_IFINDEX,	NLA_KIND_U32_RANGE, 16, 1,
+	  .required = true },
+	{ BATADV_ATTR_HARD_IFINDEX,	NLA_KIND_U32_RANGE, 16, 1,
+	  .required = true },
+};
+
+static const struct nla_attr_spec batadv_vlan_attrs[] = {
+	{ BATADV_ATTR_MESH_IFINDEX,	NLA_KIND_U32_RANGE, 16, 1,
+	  .required = true },
+	{ BATADV_ATTR_VLANID,		NLA_KIND_U16,    2, .required = true },
+};
+
+#define BATADV_MESH_GET(cmd) \
+	{ cmd, #cmd, batadv_mesh_attrs, ARRAY_SIZE(batadv_mesh_attrs) }
+
+/*
  * Command set is the user-facing BATADV_CMD_* doit set defined in
  * <linux/batman_adv.h>.  The header's *_INFO / *_HARDIFS aliases share
  * numeric values with their GET_MESH / GET_HARDIF originals, so listing
@@ -18,23 +50,25 @@
  * only (*_NTF) commands exist in batadv's uapi enum.
  */
 static const struct genl_cmd_grammar batadv_cmds[] = {
-	{ BATADV_CMD_GET_MESH,			"BATADV_CMD_GET_MESH" },
+	BATADV_MESH_GET(BATADV_CMD_GET_MESH),
 	{ BATADV_CMD_TP_METER,			"BATADV_CMD_TP_METER" },
 	{ BATADV_CMD_TP_METER_CANCEL,		"BATADV_CMD_TP_METER_CANCEL" },
 	{ BATADV_CMD_GET_ROUTING_ALGOS,		"BATADV_CMD_GET_ROUTING_ALGOS" },
-	{ BATADV_CMD_GET_HARDIF,		"BATADV_CMD_GET_HARDIF" },
-	{ BATADV_CMD_GET_TRANSTABLE_LOCAL,	"BATADV_CMD_GET_TRANSTABLE_LOCAL" },
-	{ BATADV_CMD_GET_TRANSTABLE_GLOBAL,	"BATADV_CMD_GET_TRANSTABLE_GLOBAL" },
-	{ BATADV_CMD_GET_ORIGINATORS,		"BATADV_CMD_GET_ORIGINATORS" },
-	{ BATADV_CMD_GET_NEIGHBORS,		"BATADV_CMD_GET_NEIGHBORS" },
-	{ BATADV_CMD_GET_GATEWAYS,		"BATADV_CMD_GET_GATEWAYS" },
-	{ BATADV_CMD_GET_BLA_CLAIM,		"BATADV_CMD_GET_BLA_CLAIM" },
-	{ BATADV_CMD_GET_BLA_BACKBONE,		"BATADV_CMD_GET_BLA_BACKBONE" },
-	{ BATADV_CMD_GET_DAT_CACHE,		"BATADV_CMD_GET_DAT_CACHE" },
-	{ BATADV_CMD_GET_MCAST_FLAGS,		"BATADV_CMD_GET_MCAST_FLAGS" },
+	{ BATADV_CMD_GET_HARDIF,		"BATADV_CMD_GET_HARDIF",
+	  batadv_hardif_attrs, ARRAY_SIZE(batadv_hardif_attrs) },
+	BATADV_MESH_GET(BATADV_CMD_GET_TRANSTABLE_LOCAL),
+	BATADV_MESH_GET(BATADV_CMD_GET_TRANSTABLE_GLOBAL),
+	BATADV_MESH_GET(BATADV_CMD_GET_ORIGINATORS),
+	BATADV_MESH_GET(BATADV_CMD_GET_NEIGHBORS),
+	BATADV_MESH_GET(BATADV_CMD_GET_GATEWAYS),
+	BATADV_MESH_GET(BATADV_CMD_GET_BLA_CLAIM),
+	BATADV_MESH_GET(BATADV_CMD_GET_BLA_BACKBONE),
+	BATADV_MESH_GET(BATADV_CMD_GET_DAT_CACHE),
+	BATADV_MESH_GET(BATADV_CMD_GET_MCAST_FLAGS),
 	{ BATADV_CMD_SET_MESH,			"BATADV_CMD_SET_MESH" },
 	{ BATADV_CMD_SET_HARDIF,		"BATADV_CMD_SET_HARDIF" },
-	{ BATADV_CMD_GET_VLAN,			"BATADV_CMD_GET_VLAN" },
+	{ BATADV_CMD_GET_VLAN,			"BATADV_CMD_GET_VLAN",
+	  batadv_vlan_attrs, ARRAY_SIZE(batadv_vlan_attrs) },
 	{ BATADV_CMD_SET_VLAN,			"BATADV_CMD_SET_VLAN" },
 };
 

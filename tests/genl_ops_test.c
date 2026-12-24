@@ -4521,6 +4521,76 @@ size_t append_required_attrs(unsigned char *buf, size_t offset, size_t buflen,
 
 #define REQUIRED_ROUNDS	20000
 
+#if __has_include(<linux/batman_adv.h>)
+/*
+ * net/batman-adv/netlink.c: the GETs that look a mesh interface up, the
+ * doits of BATADV_FLAG_NEED_MESH ops in batadv_pre_doit() and the dumps in
+ * batadv_netlink_get_meshif(), answer a request without
+ * BATADV_ATTR_MESH_IFINDEX -EINVAL or -ENONET, and one that names no batadv
+ * device -ENODEV; a lane child's netns numbers its devices from lo's 1.
+ * GET_HARDIF's doit needs the hard interface's index as well
+ * (BATADV_FLAG_NEED_HARDIF) and GET_VLAN's the vlan id
+ * (BATADV_FLAG_NEED_VLAN).  The family has no policy mirror here, so the
+ * GETs' tables are held to these directly: their marks, their bounds, and
+ * draws that stay inside them.
+ */
+static struct slot batadv_mesh[] = {
+	S_U32_RANGE(BATADV_ATTR_MESH_IFINDEX, 1, 16),
+};
+static struct slot batadv_hardif[] = {
+	S_U32_RANGE(BATADV_ATTR_MESH_IFINDEX, 1, 16, .required = true),
+	S_U32_RANGE(BATADV_ATTR_HARD_IFINDEX, 1, 16, .required = true),
+};
+static struct slot batadv_vlan[] = {
+	S_U32_RANGE(BATADV_ATTR_MESH_IFINDEX, 1, 16, .required = true),
+	S_U16(BATADV_ATTR_VLANID, .required = true),
+};
+
+static void check_batadv_gets(void)
+{
+	static const struct {
+		unsigned char cmd;
+		struct slot *mirror;
+		unsigned int n_mirror;
+	} gets[] = {
+		{ BATADV_CMD_GET_MESH, batadv_mesh, ARRAY_SIZE(batadv_mesh) },
+		{ BATADV_CMD_GET_HARDIF, batadv_hardif, ARRAY_SIZE(batadv_hardif) },
+		{ BATADV_CMD_GET_TRANSTABLE_LOCAL, batadv_mesh, ARRAY_SIZE(batadv_mesh) },
+		{ BATADV_CMD_GET_TRANSTABLE_GLOBAL, batadv_mesh, ARRAY_SIZE(batadv_mesh) },
+		{ BATADV_CMD_GET_ORIGINATORS, batadv_mesh, ARRAY_SIZE(batadv_mesh) },
+		{ BATADV_CMD_GET_NEIGHBORS, batadv_mesh, ARRAY_SIZE(batadv_mesh) },
+		{ BATADV_CMD_GET_GATEWAYS, batadv_mesh, ARRAY_SIZE(batadv_mesh) },
+		{ BATADV_CMD_GET_BLA_CLAIM, batadv_mesh, ARRAY_SIZE(batadv_mesh) },
+		{ BATADV_CMD_GET_BLA_BACKBONE, batadv_mesh, ARRAY_SIZE(batadv_mesh) },
+		{ BATADV_CMD_GET_DAT_CACHE, batadv_mesh, ARRAY_SIZE(batadv_mesh) },
+		{ BATADV_CMD_GET_MCAST_FLAGS, batadv_mesh, ARRAY_SIZE(batadv_mesh) },
+		{ BATADV_CMD_GET_VLAN, batadv_vlan, ARRAY_SIZE(batadv_vlan) },
+	};
+	unsigned int i, j;
+
+	for (i = 0; i < ARRAY_SIZE(gets); i++) {
+		const struct nla_attr_spec *table;
+		size_t n_table = 0;
+		char what[48];
+
+		snprintf(what, sizeof(what), "batadv cmd %u", gets[i].cmd);
+		table = genl_cmd_attrs(&fam_batadv, gets[i].cmd, false, &n_table);
+		if (table == NULL || table == fam_batadv.attrs ||
+		    n_table != gets[i].n_mirror) {
+			fprintf(stderr, "%s: draws from a table of %zu attributes, want its own of %u\n",
+				what, n_table, gets[i].n_mirror);
+			BUG("genl ops: a batadv GET does not draw from the mesh lookup's table");
+		}
+		for (j = 0; j < gets[i].n_mirror; j++)
+			gets[i].mirror[j].seen = gets[i].mirror[j].in_bound = 0;
+		expect_specs_declared(table, n_table, gets[i].mirror,
+				      gets[i].n_mirror, what);
+		check_bounded_draws(table, n_table, gets[i].mirror,
+				    gets[i].n_mirror, what);
+	}
+}
+#endif
+
 /*
  * Tables of the test's own, with marks, drawn through the emitter and held
  * to mirrors of what they stand for.  append_required_attrs() draws nothing
@@ -4904,6 +4974,9 @@ void genl_ops_self_check(void)
 #endif
 	check_policy_required();
 	check_policy_values();
+#if __has_include(<linux/batman_adv.h>)
+	check_batadv_gets();
+#endif
 	close(peer_fd);
 	fake_socket_fd = -1;
 	fake_dmabuf_fd = -1;

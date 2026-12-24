@@ -147,7 +147,7 @@ const char *link_kinds[] = {
 	"gretap", "sit", "ip6tnl", "ip6gre", "vti",
 	"geneve", "macsec", "wireguard", "gtp", "bareudp",
 	"vrf", "hsr", "xfrm", "rmnet", "amt",
-	"netkit", "ovpn",
+	"netkit", "ovpn", "batadv",
 };
 const size_t link_kinds_n = ARRAY_SIZE(link_kinds);
 
