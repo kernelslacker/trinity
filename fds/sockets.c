@@ -58,8 +58,12 @@ retry:
 			so->level, so->optname, so->optval, so->optlen, fd,
 			triplet->family, triplet->type, triplet->protocol);
 	} else {
+		/* A few tries, not a hundred: a builder that draws options
+		 * the socket refuses, as BCM and NFC raw sockets refuse most,
+		 * would spend an optval and a syscall on each, every tick of
+		 * socket_child_ops(). */
 		tries++;
-		if (tries != 100)
+		if (tries != 4)
 			goto retry;
 	}
 
