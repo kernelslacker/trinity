@@ -30,3 +30,13 @@
 #ifndef HAVE_XFRMA_IPTFS_PKT_SIZE
 #define XFRMA_IPTFS_PKT_SIZE		41
 #endif
+
+/*
+ * include/net/xfrm.h's cap, not uapi, on the templates a policy holds and
+ * the SAs one MIGRATE moves: copy_from_user_tmpl() and
+ * copy_from_user_migrate() refuse an XFRMA_TMPL or XFRMA_MIGRATE holding
+ * more.
+ */
+#ifndef XFRM_MAX_DEPTH
+#define XFRM_MAX_DEPTH	6
+#endif

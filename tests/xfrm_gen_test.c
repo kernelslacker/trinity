@@ -17,7 +17,7 @@
 #include <linux/xfrm.h>
 
 #include "debug.h"		/* BUG */
-#include "kernel/xfrm.h"	/* the newer XFRMA_* ids */
+#include "kernel/xfrm.h"	/* the newer XFRMA_* ids, XFRM_MAX_DEPTH */
 #include "socketinfo.h"		/* struct socket_triplet */
 
 void netlink_gen_msg(struct socket_triplet *triplet, void **buf, size_t *len);
@@ -177,6 +177,111 @@ static bool attrs_read(const struct nlmsghdr *nlh, size_t hdrlen,
 	return true;
 }
 
+/*
+ * The length xfrma_policy holds each request attribute to: a struct's
+ * size, the least an NLA_UNSPEC with a .len takes, or a typed scalar's
+ * width.  0 is an attribute no request carries.  NEWSPDINFO's, from
+ * xfrma_spd_policy, are a struct xfrmu_spdhthresh each.
+ */
+static size_t policy_len(unsigned short type, unsigned int attr)
+{
+	if (type == XFRM_MSG_NEWSPDINFO)
+		return sizeof(struct xfrmu_spdhthresh);
+
+	switch (attr) {
+	case XFRMA_ALG_AUTH:
+	case XFRMA_ALG_CRYPT:
+	case XFRMA_ALG_COMP:		return sizeof(struct xfrm_algo);
+	case XFRMA_ALG_AUTH_TRUNC:	return sizeof(struct xfrm_algo_auth);
+	case XFRMA_ALG_AEAD:		return sizeof(struct xfrm_algo_aead);
+	case XFRMA_ENCAP:		return sizeof(struct xfrm_encap_tmpl);
+	case XFRMA_TMPL:		return sizeof(struct xfrm_user_tmpl);
+	case XFRMA_SEC_CTX:		return sizeof(struct xfrm_user_sec_ctx);
+	case XFRMA_LTIME_VAL:		return sizeof(struct xfrm_lifetime_cur);
+	case XFRMA_REPLAY_VAL:		return sizeof(struct xfrm_replay_state);
+	case XFRMA_SRCADDR:
+	case XFRMA_COADDR:		return sizeof(xfrm_address_t);
+	case XFRMA_POLICY_TYPE:		return sizeof(struct xfrm_userpolicy_type);
+	case XFRMA_MIGRATE:		return sizeof(struct xfrm_user_migrate);
+	case XFRMA_KMADDRESS:		return sizeof(struct xfrm_user_kmaddress);
+	case XFRMA_MARK:		return sizeof(struct xfrm_mark);
+	case XFRMA_REPLAY_ESN_VAL:	return sizeof(struct xfrm_replay_state_esn);
+	case XFRMA_OFFLOAD_DEV:		return sizeof(struct xfrm_user_offload);
+	case XFRMA_SA_DIR:		return sizeof(uint8_t);
+	case XFRMA_IPTFS_REORDER_WINDOW: return sizeof(uint16_t);
+	case XFRMA_IPTFS_DONT_FRAG:	return 0;
+	case XFRMA_REPLAY_THRESH:
+	case XFRMA_ETIMER_THRESH:
+	case XFRMA_TFCPAD:
+	case XFRMA_SA_EXTRA_FLAGS:
+	case XFRMA_SET_MARK:
+	case XFRMA_SET_MARK_MASK:
+	case XFRMA_IF_ID:
+	case XFRMA_MTIMER_THRESH:
+	case XFRMA_NAT_KEEPALIVE_INTERVAL:
+	case XFRMA_SA_PCPU:
+	case XFRMA_IPTFS_DROP_TIME:
+	case XFRMA_IPTFS_INIT_DELAY:
+	case XFRMA_IPTFS_MAX_QSIZE:
+	case XFRMA_IPTFS_PKT_SIZE:	return sizeof(uint32_t);
+	default:			return 0;
+	}
+}
+
+struct attr_lens {
+	unsigned int attrs[64], taken[64];	/* by id: at the policy's length */
+	unsigned int dirs, dirs_taken;		/* SA_DIR, IN or OUT */
+	unsigned int arrays, arrays_whole;	/* TMPL and MIGRATE, 1-6 whole */
+};
+
+/*
+ * Tally each attribute of a request whose header is hdrlen bytes against
+ * the length its policy takes.  copy_from_user_tmpl() and
+ * copy_from_user_migrate() read TMPL and MIGRATE as arrays of their struct,
+ * as many as the length holds and XFRM_MAX_DEPTH at most.
+ */
+static void tally_attr_lens(struct attr_lens *t, const struct nlmsghdr *nlh,
+			    size_t hdrlen)
+{
+	const unsigned char *p;
+	size_t len;
+
+	if (nlh->nlmsg_len < NLMSG_SPACE(hdrlen))
+		return;
+	p = (const unsigned char *) NLMSG_DATA(nlh) + NLMSG_ALIGN(hdrlen);
+	len = nlh->nlmsg_len - NLMSG_SPACE(hdrlen);
+	while (len >= NLA_HDRLEN) {
+		const struct nlattr *nla = (const struct nlattr *) p;
+		unsigned int attr = nla->nla_type & NLA_TYPE_MASK;
+		size_t payload, want, total;
+
+		if (nla->nla_len < NLA_HDRLEN || nla->nla_len > len || attr >= 64)
+			return;
+		payload = nla->nla_len - NLA_HDRLEN;
+		want = policy_len(nlh->nlmsg_type, attr);
+		t->attrs[attr]++;
+		t->taken[attr] += payload >= want;
+		if (nlh->nlmsg_type != XFRM_MSG_NEWSPDINFO &&
+		    attr == XFRMA_SA_DIR && payload == 1) {
+			t->dirs++;
+			t->dirs_taken += p[NLA_HDRLEN] == XFRM_SA_DIR_IN ||
+					 p[NLA_HDRLEN] == XFRM_SA_DIR_OUT;
+		}
+		if (nlh->nlmsg_type != XFRM_MSG_NEWSPDINFO &&
+		    (attr == XFRMA_TMPL || attr == XFRMA_MIGRATE)) {
+			t->arrays++;
+			t->arrays_whole += payload % want == 0 &&
+					   payload / want >= 1 &&
+					   payload / want <= XFRM_MAX_DEPTH;
+		}
+		total = NLA_ALIGN(nla->nla_len);
+		if (total >= len)
+			return;
+		p += total;
+		len -= total;
+	}
+}
+
 static const char *type_name(unsigned short type)
 {
 	static char name[24];
@@ -220,6 +325,7 @@ struct tallies {
 	unsigned int whole[NR_TYPES];	/* its header, then whole attributes */
 	unsigned int read[NR_TYPES];	/* ... each one its doit reads */
 	unsigned int migrate, migrate_inet;	/* MIGRATE, its selector inet */
+	struct attr_lens lens;
 };
 
 static void run_rounds(struct tallies *t)
@@ -254,6 +360,7 @@ static void run_rounds(struct tallies *t)
 			t->whole[i]++;
 			t->read[i] += attrs_read(nlh, hdrlen,
 						 xfrm_reads(nlh->nlmsg_type));
+			tally_attr_lens(&t->lens, nlh, hdrlen);
 		}
 		if (nlh->nlmsg_type == XFRM_MSG_MIGRATE &&
 		    nlh->nlmsg_len >= NLMSG_LENGTH(sizeof(struct xfrm_userpolicy_id))) {
@@ -309,6 +416,35 @@ static void expect_attrs_read(const struct tallies *t)
 }
 
 /*
+ * nlmsg_parse_deprecated() refuses the whole request for one attribute
+ * shorter than xfrma_policy's length for it, so every attribute is at
+ * least that long but the one in eight the TMPL and MIGRATE arrays leave as
+ * random bytes, which are still as long as one element.  SA_DIR, an
+ * NLA_POLICY_RANGE past the policy's strict_start_type, is IN or OUT but
+ * the one draw in eight left random.  TMPL and MIGRATE are whole arrays
+ * seven times in eight.
+ */
+static void expect_attr_lens(const struct attr_lens *t)
+{
+	unsigned int attr;
+
+	for (attr = 0; attr < 64; attr++) {
+		char what[32];
+
+		if (t->attrs[attr] < 500)
+			continue;
+		snprintf(what, sizeof(what), "XFRMA id %u", attr);
+		expect_fraction(t->taken[attr], t->attrs[attr], 0.995, 1.0, what,
+				"xfrm: an attribute is shorter than xfrma_policy takes");
+	}
+	expect_fraction(t->dirs_taken, t->dirs, 0.84, 0.95, "XFRMA_SA_DIR",
+			"xfrm: an XFRMA_SA_DIR is not IN or OUT seven times in eight");
+	expect_fraction(t->arrays_whole, t->arrays, 0.84, 0.95,
+			"XFRMA_TMPL and XFRMA_MIGRATE",
+			"xfrm: a TMPL or MIGRATE is not a whole array of its structs seven times in eight");
+}
+
+/*
  * xfrm_do_migrate() looks the policy up by the selector of the
  * xfrm_userpolicy_id it reads, whose family the builder pins to AF_INET or
  * AF_INET6 as it does a DELPOLICY's.
@@ -328,5 +464,6 @@ void xfrm_gen_self_check(void)
 	run_rounds(&t);
 	expect_headers(&t);
 	expect_attrs_read(&t);
+	expect_attr_lens(&t.lens);
 	expect_migrate(&t);
 }

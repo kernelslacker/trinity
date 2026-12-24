@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 
 struct socket_triplet;
 
@@ -132,6 +133,13 @@ enum nla_kind {
 	 * eighth, and a draw no pool holds such a socket for, is random
 	 * bytes. */
 	NLA_KIND_SOCKET_FD,
+	/* A payload the spec's build callback writes, as long as it chooses
+	 * and at most the room it is given, for an attribute the kernel reads
+	 * as a struct or an array of structs whose length and fields have to
+	 * agree.  One draw in eight is random bytes as long as a BINARY's,
+	 * min_len to max_len, for the parser's reject arms.  An attribute with
+	 * no room for what the callback builds is left out. */
+	NLA_KIND_BUILT,
 };
 
 struct nla_attr_spec {
@@ -176,6 +184,11 @@ struct nla_attr_spec {
 	 * each a family, a type and the protocol the kernel gives it. */
 	const struct socket_triplet *socks;
 	unsigned int n_socks;
+
+	/* NLA_KIND_BUILT: writes the payload into p, avail bytes at most, and
+	 * returns its length, or 0 when it does not fit. */
+	size_t (*build)(unsigned char *p, size_t avail,
+			const struct nla_attr_spec *spec);
 
 	/* Set when the attribute's handler returns early, or skips the nest
 	 * that holds it, unless it is there: a GENL_REQ_ATTR_CHECK() or an

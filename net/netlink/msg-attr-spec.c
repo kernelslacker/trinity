@@ -338,6 +338,38 @@ static size_t append_specced_nested(unsigned char *buf, size_t offset,
  * nest's own: a child that does not fit is dropped rather than cut short,
  * since a shortened one fails the nest's policy.
  */
+/*
+ * An NLA_KIND_BUILT attribute at offset: the callback builds the payload
+ * into the room left, rounded down to the attribute alignment so the
+ * padding fits too, and one draw in eight is random bytes as long as a
+ * BINARY's.  A payload that does not fit leaves the attribute out, since a
+ * struct cut short is none.
+ */
+static size_t append_spec_built(unsigned char *buf, size_t offset,
+				size_t buflen, const struct nla_attr_spec *spec)
+{
+	struct nlattr nla;
+	size_t room, payload_len;
+
+	if (offset >= buflen || buflen - offset < NLA_HDRLEN)
+		return offset;
+	room = (buflen - offset - NLA_HDRLEN) & ~(size_t)(NLA_ALIGNTO - 1);
+	if (ONE_IN(8)) {
+		payload_len = RAND_RANGE(spec->min_len, spec->max_len);
+		if (payload_len > room)
+			return offset;
+		generate_rand_bytes(buf + offset + NLA_HDRLEN, payload_len);
+	} else {
+		payload_len = spec->build(buf + offset + NLA_HDRLEN, room, spec);
+		if (payload_len == 0)
+			return offset;
+	}
+	nla.nla_len = NLA_HDRLEN + payload_len;
+	nla.nla_type = spec->type;
+	memcpy(buf + offset, &nla, NLA_HDRLEN);
+	return offset + NLA_ALIGN(nla.nla_len);
+}
+
 static size_t append_spec_flat(unsigned char *buf, size_t offset, size_t buflen,
 			       const struct nla_attr_spec *spec,
 			       const struct nla_attr_spec *table,
@@ -346,6 +378,9 @@ static size_t append_spec_flat(unsigned char *buf, size_t offset, size_t buflen,
 	struct nlattr nla;
 	size_t payload_len;
 	size_t total;
+
+	if (spec->kind == NLA_KIND_BUILT)
+		return append_spec_built(buf, offset, buflen, spec);
 
 	if (spec->nest != NULL)
 		return append_specced_nested(buf, offset, buflen, spec,
@@ -605,6 +640,8 @@ static size_t append_spec_top(unsigned char *buf, size_t offset, size_t buflen,
 	if (spec->kind == NLA_KIND_NESTED || spec->kind == NLA_KIND_NESTED_ARRAY)
 		return append_specced_nested(buf, offset, buflen, spec,
 					     table, nr_specs);
+	if (spec->kind == NLA_KIND_BUILT)
+		return append_spec_built(buf, offset, buflen, spec);
 
 	payload_len = spec_payload_len(spec);
 
