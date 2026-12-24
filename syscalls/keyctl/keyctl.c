@@ -514,19 +514,8 @@ static void sanitise_keyctl_watch_key(struct syscallrecord *rec)
 	 * lookup. */
 	int fd = -1;
 
-	/*
-	 * Same OBJ_GLOBAL lockless-reader UAF class that the
-	 * fds/sockets.c get_rand_socketinfo() wireup defends against:
-	 * the parent can destroy and recycle the OBJ_FD_WATCH_QUEUE slot
-	 * between the lockless pick and our deref of obj->watch_queueobj.fd,
-	 * leaving a stale or recycled obj pointer that would feed
-	 * garbage into rec->a3 as the watch_queue fd argument to
-	 * KEYCTL_WATCH_KEY.  Mirror the wireup shape used by
-	 * get_rand_socketinfo() — versioned pick + slot-version
-	 * handle re-validation immediately before the deref — but
-	 * keep it inline since this is the only sanitise-hook
-	 * consumer of obj->watch_queueobj.
-	 */
+	/* Inline rather than a picker in fds/watch_queue.c: this is the only
+	 * sanitise-hook consumer of obj->watch_queueobj. */
 	if (objects_empty(OBJ_FD_WATCH_QUEUE) == false) {
 		for (int i = 0; i < 1000; i++) {
 			struct object *obj;

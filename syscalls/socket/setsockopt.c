@@ -490,10 +490,8 @@ static bool apply_sockopt_entry(struct sockopt *so, bool mismatch_len,
 			    pick-- == 0)
 				break;
 		}
-		/* Both passes read the family of a pooled socket, which the
-		 * parent can destroy under this lockless reader, zeroing or
-		 * recycling it (get_rand_socketinfo()): fewer rows may fit
-		 * on the second pass than the first counted. */
+		/* The second pass runs off the table only if the triplet it
+		 * reads changed since the first counted the rows that fit. */
 		if (i == ARRAY_SIZE(sockopt_table))
 			return false;
 		e = &sockopt_table[i];
@@ -684,9 +682,7 @@ static void call_sso_ptr(struct sockopt *so, struct socket_triplet *triplet)
 	const struct netproto *proto = NULL;
 	unsigned int family = triplet->family;
 
-	/* Bounded on the one read: the parent can destroy a pooled socket
-	 * under a lockless reader, zeroing or recycling its triplet after
-	 * get_rand_socketinfo() checked the family. */
+	/* The family is read once and bounded before it indexes the table. */
 	if (family < TRINITY_PF_MAX)
 		proto = net_protocols[family].proto;
 
