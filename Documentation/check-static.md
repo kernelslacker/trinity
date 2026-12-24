@@ -291,6 +291,18 @@ update this section to match `ls scripts/check-static/*.sh`.)
   parser, help and doc text, including the `!= 0` guard form, an
   unbalanced brace in a string and in a char literal, a slash pair that
   is not a value list, and a tracked-versus-untracked file listing.
+- `parse-bug-line-selftest`: runs `scripts/parse-bug-line.sh` over a log
+  that holds both shapes a BUG takes there and pins the canonical line of
+  each.  The process's own `__BUG()` writes the text, the version and
+  `[pid] file:func:line`; a child's stderr never reaches a run log, so a
+  child's BUG is the parent's `dump_child_bug()` triplet, `(child N pid P)
+  text`, the version and `func:line`, with a `fleet halted` line after the
+  dump.  A child's BUG has no file (`?`) and loses its tag, so two children
+  that hit the same bug collapse to one line, a location line with no text
+  before it gets `?`, and a text that looks like a location line is not
+  taken for one.  A parser that knew only the first shape aggregated a run
+  log without a single child BUG.  The script is a filter over stdin, so
+  the check touches no host state.
 - `pidns-init-wiring`: in `child/child-init-sandbox.c`,
   `start_pidns_init()` has to come after `drop_privs()` and the
   `capset()` drop.  The kernel checks the parent-death signal like a

@@ -2,19 +2,31 @@
 #
 # parse-bug-line.sh - normalize trinity __BUG() emissions for aggregation.
 #
-# Trinity's __BUG() (debug.c:__BUG) writes three consecutive stderr lines:
+# A BUG reaches a run log in one of two shapes, each three consecutive
+# "BUG!:" lines.  The process's own __BUG() (utils/debug.c:__BUG) writes
 #
 #     BUG!: <bugtext>
 #     BUG!: <VERSION>
 #     BUG!: [<pid>] <filename>:<funcname>:<lineno>
 #
-# The location line is the new bit (added when bug_func / bug_lineno were
-# wired through include/child.h). This script reads stdin, finds those
+# but a child's stderr never reaches the log (it is a memfd, drained only
+# on a crash, and a child that hit a BUG spins), so what a run log holds
+# for a child's BUG is the parent's dump_child_bug() triplet
+#
+#     BUG!: (child <N> pid <pid>) <bugtext>
+#     BUG!: <VERSION>
+#     BUG!: <funcname>:<lineno>
+#
+# which names no file: childdata keeps only the function and the line.  The
+# parent's dump ends with a "BUG!: fleet halted" line after the backtrace and
+# the pre-crash rings; it is no part of a triplet and the two lines of the
+# next one push it out of the ring.  This script reads stdin, finds those
 # triplets, and emits one canonical line per BUG:
 #
 #     <file>:<line> in <func>() <bugtext>
 #
-# Pid and version are dropped so identical bugs collapse cleanly under
+# with "?" for the file of a child's BUG.  Pid, child number and version are
+# dropped so identical bugs collapse cleanly under
 #   sort | uniq -c
 # or
 #   grep -c
@@ -32,7 +44,7 @@ exec awk '
     line = $0
     sub(/^BUG!: */, "", line)
 
-    # Location line:  [<pid>] <file>:<func>:<lineno>
+    # Own location line:  [<pid>] <file>:<func>:<lineno>
     if (match(line, /^\[[0-9]+\] [^:]+:[^:]+:[0-9]+$/)) {
         sub(/^\[[0-9]+\] */, "", line)
         n = split(line, a, ":")
@@ -43,6 +55,20 @@ exec awk '
         for (i = 2; i <= n-2; i++) file = file ":" a[i]
         text = (prev2 != "" ? prev2 : "?")
         printf "%s:%s in %s() %s\n", file, lineno, fn, text
+        prev1 = ""; prev2 = ""
+        next
+    }
+
+    # Location line of a child BUG, as the parent prints it:  <func>:<lineno>.
+    # The text line before the version carries the "(child N pid P)" tag,
+    # which differs from run to run and would keep equal bugs apart.  The
+    # shape is also one a text may have, so it counts only behind the two
+    # lines of the triplet.
+    if (prev2 != "" && match(line, /^[A-Za-z_][A-Za-z0-9_]*:[0-9]+$/)) {
+        split(line, a, ":")
+        text = prev2
+        sub(/^\(child [0-9]+ pid -?[0-9]+\) */, "", text)
+        printf "?:%s in %s() %s\n", a[2], a[1], text
         prev1 = ""; prev2 = ""
         next
     }
