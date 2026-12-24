@@ -9,7 +9,8 @@
 # One pair per line:
 #   <allow kind> <allow pattern> <deny kind> <deny pattern>
 # A SUFFIX deny is judged on the path "<allow prefix>x<suffix>",
-# which need not exist on a host.
+# a CGROUP_PREFIX one on "<allow prefix or cgroupfs root>x/<pattern>";
+# neither need exist on a host.
 #
 # Regenerate after a rule-table change with:
 #   scripts/check-static/procfs-writer-allow-deny-overlap.sh --regen

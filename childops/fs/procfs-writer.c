@@ -133,7 +133,11 @@ enum path_match {
 	MATCH_PREFIX,	/* pattern is a leading substring of path */
 	MATCH_EXACT,	/* pattern equals path */
 	MATCH_SUFFIX,	/* path lives under a discovery root AND ends with pattern */
+	MATCH_CGROUP_PREFIX,	/* path lives under CGROUPFS_ROOT AND its name
+				 * starts with pattern */
 };
+
+#define CGROUPFS_ROOT	"/sys/fs/cgroup/"
 
 struct path_rule {
 	const char *pattern;
@@ -323,6 +327,45 @@ static const struct path_rule deny_rules[] = {
 	{ "/dmem.max",               MATCH_SUFFIX, "cgroup-host" },
 	{ "/dmem.min",               MATCH_SUFFIX, "cgroup-host" },
 	{ "/dmem.low",               MATCH_SUFFIX, "cgroup-host" },
+	/*
+	 * hugetlb's limits carry the huge page size in their names
+	 * (hugetlb.2MB.max, hugetlb.1GB.rsvd.max, v1's
+	 * hugetlb.2MB.limit_in_bytes), one set per size the host has, and
+	 * the rest of hugetlb's writable files reset its counters: every
+	 * name of the controller is matched, in cgroupfs alone.
+	 */
+	{ "hugetlb.",                MATCH_CGROUP_PREFIX, "cgroup-host" },
+	/*
+	 * cgroup v1 names the same knobs otherwise: membership, what a new
+	 * child copies, and the release hook, which runs a helper as root
+	 * when a cgroup empties, of every hierarchy; memory's and cpu's
+	 * limits, protections and policy, beside v2 names of the same
+	 * controllers, the PSI triggers among them, that stay admitted; and
+	 * the controllers whose every writable file sets a limit or a
+	 * policy, or resets a counter.
+	 */
+	{ "tasks",                   MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "release_agent",           MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "notify_on_release",       MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "cgroup.clone_children",   MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "memory.limit_in_bytes",   MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "memory.soft_limit_in_bytes", MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "memory.memsw.",           MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "memory.kmem.",            MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "memory.swappiness",       MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "memory.oom_control",      MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "memory.move_charge_at_immigrate", MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "memory.force_empty",      MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "memory.use_hierarchy",    MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "cpu.shares",              MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "cpu.cfs_",                MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "cpu.rt_",                 MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "cpuset.",                 MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "blkio.",                  MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "devices.",                MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "freezer.",                MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "net_cls.",                MATCH_CGROUP_PREFIX, "cgroup-host" },
+	{ "net_prio.",               MATCH_CGROUP_PREFIX, "cgroup-host" },
 };
 
 /*
@@ -427,6 +470,11 @@ static bool rule_matches(const struct path_rule *r, const char *path,
 			return false;
 		return path_len >= plen &&
 		       strcmp(path + path_len - plen, r->pattern) == 0;
+	case MATCH_CGROUP_PREFIX:
+		if (strncmp(path, CGROUPFS_ROOT, strlen(CGROUPFS_ROOT)) != 0)
+			return false;
+		return strncmp(strrchr(path, '/') + 1, r->pattern,
+			       strlen(r->pattern)) == 0;
 	}
 	return false;
 }

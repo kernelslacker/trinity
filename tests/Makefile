@@ -101,6 +101,12 @@ LDFLAGS		+= -Wl,--wrap=recv
 # alone, and to record each path it is asked about; unarmed, the real call.
 LDFLAGS		+= -Wl,--wrap=access
 
+# Directory-walk stand-ins: procfs_writer_test.c wraps opendir(), readdir(),
+# closedir() and lstat() so the discovery walk can read a fake tree, a cgroup
+# v1 host's cgroupfs, in place of the host's; unarmed, the real calls.
+LDFLAGS		+= -Wl,--wrap=opendir -Wl,--wrap=readdir -Wl,--wrap=closedir \
+		   -Wl,--wrap=lstat
+
 # userns_run_in_ns() stand-in: vsock_transport_churn_test.c wraps it so a
 # test can answer the call as a refused user namespace does, with no
 # grandchild; unarmed, userns_bootstrap_test.c and every other caller get

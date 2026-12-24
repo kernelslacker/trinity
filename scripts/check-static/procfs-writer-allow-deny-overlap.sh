@@ -50,8 +50,10 @@ stripped_path, baseline_path, mode, name, root = sys.argv[1:6]
 baseline_rel = os.path.relpath(baseline_path, root)
 
 PREFIX, EXACT, SUFFIX = "MATCH_PREFIX", "MATCH_EXACT", "MATCH_SUFFIX"
+CGROUP = "MATCH_CGROUP_PREFIX"
 ANCHORED = (PREFIX, EXACT)
-SHORT = {PREFIX: "PREFIX", EXACT: "EXACT", SUFFIX: "SUFFIX"}
+SHORT = {PREFIX: "PREFIX", EXACT: "EXACT", SUFFIX: "SUFFIX",
+         CGROUP: "CGROUP_PREFIX"}
 
 # sha256 prefixes of the comment-stripped, whitespace-collapsed C
 # definitions that rule_matches() and find_overlaps() below mirror.  A change
@@ -59,7 +61,7 @@ SHORT = {PREFIX: "PREFIX", EXACT: "EXACT", SUFFIX: "SUFFIX"}
 # the new C, then update the digest.
 MATCHER_DIGESTS = {
     "path_under_discovery_root": "2d4f716e0c12c676",
-    "rule_matches": "ab8598868a489786",
+    "rule_matches": "7f986d611f31675d",
     "path_matches_table": "80dfc90836b6a37e",
     "path_denied": "bc2e83138114c61a",
     "path_allowed": "2623191e0a4ee0f5",
@@ -67,11 +69,14 @@ MATCHER_DIGESTS = {
 }
 
 Rule = namedtuple("Rule", "kind pattern cls")
+# Where the scoped kinds fire: the discovery roots a SUFFIX rule's path lies
+# under, and the cgroupfs root a CGROUP_PREFIX rule's does.
+Scope = namedtuple("Scope", "roots cgroupfs")
 
 # { "pattern", MATCH_KIND, "class" } -- the positional layout of
 # struct path_rule.
 RULE_RE = re.compile(
-    r'\{\s*"([^"]*)"\s*,\s*(MATCH_[A-Z]+)\s*,\s*"([^"]*)"\s*\}')
+    r'\{\s*"([^"]*)"\s*,\s*(MATCH_[A-Z_]+)\s*,\s*"([^"]*)"\s*\}')
 
 
 def fail(msg, *detail):
@@ -81,27 +86,33 @@ def fail(msg, *detail):
     sys.exit(1)
 
 
-def rule_matches(rule, path, roots):
+def rule_matches(rule, path, scope):
     # Mirrors rule_matches() in the source.  A SUFFIX rule only fires on a
-    # path under a discovery root.
+    # path under a discovery root, a CGROUP_PREFIX rule only on one under
+    # the cgroupfs root, whose last component starts with the pattern.
     if rule.kind == EXACT:
         return path == rule.pattern
     if rule.kind == PREFIX:
         return path.startswith(rule.pattern)
-    return (any(path.startswith(r) for r in roots) and
+    if rule.kind == CGROUP:
+        return (path.startswith(scope.cgroupfs) and
+                path.rsplit("/", 1)[1].startswith(rule.pattern))
+    return (any(path.startswith(r) for r in scope.roots) and
             path.endswith(rule.pattern))
 
 
-def find_overlaps(allow, deny, prefilter, roots):
+def find_overlaps(allow, deny, prefilter, scope):
     # A PREFIX/EXACT deny overlaps a PREFIX/EXACT allow when one pattern is a
     # leading part of the other, unless prefilter_rules[] already blocks the
-    # deny pattern ahead of the allow check.  A SUFFIX deny cannot be
-    # compared by pattern, so "<allow prefix>x<suffix>" is run through the
-    # matchers: the pair overlaps when an allow rule admits that path, a deny
-    # rule matches it and no prefilter rule blocks it.  The path need not
-    # exist on a host; the pair is what the policy cannot tell apart.  A
-    # table matches a path when any one of its rules does, as
-    # path_matches_table() does.
+    # deny pattern ahead of the allow check.  A SUFFIX or CGROUP_PREFIX deny
+    # cannot be compared by pattern, so a path that names it is run through
+    # the matchers: "<allow prefix>x<suffix>" for a SUFFIX deny, and for a
+    # CGROUP_PREFIX one "<base>x/<pattern>", the base being the allow prefix
+    # when it lies under the cgroupfs root and that root otherwise.  The pair
+    # overlaps when the allow rule admits that path, a deny rule matches it
+    # and no prefilter rule blocks it.  The path need not exist on a host;
+    # the pair is what the policy cannot tell apart.  A table matches a path
+    # when any one of its rules does, as path_matches_table() does.
     #
     # (allow kind, allow pattern, deny kind, deny pattern) ->
     # (allow rule, deny rule, synthetic path or None)
@@ -109,18 +120,25 @@ def find_overlaps(allow, deny, prefilter, roots):
     for a in allow:
         for d in deny:
             example = None
-            if d.kind == SUFFIX:
-                # The prefix ends in '/' and the suffix starts with '/', so
-                # the lone 'x' keeps the path under the allow root without a
-                # double slash.
+            if d.kind in (SUFFIX, CGROUP):
                 if a.kind != PREFIX:
                     continue
-                example = a.pattern + "x" + d.pattern
-                if not any(rule_matches(r, example, roots) for r in allow):
+                if d.kind == SUFFIX:
+                    # The prefix ends in '/' and the suffix starts with
+                    # '/', so the lone 'x' keeps the path under the allow
+                    # root without a double slash.
+                    example = a.pattern + "x" + d.pattern
+                else:
+                    base = (a.pattern if a.pattern.startswith(scope.cgroupfs)
+                            else scope.cgroupfs)
+                    example = base + "x/" + d.pattern
+                # The allow rule's own path: another allow rule admitting
+                # a path built from the cgroupfs root is its own pair.
+                if not rule_matches(a, example, scope):
                     continue
-                if not any(rule_matches(r, example, roots) for r in deny):
+                if not any(rule_matches(r, example, scope) for r in deny):
                     continue
-                if any(rule_matches(r, example, roots) for r in prefilter):
+                if any(rule_matches(r, example, scope) for r in prefilter):
                     continue
             else:
                 if a.kind not in ANCHORED:
@@ -130,7 +148,7 @@ def find_overlaps(allow, deny, prefilter, roots):
                     continue
                 # A deny pattern the prefilter blocks, taken as a path, is
                 # resolved ahead of the allow check by add_entry().
-                if any(rule_matches(r, d.pattern, roots) for r in prefilter):
+                if any(rule_matches(r, d.pattern, scope) for r in prefilter):
                     continue
             key = (SHORT[a.kind], a.pattern, SHORT[d.kind], d.pattern)
             found[key] = (a, d, example)
@@ -144,7 +162,7 @@ def selftest():
     # Each match kind also gets a near-miss that a looser matcher would
     # wrongly accept; on the real tables such a matcher changes nothing, so
     # only these fixtures can see it.
-    roots = ["/p/"]
+    scope = Scope(["/p/"], "/p/c/")
     fixtures = [
         ("anchored overlap",
          [(PREFIX, "/p/a/")], [(PREFIX, "/p/a/b")], [],
@@ -176,11 +194,28 @@ def selftest():
          {("PREFIX", "/p/a/", "SUFFIX", "/mem")}),
         ("allow prefix outside the discovery roots",
          [(PREFIX, "/q/a/")], [(SUFFIX, "/mem")], [], set()),
+        ("cgroup-prefix deny under an allow prefix above the cgroupfs root",
+         [(PREFIX, "/p/")], [(CGROUP, "h.")], [],
+         {("PREFIX", "/p/", "CGROUP_PREFIX", "h.")}),
+        ("cgroup-prefix deny under an allow prefix inside the cgroupfs root",
+         [(PREFIX, "/p/c/a")], [(CGROUP, "h.")], [],
+         {("PREFIX", "/p/c/a", "CGROUP_PREFIX", "h.")}),
+        ("allow prefix beside the cgroupfs root makes no pair",
+         [(PREFIX, "/p/a/"), (PREFIX, "/p/")], [(CGROUP, "h.")], [],
+         {("PREFIX", "/p/", "CGROUP_PREFIX", "h.")}),
+        ("cgroup-prefix overlap resolved by a prefilter row starting its name",
+         [(PREFIX, "/p/")], [(CGROUP, "h.")], [(CGROUP, "h")], set()),
+        ("prefilter cgroup-prefix row naming a directory, not the file",
+         [(PREFIX, "/p/")], [(CGROUP, "h.")], [(CGROUP, "x")],
+         {("PREFIX", "/p/", "CGROUP_PREFIX", "h.")}),
+        ("prefilter cgroup-prefix row outside the cgroupfs root",
+         [(PREFIX, "/p/a/")], [(PREFIX, "/p/a/h.x")], [(CGROUP, "h.")],
+         {("PREFIX", "/p/a/", "PREFIX", "/p/a/h.x")}),
     ]
     for label, allow, deny, prefilter, expected in fixtures:
         tables = [[Rule(k, p, "t") for k, p in t]
                   for t in (allow, deny, prefilter)]
-        got = set(find_overlaps(*tables, roots))
+        got = set(find_overlaps(*tables, scope))
         if got != expected:
             fail(f"self-test: {label}: expected {sorted(expected)}, "
                  f"got {sorted(got)}")
@@ -211,7 +246,7 @@ def parse_table(src, table):
     return rules
 
 
-def parse_roots(src):
+def parse_scope(src):
     m = re.search(r"path_under_discovery_root\s*\([^)]*\)\s*\{(.*?)\n\}",
                   src, re.DOTALL)
     roots = re.findall(r'strncmp\s*\(\s*path\s*,\s*"([^"]+)"',
@@ -219,7 +254,10 @@ def parse_roots(src):
     if not roots:
         fail("could not read the discovery roots from "
              "path_under_discovery_root()")
-    return roots
+    m = re.search(r'^#define\s+CGROUPFS_ROOT\s+"([^"]+)"', src, re.MULTILINE)
+    if not m:
+        fail("could not read CGROUPFS_ROOT from the source")
+    return Scope(roots, m.group(1))
 
 
 def read_baseline(path):
@@ -244,12 +282,12 @@ selftest()
 with open(stripped_path) as f:
     src = f.read()
 
-# The matcher is modelled on exactly these three kinds; a fourth one in the
+# The matcher is modelled on exactly these four kinds; a fifth one in the
 # source needs the model extended before the tables mean anything here.
 enum = re.search(r"enum\s+path_match\s*\{(.*?)\}", src, re.DOTALL)
 if not enum:
     fail("could not locate enum path_match in the source")
-kinds = re.findall(r"\bMATCH_[A-Z]+\b", enum.group(1))
+kinds = re.findall(r"\bMATCH_[A-Z_]+\b", enum.group(1))
 if sorted(kinds) != sorted(SHORT):
     fail(f"enum path_match is {kinds}, this gate models {sorted(SHORT)}")
 
@@ -271,7 +309,7 @@ if changed:
 allow = parse_table(src, "allow_rules")
 deny = parse_table(src, "deny_rules")
 prefilter = parse_table(src, "prefilter_rules")
-overlaps = find_overlaps(allow, deny, prefilter, parse_roots(src))
+overlaps = find_overlaps(allow, deny, prefilter, parse_scope(src))
 current = set(overlaps)
 
 if mode == "regen":
@@ -287,7 +325,8 @@ if mode == "regen":
         "# One pair per line:",
         "#   <allow kind> <allow pattern> <deny kind> <deny pattern>",
         "# A SUFFIX deny is judged on the path \"<allow prefix>x<suffix>\",",
-        "# which need not exist on a host.",
+        "# a CGROUP_PREFIX one on \"<allow prefix or cgroupfs root>x/<pattern>\";",
+        "# neither need exist on a host.",
         "#",
         "# Regenerate after a rule-table change with:",
         "#   scripts/check-static/procfs-writer-allow-deny-overlap.sh --regen",

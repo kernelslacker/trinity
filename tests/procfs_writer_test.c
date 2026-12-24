@@ -12,9 +12,10 @@
  * nothing is written.  Each case runs in a child, as the table is built once
  * per process.  /sys/class holds a link to each device's directory, and the
  * walk goes into those links and no others.  No file that sets something
- * for a whole cgroup subtree is admitted, wherever in cgroupfs it lies.  A
- * node or device that goes away while a case runs, as on a /sys other
- * processes change, is not held against the walk.
+ * for a whole cgroup subtree is admitted, wherever in cgroupfs it lies, on
+ * the host's cgroupfs and on a cgroup v1 one the walk reads from a fake
+ * tree.  A node or device that goes away while a case runs, as on a /sys
+ * other processes change, is not held against the walk.
  */
 
 #include <dirent.h>
@@ -82,6 +83,116 @@ int __wrap_access(const char *path, int mode)
 		return 0;
 	errno = EACCES;
 	return -1;
+}
+
+/*
+ * A tree the walk reads in place of the host's while fake_tree is set:
+ * each node a directory or a file, every other path absent.  A file says
+ * whether the policy admits it.  opendir(), readdir(), closedir() and
+ * lstat() answer from it; unset, they are the real calls.
+ */
+enum fake_kind {
+	FAKE_DIR,
+	FAKE_ADMITTED,
+	FAKE_DENIED,
+};
+
+struct fake_node {
+	const char *path;
+	enum fake_kind kind;
+};
+
+static const struct fake_node *fake_tree;
+static unsigned int fake_tree_len;
+
+/* A directory of the fake tree being read, and where in the tree to look
+ * for its next child. */
+struct fake_dir {
+	const char *path;
+	unsigned int next;
+	struct dirent de;
+};
+
+static const struct fake_node *fake_node_at(const char *path)
+{
+	unsigned int i;
+
+	for (i = 0; i < fake_tree_len; i++)
+		if (strcmp(fake_tree[i].path, path) == 0)
+			return &fake_tree[i];
+	return NULL;
+}
+
+int __real_lstat(const char *path, struct stat *st);
+int __wrap_lstat(const char *path, struct stat *st);
+int __wrap_lstat(const char *path, struct stat *st)
+{
+	const struct fake_node *node;
+
+	if (fake_tree == NULL)
+		return __real_lstat(path, st);
+	node = fake_node_at(path);
+	if (node == NULL) {
+		errno = ENOENT;
+		return -1;
+	}
+	memset(st, 0, sizeof(*st));
+	st->st_mode = node->kind == FAKE_DIR ? S_IFDIR | 0755 : S_IFREG | 0644;
+	return 0;
+}
+
+DIR *__real_opendir(const char *path);
+DIR *__wrap_opendir(const char *path);
+DIR *__wrap_opendir(const char *path)
+{
+	const struct fake_node *node;
+	struct fake_dir *dir;
+
+	if (fake_tree == NULL)
+		return __real_opendir(path);
+	node = fake_node_at(path);
+	if (node == NULL || node->kind != FAKE_DIR) {
+		errno = ENOENT;
+		return NULL;
+	}
+	dir = calloc(1, sizeof(*dir));
+	if (dir == NULL)
+		BUG("procfs_writer: out of memory");
+	dir->path = node->path;
+	return (DIR *) dir;
+}
+
+struct dirent *__real_readdir(DIR *dirp);
+struct dirent *__wrap_readdir(DIR *dirp);
+struct dirent *__wrap_readdir(DIR *dirp)
+{
+	struct fake_dir *dir = (struct fake_dir *) dirp;
+	size_t len;
+
+	if (fake_tree == NULL)
+		return __real_readdir(dirp);
+	len = strlen(dir->path);
+	while (dir->next < fake_tree_len) {
+		const char *path = fake_tree[dir->next++].path;
+
+		if (strncmp(path, dir->path, len) != 0 || path[len] != '/' ||
+		    strchr(path + len + 1, '/') != NULL)
+			continue;
+		snprintf(dir->de.d_name, sizeof(dir->de.d_name), "%s",
+			 path + len + 1);
+		return &dir->de;
+	}
+	return NULL;
+}
+
+int __real_closedir(DIR *dirp);
+int __wrap_closedir(DIR *dirp);
+int __wrap_closedir(DIR *dirp)
+{
+	if (fake_tree == NULL)
+		return __real_closedir(dirp);
+	free(dirp);
+	return 0;
 }
 
 static bool was_probed(const char *path)
@@ -401,6 +512,113 @@ static void cgroup_subtree_controls_denied(void)
 		BUG("procfs_writer: a non-root run admitted nothing in cgroupfs");
 }
 
+/*
+ * A cgroup v1 host's hierarchies, and a cgroup v2 one with hugetlb on, as
+ * a non-root run's walk finds them three levels into cgroupfs.  hugetlb's
+ * limits, of whatever huge page size, and v1's control files are refused;
+ * beside them, the event registration, the counter resets of memory and
+ * cpuacct and the PSI triggers are admitted, and outside cgroupfs a node
+ * by any of the refused names is admitted too.
+ */
+static const struct fake_node cgroup_tree[] = {
+	{ "/sys/fs/cgroup", FAKE_DIR },
+	{ "/sys/fs/cgroup/memory", FAKE_DIR },
+	{ "/sys/fs/cgroup/memory/tasks", FAKE_DENIED },
+	{ "/sys/fs/cgroup/memory/cgroup.procs", FAKE_DENIED },
+	{ "/sys/fs/cgroup/memory/release_agent", FAKE_DENIED },
+	{ "/sys/fs/cgroup/memory/notify_on_release", FAKE_DENIED },
+	{ "/sys/fs/cgroup/memory/cgroup.clone_children", FAKE_DENIED },
+	{ "/sys/fs/cgroup/memory/cgroup.event_control", FAKE_ADMITTED },
+	{ "/sys/fs/cgroup/memory/user.slice", FAKE_DIR },
+	{ "/sys/fs/cgroup/memory/user.slice/tasks", FAKE_DENIED },
+	{ "/sys/fs/cgroup/memory/user.slice/memory.limit_in_bytes", FAKE_DENIED },
+	{ "/sys/fs/cgroup/memory/user.slice/memory.soft_limit_in_bytes", FAKE_DENIED },
+	{ "/sys/fs/cgroup/memory/user.slice/memory.memsw.limit_in_bytes", FAKE_DENIED },
+	{ "/sys/fs/cgroup/memory/user.slice/memory.kmem.limit_in_bytes", FAKE_DENIED },
+	{ "/sys/fs/cgroup/memory/user.slice/memory.kmem.tcp.limit_in_bytes", FAKE_DENIED },
+	{ "/sys/fs/cgroup/memory/user.slice/memory.swappiness", FAKE_DENIED },
+	{ "/sys/fs/cgroup/memory/user.slice/memory.oom_control", FAKE_DENIED },
+	{ "/sys/fs/cgroup/memory/user.slice/memory.move_charge_at_immigrate", FAKE_DENIED },
+	{ "/sys/fs/cgroup/memory/user.slice/memory.force_empty", FAKE_DENIED },
+	{ "/sys/fs/cgroup/memory/user.slice/memory.use_hierarchy", FAKE_DENIED },
+	{ "/sys/fs/cgroup/memory/user.slice/memory.max_usage_in_bytes", FAKE_ADMITTED },
+	{ "/sys/fs/cgroup/memory/user.slice/memory.failcnt", FAKE_ADMITTED },
+	{ "/sys/fs/cgroup/cpu,cpuacct", FAKE_DIR },
+	{ "/sys/fs/cgroup/cpu,cpuacct/cpu.shares", FAKE_DENIED },
+	{ "/sys/fs/cgroup/cpu,cpuacct/cpu.cfs_quota_us", FAKE_DENIED },
+	{ "/sys/fs/cgroup/cpu,cpuacct/cpu.cfs_period_us", FAKE_DENIED },
+	{ "/sys/fs/cgroup/cpu,cpuacct/cpu.cfs_burst_us", FAKE_DENIED },
+	{ "/sys/fs/cgroup/cpu,cpuacct/cpu.rt_runtime_us", FAKE_DENIED },
+	{ "/sys/fs/cgroup/cpu,cpuacct/cpu.rt_period_us", FAKE_DENIED },
+	{ "/sys/fs/cgroup/cpu,cpuacct/cpu.idle", FAKE_DENIED },
+	{ "/sys/fs/cgroup/cpu,cpuacct/cpuacct.usage", FAKE_ADMITTED },
+	{ "/sys/fs/cgroup/cpuset", FAKE_DIR },
+	{ "/sys/fs/cgroup/cpuset/cpuset.cpus", FAKE_DENIED },
+	{ "/sys/fs/cgroup/cpuset/cpuset.cpu_exclusive", FAKE_DENIED },
+	{ "/sys/fs/cgroup/cpuset/cpuset.mem_exclusive", FAKE_DENIED },
+	{ "/sys/fs/cgroup/cpuset/cpuset.mem_hardwall", FAKE_DENIED },
+	{ "/sys/fs/cgroup/cpuset/cpuset.sched_load_balance", FAKE_DENIED },
+	{ "/sys/fs/cgroup/cpuset/cpuset.sched_relax_domain_level", FAKE_DENIED },
+	{ "/sys/fs/cgroup/cpuset/cpuset.memory_migrate", FAKE_DENIED },
+	{ "/sys/fs/cgroup/cpuset/cpuset.memory_spread_page", FAKE_DENIED },
+	{ "/sys/fs/cgroup/cpuset/cpuset.memory_spread_slab", FAKE_DENIED },
+	{ "/sys/fs/cgroup/cpuset/cpuset.memory_pressure_enabled", FAKE_DENIED },
+	{ "/sys/fs/cgroup/blkio", FAKE_DIR },
+	{ "/sys/fs/cgroup/blkio/blkio.throttle.read_bps_device", FAKE_DENIED },
+	{ "/sys/fs/cgroup/blkio/blkio.throttle.write_iops_device", FAKE_DENIED },
+	{ "/sys/fs/cgroup/blkio/blkio.bfq.weight", FAKE_DENIED },
+	{ "/sys/fs/cgroup/blkio/blkio.reset_stats", FAKE_DENIED },
+	{ "/sys/fs/cgroup/devices", FAKE_DIR },
+	{ "/sys/fs/cgroup/devices/devices.allow", FAKE_DENIED },
+	{ "/sys/fs/cgroup/devices/devices.deny", FAKE_DENIED },
+	{ "/sys/fs/cgroup/freezer", FAKE_DIR },
+	{ "/sys/fs/cgroup/freezer/freezer.state", FAKE_DENIED },
+	{ "/sys/fs/cgroup/net_cls,net_prio", FAKE_DIR },
+	{ "/sys/fs/cgroup/net_cls,net_prio/net_cls.classid", FAKE_DENIED },
+	{ "/sys/fs/cgroup/net_cls,net_prio/net_prio.ifpriomap", FAKE_DENIED },
+	{ "/sys/fs/cgroup/hugetlb", FAKE_DIR },
+	{ "/sys/fs/cgroup/hugetlb/hugetlb.2MB.limit_in_bytes", FAKE_DENIED },
+	{ "/sys/fs/cgroup/hugetlb/hugetlb.1GB.rsvd.limit_in_bytes", FAKE_DENIED },
+	{ "/sys/fs/cgroup/unified", FAKE_DIR },
+	{ "/sys/fs/cgroup/unified/hugetlb.2MB.max", FAKE_DENIED },
+	{ "/sys/fs/cgroup/unified/hugetlb.1GB.rsvd.max", FAKE_DENIED },
+	{ "/sys/fs/cgroup/unified/hugetlb.64KB.max", FAKE_DENIED },
+	{ "/sys/fs/cgroup/unified/memory.pressure", FAKE_ADMITTED },
+	{ "/sys/fs/cgroup/unified/cpu.pressure", FAKE_ADMITTED },
+	{ "/sys/fs/cgroup/unified/io.pressure", FAKE_ADMITTED },
+	{ "/sys/kernel", FAKE_DIR },
+	{ "/sys/kernel/x", FAKE_DIR },
+	{ "/sys/kernel/x/hugetlb.2MB.max", FAKE_ADMITTED },
+	{ "/sys/kernel/x/tasks", FAKE_ADMITTED },
+	{ "/sys/kernel/x/release_agent", FAKE_ADMITTED },
+	{ "/sys/kernel/x/cpu.shares", FAKE_ADMITTED },
+	{ "/sys/kernel/x/blkio.reset_stats", FAKE_ADMITTED },
+};
+
+/* Every file of the fake tree is admitted or refused as it says. */
+static void cgroup_v1_controls_denied(void)
+{
+	unsigned int i;
+
+	orig_uid = 1;
+	policy = ACCESS_PER_TASK_ONLY;
+	fake_tree = cgroup_tree;
+	fake_tree_len = ARRAY_SIZE(cgroup_tree);
+	procfs_writer_init();
+	fake_tree = NULL;
+
+	for (i = 0; i < ARRAY_SIZE(cgroup_tree); i++) {
+		const struct fake_node *node = &cgroup_tree[i];
+
+		if (node->kind == FAKE_DIR ||
+		    was_probed(node->path) == (node->kind == FAKE_ADMITTED))
+			continue;
+		fprintf(stderr, "procfs_writer: %s %s\n", node->path,
+			node->kind == FAKE_DENIED ? "admitted" : "refused");
+		BUG("procfs_writer: a cgroup file was judged wrongly");
+	}
+}
+
 /* The check runs in a child of its own: the table is built once per
  * process. */
 static void in_a_child(void (*check)(void), const char *failure)
@@ -445,4 +663,6 @@ void procfs_writer_self_check(void)
 		   "procfs_writer: the /sys/class devices were not each walked once, by their links alone");
 	in_a_child(cgroup_subtree_controls_denied,
 		   "procfs_writer: a non-root run admitted a file that sets something for a whole cgroup subtree");
+	in_a_child(cgroup_v1_controls_denied,
+		   "procfs_writer: a cgroup v1 control file or a hugetlb limit was admitted, or a node beside them refused");
 }
