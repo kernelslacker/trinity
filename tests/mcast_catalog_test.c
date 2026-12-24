@@ -4,12 +4,15 @@
  * names a multicast group on a device every network namespace has, ifindex 0
  * (the group's route) or 1 (lo), or an unset or loopback address, so
  * ip_mc_find_dev() and ip6_mc_find_dev() find one; and a group_req or
- * group_source_req carries the family its level reads.
+ * group_source_req carries the family its level reads.  The structs those
+ * rows embed by name resolve and fit, and the catalog check flags a field
+ * naming one that does not, or one with no room for it.
  */
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
 
@@ -108,6 +111,55 @@ static void check_group_rows(void)
 	}
 }
 
+/*
+ * A field that names its target by struct name is checked at init: the
+ * name resolves, its struct has a size, and an embedded one fits the
+ * field.  The group rows pass; a typo, a struct outgrowing its field or a
+ * pointer to no struct each count, and an array of scalars names none.
+ */
+static void named_targets_checked(void)
+{
+	static const struct struct_field bad[] = {
+		{ .name = "typo", .size = 128, .tag = FT_EMBEDDED_STRUCT,
+		  .u.embedded_struct = { .elem_struct_name = "sockaddr_in_mcst" } },
+		{ .name = "small", .size = 16, .tag = FT_EMBEDDED_STRUCT,
+		  .u.embedded_struct = { .elem_struct_name = "sockaddr_in6_mcast" } },
+		{ .name = "nowhere", .size = 8, .tag = FT_PTR_STRUCT,
+		  .u.ptr_struct = { .struct_name = "no_such_struct" } },
+		{ .name = "unnamed", .size = 8, .tag = FT_PTR_STRUCT },
+		{ .name = "elems", .size = 8, .tag = FT_PTR_ARRAY,
+		  .u.ptr_array = { .elem_struct = "no_such_struct" } },
+	};
+	static const struct struct_field good[] = {
+		{ .name = "fits", .size = 128, .tag = FT_EMBEDDED_STRUCT,
+		  .u.embedded_struct = { .elem_struct_name = "sockaddr_in6_mcast" } },
+		{ .name = "pointer", .size = 8, .tag = FT_PTR_STRUCT,
+		  .u.ptr_struct = { .struct_name = "sockaddr_in_mcast" } },
+		{ .name = "scalars", .size = 8, .tag = FT_PTR_ARRAY,
+		  .u.ptr_array = { .elem_size = 8 } },
+	};
+	unsigned int i;
+
+	if (struct_field_target_violations(group_req_ip_fields,
+					   GROUP_REQ_FIELDS_N) != 0 ||
+	    struct_field_target_violations(group_req_ipv6_fields,
+					   GROUP_REQ_FIELDS_N) != 0 ||
+	    struct_field_target_violations(group_source_req_ip_fields,
+					   GROUP_SOURCE_REQ_FIELDS_N) != 0 ||
+	    struct_field_target_violations(group_source_req_ipv6_fields,
+					   GROUP_SOURCE_REQ_FIELDS_N) != 0 ||
+	    struct_field_target_violations(good, ARRAY_SIZE(good)) != 0)
+		BUG("catalog: a named target that resolves and fits was flagged");
+	for (i = 0; i < ARRAY_SIZE(bad); i++) {
+		if (struct_field_target_violations(&bad[i], 1) != 1) {
+			fprintf(stderr, "catalog: field %s\n", bad[i].name);
+			BUG("catalog: a named target the fill cannot use went unflagged");
+		}
+	}
+	/* The catalog itself holds none. */
+	validate_struct_catalog();
+}
+
 void mcast_catalog_self_check(void);
 void mcast_catalog_self_check(void)
 {
@@ -156,4 +208,5 @@ void mcast_catalog_self_check(void)
 		BUG("mcast rows: an address is never unset or never lo's");
 
 	check_group_rows();
+	named_targets_checked();
 }

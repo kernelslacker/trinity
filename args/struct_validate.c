@@ -6,6 +6,7 @@
 #include "debug.h"		// BUG
 #include "struct_catalog.h"
 #include "syscall.h"
+#include "trinity.h"		// outputerr
 
 /*
  * Per-array consistency check for FT_LEN_* fields carrying a
@@ -77,6 +78,76 @@ static void validate_len_buf_fields(const struct struct_field *fields,
 }
 
 /*
+ * The catalog row named @name.  Read from struct_catalog[] itself, as
+ * struct_catalog_lookup() reads it, so the check holds the table to
+ * account and not whichever lookup a binary links.
+ */
+static const struct struct_desc *catalog_row(const char *name)
+{
+	unsigned int i;
+
+	for (i = 0; name != NULL && i < SC_NR_ENTRIES; i++) {
+		if (struct_catalog[i].name != NULL &&
+		    strcmp(struct_catalog[i].name, name) == 0)
+			return &struct_catalog[i];
+	}
+	return NULL;
+}
+
+unsigned int struct_field_target_violations(const struct struct_field *fields,
+					    unsigned int n)
+{
+	unsigned int i, bad = 0;
+
+	for (i = 0; fields != NULL && i < n; i++) {
+		const struct struct_field *f = &fields[i];
+		const struct struct_desc *target;
+		const char *name;
+
+		switch (f->tag) {
+		case FT_EMBEDDED_STRUCT:
+			name = f->u.embedded_struct.elem_struct_name;
+			break;
+		case FT_PTR_STRUCT:
+			name = f->u.ptr_struct.struct_name;
+			break;
+		case FT_PTR_ARRAY:
+			/* An elem_size array names no struct. */
+			name = f->u.ptr_array.elem_struct;
+			if (name == NULL)
+				continue;
+			break;
+		default:
+			continue;
+		}
+
+		target = catalog_row(name);
+		if (target == NULL || target->struct_size == 0) {
+			outputerr("struct_catalog: field %s names struct %s, which %s\n",
+				  f->name, name != NULL ? name : "(none)",
+				  target == NULL ? "the catalog lacks" :
+						   "has no size");
+			bad++;
+		} else if (f->tag == FT_EMBEDDED_STRUCT &&
+			   target->struct_size > f->size) {
+			outputerr("struct_catalog: field %s embeds struct %s, %u bytes in %u\n",
+				  f->name, name, target->struct_size, f->size);
+			bad++;
+		}
+	}
+	return bad;
+}
+
+/* Both checks over one fields[] array: the LEN siblings BUG() in place,
+ * and the named targets that cannot be used are counted. */
+static unsigned int validate_fields(const struct struct_field *fields,
+				    unsigned int n)
+{
+	validate_len_buf_fields(fields, n);
+	return struct_field_target_violations(fields, n);
+}
+
+/*
  * Walk every fields[] array reachable in struct_catalog[]:
  * top-level desc->fields, each variant->fields, each variant->base
  * (when present), and each nested_variant->fields.  Each array is
@@ -85,55 +156,60 @@ static void validate_len_buf_fields(const struct struct_field *fields,
  *
  * Catalog data is built from C99 literal initialisers at compile
  * time, so a flagged inconsistency is a structural authoring bug,
- * not runtime drift.  Loud BUG() at first fill turns what would
- * otherwise be a silent mis-generation into a startup failure.
+ * not runtime drift.  Loud BUG() turns what would otherwise be a
+ * silent mis-generation into a startup failure: struct_catalog_init()
+ * runs this before fork, and the first fill of a process that never
+ * ran it does.
  */
-static void validate_struct_catalog(void)
+void validate_struct_catalog(void)
 {
-	unsigned int i;
+	static bool validated;
+	unsigned int i, bad = 0;
+
+	if (validated)
+		return;
 
 	for (i = 0; i < SC_NR_ENTRIES; i++) {
 		const struct struct_desc *d = &struct_catalog[i];
 		unsigned int v;
 
-		validate_len_buf_fields(d->fields, d->num_fields);
+		bad += validate_fields(d->fields, d->num_fields);
 
 		for (v = 0; v < d->num_variants; v++) {
 			const struct union_variant *var = &d->variants[v];
 			unsigned int k;
 
-			validate_len_buf_fields(var->fields, var->num_fields);
+			bad += validate_fields(var->fields, var->num_fields);
 			if (var->base != NULL)
-				validate_len_buf_fields(var->base->fields,
-							var->base->num_fields);
+				bad += validate_fields(var->base->fields,
+						       var->base->num_fields);
 			for (k = 0; k < var->num_nested_variants; k++) {
 				const struct union_variant *nv =
 					&var->nested_variants[k];
 
-				validate_len_buf_fields(nv->fields,
-							nv->num_fields);
+				bad += validate_fields(nv->fields,
+						       nv->num_fields);
 			}
 		}
 	}
+	if (bad != 0)
+		BUG("struct_catalog: a field names a struct the fill cannot use");
+	validated = true;
 }
 
 void struct_field_fill_schema_aware(unsigned char *buf, unsigned int size,
 				    const struct struct_desc *desc,
 				    struct syscallrecord *rec)
 {
-	static bool catalog_validated;
 	const struct union_variant *variant;
 
 	/*
 	 * First-call gate: validate every fields[] array in struct_catalog
-	 * once per process.  Steady-state cost is one bool test; a
-	 * descriptor inconsistency BUG()s here at first generate instead
-	 * of silently mis-shaping args at runtime.
+	 * once per process, unless init already has.  Steady-state cost is
+	 * one bool test; a descriptor inconsistency BUG()s here at first
+	 * generate instead of silently mis-shaping args at runtime.
 	 */
-	if (!catalog_validated) {
-		validate_struct_catalog();
-		catalog_validated = true;
-	}
+	validate_struct_catalog();
 
 	/*
 	 * Arg-derived discriminator resolves up-front from rec; nested

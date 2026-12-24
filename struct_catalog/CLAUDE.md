@@ -46,7 +46,11 @@ lives in `args/struct_fill.c`, `args/struct_mutate.c`,
    time-shaped types, `ARG_UNDEFINED`); a non-struct slot (e.g. `ARG_PATHNAME`,
    `ARG_FD`, `ARG_LEN`) is a BUG. This was added specifically to catch a
    1-based/0-based `arg_idx` off-by-one class of bug found in a 2026-06-11
-   audit where 6 of 8 new rows silently mis-mapped.
+   audit where 6 of 8 new rows silently mis-mapped.  Then
+   `validate_struct_catalog()` (args/struct_validate.c) BUGs on a field,
+   variants included, whose named target struct does not resolve, has no
+   size, or, embedded, outgrows the field: the fill and the mutator skip
+   such a field without a word.
 
 ## Key design decisions
 

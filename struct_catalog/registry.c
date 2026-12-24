@@ -316,6 +316,7 @@ void struct_catalog_init(void)
 	}
 
 	validate_syscall_struct_args();
+	validate_struct_catalog();
 
 	slots = count_distinct_slots();
 	if (2 * slots > SLOT_POOL_MAX) {

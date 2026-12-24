@@ -577,3 +577,18 @@ void struct_field_mutate_self_check(void);
  * Must be called after select_syscall_tables().
  */
 void struct_catalog_init(void);
+
+/*
+ * A field that names its target by struct name -- FT_EMBEDDED_STRUCT,
+ * FT_PTR_STRUCT, or FT_PTR_ARRAY with an elem_struct -- is skipped by the
+ * fill and the mutator when the name does not resolve or its struct has
+ * no size, and an embedded one too when its struct outgrows the field, so
+ * a rename or a typo would stop that field being fuzzed with nothing to
+ * say so.  struct_field_target_violations() counts and logs those in
+ * @fields[0..n); validate_struct_catalog() BUG()s on any across the
+ * catalog, variants included, once per process, and checks the FT_LEN_*
+ * sibling lists too.  Defined in args/struct_validate.c.
+ */
+unsigned int struct_field_target_violations(const struct struct_field *fields,
+					    unsigned int n);
+void validate_struct_catalog(void);
