@@ -56,10 +56,15 @@ static long syscall32(unsigned int call,
 					 __ATOMIC_RELAXED) != 0;
 
 	/* If we have CONFIG_IA32_EMULATION unset, we will segfault.
-	 * Detect this case, and force 64-bit only.
+	 * Detect this case, and force 64-bit only.  A throwaway extrafork
+	 * grandchild inherits its worker's cached pid, so the lock it took
+	 * would be recorded as the worker's own and a kill mid-hold would
+	 * leave it held by a live pid for good: it leaves the switch to a
+	 * process that is its own cached pid.
 	 */
 	if (!succeeded) {
-		if (__atomic_load_n(&shm->syscalls32_attempted, __ATOMIC_RELAXED) >= (max_children * 2)) {
+		if (getpid() == mypid() &&
+		    __atomic_load_n(&shm->syscalls32_attempted, __ATOMIC_RELAXED) >= (max_children * 2)) {
 			unsigned int i;
 			bool did_disable = false;
 			unsigned int snap_attempted = 0;

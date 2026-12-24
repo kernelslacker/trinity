@@ -35,6 +35,8 @@
 #include "debug.h"		/* BUG */
 #include "kcov.h"
 #include "params.h"		/* dry_run, frontier_noise_sample */
+#include "pids.h"		/* cached_pid */
+#include "shm.h"
 #include "signals.h"		/* parent_ignores_sigio_as */
 #include "syscall.h"
 #include "syscalls/syscalls.h"	/* syscall_fchdir, syscall_fchroot */
@@ -494,6 +496,60 @@ static void selftest_compat_sixth_arg(void)
 	munmap(word, page_size);
 }
 
+/*
+ * Whether a compat call switches the 32-bit tables off, in a fork, once a run
+ * has attempted as many as it will without one succeeding, as it does on a
+ * kernel without IA32 emulation.  The switch takes the table lock, owned
+ * under cached_pid.  The fork inherits the test process's, as a throwaway
+ * grandchild inherits its worker's: @grandchild leaves it, otherwise the
+ * fork stands in for a child of the fleet that is its own cached pid.
+ */
+static bool compat_call_switches_tables_off(bool grandchild)
+{
+	struct syscallentry entry = { .name = "probe" };
+	struct childdata *child = map_child();
+	struct syscallrecord *rec = &child->syscall;
+	int status;
+	pid_t pid;
+
+	rec->do32bit = true;
+	rec->nr = NR_GETPID_I386;
+	pid = fork();
+	if (pid < 0)
+		BUG("dispatch_extrafork: fork failed");
+	if (pid == 0) {
+		if (!grandchild)
+			cached_pid = getpid();
+		shm->syscalls32_succeeded = 0;
+		shm->syscalls32_attempted = max_children * 2;
+		shm->nr_active_32bit_syscalls = 1;
+		shm->valid_syscall_table_32 = true;
+		do_syscall(rec, &entry, &child->kcov, child);
+		_exit(shm->valid_syscall_table_32 ? 0 : 1);
+	}
+	if (waitpid_eintr(pid, &status, 0) != pid)
+		BUG("dispatch_extrafork: cannot reap the auto-disable probe");
+	munmap(child, sizeof(*child));
+	if (!WIFEXITED(status))
+		BUG("dispatch_extrafork: a compat call ended the auto-disable probe");
+	return WEXITSTATUS(status) == 1;
+}
+
+/* The lock the switch takes is the worker's own to a grandchild, which a
+ * kill mid-hold leaves held by a live pid for good, so only a process that
+ * is its own cached pid takes it. */
+static void selftest_compat_auto_disable(void)
+{
+	if (!have_compat_calls()) {
+		printf("(no IA32 emulation, skipping the auto-disable) ");
+		return;
+	}
+	if (!compat_call_switches_tables_off(false))
+		BUG("dispatch_extrafork: the 32-bit tables stayed on after a run's attempts all failed");
+	if (compat_call_switches_tables_off(true))
+		BUG("dispatch_extrafork: a throwaway grandchild took the table lock to switch the 32-bit tables off");
+}
+
 #ifdef USE_SECCOMP
 /* Kernel-internal (include/linux/errno.h), so no uapi header has it. */
 #define ENOTSUPP	524
@@ -659,6 +715,7 @@ void dispatch_extrafork_self_check(void)
 	selftest_vetted_slots_dispatched();
 #ifdef DO_32_SYSCALL
 	selftest_compat_sixth_arg();
+	selftest_compat_auto_disable();
 #ifdef USE_SECCOMP
 	selftest_compat_internal_errno();
 #endif
