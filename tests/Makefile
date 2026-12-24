@@ -2205,6 +2205,18 @@ LDFLAGS		+= -Wl,--wrap=pre_crash_ring_record \
 PARENT_SRCS	+= $(TOP)/utils/locks.c
 FAKE_SRCS	+= lock_recovery_test.c
 
+# health/fault-beacon.c brings the parent's side of a fault beacon:
+# dump_child_fault_beacon(), classify_child_buglog() and the beacon-loss
+# counters, which fault_beacon_test.c runs through __real_ in forked children
+# over bug-log names it plants.  The reaper's calls are wrapped, so every
+# other suite keeps fake_parent.c's stand-ins: one logs the slot classified,
+# the others surface and count nothing.
+PARENT_SRCS	+= $(TOP)/health/fault-beacon.c
+FAKE_SRCS	+= fault_beacon_test.c
+LDFLAGS		+= -Wl,--wrap=dump_child_fault_beacon \
+		   -Wl,--wrap=classify_child_buglog \
+		   -Wl,--wrap=beacon_loss_count_skipped_timed_out
+
 # utils/heap_bounds.c brings the libc heap snapshot, heap_bounds_init(),
 # and is_in_glibc_heap(), range_overlaps_libc_heap() and
 # range_inside_libc_heap() over it, which heap_bounds_test.c runs in

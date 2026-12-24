@@ -58,6 +58,7 @@ void tables_extrafork_self_check(void);
 void tables_biarch_self_check(void);
 void childop_ranked_self_check(void);
 void buglog_open_self_check(void);
+void fault_beacon_self_check(void);
 void cmp_collect_self_check(void);
 void cmp_hyp_credit_self_check(void);
 void cmp_hyp_store_self_check(void);
@@ -518,6 +519,11 @@ int main(int argc, char **argv)
 	printf("  buglog_open_self_check ... ");
 	fflush(stdout);
 	buglog_open_self_check();
+	printf("OK\n");
+
+	printf("  fault_beacon_self_check ... ");
+	fflush(stdout);
+	fault_beacon_self_check();
 	printf("OK\n");
 
 	printf("  cmp_collect_self_check ... ");

@@ -25,7 +25,7 @@
 
 #include "child.h"
 #include "cmp_hints.h"
-#include "debug.h"		/* BUG, classify_child_buglog, beacon_loss_* */
+#include "debug.h"		/* BUG */
 #include "fd-event.h"
 #include "health/signals-internal.h"
 #include "kmsg-monitor.h"
@@ -229,7 +229,11 @@ void __wrap_stats_ring_init(struct stats_ring *ring)
 	fake_slot_log[ring - stats_rings].stats_ring_reset++;
 }
 
-void classify_child_buglog(struct childdata *child, pid_t pid)
+/* Wrapped at link time: the real classify_child_buglog() of
+ * health/fault-beacon.c is __real_classify_child_buglog(), for
+ * fault_beacon_test.c.  The reaper's calls land here and only get logged. */
+void __wrap_classify_child_buglog(struct childdata *child, pid_t pid);
+void __wrap_classify_child_buglog(struct childdata *child, pid_t pid)
 {
 	fake_slot_log[child->num].classified_pid = pid;
 }
@@ -349,7 +353,10 @@ void __wrap_record_reap(int childno, int childstatus)
 	fake_slot_log[childno].reap_status = childstatus;
 }
 
-void dump_child_fault_beacon(struct childdata *child, unsigned int childno)
+void __wrap_dump_child_fault_beacon(struct childdata *child,
+				    unsigned int childno);
+void __wrap_dump_child_fault_beacon(struct childdata *child,
+				    unsigned int childno)
 {
 	(void)child;
 	(void)childno;
@@ -452,7 +459,8 @@ void __wrap_dump_pid_syscall(int pid)
 	(void)pid;
 }
 
-void beacon_loss_count_skipped_timed_out(void)
+void __wrap_beacon_loss_count_skipped_timed_out(void);
+void __wrap_beacon_loss_count_skipped_timed_out(void)
 {
 }
 
