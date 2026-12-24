@@ -35,7 +35,7 @@ static void sanitise_setgroups(struct syscallrecord *rec)
 	int count = (int) rec->a1;
 	struct setgroups_post_state *snap;
 	gid_t *list;
-	int i;
+	int i, fill;
 
 	rec->post_state = 0;
 
@@ -43,7 +43,12 @@ static void sanitise_setgroups(struct syscallrecord *rec)
 		list = (gid_t *) get_writable_address(count * sizeof(gid_t));
 		if (list == NULL)
 			return;
-		for (i = 0; i < count; i++)
+		/* may_setgroups() refuses every child before the kernel reads
+		 * the list: CAP_SETGID it has dropped, and a lane child's user
+		 * namespace is set to setgroups=deny.  A page of it is all
+		 * worth drawing. */
+		fill = min(count, (int) (page_size / sizeof(gid_t)));
+		for (i = 0; i < fill; i++)
 			list[i] = (gid_t) rnd_u32();
 		rec->a2 = (unsigned long) list;
 		avoid_shared_buffer_inout(&rec->a2, (size_t) count * sizeof(gid_t));
