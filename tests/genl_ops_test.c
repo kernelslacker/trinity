@@ -423,8 +423,10 @@ enum slot_kind { SK_BYTES, SK_SINT, SK_STRING, SK_NEST, SK_ARRAY };
  * policy, accepts, listed in oneof, SB_IN6 an IPv6 address it binds a
  * socket to, :: or ::1, and SB_SOCK the fd of a socket of one of the
  * shapes in socks, which fake_fds.c's picker hands out as FAKE_SOCKET_FD,
- * so it is otherwise a range of that one number. */
-enum slot_bound { SB_NONE, SB_MASK, SB_RANGE, SB_ONEOF, SB_IN6, SB_SOCK };
+ * so it is otherwise a range of that one number.  SB_WORDS is a string a
+ * handler looks up among the names in words. */
+enum slot_bound { SB_NONE, SB_MASK, SB_RANGE, SB_ONEOF, SB_IN6, SB_SOCK,
+		  SB_WORDS };
 
 struct slot {
 	unsigned short id;
@@ -439,11 +441,14 @@ struct slot {
 	uint64_t lo, hi;
 	const unsigned int *oneof;	/* SB_ONEOF: the values accepted */
 	unsigned int n_oneof;
-	unsigned int oneof_seen;	/* one bit per listed value drawn, or
-					 * for SB_IN6 one each for :: and ::1 */
+	unsigned int oneof_seen;	/* one bit per listed value or word
+					 * drawn, or for SB_IN6 one each for
+					 * :: and ::1 */
 	bool be;			/* SB_ONEOF: a big-endian u32 */
 	const struct socket_triplet *socks;	/* SB_SOCK: the shapes taken */
 	unsigned int n_socks;
+	const char *const *words;	/* SB_WORDS: the names looked up */
+	unsigned int n_words;
 	unsigned int in_bound;		/* draws inside it, and what they span: */
 	uint64_t or_all, and_all, min_v, max_v;
 	bool required;			/* its handler needs it */
@@ -509,6 +514,11 @@ struct slot {
 	{ id, SK_BYTES, 4, 8, .bound = SB_RANGE, .lo = from, .hi = to, ##__VA_ARGS__ }
 #define S_UINT_MASK(id, bits, ...) \
 	{ id, SK_BYTES, 4, 8, .bound = SB_MASK, .hi = bits, ##__VA_ARGS__ }
+/* A name a handler looks up among a few, whose policy types it a string
+ * of up to hi bytes. */
+#define S_STR_ONEOF(id, hi, list, ...) \
+	{ id, SK_STRING, 1, hi, .bound = SB_WORDS, .words = list, \
+	  .n_words = ARRAY_SIZE(list), ##__VA_ARGS__ }
 
 /*
  * What a cmd's request takes.  A cmd with one row is checked the same
@@ -804,11 +814,25 @@ static struct cmd_policy dpll_cmds[] = {
 
 extern struct genl_family_grammar fam_wireguard;
 
-/* drivers/net/wireguard/generated/netlink.c: the wireguard_*_nl_policy tables */
+/*
+ * drivers/net/wireguard/generated/netlink.c: the wireguard_*_nl_policy
+ * tables.  lookup_interface() finds the device by IFINDEX or IFNAME: a
+ * lane child's netns numbers its devices from lo's 1, and a wireguard
+ * device that RTM_NEWLINK made there is "wireguard0" or "wireguard1"
+ * without IFLA_IFNAME (rtnl_newlink_create() names it "wireguard%d") and
+ * one of gen_link_ifname()'s names but lo with it.
+ * set_allowedip() inserts an AF_INET address with a mask up to 32 or an
+ * AF_INET6 one up to 128 and passes over any other family.
+ */
+static const char *const wireguard_ifnames[] = {
+	"wireguard0", "wireguard1", "eth0", "br0", "bond0", "veth0", "dummy0",
+	"wlan0", "tun0",
+};
+static const unsigned int wireguard_families[] = { AF_INET, AF_INET6 };
 static struct slot wireguard_allowedip[] = {
-	S_U16(WGALLOWEDIP_A_FAMILY, .required = true),
+	S_U16_ONEOF(WGALLOWEDIP_A_FAMILY, wireguard_families, .required = true),
 	S_BLOB(WGALLOWEDIP_A_IPADDR, 4, 0xffff, .required = true),
-	S_U8(WGALLOWEDIP_A_CIDR_MASK, .required = true),
+	S_U8_RANGE(WGALLOWEDIP_A_CIDR_MASK, 0, 128, .required = true),
 	S_U32_MASK(WGALLOWEDIP_A_FLAGS, 0x1),
 };
 static struct slot wireguard_peer[] = {
@@ -825,12 +849,12 @@ static struct slot wireguard_peer[] = {
 	S_U32_RANGE(WGPEER_A_PROTOCOL_VERSION, 1, 1),
 };
 static struct slot wireguard_get_device[] = {
-	S_U32(WGDEVICE_A_IFINDEX),
-	S_STR(WGDEVICE_A_IFNAME, 15),
+	S_U32_RANGE(WGDEVICE_A_IFINDEX, 1, 16),
+	S_STR_ONEOF(WGDEVICE_A_IFNAME, 15, wireguard_ifnames),
 };
 static struct slot wireguard_set_device[] = {
-	S_U32(WGDEVICE_A_IFINDEX),
-	S_STR(WGDEVICE_A_IFNAME, 15),
+	S_U32_RANGE(WGDEVICE_A_IFINDEX, 1, 16),
+	S_STR_ONEOF(WGDEVICE_A_IFNAME, 15, wireguard_ifnames),
 	S_BLOB(WGDEVICE_A_PRIVATE_KEY, WG_KEY_LEN, WG_KEY_LEN),
 	S_BLOB(WGDEVICE_A_PUBLIC_KEY, WG_KEY_LEN, WG_KEY_LEN),
 	S_U32_MASK(WGDEVICE_A_FLAGS, 0x1),
@@ -2792,6 +2816,22 @@ static void tally_in6(struct slot *slot, const unsigned char *p, size_t plen)
 	}
 }
 
+/* An SB_WORDS draw is inside its bound when it is one of the words with its
+ * NUL. */
+static void tally_word(struct slot *slot, const unsigned char *p, size_t plen)
+{
+	unsigned int i;
+
+	for (i = 0; i < slot->n_words; i++) {
+		if (strlen(slot->words[i]) + 1 == plen &&
+		    memcmp(p, slot->words[i], plen) == 0) {
+			slot->oneof_seen |= 1U << i;
+			slot->in_bound++;
+			return;
+		}
+	}
+}
+
 /*
  * Whether v, a host-order scalar or the count of an array's elements, is
  * inside the slot's bound.  What is inside is kept apart, with the bits it
@@ -2936,6 +2976,8 @@ static bool stream_conforms(const unsigned char *p, size_t len,
 			if (plen < slot->min || (slot->max && plen > slot->max + 1u) ||
 			    p[off + nla->nla_len - 1] != '\0')
 				return false;
+			if (slot->bound == SB_WORDS)
+				tally_word(slot, p + off + NLA_HDRLEN, plen);
 			break;
 		case SK_NEST:
 			if (!stream_conforms(p + off + NLA_HDRLEN, plen,
@@ -3056,6 +3098,10 @@ static void expect_slots_bounded(const struct slot *slots, unsigned int n_slots,
 			/* The random draws are an NLA_BINARY's, and one of
 			 * an address's 16 bytes is made :: or ::1. */
 			share = 1.0 / (slot->max - slot->min + 1);
+		} else if (slot->bound == SB_WORDS) {
+			/* The random draws are lowercase letters as long as
+			 * a word, which spell one next to never. */
+			share = 0;
 		} else if (slot->bound == SB_ONEOF) {
 			share = (double) slot->n_oneof /
 				(double) (1ULL << (8 * slot->max));
@@ -3093,6 +3139,9 @@ static void expect_slots_bounded(const struct slot *slots, unsigned int n_slots,
 				slot->oneof_seen == (1U << slot->n_oneof) - 1U;
 		} else if (slot->bound == SB_IN6) {
 			spans = slot->oneof_seen == 3U;
+		} else if (slot->bound == SB_WORDS) {
+			spans = slot->n_words < 32 &&
+				slot->oneof_seen == (1U << slot->n_words) - 1U;
 		} else if (slot->bound == SB_MASK) {
 			spans = slot->or_all == slot->hi && slot->and_all == 0;
 		} else {
@@ -3816,8 +3865,8 @@ static void check_bounded_draws(const struct nla_attr_spec *table, size_t n_tabl
  * host order; a byte's range, one of them pinned to one number; an
  * NLA_UINT's range and two of its masks, at 4 or 8 bytes; a u32 oneof and
  * a u16 oneof of three values, in host order, a byte's, and a big-endian
- * u32's; an IPv6 address of up to 16 bytes; a socket fd; an array of two
- * elements at most; and a nest of two children at most.
+ * u32's; an IPv6 address of up to 16 bytes; a socket fd; a word list; an
+ * array of two elements at most; and a nest of two children at most.
  */
 static void check_bounded_tables(void)
 {
@@ -3828,6 +3877,7 @@ static void check_bounded_tables(void)
 	static const unsigned int u16_oneof_values[] = { 2, 10, 40000 };
 	static const unsigned int u8_oneof_values[] = { 2, 3, 200 };
 	static const unsigned int be32_oneof_values[] = { 0, 0x7f000001, 0xc0a80001 };
+	static const char *const words[] = { "ab0", "cde", "fghij1" };
 	static const struct nla_attr_spec leaf[] = {
 		{ 1, NLA_KIND_U32, 4 },
 	};
@@ -3858,6 +3908,8 @@ static void check_bounded_tables(void)
 		{ 20, NLA_KIND_IN6_LOCAL, 16 },
 		{ 21, NLA_KIND_SOCKET_FD, 0, 0, .socks = socks,
 		  .n_socks = ARRAY_SIZE(socks) },
+		{ 22, NLA_KIND_STRING_ONEOF, 0, 0, .words = words,
+		  .n_words = ARRAY_SIZE(words) },
 	};
 	static struct slot leaf_mirror[] = { S_U32(1) };
 	static struct slot mirror[] = {
@@ -3882,6 +3934,7 @@ static void check_bounded_tables(void)
 		S_BE32_ONEOF(19, be32_oneof_values),
 		S_IN6_LOCAL(20),
 		S_SOCKET_FD(21, socks),
+		S_STR_ONEOF(22, 15, words),
 	};
 
 	check_bounded_draws(specs, ARRAY_SIZE(specs), mirror, ARRAY_SIZE(mirror),
@@ -3949,7 +4002,8 @@ static void check_sockaddr_kind(void)
  * width, with the bound's ends, a oneof kind at the slot's width and byte
  * order, a byte, u16, u32 or big-endian u32, with the same values, the
  * IPv6 address kind at the slot's lengths, the socket kind with the same
- * shapes, or a nest or array capped where its handler caps it.  A byte's
+ * shapes, the word list kind with the same words, or a nest or array
+ * capped where its handler caps it.  A byte's
  * range is NLA_KIND_U8_RANGE, a u16's NLA_KIND_U16_RANGE, a u32's
  * NLA_KIND_U32_MASK or NLA_KIND_U32_RANGE, and an NLA_UINT's, at 4 or
  * 8 bytes, NLA_KIND_UINT_MASK or NLA_KIND_UINT_RANGE.
@@ -3968,6 +4022,22 @@ static bool spec_declares_bound(const struct nla_attr_spec *spec,
 	if (slot->bound == SB_IN6)
 		return spec->kind == NLA_KIND_IN6_LOCAL &&
 		       spec->min_len == slot->min && spec->max_len == slot->max;
+	if (slot->bound == SB_WORDS) {
+		unsigned int i, j;
+
+		if (spec->kind != NLA_KIND_STRING_ONEOF ||
+		    spec->n_words != slot->n_words)
+			return false;
+		for (i = 0; i < slot->n_words; i++) {
+			for (j = 0; j < spec->n_words; j++) {
+				if (strcmp(spec->words[j], slot->words[i]) == 0)
+					break;
+			}
+			if (j == spec->n_words)
+				return false;
+		}
+		return true;
+	}
 	if (slot->bound == SB_SOCK) {
 		unsigned int i, j;
 

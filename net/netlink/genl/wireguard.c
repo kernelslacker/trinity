@@ -8,6 +8,7 @@
 
 #if __has_include(<linux/wireguard.h>)
 
+#include <sys/socket.h>
 #include <linux/wireguard.h>
 
 #include "netlink-genl-families.h"
@@ -32,15 +33,33 @@
  *
  * set_peer() answers a peer without a PUBLIC_KEY -EINVAL, and
  * set_allowedip() an allowed ip that lacks any of FAMILY, IPADDR and
- * CIDR_MASK, so those are marked required.  The device lookup wants exactly
- * one of IFINDEX and IFNAME, which a mark cannot say; both ops leave the two
- * to the random draws.
+ * CIDR_MASK, so those are marked required.  It inserts only an AF_INET
+ * address of 4 bytes with a mask up to 32 or an AF_INET6 one of 16 with a
+ * mask up to 128, and passes over the rest, so the family is one of the two
+ * and the mask a byte up to 128; drawn apart, about a quarter of the
+ * triples fit.
+ *
+ * The device lookup wants exactly one of IFINDEX and IFNAME, which a mark
+ * cannot say; both ops leave the two to the random draws.  A lane child's
+ * netns numbers its devices from lo's 1, so the index is a small one, and a
+ * wireguard device that RTM_NEWLINK made there is "wireguard0" or
+ * "wireguard1" without IFLA_IFNAME (rtnl_newlink_create() names it
+ * "wireguard%d") and one of gen_link_ifname()'s names, lo aside, with it.
  */
+static const char *const wireguard_ifnames[] = {
+	"wireguard0", "wireguard1", "eth0", "br0", "bond0", "veth0", "dummy0",
+	"wlan0", "tun0",
+};
+
+static const unsigned int wireguard_families[] = { AF_INET, AF_INET6 };
+
 static const struct nla_attr_spec wireguard_allowedip_attrs[] = {
-	{ WGALLOWEDIP_A_FAMILY,		NLA_KIND_U16,    2, .required = true },
+	{ WGALLOWEDIP_A_FAMILY,		NLA_KIND_U16_ONEOF, 0, 0,
+	  .oneof = wireguard_families, .n_oneof = ARRAY_SIZE(wireguard_families),
+	  .required = true },
 	{ WGALLOWEDIP_A_IPADDR,		NLA_KIND_BINARY_FIXED2, 16, 4,
 	  .required = true },
-	{ WGALLOWEDIP_A_CIDR_MASK,	NLA_KIND_U8,     1, .required = true },
+	{ WGALLOWEDIP_A_CIDR_MASK,	NLA_KIND_U8_RANGE, 128, 0, .required = true },
 	{ WGALLOWEDIP_A_FLAGS,		NLA_KIND_U32_MASK, WGALLOWEDIP_F_REMOVE_ME },
 };
 
@@ -62,14 +81,17 @@ static const struct nla_attr_spec wireguard_peer_attrs[] = {
 };
 
 /* IFNAME is an NLA_NUL_STRING of at most IFNAMSIZ - 1 bytes. */
+#define WIREGUARD_DEVICE_SPECS \
+	{ WGDEVICE_A_IFINDEX,		NLA_KIND_U32_RANGE, 16, 1 }, \
+	{ WGDEVICE_A_IFNAME,		NLA_KIND_STRING_ONEOF, 0, 0, \
+	  .words = wireguard_ifnames, .n_words = ARRAY_SIZE(wireguard_ifnames) }
+
 static const struct nla_attr_spec wireguard_get_device_attrs[] = {
-	{ WGDEVICE_A_IFINDEX,		NLA_KIND_U32,    4 },
-	{ WGDEVICE_A_IFNAME,		NLA_KIND_STRING, 15, 1 },
+	WIREGUARD_DEVICE_SPECS,
 };
 
 static const struct nla_attr_spec wireguard_set_device_attrs[] = {
-	{ WGDEVICE_A_IFINDEX,		NLA_KIND_U32,    4 },
-	{ WGDEVICE_A_IFNAME,		NLA_KIND_STRING, 15, 1 },
+	WIREGUARD_DEVICE_SPECS,
 	{ WGDEVICE_A_PRIVATE_KEY,	NLA_KIND_BINARY_FIXED2, WG_KEY_LEN, WG_KEY_LEN },
 	{ WGDEVICE_A_PUBLIC_KEY,	NLA_KIND_BINARY_FIXED2, WG_KEY_LEN, WG_KEY_LEN },
 	{ WGDEVICE_A_FLAGS,		NLA_KIND_U32_MASK, WGDEVICE_F_REPLACE_PEERS },
