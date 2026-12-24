@@ -10,8 +10,12 @@
  * message too.
  */
 
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <linux/ipsec.h>
 #include <linux/netlink.h>
 #include <linux/xfrm.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
 
@@ -133,6 +137,29 @@ static size_t build_xfrm_alg(unsigned char *p, size_t avail,
 	memcpy(p, &hdr, spec->min_len);
 	generate_rand_bytes(p + spec->min_len, key);
 	return spec->min_len + key;
+}
+
+/*
+ * A GETSA dump's XFRMA_ADDRESS_FILTER: xfrm_dump_sa() refuses one with a
+ * prefix longer than 128 bits, and the walk matches states of the family,
+ * so the prefixes stay within the family's address.
+ */
+static size_t build_xfrm_address_filter(unsigned char *p, size_t avail,
+					const struct nla_attr_spec *spec)
+{
+	struct xfrm_address_filter f;
+	unsigned int bits;
+
+	(void) spec;
+	if (sizeof(f) > avail)
+		return 0;
+	generate_rand_bytes((unsigned char *) &f, sizeof(f));
+	f.family = RAND_BOOL() ? AF_INET : AF_INET6;
+	bits = f.family == AF_INET ? 32 : 128;
+	f.splen = rnd_modulo_u32(bits + 1);
+	f.dplen = rnd_modulo_u32(bits + 1);
+	memcpy(p, &f, sizeof(f));
+	return sizeof(f);
 }
 
 /* A struct the policy holds to its size, which is all a doit reads. */
@@ -259,14 +286,33 @@ static const struct nla_attr_spec xfrm_spdinfo_attrs[] = {
 	{ XFRMA_SPD_IPV6_HTHRESH, NLA_KIND_BINARY, 2, 2 },
 };
 
+/*
+ * xfrm_dump_sa() parses its own attributes and reads a filter of the
+ * states it walks, and the protocol they are for: 0 for any,
+ * IPSEC_PROTO_ANY for ESP, AH and IPComp, or one of those.
+ */
+static const unsigned int xfrm_dump_protos[] = {
+	0, IPPROTO_ESP, IPPROTO_AH, IPPROTO_COMP, IPSEC_PROTO_ANY,
+};
+
+static const struct nla_attr_spec xfrm_sa_dump_attrs[] = {
+	{ XFRMA_ADDRESS_FILTER, NLA_KIND_BUILT,
+	  sizeof(struct xfrm_address_filter), sizeof(struct xfrm_address_filter),
+	  .build = build_xfrm_address_filter },
+	{ XFRMA_PROTO, NLA_KIND_U8_ONEOF, 0, .oneof = xfrm_dump_protos,
+	  .n_oneof = ARRAY_SIZE(xfrm_dump_protos) },
+};
+
 /* FLUSHSA, GETSADINFO, GETSPDINFO, SETDEFAULT and GETDEFAULT read their
- * header alone. */
+ * header alone, and the policy dump reads nothing at all. */
 static const struct nla_attr_spec xfrm_no_attrs[1];
 
 struct xfrm_op {
 	unsigned short type;
 	const struct nla_attr_spec *attrs;
 	unsigned int n_attrs;
+	const struct nla_attr_spec *dump_attrs;
+	unsigned int n_dump_attrs;
 };
 
 #define OP(type, attrs)	{ type, attrs, ARRAY_SIZE(attrs) }
@@ -277,11 +323,13 @@ static const struct xfrm_op xfrm_ops[] = {
 	OP(XFRM_MSG_NEWSA,		xfrm_sa_add_attrs),
 	OP(XFRM_MSG_UPDSA,		xfrm_sa_add_attrs),
 	OP(XFRM_MSG_DELSA,		xfrm_sa_lookup_attrs),
-	OP(XFRM_MSG_GETSA,		xfrm_sa_lookup_attrs),
+	{ XFRM_MSG_GETSA, xfrm_sa_lookup_attrs, ARRAY_SIZE(xfrm_sa_lookup_attrs),
+	  xfrm_sa_dump_attrs, ARRAY_SIZE(xfrm_sa_dump_attrs) },
 	OP(XFRM_MSG_NEWPOLICY,		xfrm_policy_add_attrs),
 	OP(XFRM_MSG_UPDPOLICY,		xfrm_policy_add_attrs),
 	OP(XFRM_MSG_DELPOLICY,		xfrm_policy_lookup_attrs),
-	OP(XFRM_MSG_GETPOLICY,		xfrm_policy_lookup_attrs),
+	{ XFRM_MSG_GETPOLICY, xfrm_policy_lookup_attrs,
+	  ARRAY_SIZE(xfrm_policy_lookup_attrs), xfrm_no_attrs, 0 },
 	OP(XFRM_MSG_POLEXPIRE,		xfrm_policy_lookup_attrs),
 	OP(XFRM_MSG_ALLOCSPI,		xfrm_allocspi_attrs),
 	OP(XFRM_MSG_ACQUIRE,		xfrm_acquire_attrs),
@@ -299,16 +347,24 @@ static const struct xfrm_op xfrm_ops[] = {
 	NO_ATTRS(XFRM_MSG_GETDEFAULT),
 };
 
+/* Only GETSA and GETPOLICY have a dump, which a dump bit routes them to;
+ * every other type's doit reads the same whatever the flags say. */
 const struct nla_attr_spec *xfrm_type_attrs(unsigned short nlmsg_type,
-					    size_t *nr_out)
+					    bool dump, size_t *nr_out)
 {
 	size_t i;
 
 	for (i = 0; i < ARRAY_SIZE(xfrm_ops); i++) {
-		if (xfrm_ops[i].type == nlmsg_type) {
-			*nr_out = xfrm_ops[i].n_attrs;
-			return xfrm_ops[i].attrs;
+		const struct xfrm_op *op = &xfrm_ops[i];
+
+		if (op->type != nlmsg_type)
+			continue;
+		if (dump && op->dump_attrs != NULL) {
+			*nr_out = op->n_dump_attrs;
+			return op->dump_attrs;
 		}
+		*nr_out = op->n_attrs;
+		return op->attrs;
 	}
 	return NULL;
 }

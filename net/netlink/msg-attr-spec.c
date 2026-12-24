@@ -725,8 +725,9 @@ size_t append_required_attrs(unsigned char *buf, size_t offset, size_t buflen,
  * family_id via the genl registry, and then by the cmd and dump flag the
  * message carries; the controller, which the registry lacks, by its cmd;
  * RDMA by the nldev op in nlmsg_type and the handler the dump bits route
- * the request to; xfrm by its type, a type with no doit getting none.  All
- * do so because the policies are the cmd's.
+ * the request to; xfrm by its type and, for the two with a dump, the dump
+ * bits, a type with no doit getting none.  All do so because the policies
+ * are the cmd's.
  */
 const struct nla_attr_spec *pick_spec_table(int protocol,
 					    const struct nlmsghdr *nlh,
@@ -749,7 +750,9 @@ const struct nla_attr_spec *pick_spec_table(int protocol,
 				      nr_out);
 	}
 	case NETLINK_XFRM:
-		return xfrm_type_attrs(nlmsg_type, nr_out);
+		return xfrm_type_attrs(nlmsg_type,
+				       (nlh->nlmsg_flags & NLM_F_DUMP) != 0,
+				       nr_out);
 	case NETLINK_NETFILTER:
 		return nfnl_cmd_attrs(nfnl_lookup_by_subsys(nlmsg_type >> 8),
 				      nlmsg_type & 0xff, nr_out);

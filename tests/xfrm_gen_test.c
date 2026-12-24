@@ -214,6 +214,8 @@ static size_t policy_len(unsigned short type, unsigned int attr)
 	case XFRMA_MIGRATE:		return sizeof(struct xfrm_user_migrate);
 	case XFRMA_KMADDRESS:		return sizeof(struct xfrm_user_kmaddress);
 	case XFRMA_MARK:		return sizeof(struct xfrm_mark);
+	case XFRMA_ADDRESS_FILTER:	return sizeof(struct xfrm_address_filter);
+	case XFRMA_PROTO:		return sizeof(uint8_t);
 	case XFRMA_REPLAY_ESN_VAL:	return sizeof(struct xfrm_replay_state_esn);
 	case XFRMA_OFFLOAD_DEV:		return sizeof(struct xfrm_user_offload);
 	case XFRMA_SA_DIR:		return sizeof(uint8_t);
@@ -383,6 +385,34 @@ static void tally_attr_lens(struct attr_lens *t, const struct nlmsghdr *nlh,
 	}
 }
 
+/*
+ * xfrm_user_rcv_msg() hands a GETSA or GETPOLICY with a dump bit to the
+ * dump before its own parse.  xfrm_dump_sa() parses the attributes itself,
+ * from straight after the nlmsghdr, and reads only ADDRESS_FILTER and
+ * PROTO; the policy dump parses nothing.
+ */
+static bool is_dump(const struct nlmsghdr *nlh)
+{
+	return (nlh->nlmsg_type == XFRM_MSG_GETSA ||
+		nlh->nlmsg_type == XFRM_MSG_GETPOLICY) &&
+	       (nlh->nlmsg_flags & NLM_F_DUMP);
+}
+
+static long request_hdrlen(const struct nlmsghdr *nlh)
+{
+	if (is_dump(nlh) && nlh->nlmsg_type == XFRM_MSG_GETSA)
+		return 0;
+	return xfrm_hdrlen(nlh->nlmsg_type);
+}
+
+static uint64_t request_reads(const struct nlmsghdr *nlh)
+{
+	if (is_dump(nlh))
+		return nlh->nlmsg_type == XFRM_MSG_GETSA ?
+		       A(XFRMA_ADDRESS_FILTER) | A(XFRMA_PROTO) : 0;
+	return xfrm_reads(nlh->nlmsg_type);
+}
+
 static const char *type_name(unsigned short type)
 {
 	static char name[24];
@@ -427,8 +457,42 @@ struct tallies {
 	unsigned int read[NR_TYPES];	/* ... each one its doit reads */
 	unsigned int migrate, migrate_inet;	/* MIGRATE, its selector inet */
 	unsigned int mstate, mstate_taken;	/* MIGRATE_STATE, its header taken */
+	unsigned int getsa, getsa_dumps;	/* GETSA, with a dump bit */
+	unsigned int filters, filters_taken;	/* a dump's ADDRESS_FILTER, taken */
 	struct attr_lens lens;
 };
+
+/*
+ * The ADDRESS_FILTERs of a GETSA dump, whose attributes start straight
+ * after the nlmsghdr: xfrm_dump_sa() refuses one with a prefix longer
+ * than an address's 128 bits.
+ */
+static void tally_filters(struct tallies *t, const struct nlmsghdr *nlh)
+{
+	const unsigned char *p = (const unsigned char *) NLMSG_DATA(nlh);
+	size_t len = nlh->nlmsg_len - NLMSG_HDRLEN;
+
+	while (len >= NLA_HDRLEN) {
+		const struct nlattr *nla = (const struct nlattr *) p;
+		size_t total;
+
+		if (nla->nla_len < NLA_HDRLEN || nla->nla_len > len)
+			return;
+		if ((nla->nla_type & NLA_TYPE_MASK) == XFRMA_ADDRESS_FILTER &&
+		    nla->nla_len >= NLA_HDRLEN + sizeof(struct xfrm_address_filter)) {
+			struct xfrm_address_filter f;
+
+			memcpy(&f, p + NLA_HDRLEN, sizeof(f));
+			t->filters++;
+			t->filters_taken += f.splen <= 128 && f.dplen <= 128;
+		}
+		total = NLA_ALIGN(nla->nla_len);
+		if (total >= len)
+			return;
+		p += total;
+		len -= total;
+	}
+}
 
 static void run_rounds(struct tallies *t)
 {
@@ -457,12 +521,18 @@ static void run_rounds(struct tallies *t)
 
 		i = nlh->nlmsg_type - XFRM_MSG_BASE;
 		t->msgs[i]++;
-		hdrlen = xfrm_hdrlen(nlh->nlmsg_type);
+		hdrlen = request_hdrlen(nlh);
 		if (hdrlen >= 0 && attrs_follow(nlh, hdrlen)) {
 			t->whole[i]++;
 			t->read[i] += attrs_read(nlh, hdrlen,
-						 xfrm_reads(nlh->nlmsg_type));
+						 request_reads(nlh));
 			tally_attr_lens(&t->lens, nlh, hdrlen);
+			if (is_dump(nlh) && nlh->nlmsg_type == XFRM_MSG_GETSA)
+				tally_filters(t, nlh);
+		}
+		if (nlh->nlmsg_type == XFRM_MSG_GETSA) {
+			t->getsa++;
+			t->getsa_dumps += is_dump(nlh);
 		}
 		if (nlh->nlmsg_type == XFRM_MSG_MIGRATE_STATE &&
 		    nlh->nlmsg_len >= NLMSG_LENGTH(sizeof(struct trinity_xfrm_user_migrate_state))) {
@@ -492,7 +562,9 @@ next:
 /*
  * Each type with a doit carries the header its xfrm_msg_min[] entry names,
  * padded to four bytes, with its attributes after it: the builder sizes
- * every one so, and the attributes it appends are whole.
+ * every one so, and the attributes it appends are whole.  A GETSA dump
+ * carries none, and the one GETSA in ten whose flags are a random word
+ * disagrees with its body about the dump bit half the time.
  */
 static void expect_headers(const struct tallies *t)
 {
@@ -503,7 +575,8 @@ static void expect_headers(const struct tallies *t)
 
 		if (xfrm_hdrlen(type) < 0)
 			continue;
-		expect_fraction(t->whole[i], t->msgs[i], 0.99, 1.0,
+		expect_fraction(t->whole[i], t->msgs[i],
+				type == XFRM_MSG_GETSA ? 0.93 : 0.99, 1.0,
 				type_name(type),
 				"xfrm: a request does not carry its type's header and then its attributes");
 	}
@@ -575,6 +648,21 @@ static void expect_migrate(const struct tallies *t)
 }
 
 /*
+ * The builder sends half the GETSAs as dumps, but for the one in ten
+ * whose flags are a random word, and those have a dump bit three times in
+ * four.  A dump's ADDRESS_FILTER keeps its prefixes within its family's
+ * address but the one in eight left random.
+ */
+static void expect_getsa_dump(const struct tallies *t)
+{
+	expect_fraction(t->getsa_dumps, t->getsa, 0.45, 0.60, "XFRM_MSG_GETSA",
+			"xfrm: GETSA is not a dump half the time");
+	expect_fraction(t->filters_taken, t->filters, 0.84, 0.95,
+			"XFRMA_ADDRESS_FILTER",
+			"xfrm: a GETSA dump's ADDRESS_FILTER is not one xfrm_dump_sa() takes seven times in eight");
+}
+
+/*
  * NEWSADINFO, MAPPING and REPORT have no doit, which xfrm_user_rcv_msg()
  * answers -EINVAL once the parse is done, so the builder sends them one
  * request in sixteen of those whose type it picks, 0.06 of them all.
@@ -618,4 +706,5 @@ void xfrm_gen_self_check(void)
 	expect_migrate(&t);
 	expect_migrate_state(&t);
 	expect_nodoit_share(&t);
+	expect_getsa_dump(&t);
 }

@@ -156,11 +156,12 @@ const struct rdma_nldev_op *rdma_nldev_lookup(unsigned short nlmsg_type);
 
 /*
  * The attributes an xfrm request of nlmsg_type draws from, the ones its
- * doit reads, with their count in *nr_out; an empty table for a type whose
- * doit reads none, and NULL for one with no doit.  Defined in msg-xfrm.c.
+ * doit reads, or with dump set its dump's, with their count in *nr_out; an
+ * empty table for a handler that reads none, and NULL for a type with no
+ * doit.  Defined in msg-xfrm.c.
  */
 const struct nla_attr_spec *xfrm_type_attrs(unsigned short nlmsg_type,
-					    size_t *nr_out);
+					    bool dump, size_t *nr_out);
 
 /*
  * Per-rtnetlink-group attribute payload builders.  Defined in
@@ -266,7 +267,8 @@ size_t gen_rtnl_body(unsigned char *body, unsigned short nlmsg_type,
  * cmd it picked (0 when unknown); build_one_nlmsg sets the dump flags
  * from them.  It leaves the reserved word 0 unless chaos is set.  The
  * sock_diag builder reports GENL_CMD_CAP_DUMP in *caps the same way for a
- * family whose handler serves nothing but a dump.  The nfnl builder takes
+ * family whose handler serves nothing but a dump, and the xfrm builder
+ * the handler its GETSA body is for.  The nfnl builder takes
  * the nfgen_family a batch pins on its commands, or -1 to draw one.
  */
 size_t gen_genl_body(unsigned char *body, unsigned short nlmsg_type,
@@ -274,7 +276,7 @@ size_t gen_genl_body(unsigned char *body, unsigned short nlmsg_type,
 size_t gen_nfnl_body(unsigned char *body, unsigned short nlmsg_type,
 		     size_t buflen, int family);
 size_t gen_xfrm_body(unsigned char *body, unsigned short nlmsg_type,
-		     size_t buflen);
+		     size_t buflen, unsigned char *caps);
 size_t gen_audit_body(unsigned char *body, unsigned short nlmsg_type,
 		      size_t buflen);
 size_t gen_sockdiag_body(unsigned char *body, unsigned short nlmsg_type,

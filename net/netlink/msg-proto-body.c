@@ -173,11 +173,21 @@ static void xfrm_pin_family(unsigned char *body, size_t body_len,
  * The length returned takes the body to four-byte alignment, where
  * nlmsg_parse_deprecated() starts on the attributes: an
  * xfrm_usersa_flush is one byte and an xfrm_userpolicy_default three.
+ * Half the GETSAs are dumps, which xfrm_dump_sa() parses from straight
+ * after the nlmsghdr, so they carry no body and *caps asks the flags for
+ * the dump bits; the other half ask for none, for the single-SA lookup.
  */
 size_t gen_xfrm_body(unsigned char *body, unsigned short nlmsg_type,
-		     size_t buflen)
+		     size_t buflen, unsigned char *caps)
 {
 	size_t body_len, padded;
+
+	*caps = 0;
+	if (nlmsg_type == XFRM_MSG_GETSA) {
+		*caps = RAND_BOOL() ? GENL_CMD_CAP_DUMP : GENL_CMD_CAP_DO;
+		if (*caps == GENL_CMD_CAP_DUMP)
+			return 0;
+	}
 
 	switch (nlmsg_type) {
 	case XFRM_MSG_NEWSA:

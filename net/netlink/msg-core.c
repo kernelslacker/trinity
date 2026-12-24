@@ -409,7 +409,7 @@ static size_t build_one_nlmsg(unsigned char *msg, size_t offset, size_t buflen,
 					 buflen - offset, nfgen_family);
 	} else if (triplet->protocol == NETLINK_XFRM) {
 		body_len = gen_xfrm_body(msg + offset, nlmsg_type,
-					 buflen - offset);
+					 buflen - offset, &caps);
 	} else if (triplet->protocol == NETLINK_AUDIT) {
 		body_len = gen_audit_body(msg + offset, nlmsg_type,
 					  buflen - offset);
