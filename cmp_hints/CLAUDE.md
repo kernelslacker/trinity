@@ -6,7 +6,7 @@ Fuzzer intelligence layer for Trinity. Collects constants the kernel compares sy
 
 1. **Lock-free consumption** — `cmp_hints_try_get_ex()` does a lockless ACQUIRE load on `pool->count` then indexes into `entries[]`. Torn reads from concurrent LRU eviction yield either the pre- or post-eviction value, both valid.
 2. **Chaos mode** — every 8th window (~12.5%) suppresses hint injection to let random-arg generation explore invalid-combination space.
-3. **Corruption defense** — every pool accessor checks `cmp_hints_pool_corrupted()`: validates `count <= CAP`, probes canary sentinels flanking the pool (before entries[], after entries[], after lock). Stomped pool is latched corrupted to prevent OOB access; wild-write detection bumps per-channel counters for forensics.
+3. **Corruption defense** — every pool accessor checks `cmp_hints_pool_corrupted()`, and the one test that decides is `count <= CAP`. The canary sentinels flanking the pool (before entries[], after entries[], after lock) are read only once that has failed, to say which channel the stomp came through in the per-channel counters; a write that leaves `count` in range is not seen, canaries or no. A pool seen corrupted is latched, so a stomp counts once and the readers take it as empty to prevent OOB access.
 
 ## Integration points
 
