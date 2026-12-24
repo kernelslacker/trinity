@@ -28,10 +28,12 @@
  * *insn_count is set to the number of instructions actually emitted.
  *
  * Distribution: ~50% Tier 1 (valid), ~25% Tier 2 (boundary),
- * ~25% Tier 3 (chaos).  Two consumers share this core: the live
- * BPF_PROG_LOAD path (via the ebpf_gen_program() allocating wrapper
- * below) and the schema-mutation FT_BPF_PROGRAM tag, which allocates
- * its own sub-buffer and delegates fill here.
+ * ~25% Tier 3 (chaos).  BPF_PROG_LOAD's sanitiser reaches this core
+ * through the ebpf_gen_program() allocating wrapper below.  The
+ * FT_BPF_PROGRAM tag's fill (args/struct_fill.c) allocates its own
+ * sub-buffer and delegates here too, but nothing reads the PROG_LOAD
+ * catalog variant that carries the tag, which is kept for a
+ * schema-fill route.
  *
  * Programs may optionally prepend an LD_MAP_FD loading a
  * real bpf-map fd from the object pool — see pick_map_fd_for_program()
