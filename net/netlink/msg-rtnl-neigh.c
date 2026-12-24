@@ -540,6 +540,126 @@ size_t gen_rta_mdba_payload(unsigned char *p, size_t avail,
 }
 
 /*
+ * The header states and flags br_fdb_delete_bulk() lets a flush match on,
+ * FDB_FLUSH_ALLOWED_NDM_STATES and FDB_FLUSH_ALLOWED_NDM_FLAGS in
+ * net/bridge/br_private.h; it refuses a flush with any other but
+ * NTF_MASTER and NTF_SELF.
+ */
+#define FDB_FLUSH_STATES	(NUD_PERMANENT | NUD_NOARP)
+#define FDB_FLUSH_FLAGS		(NTF_USE | NTF_EXT_LEARNED | NTF_STICKY | \
+				 NTF_OFFLOADED)
+
+/*
+ * An fdb flush.  rtnl_fdb_del() wants a device and hands the flush to its
+ * bridge on NTF_MASTER, the device being a port, or to the device itself
+ * on NTF_SELF; br_fdb_delete_bulk() parses the attributes strictly against
+ * br_fdb_del_bulk_policy, which takes these four alone, a vid 1 to 4094,
+ * a port index from 1, the state mask a u16 and the flags mask a u8.  A
+ * nonempty set of them goes out, so the shape always adds to the header.
+ */
+static size_t put_fdb_flush(unsigned char *msg, size_t off, size_t cap,
+			    struct ndmsg *ndm)
+{
+	unsigned int attrs = 1 + rnd_modulo_u32(15);
+	__u16 vid = 1 + rnd_modulo_u32(4094);
+	__s32 port = 2 + rnd_modulo_u32(62);
+	__u16 state_mask = rnd_u32() & FDB_FLUSH_STATES;
+	__u8 flags_mask = rnd_u32() & FDB_FLUSH_FLAGS;
+
+	ndm->ndm_ifindex = 2 + rnd_modulo_u32(62);
+	ndm->ndm_state = rnd_u32() & FDB_FLUSH_STATES;
+	ndm->ndm_flags = (RAND_BOOL() ? NTF_MASTER : NTF_SELF) |
+			 (rnd_u32() & FDB_FLUSH_FLAGS);
+	if (attrs & 1)
+		put_nlattr(msg, &off, cap, NDA_VLAN, &vid, sizeof(vid));
+	if (attrs & 2)
+		put_nlattr(msg, &off, cap, NDA_IFINDEX, &port, sizeof(port));
+	if (attrs & 4)
+		put_nlattr(msg, &off, cap, NDA_NDM_STATE_MASK, &state_mask,
+			   sizeof(state_mask));
+	if (attrs & 8)
+		put_nlattr(msg, &off, cap, NDA_NDM_FLAGS_MASK, &flags_mask,
+			   sizeof(flags_mask));
+	return off;
+}
+
+/*
+ * An mdb flush.  rtnl_mdb_del() wants a device, and the strict parse of
+ * mdba_del_bulk_policy an MDBA_SET_ENTRY of exactly a struct br_mdb_entry
+ * with a zero address, a permanent or temporary state, no flags and a vid
+ * below 4095 (rtnl_validate_mdb_entry_del_bulk()); its index names the
+ * port to flush, 0 every one.  br_mdb_del_bulk() takes beside it an
+ * MDBA_SET_ENTRY_ATTRS of a routing protocol from RTPROT_STATIC up and a
+ * state mask of MDB_PERMANENT, which br_mdbe_attrs_del_bulk_pol holds them
+ * to.
+ */
+static size_t put_mdb_flush(unsigned char *msg, size_t off, size_t cap,
+			    struct br_port_msg *bpm)
+{
+	unsigned char nest[2 * NLA_ALIGN(NLA_HDRLEN + 1)];
+	__u8 rtprot = RTPROT_STATIC + rnd_modulo_u32(256 - RTPROT_STATIC);
+	__u8 state_mask = RAND_BOOL() ? MDB_PERMANENT : 0;
+	struct br_mdb_entry e;
+	size_t nlen = 0;
+
+	bpm->ifindex = 2 + rnd_modulo_u32(62);
+	memset(&e, 0, sizeof(e));
+	e.ifindex = RAND_BOOL() ? 0 : 2 + rnd_modulo_u32(62);
+	e.state = RAND_BOOL() ? MDB_PERMANENT : MDB_TEMPORARY;
+	e.vid = RAND_BOOL() ? 0 : rnd_modulo_u32(0xfff);
+	if (!put_nlattr(msg, &off, cap, MDBA_SET_ENTRY, &e, sizeof(e)) ||
+	    RAND_BOOL())
+		return off;
+	if (RAND_BOOL())
+		put_nlattr(nest, &nlen, sizeof(nest), MDBE_ATTR_RTPROT, &rtprot,
+			   sizeof(rtprot));
+	if (RAND_BOOL())
+		put_nlattr(nest, &nlen, sizeof(nest), MDBE_ATTR_STATE_MASK,
+			   &state_mask, sizeof(state_mask));
+	put_nlattr(msg, &off, cap, MDBA_SET_ENTRY_ATTRS | NLA_F_NESTED, nest,
+		   nlen);
+	return off;
+}
+
+/*
+ * rtnetlink_rcv_msg() lets NLM_F_BULK through only on the bridge's
+ * RTM_DELNEIGH and RTM_DELMDB, whose handlers then flush every entry that
+ * matches, parsing the request strictly against a policy of their own, which
+ * the NDA and MDBA draws seldom keep to.  So seven of those in eight go out
+ * as a flush.  Returns the new length of the message, whose first len bytes
+ * hold its header in a buffer of cap bytes; len leaves it to the random
+ * draws.
+ */
+size_t append_bulk_del_shape(struct nlmsghdr *nlh, size_t len, size_t cap)
+{
+	unsigned char *msg = (unsigned char *) nlh;
+	size_t off = NLMSG_ALIGN(len);
+	struct br_port_msg bpm;
+	struct ndmsg ndm;
+
+	if (!(nlh->nlmsg_flags & NLM_F_BULK) || ONE_IN(8))
+		return len;
+	if (nlh->nlmsg_type == RTM_DELNEIGH) {
+		if (len < NLMSG_LENGTH(sizeof(ndm)))
+			return len;
+		memcpy(&ndm, NLMSG_DATA(nlh), sizeof(ndm));
+		if (ndm.ndm_family != AF_BRIDGE)
+			return len;
+		off = put_fdb_flush(msg, off, cap, &ndm);
+		memcpy(NLMSG_DATA(nlh), &ndm, sizeof(ndm));
+		return off;
+	}
+	if (len < NLMSG_LENGTH(sizeof(bpm)))
+		return len;
+	memcpy(&bpm, NLMSG_DATA(nlh), sizeof(bpm));
+	if (bpm.family != AF_BRIDGE)
+		return len;
+	off = put_mdb_flush(msg, off, cap, &bpm);
+	memcpy(NLMSG_DATA(nlh), &bpm, sizeof(bpm));
+	return off;
+}
+
+/*
  * Fill a struct bridge_vlan_info with a vid in [1, VLAN_VID_MASK-1]
  * (vid 0 and vid 4095 are rejected by br_validate_vlan_id) and a flags
  * field drawn from the curated BRIDGE_VLAN_INFO_* bits the kernel

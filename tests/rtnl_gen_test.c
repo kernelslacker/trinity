@@ -546,7 +546,8 @@ static void tally_neigh_header(struct neigh_header *t, const struct nlmsghdr *nl
  * for strict checking.  The builder names one of the three families seven
  * times in eight and holds a GET's header to that seven times in eight;
  * its index is 0 half the time and lo's a quarter, and NEW and DEL keep
- * their state, flags and type random.
+ * their state, flags and type random, but for the bridge's flushes, whose
+ * index, state and flags are a flush's (below).
  */
 static void expect_neigh_header(const struct neigh_header *get,
 				const struct neigh_header *newdel)
@@ -1941,6 +1942,211 @@ static void expect_bulk_flags(const struct bulk_flags *t)
 			"rtnl: the bridge's fdb and mdb deletes, which take NLM_F_BULK, lose it");
 	expect_fraction(t->flushes, t->delaction, 0.60, 0.75, "RTM_DELACTION",
 			"rtnl: an RTM_DELACTION seldom asks for a flush without the NLM_F_BULK that refuses it");
+}
+
+/* ---------- The bridge's bulk deletes ------------------------------------ */
+
+/* br_fdb_delete_bulk()'s FDB_FLUSH_ALLOWED_NDM_STATES and _FLAGS. */
+#define FDB_FLUSH_STATES	(NUD_PERMANENT | NUD_NOARP)
+#define FDB_FLUSH_FLAGS		(NTF_USE | NTF_EXT_LEARNED | NTF_STICKY | \
+				 NTF_OFFLOADED)
+
+struct bulk_deletes {
+	unsigned int fdb, fdb_flush;	/* the bridge's DELNEIGH with BULK */
+	unsigned int fdb_taken;		/* ... a flush's header and attributes */
+	unsigned int mdb, mdb_taken;	/* the bridge's DELMDB with BULK */
+};
+
+/* Whether an attribute of br_fdb_del_bulk_policy, which a strict parse holds
+ * to its width, is one it takes. */
+static bool fdb_flush_attr_taken(const struct nlattr *nla)
+{
+	const unsigned char *data = (const unsigned char *) nla + NLA_HDRLEN;
+	uint16_t u16;
+	int32_t s32;
+
+	if (nla->nla_type & NLA_F_NESTED)
+		return false;
+	switch (nla->nla_type & NLA_TYPE_MASK) {
+	case NDA_VLAN:
+		if (nla->nla_len != NLA_HDRLEN + sizeof(u16))
+			return false;
+		memcpy(&u16, data, sizeof(u16));
+		return u16 >= 1 && u16 <= 4094;
+	case NDA_IFINDEX:
+		if (nla->nla_len != NLA_HDRLEN + sizeof(s32))
+			return false;
+		memcpy(&s32, data, sizeof(s32));
+		return s32 >= 1;
+	case NDA_NDM_STATE_MASK:
+		return nla->nla_len == NLA_HDRLEN + sizeof(uint16_t);
+	case NDA_NDM_FLAGS_MASK:
+		return nla->nla_len == NLA_HDRLEN + sizeof(uint8_t);
+	default:
+		return false;
+	}
+}
+
+/*
+ * rtnl_fdb_del() wants a device and routes the flush on its flags, to the
+ * bridge for none or NTF_MASTER, to the device for NTF_SELF, and the flush
+ * refuses a state or a flag outside FDB_FLUSH_*, besides those two.
+ */
+static bool fdb_flush_header(const struct ndmsg *ndm)
+{
+	return ndm->ndm_ifindex && !(ndm->ndm_state & ~FDB_FLUSH_STATES) &&
+	       !(ndm->ndm_flags & ~(NTF_MASTER | NTF_SELF | FDB_FLUSH_FLAGS)) &&
+	       (!ndm->ndm_flags || (ndm->ndm_flags & (NTF_MASTER | NTF_SELF)));
+}
+
+/* No attribute the policy refuses, and no trailing bytes. */
+static bool fdb_flush_attrs_taken(const struct nlmsghdr *nlh)
+{
+	const unsigned char *p = (const unsigned char *) nlh +
+				 NLMSG_SPACE(sizeof(struct ndmsg));
+	size_t len = nlh->nlmsg_len - NLMSG_SPACE(sizeof(struct ndmsg));
+	const struct nlattr *nla;
+
+	while ((nla = fit_attr(p, len)) != NULL) {
+		size_t total = NLA_ALIGN(nla->nla_len);
+
+		if (!fdb_flush_attr_taken(nla))
+			return false;
+		if (total >= len)
+			return true;
+		p += total;
+		len -= total;
+	}
+	return len == 0;
+}
+
+/* br_mdbe_attrs_del_bulk_pol, parsed strictly: a routing protocol from
+ * RTPROT_STATIC and a state mask of MDB_PERMANENT, a u8 each. */
+static bool mdb_flush_attrs_taken(const struct nlattr *outer)
+{
+	const unsigned char *p = (const unsigned char *) outer + NLA_HDRLEN;
+	size_t len = outer->nla_len - NLA_HDRLEN;
+	const struct nlattr *nla;
+
+	if (!(outer->nla_type & NLA_F_NESTED))
+		return false;
+	while ((nla = fit_attr(p, len)) != NULL) {
+		size_t total = NLA_ALIGN(nla->nla_len);
+
+		if ((nla->nla_type & NLA_F_NESTED) ||
+		    nla->nla_len != NLA_HDRLEN + 1)
+			return false;
+		switch (nla->nla_type & NLA_TYPE_MASK) {
+		case MDBE_ATTR_RTPROT:
+			if (p[NLA_HDRLEN] < RTPROT_STATIC)
+				return false;
+			break;
+		case MDBE_ATTR_STATE_MASK:
+			if (p[NLA_HDRLEN] & ~MDB_PERMANENT)
+				return false;
+			break;
+		default:
+			return false;
+		}
+		if (total >= len)
+			return true;
+		p += total;
+		len -= total;
+	}
+	return len == 0;
+}
+
+/*
+ * rtnl_mdb_del() wants a device and an MDBA_SET_ENTRY, which
+ * rtnl_validate_mdb_entry_del_bulk() wants exactly a struct br_mdb_entry
+ * with a zero address, a permanent or temporary state, no flags and a vid
+ * below 4095; mdba_del_bulk_policy takes MDBA_SET_ENTRY_ATTRS beside it and
+ * nothing else.
+ */
+static bool mdb_flush_taken(const struct nlmsghdr *nlh)
+{
+	const struct br_port_msg *bpm = NLMSG_DATA(nlh);
+	const unsigned char *p = (const unsigned char *) nlh +
+				 NLMSG_SPACE(sizeof(*bpm));
+	size_t len = nlh->nlmsg_len - NLMSG_SPACE(sizeof(*bpm));
+	static const struct br_mdb_entry zero;
+	const struct nlattr *nla;
+	struct br_mdb_entry e;
+	bool entry = false;
+
+	if (!bpm->ifindex)
+		return false;
+	while ((nla = fit_attr(p, len)) != NULL) {
+		size_t total = NLA_ALIGN(nla->nla_len);
+
+		switch (nla->nla_type & NLA_TYPE_MASK) {
+		case MDBA_SET_ENTRY:
+			if ((nla->nla_type & NLA_F_NESTED) ||
+			    nla->nla_len != NLA_HDRLEN + sizeof(e))
+				return false;
+			memcpy(&e, p + NLA_HDRLEN, sizeof(e));
+			if ((e.state != MDB_PERMANENT &&
+			     e.state != MDB_TEMPORARY) || e.flags ||
+			    e.vid >= 4095 ||
+			    memcmp(&e.addr, &zero.addr, sizeof(e.addr)))
+				return false;
+			entry = true;
+			break;
+		case MDBA_SET_ENTRY_ATTRS:
+			if (!mdb_flush_attrs_taken(nla))
+				return false;
+			break;
+		default:
+			return false;
+		}
+		if (total >= len)
+			return entry;
+		p += total;
+		len -= total;
+	}
+	return entry && len == 0;
+}
+
+static void tally_bulk_deletes(struct bulk_deletes *t,
+			       const struct nlmsghdr *nlh)
+{
+	const unsigned char *family = NLMSG_DATA(nlh);
+
+	if (!(nlh->nlmsg_flags & NLM_F_BULK))
+		return;
+	if (nlh->nlmsg_type == RTM_DELNEIGH &&
+	    nlh->nlmsg_len >= NLMSG_SPACE(sizeof(struct ndmsg)) &&
+	    *family == AF_BRIDGE) {
+		t->fdb++;
+		if (!fdb_flush_header(NLMSG_DATA(nlh)))
+			return;
+		t->fdb_flush++;
+		t->fdb_taken += fdb_flush_attrs_taken(nlh);
+	} else if (nlh->nlmsg_type == RTM_DELMDB &&
+		   nlh->nlmsg_len >= NLMSG_SPACE(sizeof(struct br_port_msg)) &&
+		   *family == AF_BRIDGE) {
+		t->mdb++;
+		t->mdb_taken += mdb_flush_taken(nlh);
+	}
+}
+
+/*
+ * The builder makes seven of the bridge's bulk deletes in eight a flush its
+ * handler takes, and leaves the eighth to the random draws, whose header
+ * and attributes a flush all but never takes; a flush's header goes out with
+ * a flush's attributes alone.
+ */
+static void expect_bulk_deletes(const struct bulk_deletes *t)
+{
+	expect_fraction(t->fdb_flush, t->fdb, 0.83, 0.92,
+			"the bridge's RTM_DELNEIGH with NLM_F_BULK",
+			"rtnl: a bridge fdb delete with NLM_F_BULK seldom has a header br_fdb_delete_bulk() takes");
+	expect_fraction(t->fdb_taken, t->fdb_flush, 0.99, 1.0,
+			"the bridge's fdb flushes",
+			"rtnl: a bridge fdb flush carries an attribute br_fdb_del_bulk_policy refuses");
+	expect_fraction(t->mdb_taken, t->mdb, 0.83, 0.92,
+			"the bridge's RTM_DELMDB with NLM_F_BULK",
+			"rtnl: a bridge mdb delete with NLM_F_BULK is seldom a flush rtnl_mdb_del() takes");
 }
 
 /* ---------- The rtmsg of RTM_NEWROUTE and RTM_DELROUTE ------------------ */
@@ -5482,6 +5688,7 @@ struct tallies {
 	unsigned int msgs, unhandled;
 	struct dump_bits dumps, dcb, both;
 	struct bulk_flags bulk_flags;
+	struct bulk_deletes bulk_deletes;
 	struct link_header getlink, linkprop, link;
 	struct tc_header qdisc, tclass, filter, chain;
 	struct addr_header getaddr, newdeladdr;
@@ -5541,6 +5748,7 @@ static void run_rounds(struct tallies *t)
 			 (nlh->nlmsg_type - RTM_BASE) % 4 == 2)	/* a GET */
 			tally_dump_bits(&t->both, nlh);
 		tally_bulk_flags(&t->bulk_flags, nlh);
+		tally_bulk_deletes(&t->bulk_deletes, nlh);
 
 		switch (nlh->nlmsg_type) {
 		case RTM_GETADDR:
@@ -5696,6 +5904,7 @@ void rtnl_gen_self_check(void)
 	expect_handled_types(t.unhandled, t.msgs);
 	expect_dump_bits(&t.dumps, &t.dcb, &t.both);
 	expect_bulk_flags(&t.bulk_flags);
+	expect_bulk_deletes(&t.bulk_deletes);
 	expect_link_header(&t.getlink, &t.linkprop, &t.link);
 	expect_tc_headers(&t.qdisc, &t.tclass, &t.filter, &t.chain);
 	expect_addr_header(&t.getaddr, &t.newdeladdr);

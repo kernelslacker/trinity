@@ -469,17 +469,27 @@ static size_t build_one_nlmsg(unsigned char *msg, size_t offset, size_t buflen,
 	offset = append_required_attrs(msg, offset, buflen, spec_table, nr_specs,
 				       &once_used);
 
-	/* A nexthop or filter add mostly takes one shape's attributes
-	 * instead. */
-	if (rtnl_group >= 0 &&
-	    (nlmsg_type == RTM_NEWNEXTHOP || nlmsg_type == RTM_NEWTFILTER)) {
-		size_t shaped = nlmsg_type == RTM_NEWNEXTHOP ?
-			append_nexthop_shape(nlh, offset - msg_start,
-					     buflen - msg_start) :
-			append_tfilter_shape(nlh, offset - msg_start,
-					     buflen - msg_start);
+	/* A nexthop add, a filter add and a bridge bulk delete mostly take
+	 * one shape's attributes instead. */
+	if (rtnl_group >= 0) {
+		size_t len = offset - msg_start, shaped = len;
 
-		if (shaped != offset - msg_start) {
+		switch (nlmsg_type) {
+		case RTM_NEWNEXTHOP:
+			shaped = append_nexthop_shape(nlh, len,
+						      buflen - msg_start);
+			break;
+		case RTM_NEWTFILTER:
+			shaped = append_tfilter_shape(nlh, len,
+						      buflen - msg_start);
+			break;
+		case RTM_DELNEIGH:
+		case RTM_DELMDB:
+			shaped = append_bulk_del_shape(nlh, len,
+						       buflen - msg_start);
+			break;
+		}
+		if (shaped != len) {
 			offset = msg_start + shaped;
 			num_attrs = 0;
 		}
