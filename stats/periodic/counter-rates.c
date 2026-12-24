@@ -116,6 +116,9 @@ static const struct {
 	  offsetof(struct stats_s, diag.taint_check_calls) },
 	{ "taint_check_ns",
 	  offsetof(struct stats_s, diag.taint_check_ns) },
+	/* Child-context taint reads that failed and read as untainted. */
+	{ "taint_read_failed",
+	  offsetof(struct stats_s, diag.taint_read_failed) },
 	/* divergence-sentinel anomaly counter, sharded by enum
 	 * sentinel_field.  One row per active field id so the periodic
 	 * rate dump shows which monitored field is drifting rather than

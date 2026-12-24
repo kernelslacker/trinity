@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include "child-api.h"
 #include "params.h"
+#include "shm.h"
 #include "types.h"
 #include "taint.h"
 #include "trinity.h"
@@ -95,7 +96,14 @@ int get_taint(void)
 	if (this_child() != NULL) {
 		int ret = read_taint_uncached();
 
-		return ret < 0 ? 0 : ret;
+		if (ret < 0) {
+			/* Reads as untainted, so the child would not notice a
+			 * new bit until a read works: count the miss. */
+			__atomic_add_fetch(&shm->stats.diag.taint_read_failed,
+					   1, __ATOMIC_RELAXED);
+			return 0;
+		}
+		return ret;
 	}
 
 reopen:

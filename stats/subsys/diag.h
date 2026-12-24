@@ -400,9 +400,15 @@ struct diag_stats {
 	 * taint_check_calls is the cumulative call count;
 	 * taint_check_ns is the cumulative nanoseconds spent inside
 	 * is_tainted() across all dispatching children.
+	 * taint_read_failed counts the child-context reads that failed
+	 * (a child at its fd limit, a host at ENFILE, a read interrupted):
+	 * get_taint() answers 0 for them, so such a child misses a new
+	 * taint bit until a read works, and the parent's own tick is what
+	 * still catches it.  The count says how often that was possible.
 	 */
 	unsigned long taint_check_calls;
 	unsigned long taint_check_ns;
+	unsigned long taint_read_failed;
 
 	/*
 	 * Sibling-refreeze sweep cost.  When a new sibling bumps
