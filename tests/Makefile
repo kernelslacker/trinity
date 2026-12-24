@@ -2270,14 +2270,17 @@ FAKE_SRCS	+= map_walk_test.c
 FAKE_SRCS	+= user_va_ceiling_test.c
 
 # The descriptors of fallocate, readahead, fadvise64, fadvise64_64,
-# sync_file_range and fanotify_mark the i386 table names, whose sanitisers
-# ia32_split64_test.c holds to the kernel's split of each 64-bit argument
-# and whose fanotify_mark post handler it catches the REMOVE of through
-# landlock_test.c's syscall() hook.  fallocate.c is linked above.
+# sync_file_range, fanotify_mark, pread64, pwrite64, truncate64 and
+# ftruncate64 the i386 table names, whose sanitisers ia32_split64_test.c
+# holds to the kernel's split of each 64-bit argument and whose
+# fanotify_mark post handler it catches the REMOVE of through
+# landlock_test.c's syscall() hook.  fallocate.c, ftruncate.c, read.c and
+# write.c are linked above.
 PARENT_SRCS	+= $(TOP)/syscalls/fs/readahead.c \
 		   $(TOP)/syscalls/fs/fadvise64.c \
 		   $(TOP)/syscalls/fs/sync/sync_file_range.c \
-		   $(TOP)/syscalls/fsnotify/fanotify_mark.c
+		   $(TOP)/syscalls/fsnotify/fanotify_mark.c \
+		   $(TOP)/syscalls/fs/truncate.c
 FAKE_SRCS	+= ia32_split64_test.c
 
 # syscalls/fs/splice/copy_file_range.c, sendfile.c and splice.c bring the

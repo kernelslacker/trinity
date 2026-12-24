@@ -119,8 +119,9 @@ literals `tables/` copies into shared memory.
    table descriptor of its own with a slot per half, whose sanitiser
    splits what the native draw gives (`fs/fallocate.c`'s
    `syscall_ia32_fallocate`, and readahead's, fadvise64's,
-   fadvise64_64's, sync_file_range's and fanotify_mark's beside their
-   native ones); each such slot is listed in
+   fadvise64_64's, sync_file_range's, fanotify_mark's, pread64's,
+   pwrite64's, truncate64's and ftruncate64's beside their native
+   ones); each such slot is listed in
    `scripts/check-static/syscall-table-numbers.baseline`.
 3. **`.post`/`.cleanup` split for allocation lifetime, not for logic.**
    `.post` runs for every record in `state == AFTER` — an errno'd failure and

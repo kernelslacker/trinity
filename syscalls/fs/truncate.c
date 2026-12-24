@@ -1,6 +1,7 @@
 /*
  * SYSCALL_DEFINE2(truncate, const char __user *, path, long, length)
  */
+#include <stdint.h>
 #include <stdio.h>
 #include "maps.h"
 #include "pathnames.h"
@@ -127,6 +128,17 @@ out_free:
 	post_state_release(rec, snap);
 }
 
+/* ia32_truncate64() (arch/x86/kernel/sys_ia32.c) takes the length as
+ * 32-bit halves, low first. */
+static void sanitise_ia32_truncate64(struct syscallrecord *rec)
+{
+	uint64_t length = rec->a2;
+
+	sanitise_truncate(rec);
+	rec->a2 = (uint32_t) length;
+	rec->a3 = (uint32_t) (length >> 32);
+}
+
 struct syscallentry syscall_truncate = {
 	.name = "truncate",
 	.num_args = 2,
@@ -151,6 +163,24 @@ struct syscallentry syscall_truncate64 = {
 	.group = GROUP_VFS_IO,
 	.rettype = RET_ZERO_SUCCESS,
 	.sanitise = sanitise_truncate,
+	.post = post_truncate,
+	.flags = REEXEC_SANITISE_OK,
+};
+
+/*
+ * The i386 table's truncate64, sys_ia32_truncate64(const char __user
+ * *filename, unsigned long offset_low, unsigned long offset_high).  The
+ * path sits where the native call has it, so the post handler serves
+ * both.
+ */
+struct syscallentry syscall_ia32_truncate64 = {
+	.name = "truncate64",
+	.num_args = 3,
+	.argtype = { [0] = ARG_PATHNAME, [1] = ARG_LEN },
+	.argname = { [0] = "filename", [1] = "offset_low", [2] = "offset_high" },
+	.group = GROUP_VFS_IO,
+	.rettype = RET_ZERO_SUCCESS,
+	.sanitise = sanitise_ia32_truncate64,
 	.post = post_truncate,
 	.flags = REEXEC_SANITISE_OK,
 };

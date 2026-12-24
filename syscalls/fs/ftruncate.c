@@ -1,6 +1,7 @@
 /*
  * SYSCALL_DEFINE2(ftruncate, unsigned int, fd, unsigned long, length)
  */
+#include <stdint.h>
 #include "fd.h"
 #include "files.h"
 #include "maps.h"
@@ -51,6 +52,17 @@ static void post_ftruncate(struct syscallrecord *rec)
 	invalidate_obj_mmap_by_fd((int) get_arg_snapshot(rec, 1));
 }
 
+/* ia32_ftruncate64() (arch/x86/kernel/sys_ia32.c) takes the length as
+ * 32-bit halves, low first. */
+static void sanitise_ia32_ftruncate64(struct syscallrecord *rec)
+{
+	uint64_t length = rec->a2;
+
+	sanitise_ftruncate(rec);
+	rec->a2 = (uint32_t) length;
+	rec->a3 = (uint32_t) (length >> 32);
+}
+
 struct syscallentry syscall_ftruncate = {
 	.name = "ftruncate",
 	.num_args = 2,
@@ -83,6 +95,25 @@ struct syscallentry syscall_ftruncate64 = {
 	.post = post_ftruncate,
 	/* fd (a1): the mappings invalidated are those of the file the
 	 * kernel cut. */
+	.arg_snapshot_mask = (1u << 0),
+	.rettype = RET_ZERO_SUCCESS,
+	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
+	.group = GROUP_VFS_IO,
+};
+
+/*
+ * The i386 table's ftruncate64, sys_ia32_ftruncate64(unsigned int fd,
+ * unsigned long offset_low, unsigned long offset_high).  The fd sits
+ * where the native call has it, so the post handler and its snapshot
+ * serve both.
+ */
+struct syscallentry syscall_ia32_ftruncate64 = {
+	.name = "ftruncate64",
+	.num_args = 3,
+	.argtype = { [0] = ARG_FD, [1] = ARG_LEN },
+	.argname = { [0] = "fd", [1] = "offset_low", [2] = "offset_high" },
+	.sanitise = sanitise_ia32_ftruncate64,
+	.post = post_ftruncate,
 	.arg_snapshot_mask = (1u << 0),
 	.rettype = RET_ZERO_SUCCESS,
 	.flags = NEED_ALARM | REEXEC_SANITISE_OK,

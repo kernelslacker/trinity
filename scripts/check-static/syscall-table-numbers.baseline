@@ -45,8 +45,12 @@ include/syscalls-i386.h:164:setresuid16        # setresuid, run by sys_setresuid
 include/syscalls-i386.h:165:getresuid16        # getresuid, run by sys_getresuid16
 include/syscalls-i386.h:170:setresgid16        # setresgid, run by sys_setresgid16
 include/syscalls-i386.h:171:getresgid16        # getresgid, run by sys_getresgid16
+include/syscalls-i386.h:180:ia32_pread64       # pread64, run by sys_ia32_pread64
+include/syscalls-i386.h:181:ia32_pwrite64      # pwrite64, run by sys_ia32_pwrite64
 include/syscalls-i386.h:182:chown16            # chown, run by sys_chown16
 include/syscalls-i386.h:191:getrlimit          # ugetrlimit, run by sys_getrlimit
+include/syscalls-i386.h:193:ia32_truncate64    # truncate64, run by sys_ia32_truncate64
+include/syscalls-i386.h:194:ia32_ftruncate64   # ftruncate64, run by sys_ia32_ftruncate64
 include/syscalls-i386.h:225:ia32_readahead     # readahead, run by sys_ia32_readahead
 include/syscalls-i386.h:250:ia32_fadvise64     # fadvise64, run by sys_ia32_fadvise64
 include/syscalls-i386.h:272:ia32_fadvise64_64  # fadvise64_64, run by sys_ia32_fadvise64_64

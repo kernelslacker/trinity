@@ -185,12 +185,42 @@ static void sanitise_pread64(struct syscallrecord *rec)
 	avoid_shared_buffer_out(&rec->a2, rec->a3);
 }
 
+/* ia32_pread64() (arch/x86/kernel/sys_ia32.c) takes the position as
+ * 32-bit halves, low first. */
+static void sanitise_ia32_pread64(struct syscallrecord *rec)
+{
+	uint64_t pos;
+
+	sanitise_pread64(rec);
+	pos = rec->a4;
+	rec->a4 = (uint32_t) pos;
+	rec->a5 = (uint32_t) (pos >> 32);
+}
+
 struct syscallentry syscall_pread64 = {
 	.name = "pread64",
 	.num_args = 4,
 	.sanitise = sanitise_pread64,
 	.argtype = { [0] = ARG_FD, [1] = ARG_ADDRESS, [2] = ARG_LEN },
 	.argname = { [0] = "fd", [1] = "buf", [2] = "count", [3] = "pos" },
+	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
+	.group = GROUP_VFS_IO,
+	.bound_arg = 3,
+	.buf_count_slot = 3,
+	.rettype = RET_NUM_BYTES,
+};
+
+/*
+ * The i386 table's pread64, sys_ia32_pread64(unsigned int fd,
+ * char __user *ubuf, u32 count, u32 poslo, u32 poshi).
+ */
+struct syscallentry syscall_ia32_pread64 = {
+	.name = "pread64",
+	.num_args = 5,
+	.sanitise = sanitise_ia32_pread64,
+	.argtype = { [0] = ARG_FD, [1] = ARG_ADDRESS, [2] = ARG_LEN },
+	.argname = { [0] = "fd", [1] = "buf", [2] = "count", [3] = "poslo",
+		     [4] = "poshi" },
 	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
 	.group = GROUP_VFS_IO,
 	.bound_arg = 3,

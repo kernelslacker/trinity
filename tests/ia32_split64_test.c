@@ -13,15 +13,18 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include "arch.h"		/* page_size */
 #include "child.h"		/* struct childdata */
 #include "debug.h"		/* BUG */
 #include "kernel/fanotify.h"	/* FAN_* */
 #include "syscall.h"		/* struct syscallrecord */
 #include "syscalls/syscalls.h"	/* syscall_ia32_* */
+#include "utils.h"		/* ARRAY_SIZE */
 
 extern struct childdata *fake_this_child;	/* fake_shm.c */
 extern bool (*fake_syscall)(long number, const unsigned long a[6],
@@ -154,6 +157,66 @@ static void sync_file_range_halves(void)
 		BUG("ia32: no sync_file_range offset or nbytes reached its high half");
 }
 
+/* pread64's and pwrite64's position, from the 63-bit draw of the native
+ * sanitisers, and the count they leave where the kernel reads it. */
+static void pos_halves(struct syscallentry *entry, const char *name, int fd)
+{
+	unsigned int i, high = 0;
+
+	for (i = 0; i < 1000; i++) {
+		struct syscallrecord *r = drawn(entry, fd);
+		uint64_t pos = halves(name, r->a4, r->a5);
+
+		if ((int64_t) pos < 0 || r->a3 >= page_size) {
+			fprintf(stderr, "ia32 %s: pos %#lx, count %#lx\n",
+				name, (unsigned long) pos, r->a3);
+			BUG("ia32: a position or count is not one the native sanitiser draws");
+		}
+		if (pos > UINT32_MAX)
+			high++;
+		while (r->owned_count > 0)
+			free(r->owned[--r->owned_count]);
+	}
+	if (high == 0)
+		BUG("ia32: no pread64 or pwrite64 position reached its high half");
+}
+
+/* truncate64's and ftruncate64's length, which the generator draws whole
+ * into the low half's slot: the kernel puts each one back together. */
+static void length_halves(struct syscallentry *entry, const char *name,
+			  unsigned long first)
+{
+	static const unsigned long lengths[] = {
+		0, 1, 0xffffffffUL, 0x100000000UL, 0x123456789abcdef0UL,
+		0x7fffffffffffffffUL, 0xffffffffffffffffUL,
+	};
+	static struct childdata child;
+	struct syscallrecord *r = &child.syscall;
+	unsigned int i, j;
+
+	for (i = 0; i < ARRAY_SIZE(lengths); i++) {
+		for (j = 0; j < 64; j++) {
+			memset(r, 0, sizeof(*r));
+			r->entry = entry;
+			r->a1 = first;
+			r->a2 = lengths[i];
+			r->a3 = UNTOUCHED;
+			fake_this_child = &child;
+			entry->sanitise(r);
+			fake_this_child = NULL;
+			if (halves(name, r->a2, r->a3) != lengths[i]) {
+				fprintf(stderr, "ia32 %s: drew %#lx\n", name,
+					lengths[i]);
+				BUG("ia32: a length is not the one the generator drew");
+			}
+			/* truncate's testfile path and the snapshot naming it. */
+			if (r->a1 != first)
+				free((void *) r->a1);
+			free((void *) r->post_state);
+		}
+	}
+}
+
 #define MARK_DFD	0x23UL
 #define MARK_PATH	0x10000UL
 
@@ -221,7 +284,13 @@ void ia32_split64_self_check(void)
 	if (fd < 0)
 		BUG("ia32: no fd to draw fallocate on");
 	fallocate_halves(fd);
+	pos_halves(&syscall_ia32_pread64, "pread64 pos", fd);
+	pos_halves(&syscall_ia32_pwrite64, "pwrite64 pos", fd);
+	length_halves(&syscall_ia32_ftruncate64, "ftruncate64 length",
+		      (unsigned long) fd);
 	close(fd);
+	length_halves(&syscall_ia32_truncate64, "truncate64 length",
+		      (unsigned long) "/dev/null");
 	readahead_halves();
 	fadvise64_halves();
 	fadvise64_64_halves();

@@ -258,6 +258,18 @@ static void sanitise_pwrite64(struct syscallrecord *rec)
 	rec->a4 = rand64() & 0x7fffffffffffffffULL;
 }
 
+/* ia32_pwrite64() (arch/x86/kernel/sys_ia32.c) takes the position as
+ * 32-bit halves, low first. */
+static void sanitise_ia32_pwrite64(struct syscallrecord *rec)
+{
+	uint64_t pos;
+
+	sanitise_pwrite64(rec);
+	pos = rec->a4;
+	rec->a4 = (uint32_t) pos;
+	rec->a5 = (uint32_t) (pos >> 32);
+}
+
 struct syscallentry syscall_pwrite64 = {
 	.name = "pwrite64",
 	.num_args = 4,
@@ -268,6 +280,25 @@ struct syscallentry syscall_pwrite64 = {
 	.group = GROUP_VFS_IO,
 	.bound_arg = 3,
 	/* count (a3), as for write. */
+	.arg_snapshot_mask = (1u << 2),
+	.rettype = RET_NUM_BYTES,
+};
+
+/*
+ * The i386 table's pwrite64, sys_ia32_pwrite64(unsigned int fd,
+ * const char __user *ubuf, u32 count, u32 poslo, u32 poshi).  The count
+ * sits where the native call has it, as does its snapshot.
+ */
+struct syscallentry syscall_ia32_pwrite64 = {
+	.name = "pwrite64",
+	.num_args = 5,
+	.argtype = { [0] = ARG_FD, [1] = ARG_ADDRESS, [2] = ARG_LEN },
+	.argname = { [0] = "fd", [1] = "buf", [2] = "count", [3] = "poslo",
+		     [4] = "poshi" },
+	.flags = NEED_ALARM | REEXEC_SANITISE_OK,
+	.sanitise = sanitise_ia32_pwrite64,
+	.group = GROUP_VFS_IO,
+	.bound_arg = 3,
 	.arg_snapshot_mask = (1u << 2),
 	.rettype = RET_NUM_BYTES,
 };
