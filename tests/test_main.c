@@ -200,6 +200,7 @@ void mcast_catalog_self_check(void);
 void membarrier_self_check(void);
 void timer_create_self_check(void);
 void timerfd_settime_self_check(void);
+void pidfd_pick_self_check(void);
 void signalfd_pool_self_check(void);
 void alg_sockaddr_self_check(void);
 void alg_sockopt_self_check(void);
@@ -1220,6 +1221,11 @@ int main(int argc, char **argv)
 	printf("  timerfd_settime_self_check ... ");
 	fflush(stdout);
 	timerfd_settime_self_check();
+	printf("OK\n");
+
+	printf("  pidfd_pick_self_check ... ");
+	fflush(stdout);
+	pidfd_pick_self_check();
 	printf("OK\n");
 
 	printf("  signalfd_pool_self_check ... ");

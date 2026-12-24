@@ -72,17 +72,20 @@ static int init_pidfd_fds(void)
 
 static int get_rand_pidfd(void)
 {
+	int stale = -1;
+
 	if (objects_empty(OBJ_FD_PIDFD) == true)
 		return -1;
 
 	/*
 	 * A post-deref fcntl(F_GETFD) probe catches a pidfd this child has
-	 * since closed, and notify_child_fd_closed() drops the stale entry
-	 * from its snapshots.  The probe stays inside the loop so an EBADF
-	 * drops the candidate and re-picks from the pool instead of
-	 * returning -1 after a single try.
+	 * since closed; notify_child_fd_closed() drops it from the fd
+	 * snapshots, not from the pool.  The pool holds the one pidfd
+	 * opened at init, so a re-pick after a stale draw lands on it
+	 * again: tell the parent once, and a few draws are all a pool
+	 * that has grown needs.
 	 */
-	for (int i = 0; i < 1000; i++) {
+	for (int i = 0; i < 4; i++) {
 		struct object *obj;
 		int fd;
 
@@ -91,7 +94,7 @@ static int get_rand_pidfd(void)
 			continue;
 
 		fd = obj->pidfdobj.fd;
-		if (fd < 0)
+		if (fd < 0 || fd == stale)
 			continue;
 
 		if (fcntl(fd, F_GETFD) < 0) {
@@ -107,6 +110,7 @@ static int get_rand_pidfd(void)
 			 * the live-fd cache on the next syscall. */
 			if (child != NULL)
 				notify_child_fd_closed(child, fd);
+			stale = fd;
 			continue;
 		}
 

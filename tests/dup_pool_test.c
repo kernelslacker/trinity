@@ -303,9 +303,16 @@ void remove_local_objects_by_fd(int fd)
 	}
 }
 
+/* A test that counts the reports itself takes the call through the hook
+ * instead of the log below. */
+void (*fake_notify_child_fd_closed)(struct childdata *child, int fd);
+
 void notify_child_fd_closed(struct childdata *child, int fd)
 {
-	(void) child;
+	if (fake_notify_child_fd_closed != NULL) {
+		fake_notify_child_fd_closed(child, fd);
+		return;
+	}
 	if (closes < LOG_MAX)
 		closed_fds[closes] = fd;
 	closes++;

@@ -922,6 +922,13 @@ FAKE_SRCS	+= atm_sockopt_test.c
 PARENT_SRCS	+= $(TOP)/net/proto/bluetooth.c
 FAKE_SRCS	+= bluetooth_sockopt_test.c
 
+# fds/pidfd.c brings the pidfd pool's provider, which registers itself at
+# load time.  pidfd_pick_test.c runs its picker over a pool of one pidfd the
+# test has closed, with the close reports taken through the hook of
+# dup_pool_test.c.
+PARENT_SRCS	+= $(TOP)/fds/pidfd.c
+FAKE_SRCS	+= pidfd_pick_test.c
+
 # fds/signalfd.c brings the signalfd pool's provider, which registers itself
 # at load time.  signalfd_pool_test.c runs its init hook against the
 # object-pool hooks in fake_objects.c.
