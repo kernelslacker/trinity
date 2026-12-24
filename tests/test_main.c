@@ -910,8 +910,6 @@ int main(int argc, char **argv)
 	bpf_gen_self_check();
 	printf("OK\n");
 
-	/* Before objpool_reader_self_check(), which leaves no room in the
-	 * objpool arena. */
 	printf("  add_object_self_check ... ");
 	fflush(stdout);
 	add_object_self_check();

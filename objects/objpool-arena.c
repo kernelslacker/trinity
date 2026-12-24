@@ -63,6 +63,8 @@ void objpool_local_arena_init(void)
 
 	objpool_arena_base = p;
 	objpool_arena_size = OBJPOOL_ARENA_BYTES;
+	/* A new arena is empty, whatever the one before it handed out. */
+	objpool_arena_cursor = 0;
 }
 
 /*

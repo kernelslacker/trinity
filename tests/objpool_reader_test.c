@@ -346,4 +346,10 @@ void objpool_reader_self_check(void)
 	fake_get_objhead = NULL;
 	fake_heap_size = 0;
 	memset(&pool, 0, sizeof(pool));
+
+	/* The suite above took all of the arena.  A new one starts empty, so
+	 * the suites after this one find room in it. */
+	objpool_local_arena_init();
+	if (objpool_local_arena_alloc(sizeof(struct object)) == NULL)
+		BUG("objpool reader: a fresh arena had no room");
 }
