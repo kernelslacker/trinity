@@ -10,7 +10,7 @@
  *  - main/reap-watchdog.c (the authoritative kill site) and
  *  - include/userns-bootstrap.h (which derives its alarm ceilings from it)
  * both see the same token.  _Static_assert in userns-bootstrap.h then
- * cross-checks USERNS_PARENT_ALARM_S < REAP_STALL_THRESHOLD_S in every TU
+ * cross-checks USERNS_CALLBACK_ALARM_S < REAP_STALL_THRESHOLD_S in every TU
  * that includes that header -- drift between the two sites is impossible.
  */
 #define REAP_STALL_THRESHOLD_S  30u

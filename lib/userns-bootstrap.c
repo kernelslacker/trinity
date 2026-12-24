@@ -258,28 +258,18 @@ int userns_run_in_ns(int target_ns_flags, int (*fn)(void *), void *arg)
 	}
 
 	/*
-	 * Belt-and-suspenders parent-side timeout.  The grandchild now
-	 * resets SIGALRM to SIG_DFL before arming alarm(), so a wedged
-	 * fn() is terminated by the grandchild's own alarm and
-	 * waitpid_eintr() returns normally via the resulting SIGCHLD.
-	 * The parent alarm (USERNS_PARENT_ALARM_S > USERNS_CALLBACK_ALARM_S)
-	 * is a secondary escape for the unlikely case the grandchild's
-	 * alarm fails to fire.
+	 * The grandchild resets SIGALRM to SIG_DFL before arming its own
+	 * alarm(), so a wedged fn() is terminated there and waitpid_eintr()
+	 * returns normally via the resulting SIGCHLD.  An alarm of the
+	 * parent's could not end the wait: waitpid_eintr() retries through
+	 * EINTR and the handler only sets a flag.
 	 *
-	 * Save and restore the caller's pending alarm: alarm(N) replaces
-	 * any existing pending alarm and returns the remaining seconds.
-	 * Without save/restore, child.c's 1-second stall watchdog
-	 * (alarm(1) set before every alt-op) is clobbered and then
-	 * cancelled by the alarm(0) below, leaving the op with no inner
-	 * stall detection.
-	 *
-	 * Note: waitpid_eintr() retries through EINTR, so the parent's
-	 * SIGALRM will not permanently interrupt the wait -- it fires the
-	 * flag-setter, the loop re-blocks, and no escalation to SIGKILL
-	 * occurs from the parent side.  The grandchild-side SIG_DFL
-	 * reset (above) is what makes the cap real.
+	 * Suspend the caller's pending alarm for the wait and restore it
+	 * after: child.c's 1-second stall watchdog (alarm(1) set before
+	 * every alt-op) would otherwise fire inside it, and a wait on the
+	 * grandchild is not a stall of the op that asked for it.
 	 */
-	unsigned int rem = alarm(USERNS_PARENT_ALARM_S);
+	unsigned int rem = alarm(0);
 	if (waitpid_eintr(pid, &status, 0) < 0) {
 		alarm(rem);
 		return -EAGAIN;
