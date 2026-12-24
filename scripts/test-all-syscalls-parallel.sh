@@ -11,6 +11,6 @@ NR_CPUS=$(nproc)
 while true;
 do
   $TRINITY_PATH/trinity -L | sort -u | \
-    xargs -P "$NR_CPUS" -I{} env MALLOC_CHECK_=2 $TRINITY_PATH/trinity -c {}
+    xargs -P "$NR_CPUS" -I{} $TRINITY_PATH/trinity -c {}
   check_tainted
 done

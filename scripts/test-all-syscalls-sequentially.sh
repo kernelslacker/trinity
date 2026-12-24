@@ -60,7 +60,7 @@ do
 	# the scope instead of taking the host + the whole sweep down.  --user keeps
 	# trinity non-root (plain --scope needs sudo, which would change the fuzz
 	# surface); --scope inherits the MALLOC_* env and rc still reflects trinity.
-	MALLOC_PERTURB_=$RANDOM MALLOC_CHECK_=3 \
+	MALLOC_PERTURB_=$RANDOM \
 		systemd-run --user --scope -q -p MemoryMax=10G -- \
 		"${PERF_PREFIX[@]}" ${PERF_PREFIX:+-o perf-$TIME.data --} \
 		timeout -k 30s 15m "$TRINITY_PATH/trinity" -c "$syscall" -N 50000 -C $CHILDREN -a64 -x execve -x execveat --stats --stats-log-file=stats.log >out.log 2>outerr.log

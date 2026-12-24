@@ -24,7 +24,7 @@ do
 		exit 1
 	fi
 
-	MALLOC_CHECK_=2 "$TRINITY_PATH/trinity" -c mmap -c "$syscall" -N 1000000 -C 64
+	"$TRINITY_PATH/trinity" -c mmap -c "$syscall" -N 1000000 -C 64
 
 	chmod 755 "$TRINITY_TMP"
 	popd > /dev/null || exit 1

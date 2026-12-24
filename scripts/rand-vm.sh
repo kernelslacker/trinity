@@ -41,7 +41,7 @@ do
 		exit
 	fi
 
-	MALLOC_CHECK_=2 $TRINITY_PATH/trinity $syscalls -N 99999 -C 64
+	$TRINITY_PATH/trinity $syscalls -N 99999 -C 64
 	popd > /dev/null || exit
 
 	check_tainted
