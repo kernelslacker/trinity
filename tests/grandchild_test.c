@@ -1140,6 +1140,129 @@ static void check_clamped_report(void)
 	shm->race_unreapable_debit = 0;
 }
 
+/*
+ * The hard deadline ending a round.  Role 1 is wedged in its burst past it,
+ * as a role stuck in a blocking call is, and role 0, done and waiting at
+ * the end barrier, aborts the round when the deadline lands instead of
+ * holding there until the kill: the roles leave without judging the round,
+ * and the wedged one's join finds it gone, well inside the grace.
+ */
+static void burst_quick(struct race_thread *t, unsigned int round)
+{
+	(void)round;
+	race_count(t->ctx, RC_MM_TOUCHES, 1);
+}
+
+static void burst_past_deadline(struct race_thread *t, unsigned int round)
+{
+	(void)round;
+	while (!race_past_hard_deadline(t->ctx))
+		race_sleep_ms(1);
+	race_count(t->ctx, RC_MM_TOUCHES, 1);
+}
+
+static enum race_body_result body_deadline_abort(struct race_ctx *ctx)
+{
+	static const struct race_role roles[] = {
+		{ burst_quick, true }, { burst_past_deadline, true },
+	};
+
+	ctx->report->ready = 1;
+	ctx->burst_ms = 5000;
+	return race_run_roles(ctx, roles, 2, NULL, 5) == 0
+		? RACE_BODY_OK : RACE_BODY_PROLOGUE_FAILED;
+}
+TEST_OPS(ops_deadline_abort, body_deadline_abort);
+
+/*
+ * The same wedge, but for good: the join cannot find the role gone, and
+ * the grandchild ends itself with the timeout's own exit code a grace
+ * after the hard deadline, before the kill is due, so the parent reads
+ * a timeout with no signal from it.
+ */
+static void burst_wedged(struct race_thread *t, unsigned int round)
+{
+	(void)t;
+	(void)round;
+	race_sleep_ms(5000);
+}
+
+static enum race_body_result body_wedged_join(struct race_ctx *ctx)
+{
+	static const struct race_role roles[] = {
+		{ burst_quick, true }, { burst_wedged, true },
+	};
+
+	ctx->report->ready = 1;
+	ctx->burst_ms = 5000;
+	return race_run_roles(ctx, roles, 2, NULL, 5) == 0
+		? RACE_BODY_OK : RACE_BODY_PROLOGUE_FAILED;
+}
+TEST_OPS(ops_wedged_join, body_wedged_join);
+
+/*
+ * A monitor is no worker: it serves a round until the workers have all
+ * finished it, whatever the order they finish in, and only then reads what
+ * they did, which is all of it.  A premature answer from
+ * race_workers_done(), the count of workers off, or a monitor counted
+ * among them, shows as a round the monitor judged short.
+ */
+static void burst_slow_worker(struct race_thread *t, unsigned int round)
+{
+	if (t->role == 1)
+		race_sleep_ms(5);
+	(void)round;
+	race_count(t->ctx, RC_MM_TOUCHES, 1);
+}
+
+static void burst_monitor(struct race_thread *t, unsigned int round)
+{
+	struct grandchild_report *r = t->ctx->report;
+
+	while (!race_workers_done(t, round))
+		race_sleep_ms(1);
+	if (__atomic_load_n(&r->counters[RC_MM_TOUCHES], __ATOMIC_RELAXED) ==
+	    (uint64_t)(round + 1) * 2)
+		race_count(t->ctx, RC_MM_COPIES, 1);
+	else
+		race_count(t->ctx, RC_MM_MUTATIONS, 1);
+}
+
+static enum race_body_result body_monitor(struct race_ctx *ctx)
+{
+	static const struct race_role roles[] = {
+		{ burst_slow_worker, true }, { burst_slow_worker, true },
+		{ burst_monitor, false },
+	};
+
+	ctx->report->ready = 1;
+	ctx->burst_ms = 2000;
+	return race_run_roles(ctx, roles, 3, NULL, 3) == 0
+		? RACE_BODY_OK : RACE_BODY_PROLOGUE_FAILED;
+}
+TEST_OPS(ops_monitor, body_monitor);
+
+static void check_round_ends(void)
+{
+	struct grandchild_result result;
+
+	GC_CHECK(run_body(&ops_deadline_abort, NULL, 400, &result) ==
+		 GRANDCHILD_CLEAN);
+	GC_CHECK(result.report.rounds == 0);
+	GC_CHECK(result.report.counters[RC_MM_TOUCHES] == 2);
+
+	GC_CHECK(run_body(&ops_wedged_join, NULL, 400, &result) ==
+		 GRANDCHILD_TIMED_OUT);
+	GC_CHECK(result.signo == 0);
+
+	GC_CHECK(run_body(&ops_monitor, NULL, 2000, &result) ==
+		 GRANDCHILD_CLEAN);
+	GC_CHECK(result.report.rounds == 3);
+	GC_CHECK(result.report.counters[RC_MM_TOUCHES] == 6);
+	GC_CHECK(result.report.counters[RC_MM_COPIES] == 3);
+	GC_CHECK(result.report.counters[RC_MM_MUTATIONS] == 0);
+}
+
 void grandchild_self_check(void);
 void grandchild_self_check(void)
 {
@@ -1181,5 +1304,6 @@ void grandchild_self_check(void)
 	check_spent_budget();
 	check_race_stamp();
 	check_clamped_report();
+	check_round_ends();
 	fake_parent_reset();
 }
