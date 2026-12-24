@@ -181,14 +181,19 @@ update this section to match `ls scripts/check-static/*.sh`.)
   docs is a check nobody knows they lost.
 
 - `clean-ipc-selftest`: runs `scripts/clean-ipc.sh`, the cleanup
-  `Documentation/Known-bugs.txt` points at, on stub `ipcs` and `ipcrm` and
-  asserts that it removes the invoker's shared memory segments, message
-  queues and semaphore sets by id, so that an `IPC_PRIVATE` object, which
-  only its id names, goes with the keyed ones, that no other user's object
-  goes, and that a run with nothing of the invoker's makes no `ipcrm` call.
-  The script sees only the stubs and the few tools it runs, so no real
-  `ipcrm` is reachable.  Without it, every private queue and every
-  semaphore set of a crashed run can go on being left behind unnoticed.
+  `Documentation/Known-bugs.txt` points at, on a stub `id` and `ipcrm` and
+  canned `/proc/sysvipc` tables and asserts that it removes the invoker's
+  shared memory segments, message queues and semaphore sets by id, so that
+  an `IPC_PRIVATE` object, which only its id names, goes with the keyed
+  ones, that no other user's object goes, and that a run with nothing of
+  the invoker's makes no `ipcrm` call.  The owner is the numeric uid, which
+  differs from the gid and the creator's ids in each table, since `ipcs`
+  cuts a login to ten characters and the invoker's has more: a stub `ipcs`
+  lists the invoker's objects under the cut login and logs any call, so a
+  script that asks it, or goes by the login, fails.  The script sees only
+  the stubs and the few tools it runs, so no real `ipcrm` is reachable.
+  Without it, every private queue and every semaphore set of a crashed run
+  can go on being left behind unnoticed.
 - `ioctl-groups-fit`: the `REG_IOCTL_GROUP()` lines in the
   comment-stripped sources number no more than `IOCTL_GROUPS_MAX`
   (`include/ioctls.h`).  `register_ioctl_group()` drops a group past the
