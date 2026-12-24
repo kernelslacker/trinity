@@ -29,9 +29,12 @@ static struct sysinfo model_si;
 static unsigned int ring_records;
 
 /* Owned by health/pre_crash_ring.c in production. */
-void pre_crash_ring_record(struct childdata *child,
-			   const struct syscallrecord *rec,
-			   const struct timespec *now)
+void __wrap_pre_crash_ring_record(struct childdata *child,
+				  const struct syscallrecord *rec,
+				  const struct timespec *now);
+void __wrap_pre_crash_ring_record(struct childdata *child,
+				  const struct syscallrecord *rec,
+				  const struct timespec *now)
 {
 	(void)child;
 	(void)rec;

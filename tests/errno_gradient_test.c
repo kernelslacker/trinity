@@ -40,9 +40,12 @@ void __wrap_post_handler_corrupt_ptr_bump_retfd(struct syscallrecord *rec)
 	(void)rec;
 }
 
-void pre_crash_ring_record_canary(struct childdata *child,
-				  const struct syscallrecord *rec,
-				  uint64_t observed)
+void __wrap_pre_crash_ring_record_canary(struct childdata *child,
+					 const struct syscallrecord *rec,
+					 uint64_t observed);
+void __wrap_pre_crash_ring_record_canary(struct childdata *child,
+					 const struct syscallrecord *rec,
+					 uint64_t observed)
 {
 	(void)child; (void)rec; (void)observed;
 }

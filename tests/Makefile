@@ -2158,6 +2158,16 @@ LDFLAGS		+= -Wl,--wrap=track_shared_region -Wl,--wrap=track_shared_region_vma -W
 		   -Wl,--wrap=untrack_shared_region -Wl,--wrap=alloc_shared \
 		   -Wl,--wrap=alloc_shared_page_aligned
 
+# health/pre_crash_ring.c brings the pre-crash ring: the taint entry the
+# parent reads a race grandchild's customer and seed back out of, and its
+# reset and dump, which grandchild_test.c runs.  The calls the other suites
+# count or ignore are wrapped, so they keep their stand-ins: the syscall
+# and canary records, and the dump of every child's ring.
+PARENT_SRCS	+= $(TOP)/health/pre_crash_ring.c
+LDFLAGS		+= -Wl,--wrap=pre_crash_ring_record \
+		   -Wl,--wrap=pre_crash_ring_record_canary \
+		   -Wl,--wrap=pre_crash_ring_dump_all
+
 # utils/locks.c brings trylock(), lock() and unlock() and the recovery of a
 # lock whose holder is gone: check_all_locks()'s sweep, the spin in lock()
 # and force_bust_lock(), which lock_recovery_test.c runs against holders it

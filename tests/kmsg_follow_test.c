@@ -46,7 +46,8 @@ static void capture(const char *fmt, ...)
 }
 
 /* What a report dumps after its banner: counted, not printed. */
-void pre_crash_ring_dump_all(pre_crash_emit_fn emit)
+void __wrap_pre_crash_ring_dump_all(pre_crash_emit_fn emit);
+void __wrap_pre_crash_ring_dump_all(pre_crash_emit_fn emit)
 {
 	(void) emit;
 	dumps++;

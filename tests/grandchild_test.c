@@ -14,6 +14,7 @@
 #include <poll.h>
 #include <sched.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -35,6 +36,7 @@
 #include "fake_parent.h"
 #include "grandchild.h"
 #include "grandchild-internal.h"	/* GC_TIMER_SLACK_NS */
+#include "pre_crash_ring.h"
 #include "race-internal.h"
 #include "shm.h"
 #include "utils.h"
@@ -1263,6 +1265,108 @@ static void check_round_ends(void)
 	GC_CHECK(result.report.counters[RC_MM_MUTATIONS] == 0);
 }
 
+/*
+ * The pre-crash ring's taint entry names the race grandchild an op ran, by
+ * customer and seed, from the stamp the reap leaves: the one entry kind whose
+ * reader has no pid to ask.  It is recorded only for the race op, only for
+ * a customer a run can name and only while the stamp is still the one for the
+ * op that tainted, and the dump believes the entry only on the same terms,
+ * since the ring is as scribbleable as the childdata around it.  The seed
+ * crosses in halves, which a 32-bit build needs and a 64-bit one must
+ * rejoin.
+ */
+static char taint_dump[2048];
+static size_t taint_dump_len;
+
+static void capture_taint_dump(const char *fmt, ...)
+	__attribute__((format(printf, 1, 2)));
+static void capture_taint_dump(const char *fmt, ...)
+{
+	va_list ap;
+	int n;
+
+	va_start(ap, fmt);
+	n = vsnprintf(taint_dump + taint_dump_len,
+		      sizeof(taint_dump) - taint_dump_len, fmt, ap);
+	va_end(ap);
+	if (n > 0 && (size_t)n < sizeof(taint_dump) - taint_dump_len)
+		taint_dump_len += (size_t)n;
+}
+
+static const char *dumped_taint(struct childdata *child)
+{
+	taint_dump[0] = '\0';
+	taint_dump_len = 0;
+	pre_crash_ring_dump(child, capture_taint_dump);
+	return taint_dump;
+}
+
+static void check_taint_entry_race_stamp(void)
+{
+	static const char race[] =
+		" race_customer=mm race_seed=0x1122334455667788";
+	static struct childdata child;
+	const char *dump;
+
+	child.race_grandchild.customer = RACE_CUSTOMER_MM;
+	child.race_grandchild.seed = 0x1122334455667788ULL;
+	child.race_grandchild.op_nr = 9;
+
+	pre_crash_ring_reset(&child.pre_crash);
+	pre_crash_ring_record_taint(&child, 0x20, 0x20,
+				    CHILD_OP_RACE_GRANDCHILD, 9);
+	GC_CHECK(child.pre_crash.entries[0].args[4] == RACE_CUSTOMER_MM + 1);
+	dump = dumped_taint(&child);
+	GC_CHECK(strstr(dump, "taint delta=0x20 now=0x20") != NULL);
+	GC_CHECK(strstr(dump, "op_nr=9") != NULL);
+	GC_CHECK(strstr(dump, race) != NULL);
+
+	/* The stamp of another op, or of no customer a run can name. */
+	pre_crash_ring_reset(&child.pre_crash);
+	pre_crash_ring_record_taint(&child, 0x20, 0x20,
+				    CHILD_OP_RACE_GRANDCHILD, 10);
+	GC_CHECK(child.pre_crash.entries[0].args[4] == 0);
+	dump = dumped_taint(&child);
+	GC_CHECK(strstr(dump, "taint delta=0x20") != NULL);
+	GC_CHECK(strstr(dump, "race_customer") == NULL);
+
+	child.race_grandchild.customer = RACE_CUSTOMER_RANDOM;
+	pre_crash_ring_reset(&child.pre_crash);
+	pre_crash_ring_record_taint(&child, 0x20, 0x20,
+				    CHILD_OP_RACE_GRANDCHILD, 9);
+	GC_CHECK(child.pre_crash.entries[0].args[4] == 0);
+	GC_CHECK(strstr(dumped_taint(&child), "race_customer") == NULL);
+	child.race_grandchild.customer = NR_RACE_CUSTOMERS;
+	pre_crash_ring_reset(&child.pre_crash);
+	pre_crash_ring_record_taint(&child, 0x20, 0x20,
+				    CHILD_OP_RACE_GRANDCHILD, 9);
+	GC_CHECK(child.pre_crash.entries[0].args[4] == 0);
+	GC_CHECK(strstr(dumped_taint(&child), "race_customer") == NULL);
+
+	/* A stamp matching an op that is not the race op names nothing. */
+	child.race_grandchild.customer = RACE_CUSTOMER_MM;
+	pre_crash_ring_reset(&child.pre_crash);
+	pre_crash_ring_record_taint(&child, 0x20, 0x20, CHILD_OP_SYSCALL, 9);
+	GC_CHECK(child.pre_crash.entries[0].args[4] == 0);
+	GC_CHECK(strstr(dumped_taint(&child), "race_customer") == NULL);
+	/* Nor does a stamp scribbled into such an entry. */
+	child.pre_crash.entries[0].args[4] = RACE_CUSTOMER_MM + 1;
+	GC_CHECK(strstr(dumped_taint(&child), "race_customer") == NULL);
+
+	/* An entry the ring was scribbled into: a customer the record side
+	 * could not have stored is no stamp. */
+	pre_crash_ring_reset(&child.pre_crash);
+	pre_crash_ring_record_taint(&child, 0x20, 0x20,
+				    CHILD_OP_RACE_GRANDCHILD, 9);
+	child.pre_crash.entries[0].args[4] = 99;
+	GC_CHECK(strstr(dumped_taint(&child), "race_customer") == NULL);
+	child.pre_crash.entries[0].args[4] = RACE_CUSTOMER_RANDOM + 1;
+	GC_CHECK(strstr(dumped_taint(&child), "race_customer") == NULL);
+	child.pre_crash.entries[0].args[4] = NR_RACE_CUSTOMERS + 1;
+	GC_CHECK(strstr(dumped_taint(&child), "race_customer") == NULL);
+	pre_crash_ring_reset(&child.pre_crash);
+}
+
 void grandchild_self_check(void);
 void grandchild_self_check(void)
 {
@@ -1305,5 +1409,6 @@ void grandchild_self_check(void)
 	check_race_stamp();
 	check_clamped_report();
 	check_round_ends();
+	check_taint_entry_race_stamp();
 	fake_parent_reset();
 }

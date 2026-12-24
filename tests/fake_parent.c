@@ -440,11 +440,6 @@ int __wrap_open_buglog_and_drain_stderr(int sig)
 	return 0;
 }
 
-void pre_crash_ring_reset(struct pre_crash_ring *ring)
-{
-	(void)ring;
-}
-
 void __wrap_dump_pid_stack(int pid);
 void __wrap_dump_pid_stack(int pid)
 {
