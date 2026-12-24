@@ -248,12 +248,10 @@ static void userfaultfd_child_init(struct childdata *child __attribute__((unused
 
 /*
  * Per-child (OBJ_LOCAL) picker.  Every uffd tracked as an object
- * lives in the calling child's OBJ_LOCAL pool -- seeded by
+ * lives in the calling child's OBJ_LOCAL pool, seeded by
  * userfaultfd_child_init() or published there by the userfaultfd()
- * post handler -- and not exposed to the OBJ_GLOBAL lockless-reader
- * UAF window (single-writer / single-reader inside one child).  The
- * objpool_check() and retry cap match the shape the other per-child
- * pickers use.
+ * post handler.  The objpool_check() and retry cap match the shape the
+ * other per-child pickers use.
  */
 static int get_rand_userfaultfd(void)
 {

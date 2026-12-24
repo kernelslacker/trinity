@@ -124,8 +124,7 @@ static void memfd_secret_child_init(struct childdata *child __attribute__((unuse
 
 /*
  * Per-child (OBJ_LOCAL) picker: every secretmem fd the pool holds was made
- * by memfd_secret_child_init() in this child, out of the OBJ_GLOBAL
- * lockless-reader window.
+ * by memfd_secret_child_init() in this child.
  */
 static int get_rand_memfd_secret_fd(void)
 {

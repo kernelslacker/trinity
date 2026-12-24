@@ -213,18 +213,6 @@ int get_rand_testfile_fd(void)
 	if (objects_empty(OBJ_FD_TESTFILE) == true)
 		return -1;
 
-	/*
-	 * Versioned slot pick + objpool_check() before the
-	 * obj->testfileobj.fd deref.  A version-validated object-slot read
-	 * guards the lockless reader against a recycled object
-	 * (cf. get_rand_socketinfo in fds/sockets.c).  Same OBJ_GLOBAL
-	 * lockless-reader UAF window:
-	 * between the lockless slot pick and the consumer's read of
-	 * the testfile fd handed to filesystem syscalls via the fd_provider .get callback,
-	 * the parent can destroy the obj; release_obj() zeroes the chunk
-	 * and routes it through deferred-free, so the stale slot pointer
-	 * can read a zeroed or recycled chunk.
-	 */
 	for (int i = 0; i < 1000; i++) {
 		struct object *obj;
 		int fd;

@@ -158,11 +158,7 @@ static int init_bpf_fds(void)
  * child context, which leaves init and the parent on the global pool.
  *
  * The OBJ_GLOBAL pick retries a slot objpool_check() turns away or whose
- * fd is gone: between its lockless slot pick and the consumer's read of
- * the fd, the parent can destroy the object, and release_obj() zeroes the
- * chunk and routes it through deferred-free, so a stale slot can read a
- * zeroed or recycled chunk (cf. get_rand_socketinfo in fds/sockets.c).
- * OBJ_LOCAL is per-child and outside that window.
+ * fd is gone.
  */
 static struct object *pick_bpf_object(enum objecttype type)
 {

@@ -101,11 +101,6 @@ static int get_rand_dev_template_fd(void)
 	if (objects_empty(OBJ_FD_DEV_TEMPLATE) == true)
 		return -1;
 
-	/*
-	 * Versioned slot pick + objpool_check() before the
-	 * obj->fileobj.fd deref, mirroring fds/canary.c::
-	 * get_rand_canary_fd().
-	 */
 	for (int i = 0; i < 1000; i++) {
 		struct object *obj;
 		int fd;

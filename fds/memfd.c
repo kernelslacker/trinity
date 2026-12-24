@@ -139,11 +139,9 @@ static void memfd_child_init(struct childdata *child __attribute__((unused)))
 
 /*
  * Per-child (OBJ_LOCAL) memfd picker.  Every memfd tracked as an
- * object lives in the calling child's OBJ_LOCAL pool -- seeded by
- * memfd_child_init() and not exposed to the OBJ_GLOBAL lockless-reader
- * UAF window (single-writer / single-reader inside one child).  We
- * still run objpool_check() and cap the retry loop to match the shape
- * used by the other per-child pickers.
+ * object lives in the calling child's OBJ_LOCAL pool, seeded by
+ * memfd_child_init().  We still run objpool_check() and cap the retry
+ * loop to match the shape used by the other per-child pickers.
  */
 static int get_rand_memfd_fd(void)
 {

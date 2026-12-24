@@ -135,8 +135,6 @@ static int init_dmabuf_fds(void)
 	return made > 0;
 }
 
-/* Picks as get_rand_cgroup_fd() does, for the same lockless reader of
- * the global pool. */
 int get_rand_dmabuf_fd(void)
 {
 	if (objects_empty(OBJ_FD_DMABUF) == true)

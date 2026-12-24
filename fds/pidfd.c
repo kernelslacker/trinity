@@ -76,27 +76,11 @@ static int get_rand_pidfd(void)
 		return -1;
 
 	/*
-	 * Versioned slot pick + objpool_check() before the
-	 * obj->pidfdobj.fd deref.  A version-validated object-slot read
-	 * guards the lockless reader against a recycled object
-	 * (cf. get_rand_socketinfo in fds/sockets.c).  Same OBJ_GLOBAL
-	 * lockless-reader UAF window:
-	 * between the lockless slot pick and the consumer's read of the
-	 * pidfd handed to pidfd_send_signal/pidfd_open/etc via the
-	 * fd_provider .get callback, the parent can destroy the obj;
-	 * release_obj() zeroes the chunk and routes it through
-	 * deferred-free, so the stale slot pointer can read a zeroed or
-	 * recycled chunk.
-	 *
-	 * Adapted shape: pidfd already had a post-deref fcntl(F_GETFD)
-	 * sanity probe to catch already-closed pidfds, with a
-	 * notify_child_fd_closed() to drop the stale entry from this
-	 * child's snapshots.  Keep that probe inside the loop so a
-	 * fcntl(EBADF) drops the candidate and re-picks from the pool
-	 * instead of returning -1 to the caller after a single try — the
-	 * version-validate covers the recycled-obj race, fcntl covers the
-	 * closed-but-still-published-fd race, and both want the same retry
-	 * budget.
+	 * A post-deref fcntl(F_GETFD) probe catches a pidfd this child has
+	 * since closed, and notify_child_fd_closed() drops the stale entry
+	 * from its snapshots.  The probe stays inside the loop so an EBADF
+	 * drops the candidate and re-picks from the pool instead of
+	 * returning -1 after a single try.
 	 */
 	for (int i = 0; i < 1000; i++) {
 		struct object *obj;

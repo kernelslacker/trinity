@@ -161,15 +161,6 @@ int get_rand_writeable_pagecache_fd(void)
 	if (objects_empty(OBJ_FD_WRITEABLE_PAGECACHE) == true)
 		return -1;
 
-	/*
-	 * Versioned slot pick + objpool_check() before the
-	 * obj->fileobj.fd deref.  Same OBJ_GLOBAL lockless-reader UAF
-	 * window the canary / pagecache / sparse-files providers close:
-	 * between the slot pick and the consumer's read of the fd, the
-	 * parent can destroy the obj, release_obj() zeroes the chunk
-	 * and routes it through deferred-free, so a stale slot pointer
-	 * can read a zeroed or recycled chunk.
-	 */
 	for (int i = 0; i < 1000; i++) {
 		struct object *obj;
 		int fd;

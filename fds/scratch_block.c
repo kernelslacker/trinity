@@ -540,12 +540,10 @@ static int init_scratch_block(void)
 }
 
 /*
- * Random loop fd from the pool.  Matches the canary/dev_template
- * shape: bounded retry over a versioned slot pick to ride out an
- * objpool_check() failure (cold-recycle window for the OBJ_GLOBAL
- * lockless reader), and an explicit fd < 0 / EBADF guard so a
- * fuzz-induced close in a sibling child doesn't escape stale fd
- * numbers into a syscall arg.
+ * Random loop fd from the pool: a bounded retry over a slot
+ * objpool_check() turns away, and an explicit fd < 0 / EBADF guard so a
+ * fuzz-induced close in this child doesn't escape a stale fd number into
+ * a syscall arg.
  */
 static int get_rand_scratch_block_fd(void)
 {

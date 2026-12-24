@@ -354,13 +354,6 @@ static int get_rand_canary_fd(void)
 	if (objects_empty(OBJ_FD_CANARY) == true)
 		return -1;
 
-	/*
-	 * Versioned slot pick + objpool_check() before the
-	 * obj->fileobj.fd deref.  A version-validated object-slot read
-	 * guards the lockless reader against a recycled object
-	 * (cf. get_rand_socketinfo in fds/sockets.c).  Same OBJ_GLOBAL
-	 * lockless-reader UAF window.
-	 */
 	for (int i = 0; i < 1000; i++) {
 		struct object *obj;
 		int fd;
