@@ -448,21 +448,27 @@ void log_mm_syscall_post_gate_heap_slip(const char *syscall_name,
 					unsigned long detail);
 
 /*
- * Initial-mappings arena band.  setup_initial_mappings() in mm/maps-
- * initial.c lays the per-page-protection initial pool entries between
- * 0x40000000 and 0x44000000; the literal here matches that span and is
- * stable across kernels (the band is fixed by the trinity-side mmap
- * hints, not by the kernel's ASLR layout).  Used by is_in_arena_band()
- * below as the heuristic STALE classifier for the handle_syscall_ret()
- * liveness probe: a page-aligned pointer landing inside this range that
- * neither range_in_tracked_shared() nor addr_in_local_runtime_map()
- * accepts is structurally an arena slot whose mapping is gone.
+ * Initial-mappings arena band.  alloc_zero_map() in mm/maps-initial.c
+ * maps the initial pool with a NULL hint, so trinity lays none of it out
+ * here.  What fills this range on x86-64 is the kernel's MAP_32BIT
+ * window, which find_start_end() opens at 0x40000000, plus up to 32 MiB
+ * of randomisation, and fills upward: the initial pool's MAP_32BIT twins
+ * and the low and compat iovec pools land in it, and the band is its
+ * first 64 MiB.  Used by is_in_arena_band() below as the heuristic STALE
+ * classifier for the handle_syscall_ret() liveness probe: a page-aligned
+ * pointer landing inside this range that neither range_in_tracked_
+ * shared() nor addr_in_local_runtime_map() accepts is structurally a
+ * mapping of that window that is gone.
  *
- * A runtime CHILD_ANON mmap above ARENA_BAND_HI falls through to the
- * probe's UNKNOWN bucket -- a false negative, not a false positive,
- * acceptable for the telemetry-only first landing.  A stamped-from-init
- * variant is a follow-up worth doing before any rejection policy lands
- * on top of this counter.
+ * So the probe can call a gone twin or iovec pool STALE, but never a
+ * gone one of the other initial mappings, which the kernel places by its
+ * mmap base; on other architectures the band holds only coincidental
+ * values.  A runtime CHILD_ANON mmap above ARENA_BAND_HI falls through to
+ * the probe's UNKNOWN bucket -- a false negative, not a false positive,
+ * acceptable for the telemetry-only first landing.  Stamping the real
+ * extents of the initial mappings when they are made would cover the
+ * rest, and is worth doing before any rejection policy lands on top of
+ * this counter.
  */
 #define ARENA_BAND_LO	0x40000000UL
 #define ARENA_BAND_HI	0x44000000UL
