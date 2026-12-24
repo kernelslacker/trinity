@@ -38,6 +38,10 @@ enum seccomp_arm {
 	SECCOMP_ARM_ADDFD,
 };
 
+/* Looks at the listener, a millisecond apart, that a prologue out of
+ * budget takes to release its worker: within the join's grace. */
+#define SECCOMP_RELEASE_TRIES	20
+
 /* What the prologue worker itself observed, a bit a forced answer
  * only it can confirm. */
 #define SECCOMP_PROOF_CONTINUE	(1U << 0)
@@ -452,6 +456,24 @@ static void seccomp_prologue_thread(struct race_thread *t)
 	__atomic_store_n(&st->prologue_done, 1, __ATOMIC_RELEASE);
 }
 
+/*
+ * What a prologue out of budget does with its worker, which the serve loop
+ * has stopped answering: closing the listener answers the notification it
+ * is blocked in with ENOSYS, and every filtered call it makes after.  Left
+ * alone, the join waits out its grace on a worker no one will answer and
+ * the grandchild leaves by the timeout exit, which the op counts as a bad
+ * exit where running out of budget is no fault of the customer's.  The
+ * listener is taken out of the state first, so a second look finds none to
+ * close.
+ */
+static void seccomp_release_worker(struct seccomp_state *st)
+{
+	int listener = __atomic_exchange_n(&st->listener, -1, __ATOMIC_ACQ_REL);
+
+	if (listener >= 0)
+		close(listener);
+}
+
 static enum race_body_result seccomp_run(struct race_ctx *ctx)
 {
 	static const struct race_role roles[] = {
@@ -463,6 +485,7 @@ static enum race_body_result seccomp_run(struct race_ctx *ctx)
 	struct seccomp_state st;
 	struct race_thread worker;
 	struct sigaction sa;
+	unsigned int tries;
 	int err;
 
 	memset(&st, 0, sizeof(st));
@@ -489,15 +512,22 @@ static enum race_body_result seccomp_run(struct race_ctx *ctx)
 	/* Prologue: a filtered thread of its own, the six forced
 	 * answers.  Its filter dies with it, so the burst worker
 	 * installs another.  Past the hard deadline the serve loop
-	 * stops with the worker still blocked in a notification, and
-	 * the harness's bounded join ends the process rather than
-	 * this customer hanging in pthread_join. */
+	 * stops, and a worker still blocked in a notification is
+	 * released, again for a filter it installs after the first
+	 * look, so the join ends with the thread, not by the
+	 * harness's timeout exit. */
 	err = race_spawn(ctx, &worker, seccomp_prologue_thread, &st, 100);
 	if (err != 0)
 		return race_setup_failed(ctx, err);
 	while (!__atomic_load_n(&st.prologue_done, __ATOMIC_ACQUIRE) &&
 	       !race_past_hard_deadline(ctx))
 		seccomp_serve(ctx, &st, true);
+	for (tries = 0; tries < SECCOMP_RELEASE_TRIES &&
+			!__atomic_load_n(&st.prologue_done, __ATOMIC_ACQUIRE);
+	     tries++) {
+		seccomp_release_worker(&st);
+		race_sleep_ms(1);
+	}
 	race_join(&worker);
 	if (st.install_errno != 0)
 		return race_setup_failed(ctx, st.install_errno);
@@ -510,7 +540,7 @@ static enum race_body_result seccomp_run(struct race_ctx *ctx)
 	    race_counter_read(ctx, RC_SECCOMP_NOTIFS) < 6 ||
 	    race_counter_read(ctx, RC_SECCOMP_CONTINUES) < 3 ||
 	    race_counter_read(ctx, RC_SECCOMP_ADDFD) < 1)
-		return RACE_BODY_PROLOGUE_FAILED;
+		return race_prologue_failed(ctx, 0);
 	close(st.listener);
 	st.listener = -1;
 	st.install_errno = 0;

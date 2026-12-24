@@ -724,23 +724,45 @@ static void check_prologue_failed(void)
  * deadline through the prologues whose loops stop on it: the counters
  * they leave short are a host out of time, not a customer broken.  Where
  * it lands is the host's, so only the outcome is held, at every step.
+ * The seccomp customer's is held further: the hard deadline stops its
+ * supervisor with the worker blocked in a notification no one answers,
+ * and a join that waits that out ends the grandchild by the timeout
+ * exit, which the op counts as a bad exit as well.
  */
 static void check_spent_budget(void)
 {
-	static const struct race_customer_ops *const customers[] = {
-		&race_futex_ops, &race_lifecycle_ops,
+	static const struct {
+		const struct race_customer_ops *ops;
+		bool no_timeout;
+	} customers[] = {
+		{ &race_futex_ops, false },
+		{ &race_lifecycle_ops, false },
+		{ &race_seccomp_ops, true },
 	};
 	struct grandchild_result result;
-	unsigned int i, kill_ms;
+	unsigned int i, kill_ms, attempt;
 
 	for (i = 0; i < ARRAY_SIZE(customers); i++) {
 		for (kill_ms = 101; kill_ms <= 140; kill_ms++) {
-			if (run_body(customers[i], NULL, kill_ms, &result) !=
-			    GRANDCHILD_PROLOGUE_FAILED)
+			enum grandchild_outcome outcome;
+
+			/* A wedged join times out every time; a host that
+			 * stalled the grandchild past the kill does it once. */
+			for (attempt = 0; attempt < 3; attempt++) {
+				outcome = run_body(customers[i].ops, NULL,
+						   kill_ms, &result);
+				if (!customers[i].no_timeout ||
+				    outcome != GRANDCHILD_TIMED_OUT)
+					break;
+			}
+			if (outcome != GRANDCHILD_PROLOGUE_FAILED &&
+			    !(customers[i].no_timeout &&
+			      outcome == GRANDCHILD_TIMED_OUT))
 				continue;
 			fprintf(stderr, "grandchild: %s killed at %u ms: a "
-				"prologue out of budget is a bad exit\n",
-				customers[i]->name, kill_ms);
+				"prologue out of budget is a bad exit "
+				"(outcome %d)\n", customers[i].ops->name,
+				kill_ms, outcome);
 			BUG("grandchild: a prologue out of budget failed");
 		}
 	}
