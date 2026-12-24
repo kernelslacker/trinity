@@ -30,6 +30,7 @@
 #include <unistd.h>
 
 #include "arch.h"		/* NATIVE_AUDIT_ARCH */
+#include "child.h"
 #include "debug.h"
 #include "fake_parent.h"
 #include "grandchild.h"
@@ -991,6 +992,90 @@ static void check_prologues(void)
 	}
 }
 
+static void stamp_set(struct childdata *child, uint32_t seq, int32_t customer,
+		      uint32_t active, pid_t pid)
+{
+	child->race_grandchild.seq = seq;
+	child->race_grandchild.customer = customer;
+	child->race_grandchild.active = active;
+	child->race_grandchild.seed = 0xabc;
+	child->race_grandchild.op_nr = 7;
+	child->race_grandchild.pid = pid;
+}
+
+/*
+ * The stamp the parent's diagnostics read off a child that may be dead
+ * mid-restamp or scribbled: a valid one renders whole, truncates to what
+ * fits, and every shape the writer cannot have stored, an odd sequence, a
+ * customer no run can name, a pid the kernel does not issue, an active
+ * that is no bool, is no stamp at all, with the buffer left empty.
+ */
+static void check_race_stamp(void)
+{
+	static const char whole[] =
+		" race=mm seed=0xabc pid=1234 op_nr=7 active=1";
+	static const struct {
+		int32_t customer;
+		uint32_t active;
+		pid_t pid;
+	} refused[] = {
+		{ RACE_CUSTOMER_RANDOM, 1, 1234 }, { -1, 1, 1234 },
+		{ NR_RACE_CUSTOMERS, 1, 1234 }, { INT32_MAX, 1, 1234 },
+		{ RACE_CUSTOMER_MM, 1, 0 }, { RACE_CUSTOMER_MM, 1, 1 },
+		{ RACE_CUSTOMER_MM, 1, -1 }, { RACE_CUSTOMER_MM, 1, 4194305 },
+		{ RACE_CUSTOMER_MM, 2, 1234 },
+	};
+	static struct childdata child;
+	char buf[128], small[16];
+	unsigned int i;
+
+	stamp_set(&child, 2, RACE_CUSTOMER_MM, 1, 1234);
+	GC_CHECK(race_stamp_snprintf(buf, sizeof(buf), &child) ==
+		 (int)strlen(whole));
+	GC_CHECK(strcmp(buf, whole) == 0);
+
+	/* The extremes the writer can store are stamps. */
+	stamp_set(&child, 2, RACE_CUSTOMER_LIFECYCLE, 0, 2);
+	GC_CHECK(race_stamp_snprintf(buf, sizeof(buf), &child) > 0);
+	GC_CHECK(strstr(buf, "pid=2 ") != NULL && strstr(buf, "active=0"));
+	stamp_set(&child, 2, RACE_CUSTOMER_MM, 1, 4194304);
+	GC_CHECK(race_stamp_snprintf(buf, sizeof(buf), &child) > 0);
+
+	for (i = 0; i < ARRAY_SIZE(refused); i++) {
+		stamp_set(&child, 2, refused[i].customer, refused[i].active,
+			  refused[i].pid);
+		memset(buf, 'X', sizeof(buf));
+		GC_CHECK(race_stamp_snprintf(buf, sizeof(buf), &child) == 0);
+		GC_CHECK(buf[0] == '\0');
+	}
+
+	/* A restamp in progress: an odd sequence, however often it is read. */
+	stamp_set(&child, 3, RACE_CUSTOMER_MM, 1, 1234);
+	memset(buf, 'X', sizeof(buf));
+	GC_CHECK(race_stamp_snprintf(buf, sizeof(buf), &child) == 0);
+	GC_CHECK(buf[0] == '\0');
+
+	/* What does not fit is cut to the buffer, which stays terminated. */
+	stamp_set(&child, 2, RACE_CUSTOMER_MM, 1, 1234);
+	GC_CHECK(race_stamp_snprintf(small, sizeof(small), &child) ==
+		 (int)sizeof(small) - 1);
+	GC_CHECK(strlen(small) == sizeof(small) - 1);
+	GC_CHECK(strncmp(small, whole, sizeof(small) - 1) == 0);
+	GC_CHECK(race_stamp_snprintf(buf, strlen(whole) + 1, &child) ==
+		 (int)strlen(whole));
+	GC_CHECK(race_stamp_snprintf(buf, strlen(whole), &child) ==
+		 (int)strlen(whole) - 1);
+	GC_CHECK(strlen(buf) == strlen(whole) - 1);
+	memset(buf, 'X', sizeof(buf));
+	GC_CHECK(race_stamp_snprintf(buf, 1, &child) == 0);
+	GC_CHECK(buf[0] == '\0');
+
+	/* No place to write, or nothing to read. */
+	GC_CHECK(race_stamp_snprintf(NULL, sizeof(buf), &child) == 0);
+	GC_CHECK(race_stamp_snprintf(buf, 0, &child) == 0);
+	GC_CHECK(race_stamp_snprintf(buf, sizeof(buf), NULL) == 0);
+}
+
 void grandchild_self_check(void);
 void grandchild_self_check(void)
 {
@@ -1030,5 +1115,6 @@ void grandchild_self_check(void)
 	check_prologues();
 	check_prologue_failed();
 	check_spent_budget();
+	check_race_stamp();
 	fake_parent_reset();
 }
