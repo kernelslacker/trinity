@@ -73,10 +73,11 @@ bool race_fault_guard_install(const struct race_range *ranges,
 	sigemptyset(&fault_default.sa_mask);
 	memset(&sa, 0, sizeof(sa));
 	sa.sa_sigaction = fault_handler;
-	sa.sa_flags = SA_SIGINFO;
+	/* Nothing blocked in the handler, its own signal included: the
+	 * jump out of it restores no mask (race_touch() saves none), so
+	 * whatever it blocked would stay blocked past the touch. */
+	sa.sa_flags = SA_SIGINFO | SA_NODEFER;
 	sigemptyset(&sa.sa_mask);
-	sigaddset(&sa.sa_mask, SIGSEGV);
-	sigaddset(&sa.sa_mask, SIGBUS);
 	return sigaction(SIGSEGV, &sa, NULL) == 0 &&
 		sigaction(SIGBUS, &sa, NULL) == 0;
 }
@@ -94,7 +95,10 @@ void touch_byte(volatile unsigned char *addr, bool write)
 
 bool race_touch(volatile unsigned char *addr, bool write)
 {
-	if (sigsetjmp(fault_jump, 1) != 0) {
+	/* No saved mask: saving one is an rt_sigprocmask a touch, up to
+	 * 1536 a round in the mm customer, on the faults that race the
+	 * mmap_lock writer. */
+	if (sigsetjmp(fault_jump, 0) != 0) {
 		fault_armed = 0;
 		return true;
 	}

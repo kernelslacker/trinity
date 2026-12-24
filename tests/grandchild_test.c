@@ -10,10 +10,12 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/filter.h>
 #include <poll.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +29,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "arch.h"		/* NATIVE_AUDIT_ARCH */
 #include "debug.h"
 #include "fake_parent.h"
 #include "grandchild.h"
@@ -34,6 +37,9 @@
 #include "race-internal.h"
 #include "shm.h"
 #include "utils.h"
+
+#include "kernel/audit.h"
+#include "kernel/seccomp.h"
 
 void fake_track_region(unsigned long addr, unsigned long size);
 void fake_untrack_regions(void);
@@ -121,6 +127,88 @@ static enum race_body_result body_fd_gone(struct race_ctx *ctx)
 	return RACE_BODY_OK;
 }
 TEST_OPS(ops_fd, body_fd_gone);
+
+/* The guard's touches cost no rt_sigprocmask: one per touch is the
+ * hottest syscall of the mm customer's loop, 1536 a round.  The first
+ * fault runs with the mask still readable, and it must be as the touch
+ * found it; then rt_sigprocmask kills the grandchild, and the rest run
+ * under that. */
+#define GUARD_TOUCHES	64
+
+static enum race_body_result body_guarded_touches(struct race_ctx *ctx)
+{
+	struct sock_filter insns[] = {
+		BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+			 offsetof(struct seccomp_data, arch)),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, NATIVE_AUDIT_ARCH, 1, 0),
+		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+		BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+			 offsetof(struct seccomp_data, nr)),
+		BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_rt_sigprocmask, 0, 1),
+		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_THREAD),
+		BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+	};
+	struct sock_fprog prog = { .len = ARRAY_SIZE(insns), .filter = insns };
+	struct race_range range;
+	unsigned char *pages;
+	sigset_t mask;
+	unsigned int i;
+
+	ctx->report->ready = 1;
+	/* The first page faults, the second does not. */
+	pages = mmap(NULL, 2 * page_size, PROT_NONE,
+		     MAP_ANON | MAP_PRIVATE, -1, 0);
+	if (pages == MAP_FAILED ||
+	    mprotect(pages + page_size, page_size,
+		     PROT_READ | PROT_WRITE) != 0)
+		return RACE_BODY_PROLOGUE_FAILED;
+	range.lo = (uintptr_t)pages;
+	range.hi = range.lo + page_size;
+	if (!race_fault_guard_install(&range, 1))
+		return RACE_BODY_PROLOGUE_FAILED;
+
+	if (!race_touch(pages, true) ||
+	    sigprocmask(SIG_BLOCK, NULL, &mask) != 0 || !sigisemptyset(&mask))
+		return RACE_BODY_PROLOGUE_FAILED;
+	race_count(ctx, RC_MM_FAULTS, 1);
+
+	if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 ||
+	    prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog) != 0)
+		return race_setup_failed(ctx, errno);
+	for (i = 0; i < GUARD_TOUCHES; i++) {
+		if (!race_touch(pages + i, (i & 1) != 0))
+			return RACE_BODY_PROLOGUE_FAILED;
+		race_count(ctx, RC_MM_FAULTS, 1);
+		if (race_touch(pages + page_size + i, (i & 1) != 0))
+			return RACE_BODY_PROLOGUE_FAILED;
+	}
+	return RACE_BODY_OK;
+}
+TEST_OPS(ops_guarded, body_guarded_touches);
+
+static void check_fault_guard(void)
+{
+	struct grandchild_result result;
+	enum grandchild_outcome outcome;
+
+	outcome = run_body(&ops_guarded, NULL, 2000, &result);
+	if (outcome == GRANDCHILD_SETUP_FAILED) {
+		/* No filter to be had here: the first fault's mask check
+		 * ran before it was asked for. */
+		GC_CHECK(result.report.setup_stage == GC_STAGE_CUSTOMER);
+		GC_CHECK(result.report.setup_errno == EPERM ||
+			 result.report.setup_errno == EACCES ||
+			 result.report.setup_errno == EINVAL ||
+			 result.report.setup_errno == ENOSYS);
+		printf("(no seccomp filter, skipping the guarded touch syscall count) ");
+		return;
+	}
+	if (outcome != GRANDCHILD_CLEAN)
+		fprintf(stderr, "grandchild: guarded touches outcome %d signo %d "
+			"(SIGSYS is %d)\n", outcome, result.signo, SIGSYS);
+	GC_CHECK(outcome == GRANDCHILD_CLEAN);
+	GC_CHECK(result.report.counters[RC_MM_FAULTS] == GUARD_TOUCHES + 1);
+}
 
 static void check_containment(void)
 {
@@ -916,6 +1004,7 @@ void grandchild_self_check(void)
 	shm->race_unreapable_debit = 0;
 	grandchild_capture_affinity();
 	check_containment();
+	check_fault_guard();
 	check_kill_and_counters();
 	check_timer_slack();
 	check_group_cleanup();
