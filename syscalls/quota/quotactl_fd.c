@@ -75,7 +75,9 @@ static void sanitise_quotactl_fd(struct syscallrecord *rec)
 
 	subcmd = quota_fd_subcmds[rnd_modulo_u32(ARRAY_SIZE(quota_fd_subcmds))];
 	type = pick_quota_fd_type();
-	rec->a2 = QCMD(subcmd, type);
+	/* Unsigned, as in quotactl.c: the Q_* sub-commands overflow an int
+	 * when QCMD() shifts them. */
+	rec->a2 = QCMD((unsigned int) subcmd, type);
 
 	rec->a3 = pick_quota_fd_id(type);
 

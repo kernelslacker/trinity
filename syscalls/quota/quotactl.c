@@ -105,7 +105,9 @@ static void sanitise_quotactl(struct syscallrecord *rec)
 
 	subcmd = quota_subcmds[rnd_modulo_u32(ARRAY_SIZE(quota_subcmds))];
 	type = pick_quota_type();
-	rec->a1 = QCMD(subcmd, type);
+	/* The Q_* sub-commands are 0x8000nn, which does not survive a left
+	 * shift by eight in an int; QCMD() shifts what it is given. */
+	rec->a1 = QCMD((unsigned int) subcmd, type);
 
 	/* arg2: block device path */
 	special = (char *) get_writable_struct(32);
