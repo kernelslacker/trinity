@@ -15,3 +15,15 @@
   for a whole subtree (cgroup.kill/freeze/type/pressure, memory.oom.group,
   memory.reclaim, the controllers' limits, protections and weights) are
   denied by full name wherever the walk finds them.
+- `inode-spewer` — creates and destroys inodes fast, in
+  `trinity-inodes-<pid>/` under `trinity_tmpdir_abs()` (not the system
+  `/tmp` tmpfs, which would eat host memory and persist across runs), to
+  stress inode and dentry allocation, directory hash growth, extent
+  allocation and the unlink path, orphan inodes included.  Everything
+  below the directory is made and unlinked relative to a held fd, which is
+  used only while it still names the directory it opened.
+- `xattr-thrash` — set/get/remove/list churn against the inodes of the
+  `trinity-testfile` pool through private fds, so concurrent children
+  contend on the same per-inode xattr lists and the xattr slab sees the
+  pressure the random syscall path (mostly -ENOTSUP name/path draws) never
+  applies.

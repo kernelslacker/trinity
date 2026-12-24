@@ -2,10 +2,18 @@
 
 ## Files
 
-| File | Lines | Role |
-|---|---|---|
-| bpf.c | 500 | Classic BPF (`struct sock_filter`) generator for socket filters (`SO_ATTACH_FILTER`) and seccomp; builds instruction sequences, invokes the disassembler at high verbosity. |
-| disasm.c | 448 | Classic BPF disassembler (`bpf_disasm_all`), used only for debug logging of what `bpf.c` generated. |
+| File | Role |
+|---|---|
+| bpf.c | Classic BPF (`struct sock_filter`) generator for socket filters (`SO_ATTACH_FILTER`) and seccomp; builds instruction sequences, invokes the disassembler at high verbosity. |
+| disasm.c | Classic BPF disassembler (`bpf_disasm_all`), used only for debug logging of what `bpf.c` generated. |
+| ebpf.c | The eBPF program generator's entry point: picks one of three tiers and fills the caller's instruction buffer. |
+| ebpf-tier1.c | Tier 1 (valid): programs the verifier should accept, and the helper-call and map-value-deref emitters tier 2 reuses. |
+| ebpf-tier2.c | Tier 2 (boundary): structurally valid programs that push verifier limits, one random sub-strategy per program. |
+| ebpf-tier3.c | Tier 3 (chaos): random corruption with no attempt at validity. |
+| ebpf-helpers.c | Helper descriptor tables and the picker, shared by tiers 1 and 2. |
+| ebpf-regs.c | Register liveness helpers and the stack-offset picker, shared by tiers 1 and 2. |
+| ebpf-map-fd.c | Map-fd substitution and the `LD_MAP_FD` prologue emitter. |
+| xdp-umem-track.c | Table of the UMEM mappings XDP sockets own, by fd: `net/proto/xdp.c` records one at setup and `xdp_umem_release()` unmaps it when the fd goes (`USE_XDP`). |
 
 ## Key invariants
 - **Two generators, no shared code.** Classic BPF (bpf.c, cBPF) targets socket filters/seccomp; eBPF (the `ebpf*.c` cluster) targets `BPF_PROG_LOAD` and is tiered to separately stress the verifier's acceptance and rejection paths. Each side has its own private header: `internal.h` is included only by `bpf.c` and `disasm.c`, `ebpf-internal.h` only by the eBPF cluster and `tests/bpf_gen_test.c`.

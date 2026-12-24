@@ -6,7 +6,16 @@ The layer that decides whether what just happened is a *finding* (a real kernel 
 
 | File | Role |
 |---|---|
+| breadcrumb_ring.c | Per-child ring of `post_handler_corrupt_ptr` fires: the scribbled pointer, the arg slot and a site tag the headline counters leave out. The child writes it, the parent reads it at dump time. |
+| kmsg-monitor.c | `/dev/kmsg` scraper in a forked helper: captures the kernel's own KASAN/KMSAN/KCSAN/UBSAN, lockdep, RCU-stall and hung-task dumps before the taint bit flips and the printk ring rolls them out. Detects and logs only. |
 | post-mortem.c | Crash post-mortem dump assembly — gathers the syscall record, rings, and context into the crash report. |
+| pre_crash_ring.c | Per-child ring of the syscalls before an assertion failure, written after every syscall return and drained by `__BUG()`. |
+| signals-async-safe.c | Async-signal-safe dump helpers for the fault handlers: siginfo, signal-delivery state, raw-PC backtrace, ucontext IP/SP. |
+| signals-fault-handler.c | The child and main fault handlers, and the sigsetjmp recovery site they siglongjmp to. |
+| signals-policy.c | Signal install and mask policy: the SIGALRM/SIGXCPU watchdog handlers, the parent's SIGINT/SIGTERM stop handler, `mask_signals_child()` and `setup_main_signals()`. |
+| signals-precrash.c | Pre-crash stderr capture and bug-log setup: the glibc `__abort_msg` capture, the per-child stderr memfd and `open_buglog_and_drain_stderr()`. |
+| signals-safelist.c | The signals a child survives (`child_safe_signals[]`) and the crash-probe bucket the delivery sanitisers draw from (`child_fatal_signals[]`), both derived from `mask_signals_child()`. |
+| sysrq-lockup.c | Opt-in (`--sysrq-on-lockup`) wedge diagnostic: when much of the fleet wedges at once it fires SysRq `w` and `l` and drains the kernel's blocked-task and all-CPU backtrace dump from `/dev/kmsg`. |
 | taint.c | Kernel taint-bit checking — the first signal the kernel went sideways. |
 
 ## Key invariants
