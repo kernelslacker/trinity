@@ -167,7 +167,8 @@ static void offsets_drawn(int empty, int devnull)
 
 /* COLLAPSE_RANGE refuses a range that reaches i_size (ext4, xfs): most
  * collapses of the file end, block-aligned, inside it, and none drawn to
- * fit it, no longer than the file, runs to its end. */
+ * fit it, starting inside the file and no longer than it, runs to its
+ * end. */
 static void collapses_stop_short(void)
 {
 	unsigned int i, short_of_end = 0, to_end = 0, all = 0;
@@ -182,7 +183,8 @@ static void collapses_stop_short(void)
 			continue;
 		short_of_end += len > 0 && len % 4096 == 0 && off >= 0 &&
 				off + len < FILE_BYTES;
-		to_end += len <= FILE_BYTES && off + len >= FILE_BYTES;
+		to_end += off < FILE_BYTES && len <= FILE_BYTES &&
+			  off + len >= FILE_BYTES;
 		all++;
 	}
 	if (all < 50 || short_of_end * 5 < all * 2 || to_end != 0) {
