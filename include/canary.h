@@ -74,7 +74,7 @@ static inline uint8_t canary_expected_byte(unsigned int file_idx,
 }
 
 struct canary_file_info {
-	const char *path;	/* shared-string absolute path, NUL terminated */
+	const char *path;	/* absolute path, NUL terminated */
 	size_t      size;	/* exact byte count written at init */
 	unsigned int idx;	/* index handed to canary_expected_byte() */
 };
@@ -82,7 +82,7 @@ struct canary_file_info {
 /*
  * Lookup the per-file metadata for a canary slot.  Returns NULL for
  * out-of-range indices or before init_canary_fds() has populated the
- * pool.  The returned pointer is into shared memory and is valid for
+ * pool.  The returned pointer is into the pool's own table and is valid for
  * the lifetime of the run.
  */
 const struct canary_file_info *canary_file_get(unsigned int idx);

@@ -554,7 +554,7 @@ bool pagecache_canary_check(struct childdata *child)
 	 * Relative to the pool's directory, held open since init, so neither
 	 * a chdir() nor a chroot() this child fuzzed earlier, nor an ancestor
 	 * directory a nobody child cannot search, keeps it from its file.
-	 * The name comes from the index, not from the shared path string.
+	 * The name comes from the index, not from the path string.
 	 */
 	dirfd = canary_dir_fd();
 	snprintf(name, sizeof(name), "%u", idx);

@@ -47,17 +47,20 @@ static const size_t canary_sizes[NR_CANARY_FILES] = {
 };
 
 /*
- * Per-slot metadata, populated at init time and read by both the
- * fd_provider .get callback and the verifier childop.  Lives in
- * shared memory so children see the parent's init result without
- * a fork-time copy.
+ * Per-slot metadata, filled in by the parent at init and only read after
+ * that, by the fd_provider .get callback and the verifier childop.  Private
+ * memory: fork's copy-on-write hands every child the init result, and keeps
+ * a sibling's stray kernel write out of what this child's verifier reads,
+ * where a size feeds the mmap length, the read loops and the pread bitmap.
+ * Each entry's path points into canary_paths[].
  */
 struct canary_pool {
 	struct canary_file_info entries[NR_CANARY_FILES];
 	unsigned int count;
 };
 
-static struct canary_pool *canary_pool;
+static struct canary_pool pool;
+static char canary_paths[NR_CANARY_FILES][CANARY_PATH_CAP];
 
 /*
  * The pool's directory, held open from init: the verifier reopens a pool
@@ -73,14 +76,10 @@ static int canary_dir = -1;
 static void canary_destructor(struct object *obj)
 {
 	/*
-	 * Do NOT free obj->fileobj.filename here.  The string is owned
-	 * by the canary pool: canary_create_one() stashes the same
-	 * alloc_shared_strdup() pointer in canary_pool->entries[idx].path
-	 * once at init, and the pool retains it for the process lifetime
-	 * (the pool is bounded and allocate-once — no per-op free path
-	 * touches entries[].path anywhere).  Freeing it on object teardown
-	 * leaves a dangling pool entry that pagecache_canary_check()
-	 * subsequently reopens, which is a cross-process use-after-free.
+	 * Do NOT free obj->fileobj.filename here: it is a slot of the
+	 * canary pool's path table, which canary_create_one() filled once at
+	 * init and the pool keeps for the process lifetime, not an
+	 * allocation.
 	 */
 	close(obj->fileobj.fd);
 }
@@ -138,16 +137,15 @@ static bool canary_fill_file(int fd, unsigned int file_idx, size_t size)
  */
 static bool canary_create_one(const char *dir, unsigned int idx)
 {
-	char path[CANARY_PATH_CAP];
+	char *path = canary_paths[idx];
 	char name[16];
 	struct object *obj;
-	char *shared_path;
 	int wfd, rfd;
 
-	if ((size_t)snprintf(path, sizeof(path), "%s/%u", dir, idx) >=
-	    sizeof(path)) {
+	if ((size_t)snprintf(path, CANARY_PATH_CAP, "%s/%u", dir, idx) >=
+	    CANARY_PATH_CAP) {
 		outputerr("canary: %s/%u is longer than %zu bytes\n",
-			  dir, idx, sizeof(path) - 1);
+			  dir, idx, CANARY_PATH_CAP - 1);
 		return false;
 	}
 	snprintf(name, sizeof(name), "%u", idx);
@@ -179,20 +177,13 @@ static bool canary_create_one(const char *dir, unsigned int idx)
 		return false;
 	}
 
-	shared_path = alloc_shared_strdup(path);
-	if (shared_path == NULL) {
-		close(rfd);
-		return false;
-	}
-
 	obj = alloc_object();
 	if (obj == NULL) {
-		free_shared_str(shared_path);
 		close(rfd);
 		return false;
 	}
 
-	obj->fileobj.filename = shared_path;
+	obj->fileobj.filename = path;
 	obj->fileobj.flags = O_RDONLY;
 	obj->fileobj.fd = rfd;
 	obj->fileobj.fopened = false;
@@ -203,10 +194,10 @@ static bool canary_create_one(const char *dir, unsigned int idx)
 
 	add_object(obj, OBJ_GLOBAL, OBJ_FD_CANARY);
 
-	canary_pool->entries[idx].path = shared_path;
-	canary_pool->entries[idx].size = canary_sizes[idx];
-	canary_pool->entries[idx].idx = idx;
-	canary_pool->count++;
+	pool.entries[idx].path = path;
+	pool.entries[idx].size = canary_sizes[idx];
+	pool.entries[idx].idx = idx;
+	pool.count++;
 	return true;
 }
 
@@ -242,27 +233,7 @@ static int init_canary_fds(void)
 	head->destroy = &canary_destructor;
 	head->dump = &canary_dump;
 
-	/*
-	 * Route through alloc_shared_pool so the default --guard-shared
-	 * scope (pools) wraps this long-lived metadata region in
-	 * PROT_NONE guard pages.  A stray writer that over- or under-
-	 * runs the region then faults at the write PC instead of
-	 * silently corrupting entries[].path -- the shared-string
-	 * strdup pointer that pagecache_canary_check() dereferences on
-	 * every verify pass to reopen the file.  A scribble that swaps
-	 * .path for another plausible address reopens the wrong file
-	 * (the verifier then compares its read against the wrong
-	 * canary_sizes[] expectation); a scribble that lands NULL fails
-	 * the open and silently drops the slot from verify coverage.
-	 * Pool-routing closes both modes under the default scope
-	 * without forcing operators up to =all.
-	 */
-	canary_pool = alloc_shared_pool(sizeof(*canary_pool));
-	if (canary_pool == NULL) {
-		outputerr("canary: alloc_shared_pool(canary_pool) failed\n");
-		return false;
-	}
-	memset(canary_pool, 0, sizeof(*canary_pool));
+	memset(&pool, 0, sizeof(pool));
 
 	if (mkdir(dir, 0755) != 0 && errno != EEXIST) {
 		outputerr("canary: mkdir %s failed: %s\n",
@@ -297,7 +268,7 @@ static int init_canary_fds(void)
 		}
 	}
 
-	if (canary_pool->count == 0) {
+	if (pool.count == 0) {
 		outputerr("canary: pool init produced 0 files\n");
 		goto fail;
 	}
@@ -305,7 +276,7 @@ static int init_canary_fds(void)
 	canary_dir = fd_relocate_high(canary_dir);
 
 	output(1, "canary: initialised %u/%u files in %s\n",
-		canary_pool->count, NR_CANARY_FILES, dir);
+		pool.count, NR_CANARY_FILES, dir);
 	return true;
 
 fail:
@@ -318,14 +289,13 @@ fail:
 const struct canary_file_info *canary_file_get(unsigned int idx)
 {
 	/*
-	 * count lives in shared memory: a stomped value > NR_CANARY_FILES
-	 * would let an in-range-of-count idx still index past entries[].
-	 * Bound at the array cap too so the deref is provably in-array.
+	 * A stomped count > NR_CANARY_FILES would let an in-range-of-count
+	 * idx still index past entries[].  Bound at the array cap too so the
+	 * deref is provably in-array.
 	 */
-	if (canary_pool == NULL || idx >= NR_CANARY_FILES ||
-	    idx >= canary_pool->count)
+	if (idx >= NR_CANARY_FILES || idx >= pool.count)
 		return NULL;
-	return &canary_pool->entries[idx];
+	return &pool.entries[idx];
 }
 
 int canary_dir_fd(void)
@@ -335,18 +305,12 @@ int canary_dir_fd(void)
 
 unsigned int canary_pool_size(void)
 {
-	unsigned int count;
-
 	/*
-	 * count lives in shared memory; clamp to the array cap so a caller
-	 * that picks an index from this size (pagecache_canary_check) can't
-	 * be driven past entries[] by a stomped count -- matches the cap in
-	 * canary_file_get() above.
+	 * Clamp to the array cap so a caller that picks an index from this
+	 * size (pagecache_canary_check) can't be driven past entries[] by a
+	 * stomped count -- matches the cap in canary_file_get() above.
 	 */
-	if (canary_pool == NULL)
-		return 0;
-	count = canary_pool->count;
-	return count < NR_CANARY_FILES ? count : NR_CANARY_FILES;
+	return pool.count < NR_CANARY_FILES ? pool.count : NR_CANARY_FILES;
 }
 
 static int get_rand_canary_fd(void)
