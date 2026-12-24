@@ -325,6 +325,8 @@ tarball:
 install: trinity
 	install -d -m 755 $(DESTDIR)$(PREFIX)/bin
 	install trinity $(DESTDIR)$(PREFIX)/bin
+	install -d -m 755 $(DESTDIR)$(PREFIX)/share/man/man1
+	install -m 644 trinity.1 $(DESTDIR)$(PREFIX)/share/man/man1
 
 tags:	$(SRCS)
 	@ctags -R --exclude=tmp --languages=C,Python,Sh
