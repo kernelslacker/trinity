@@ -254,7 +254,8 @@ bool page_span_inside(const struct page_span *pages, unsigned long base,
  * tracked_size is the length the VMA was made with, and size its walkable
  * part, which a file clamp lowers below it.  The larger of the two is
  * taken so that an entry whose tracked_size was never set falls back to
- * size, as map_destructor() does.
+ * size, as map_destructor() does, and a hugetlb entry's VMA runs on from
+ * there to a huge page boundary (map_vma_len()).
  *
  * The mapping comes from the call's own snapshot; with none, only a range
  * the kernel acts on nothing of passes.  A pass moves the snapshot's addr
@@ -280,8 +281,9 @@ bool map_range_vet(const struct syscallrecord *rec, struct map_range *range)
 		map = range->map;
 		if (is_corrupt_ptr_shape(map) ||
 		    !page_span_inside(&pages, (unsigned long) map->ptr,
-				      map->tracked_size > map->size ?
-				      map->tracked_size : map->size))
+				      map_vma_len(map->tracked_size > map->size ?
+						  map->tracked_size : map->size,
+						  map->huge_size)))
 			return false;
 	}
 

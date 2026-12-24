@@ -2117,6 +2117,61 @@ static void munmap_retires_hugetlb_vma(struct syscallentry *entry)
 	memset(&pool_obj.map, 0, sizeof(pool_obj.map));
 }
 
+/* A hugetlb mapping's VMA runs on to the next huge page boundary
+ * (ksys_mmap_pgoff()), and a munmap that would split it short of one is
+ * refused (hugetlb_vm_op_split()): the whole-mapping unmap of an entry made
+ * two huge pages and a half long reaches that boundary, and the final-slot
+ * rule admits a range up to it and no further.  An ordinary mapping of the
+ * same length ends at its own page boundary.  The draw that builds a
+ * whole-mapping unmap is found first and replayed for each entry. */
+static void munmap_whole_hugetlb_vma(struct syscallentry *entry)
+{
+	const unsigned long huge = MB(2), len = 2 * huge + huge / 2;
+	struct syscallrecord *mrec;
+	uint64_t state = 0;
+	unsigned int i;
+
+	for (i = 0; i < 10000; i++) {
+		mrec = mm_call(entry);
+		state = rnd_state;
+		entry->sanitise(mrec);
+		mrec->retval = (unsigned long) -1L;
+		entry->post(mrec);
+		if (mrec->a1 == POOL_MAP && mrec->a2 == POOL_PAGES * page_size)
+			break;
+	}
+	if (i == 10000)
+		BUG("munmap: the sanitiser never built a whole-mapping unmap");
+
+	mrec = mm_call(entry);
+	pool_obj.map.size = pool_obj.map.tracked_size = len;
+	pool_obj.map.huge_size = huge;
+	rnd_state = state;
+	entry->sanitise(mrec);
+	if (mrec->a1 != POOL_MAP || mrec->a2 != 3 * huge)
+		BUG("munmap: a whole unmap of a hugetlb entry stops short of its VMA's end");
+	if (validate_arg_coupling(mrec, mrec->entry) != 0)
+		BUG("munmap: a whole unmap of a hugetlb entry was refused");
+	mrec->a2 = 3 * huge + page_size;
+	if (validate_arg_coupling(mrec, mrec->entry) != -1)
+		BUG("munmap: a range past a hugetlb VMA's end was kept");
+	mrec->retval = (unsigned long) -1L;
+	entry->post(mrec);
+
+	mrec = mm_call(entry);
+	pool_obj.map.size = pool_obj.map.tracked_size = len;
+	pool_obj.map.huge_size = 0;
+	rnd_state = state;
+	entry->sanitise(mrec);
+	if (mrec->a1 != POOL_MAP || mrec->a2 != len)
+		BUG("munmap: a whole unmap of an ordinary mapping is not its length");
+	mrec->a2 = 3 * huge;
+	if (validate_arg_coupling(mrec, mrec->entry) != -1)
+		BUG("munmap: a range past an ordinary mapping's end was kept");
+	mrec->retval = (unsigned long) -1L;
+	entry->post(mrec);
+}
+
 /* munmap's final range stays inside the mapping its sanitiser picked. */
 static void munmap_range_held_to_mapping(void)
 {
@@ -2136,6 +2191,7 @@ static void munmap_range_held_to_mapping(void)
 	munmap_post_acts_on_final_range(&munmap_entry);
 	munmap_retires_what_it_holed(&munmap_entry);
 	munmap_retires_hugetlb_vma(&munmap_entry);
+	munmap_whole_hugetlb_vma(&munmap_entry);
 	retire_tags_what_may_hold_anything();
 	munmap_needs_its_snapshot(&munmap_entry);
 	munmap_compat_slots_truncated(&munmap_entry);

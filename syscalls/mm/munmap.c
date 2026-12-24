@@ -101,9 +101,15 @@ static void sanitise_munmap(struct syscallrecord *rec)
 		 * below also gets the real span so a tail that grazes
 		 * trinity bookkeeping gets caught.  Falls back to
 		 * map->size for legacy entries (alloc_zero_map ANON,
-		 * post_mmap CHILD_ANON) where the two are equal anyway. */
+		 * post_mmap CHILD_ANON) where the two are equal anyway.
+		 * A hugetlb VMA runs on past that to a huge page boundary,
+		 * and the kernel refuses a munmap that would split it short
+		 * of one (hugetlb_vm_op_split()), so the length runs to
+		 * where map_vma_len() says the VMA ends. */
 		rec->a1 = (unsigned long) map->ptr;
-		rec->a2 = map->tracked_size ? map->tracked_size : map->size;
+		rec->a2 = map_vma_len(map->tracked_size ? map->tracked_size
+						       : map->size,
+				      map->huge_size);
 	} else if (RAND_BOOL()) {
 		/* unmap a range of the mapping. */
 		unsigned long nr_pages;
