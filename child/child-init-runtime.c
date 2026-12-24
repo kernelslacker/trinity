@@ -263,24 +263,6 @@ static void init_child_ab_stamps(struct childdata *child)
 					   1U, __ATOMIC_RELAXED);
 	}
 
-	/* A/B-comparison stamp for the SHADOW structure-aware arm picker in
-	 * mutate_arg (weighted_pick_case_shadow_structured()).  Independent
-	 * of redqueen_enabled / boring_filter_arm_b / cmp_hint_inject_arm_b /
-	 * frontier_blend_arm_b / prop_ring_argop_arm_b so the six A/B axes can cross without confounding each other's
-	 * cohort comparisons.  Stamped unconditionally (mutate_arg runs on
-	 * every replayed call regardless of KCOV mode -- gating the stamp on
-	 * the mode would shrink the sample without any matching reduction in
-	 * the signal we're measuring). */
-	child->mut_structured_arm_b = ONE_IN(2);
-	if (minicorpus_shm != NULL) {
-		if (child->mut_structured_arm_b)
-			__atomic_fetch_add(&minicorpus_shm->mut_structured_arm_b_children,
-					   1U, __ATOMIC_RELAXED);
-		else
-			__atomic_fetch_add(&minicorpus_shm->mut_structured_arm_a_children,
-					   1U, __ATOMIC_RELAXED);
-	}
-
 	/* A/B-comparison stamp for the typed prop_ring consumer rows at
 	 * the gen_arg_* callsites.  Independent of all preceding A/B
 	 * stamps so the axes can cross without confounding each other's

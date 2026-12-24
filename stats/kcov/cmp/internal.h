@@ -100,12 +100,10 @@ void kcov_cmp_render_per_arg_ownership_sidecar(unsigned long cur_blanket_address
 					       unsigned long cur_arg_meta_argtype_stale,
 					       unsigned long cur_arg_meta_scrub_would_destroy_in,
 					       unsigned long cur_arg_meta_scrub_would_preserve_out);
-void kcov_cmp_render_structure_aware_picker_cohort(long elapsed,
+void kcov_cmp_render_structure_aware_picker_shadow(long elapsed,
 						   unsigned long delta_mut_structured_shadow_divergences,
 						   unsigned long cur_mut_structured_shadow_divergences,
-						   unsigned long cur_mut_structured_shadow_samples,
-						   unsigned int cur_mut_structured_arm_a_children,
-						   unsigned int cur_mut_structured_arm_b_children);
+						   unsigned long cur_mut_structured_shadow_samples);
 
 void kcov_cmp_render_modes_block(void);
 void kcov_cmp_render_diag_errnos_block(void);

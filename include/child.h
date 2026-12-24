@@ -802,26 +802,6 @@ struct childdata {
 	 * callsite bumps, not this flag directly. */
 	bool prop_ring_argop_arm_b;
 
-	/* A/B-comparison stamp for the SHADOW structure-aware arm picker in
-	 * mutate_arg (weighted_pick_case_shadow_structured()).  Arm A (false)
-	 * does not call the shadow picker.  Arm B (true) calls it on
-	 * structured-eligible slots after the live op is already in hand,
-	 * reading the live pick's draw back rather than making its own, and
-	 * bumps mut_structured_shadow_samples /
-	 * mut_structured_shadow_divergences for the cohort; neither arm's
-	 * RNG stream differs from a build without the shadow.  Stamped once
-	 * in init_child_runtime_
-	 * config() at ONE_IN(2), independent of cmp_hint_inject_arm_b /
-	 * redqueen_enabled / boring_filter_arm_b / frontier_blend_arm_b /
-	 * prop_ring_argop_arm_b so the six A/B axes can cross without
-	 * confounding each other's cohort comparisons, and cleared in
-	 * clean_childdata so a fresh slot occupant restamps.  Owner-only writes
-	 * from inside the child; the parent's stats consumer reads the
-	 * minicorpus_shm-resident mut_structured_arm_* counters bumped at fork
-	 * + the mut_structured_shadow_* counters bumped at the callsite, not
-	 * this flag directly. */
-	bool mut_structured_arm_b;
-
 	/* A/B-comparison stamp for the typed prop_ring consumer rows at the
 	 * gen_arg_* sites in generate-args.c.  Arm A (false) skips the
 	 * typed pull entirely, leaving the existing kind-agnostic

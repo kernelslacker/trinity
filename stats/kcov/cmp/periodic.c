@@ -199,7 +199,6 @@ struct cmp_levels {
 	unsigned int  prop_ring_argop_arm_a_children, prop_ring_argop_arm_b_children;
 	unsigned int  frontier_blend_arm_a_children, frontier_blend_arm_b_children;
 	unsigned int  remote_adaptive_arm_a_children, remote_adaptive_arm_b_children;
-	unsigned int  mut_structured_arm_a_children, mut_structured_arm_b_children;
 	unsigned long remote_adaptive_would_demote, remote_adaptive_would_promote;
 	unsigned long remote_adaptive_would_force, remote_adaptive_would_gate_promote;
 	unsigned long remote_adaptive_agree;
@@ -300,7 +299,6 @@ static void cmp_count_live_arms(struct cmp_levels *lvl)
 	lvl->prop_ring_argop_arm_a_children = lvl->prop_ring_argop_arm_b_children = 0;
 	lvl->frontier_blend_arm_a_children = lvl->frontier_blend_arm_b_children = 0;
 	lvl->remote_adaptive_arm_a_children = lvl->remote_adaptive_arm_b_children = 0;
-	lvl->mut_structured_arm_a_children = lvl->mut_structured_arm_b_children = 0;
 
 	for_each_child(i) {
 		struct childdata *child;
@@ -327,10 +325,6 @@ static void cmp_count_live_arms(struct cmp_levels *lvl)
 			lvl->remote_adaptive_arm_b_children++;
 		else
 			lvl->remote_adaptive_arm_a_children++;
-		if (child->mut_structured_arm_b)
-			lvl->mut_structured_arm_b_children++;
-		else
-			lvl->mut_structured_arm_a_children++;
 	}
 }
 
@@ -560,12 +554,10 @@ static void kcov_cmp_render_window_deltas(long elapsed,
 						  lvl.arg_meta_argtype_stale,
 						  lvl.arg_meta_scrub_would_destroy_in,
 						  lvl.arg_meta_scrub_would_preserve_out);
-	kcov_cmp_render_structure_aware_picker_cohort(elapsed,
+	kcov_cmp_render_structure_aware_picker_shadow(elapsed,
 						      delta.mut_structured_shadow_divergences,
 						      cur.mut_structured_shadow_divergences,
-						      lvl.mut_structured_shadow_samples,
-						      lvl.mut_structured_arm_a_children,
-						      lvl.mut_structured_arm_b_children);
+						      lvl.mut_structured_shadow_samples);
 }
 
 /*

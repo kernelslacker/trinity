@@ -400,7 +400,6 @@ void clean_childdata(struct childdata *child)
 	child->blob_ab_mode_last = BLOB_AB_MODE_NONE;
 	child->cmp_hint_inject_arm_b = false;
 	child->prop_ring_argop_arm_b = false;
-	child->mut_structured_arm_b = false;
 	child->prop_ring_typed_arm_b = false;
 	/* generate_syscall_args() also resets the cmp-hint feedback stash
 	 * at every call; clearing it here keeps the first call after fork

@@ -288,7 +288,6 @@ static void fake_live_children(void)
 		c->prop_ring_argop_arm_b = !live || i == 0;
 		c->frontier_blend_arm_b = !live || i < 5;
 		c->remote_adaptive_arm_b = !live || i < 2;
-		c->mut_structured_arm_b = !live || i < 3;
 	}
 	children = live_children;
 	pids = live_pids;

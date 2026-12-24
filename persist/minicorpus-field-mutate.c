@@ -5,7 +5,6 @@
  * wrapper that composes 1..STACK_MAX mutations per invocation.
  */
 
-#include "child.h"
 #include "fd.h"
 #include "minicorpus.h"
 #include "random.h"
@@ -435,26 +434,16 @@ static unsigned long mutate_arg(unsigned long val, enum argtype atype,
 	 * mutation()/the case switch all consume.  See struct
 	 * minicorpus_shared mut_structured_shadow_* for the why; promoting
 	 * structured arms to the live picker will consume this
-	 * measurement.  Only Arm B children (the per-child
-	 * mut_structured_arm_b stamp) sample it. */
-	{
-		struct childdata *child = this_child();
+	 * measurement. */
+	if (minicorpus_shm != NULL && slot_is_structured(atype, params)) {
+		unsigned int shadow_op =
+			weighted_pick_case_shadow_structured(atype, &pick);
 
-		if (child != NULL && child->mut_structured_arm_b &&
-		    minicorpus_shm != NULL &&
-		    slot_is_structured(atype, params)) {
-			unsigned int shadow_op =
-				weighted_pick_case_shadow_structured(atype,
-								     &pick);
-
-			__atomic_fetch_add(
-				&minicorpus_shm->mut_structured_shadow_samples,
-				1UL, __ATOMIC_RELAXED);
-			if (shadow_op != op)
-				__atomic_fetch_add(
-					&minicorpus_shm->mut_structured_shadow_divergences,
-					1UL, __ATOMIC_RELAXED);
-		}
+		__atomic_fetch_add(&minicorpus_shm->mut_structured_shadow_samples,
+				   1UL, __ATOMIC_RELAXED);
+		if (shadow_op != op)
+			__atomic_fetch_add(&minicorpus_shm->mut_structured_shadow_divergences,
+					   1UL, __ATOMIC_RELAXED);
 	}
 
 	mut_attrib[op]++;
