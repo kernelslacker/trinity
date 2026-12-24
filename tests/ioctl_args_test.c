@@ -377,6 +377,65 @@ static void drm_gamma_and_blob_getters_give_room(void)
 	if (blob < ROUNDS * 40 / 100 || blob > ROUNDS * 60 / 100)
 		BUG("ioctl args: MODE_GETPROPBLOB does not ask for the blob in half its calls");
 }
+
+/*
+ * drm_ioctl() answers -EINVAL to the DRI1 ioctls, which drm_ioctls[] has had
+ * no entry for since Linux 6.8: a core table that lists none of the maps,
+ * contexts, buffers, locks, AGP and scatter-gather requests or
+ * DRM_IOCTL_MODESET_CTL, the ones a driver without user-space mode setting
+ * never had a handler for either.
+ */
+static void drm_lists_no_ioctl_the_core_table_dropped(void)
+{
+	static const unsigned int legacy[] = {
+		DRM_IOCTL_IRQ_BUSID,
+		DRM_IOCTL_GET_MAP,
+		DRM_IOCTL_MODESET_CTL,
+		DRM_IOCTL_CONTROL,
+		DRM_IOCTL_ADD_MAP,
+		DRM_IOCTL_ADD_BUFS,
+		DRM_IOCTL_MARK_BUFS,
+		DRM_IOCTL_INFO_BUFS,
+		DRM_IOCTL_MAP_BUFS,
+		DRM_IOCTL_FREE_BUFS,
+		DRM_IOCTL_RM_MAP,
+		DRM_IOCTL_SET_SAREA_CTX,
+		DRM_IOCTL_GET_SAREA_CTX,
+		DRM_IOCTL_ADD_CTX,
+		DRM_IOCTL_RM_CTX,
+		DRM_IOCTL_MOD_CTX,
+		DRM_IOCTL_GET_CTX,
+		DRM_IOCTL_SWITCH_CTX,
+		DRM_IOCTL_NEW_CTX,
+		DRM_IOCTL_RES_CTX,
+		DRM_IOCTL_DMA,
+		DRM_IOCTL_LOCK,
+		DRM_IOCTL_UNLOCK,
+		DRM_IOCTL_AGP_ACQUIRE,
+		DRM_IOCTL_AGP_RELEASE,
+		DRM_IOCTL_AGP_ENABLE,
+		DRM_IOCTL_AGP_INFO,
+		DRM_IOCTL_AGP_ALLOC,
+		DRM_IOCTL_AGP_FREE,
+		DRM_IOCTL_AGP_BIND,
+		DRM_IOCTL_AGP_UNBIND,
+		DRM_IOCTL_SG_ALLOC,
+		DRM_IOCTL_SG_FREE,
+	};
+	const struct ioctl_group *grp = fake_ioctl_group("drm");
+	size_t i, l;
+
+	if (grp == NULL)
+		BUG("ioctl args: the drm group is not linked");
+	for (i = 0; i < grp->ioctls_cnt; i++) {
+		for (l = 0; l < ARRAY_SIZE(legacy); l++) {
+			if (grp->ioctls[i].request == legacy[l]) {
+				fprintf(stderr, "%s\n", grp->ioctls[i].name);
+				BUG("ioctl args: the drm group lists a legacy ioctl the core table dropped");
+			}
+		}
+	}
+}
 #endif /* USE_DRM */
 
 static const struct ioctl_group *ext_group(void)
@@ -2021,6 +2080,7 @@ void ioctl_args_self_check(void)
 	drm_object_ioctls_name_a_known_object_type();
 	drm_getters_give_room_for_what_they_copy();
 	drm_gamma_and_blob_getters_give_room();
+	drm_lists_no_ioctl_the_core_table_dropped();
 #endif
 	ext_lists_no_cmd_that_rewrites_the_fs();
 #ifdef USE_AUTOFS_DEV_IOCTL
