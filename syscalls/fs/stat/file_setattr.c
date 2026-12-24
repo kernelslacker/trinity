@@ -7,7 +7,9 @@
 #include <linux/fs.h>
 #include "csfu.h"
 #include "deferred-free.h"
+#include "pathnames.h"
 #include "random.h"
+#include "rnd.h"
 #include "sanitise.h"
 #include "utils.h"
 
@@ -58,9 +60,26 @@ static const struct csfu_desc desc_file_setattr = {
 
 static void sanitise_file_setattr(struct syscallrecord *rec)
 {
-	struct csfu_buf buf = build_csfu_struct(&desc_file_setattr);
-	struct file_attr *fa = buf.ptr;
+	struct csfu_buf buf;
+	struct file_attr *fa;
 
+	/*
+	 * ARG_PATHNAME plumbed a random pathname into rec->a2, almost never
+	 * a real file, so most calls ended at the path lookup before
+	 * vfs_fileattr_set().  Half the draws pin it to an absolute
+	 * trinity testfile, as file_getattr's sanitiser does; the kernel
+	 * then walks from root and ignores the dfd.  The other half keep
+	 * the drawn path, for the ENOENT arm.
+	 */
+	if (rnd_modulo_u32(2) == 0) {
+		char *path = get_testfile_path();
+
+		if (path != NULL)
+			rec->a2 = (unsigned long) path;
+	}
+
+	buf = build_csfu_struct(&desc_file_setattr);
+	fa = buf.ptr;
 	if (fa == NULL)
 		return;
 

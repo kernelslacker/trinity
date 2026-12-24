@@ -374,6 +374,36 @@ static void kexec_segments_at_call_width(void)
 	}
 }
 
+/* file_setattr names a testfile in about half its draws, as file_getattr
+ * does, so the call gets past the path lookup; the rest keep the drawn
+ * path. */
+static void file_setattr_pins_testfile(void)
+{
+	static char drawn_path[] = "/nonexistent/trinity-drawn";
+	unsigned int i, pinned = 0;
+
+	fake_testfile_path = "/tmp/trinity-testfile-pin";
+	for (i = 0; i < 400; i++) {
+		struct syscallrecord r;
+
+		memset(&r, 0, sizeof(r));
+		r.a2 = (unsigned long) drawn_path;
+		syscall_file_setattr.sanitise(&r);
+		if (r.a2 != (unsigned long) drawn_path) {
+			if (strcmp((const char *) r.a2, fake_testfile_path) != 0)
+				BUG("file_setattr: the filename is neither drawn nor a testfile");
+			free((void *) r.a2);
+			pinned++;
+		}
+		/* The file_attr the sanitiser stashes, which the cleanup hook's
+		 * heap gate would leave standing under ASAN. */
+		free((void *) r.post_state);
+	}
+	fake_testfile_path = NULL;
+	if (pinned < 100 || pinned > 300)
+		BUG("file_setattr: the filename names a testfile in other than about half the draws");
+}
+
 /* coupled_len is checked at startup: a buffer slot that holds no address,
  * a slot past num_args, the same slot twice or a unit of no bytes would aim
  * the rule at the wrong argument.  The real entries that set it pass. */
@@ -8129,6 +8159,7 @@ void arg_coupling_self_check(void)
 	count_held_inside_buffer();
 	coupled_len_checked_at_table_init();
 	kexec_segments_at_call_width();
+	file_setattr_pins_testfile();
 	coupled_len_held_to_buffer();
 	vet_final_asked_first();
 	vet_final_from_the_dispatched_entry();
