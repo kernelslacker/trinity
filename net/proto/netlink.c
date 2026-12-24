@@ -6,6 +6,8 @@
 #include "random.h"
 #include "rnd.h"
 
+#include "netlink-msg.h"
+
 #include "kernel/netlink.h"
 #include "net/netlink/rtnl-ack-oracle.h"
 static void netlink_gen_sockaddr(__unused__ struct socket_triplet *triplet, struct sockaddr **addr, socklen_t *addrlen)
@@ -116,9 +118,6 @@ static struct socket_triplet netlink_triplets[] = {
 		st->type = rnd_modulo_u32(136);
 */
 };
-
-/* defined in net/netlink/msg.c */
-void netlink_gen_msg(struct socket_triplet *triplet, void **buf, size_t *len);
 
 /*
  * netlink_post_send - proto->post_send hook for AF_NETLINK.

@@ -15,10 +15,9 @@
 #include <linux/netlink.h>
 
 #include "debug.h"		/* BUG */
+#include "netlink-msg.h"	/* netlink_gen_msg */
 #include "socketinfo.h"		/* struct socket_triplet */
 #include "utils-macros.h"	/* ARRAY_SIZE */
-
-void netlink_gen_msg(struct socket_triplet *triplet, void **buf, size_t *len);
 
 #define ROUNDS		200
 #define MAX_LEN		8192

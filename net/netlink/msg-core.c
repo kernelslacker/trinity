@@ -33,6 +33,7 @@
 #include "netlink-genl-families.h"
 #include "msg-internal.h"
 #include "rtnl-ack-oracle.h"
+#include "netlink-msg.h"
 #include "netlink-nfnl-subsystems.h"
 #include "random.h"
 #include "shm.h"
@@ -44,8 +45,6 @@
 #include "kernel/nfnetlink.h"
 #include "kernel/rdma_netlink.h"
 #include "kernel/socket.h"
-/* Forward declaration — called via gen_msg hook from net/proto/netlink.c */
-void netlink_gen_msg(struct socket_triplet *triplet, void **buf, size_t *len);
 
 /*
  * The flags that change what a request does rather than which handler it

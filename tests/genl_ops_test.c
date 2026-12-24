@@ -31,13 +31,12 @@
 #include "kernel/in.h"		/* IPPROTO_L2TP */
 #include "kernel/netlabel.h"	/* NLBL_MGMT_A_PROTOCOL */
 #include "netlink-genl-families.h"
+#include "netlink-msg.h"		/* netlink_gen_msg */
 #include "random.h"		/* rand16, generate_rand_bytes, set_rand_bitmask */
 #include "rnd.h"
 #include "socketinfo.h"		/* struct socket_triplet */
 #include "text-payloads.h"	/* gen_cpu_list_string */
 #include "utils.h"		/* ARRAY_SIZE */
-
-void netlink_gen_msg(struct socket_triplet *triplet, void **buf, size_t *len);
 
 extern int fake_socket_fd;	/* fake_fds.c: the socket picker's answer */
 

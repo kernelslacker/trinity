@@ -25,6 +25,7 @@
 
 #include "debug.h"		/* BUG */
 #include "netlink-attrs.h"	/* struct nla_attr_spec */
+#include "netlink-msg.h"	/* netlink_gen_msg */
 #include "netlink-nfnl-subsystems.h"
 #include "rnd.h"		/* rnd_modulo_u32 */
 #include "socketinfo.h"		/* struct socket_triplet */
@@ -38,7 +39,6 @@ size_t append_required_attrs(unsigned char *buf, size_t offset, size_t buflen,
 			     uint64_t *used);
 const struct nla_attr_spec *pick_spec_table(int protocol, const struct nlmsghdr *nlh,
 					    size_t *nr_out);
-void netlink_gen_msg(struct socket_triplet *triplet, void **buf, size_t *len);
 
 #define ROUNDS		50000
 

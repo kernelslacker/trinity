@@ -66,10 +66,10 @@
 #include "kernel/nexthop.h"	/* NHA_DST_PORT */
 #include "kernel/rtnetlink.h"	/* RTA_FLOWLABEL */
 #include "kernel/tc_mirred.h"	/* TCA_MIRRED_BLOCKID */
+#include "netlink-msg.h"	/* netlink_gen_msg */
 #include "socketinfo.h"		/* struct socket_triplet */
 #include "utils-macros.h"	/* ARRAY_SIZE */
 
-void netlink_gen_msg(struct socket_triplet *triplet, void **buf, size_t *len);
 extern int (*fake_get_rand_bpf_prog_fd_of_type)(unsigned int prog_type);	/* fake_fds.c */
 bool classic_insn_ok(const struct sock_filter *f, unsigned int pc,
 		     unsigned int flen);	/* bpf_gen_test.c */
