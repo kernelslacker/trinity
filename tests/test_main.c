@@ -266,6 +266,7 @@ void execve_self_check(void);
 void self_cgroup_delegation_self_check(void);
 void post_state_self_check(void);
 void sock_diag_gen_self_check(void);
+void xfrm_gen_self_check(void);
 
 #define DEFAULT_TEST_SEED	0xa17e57ULL
 
@@ -1540,6 +1541,11 @@ int main(int argc, char **argv)
 	printf("  execve_self_check ... ");
 	fflush(stdout);
 	execve_self_check();
+	printf("OK\n");
+
+	printf("  xfrm_gen_self_check ... ");
+	fflush(stdout);
+	xfrm_gen_self_check();
 	printf("OK\n");
 
 	printf("  self_cgroup_delegation_self_check ... ");

@@ -169,11 +169,14 @@ static void xfrm_pin_family(unsigned char *body, size_t body_len,
  * random data of the correct size. Getting the size right is what
  * matters — it gets us past the initial copy_from_user length check
  * into the deeper validation code where the interesting bugs live.
+ * The length returned takes the body to four-byte alignment, where
+ * nlmsg_parse_deprecated() starts on the attributes: an
+ * xfrm_usersa_flush is one byte and an xfrm_userpolicy_default three.
  */
 size_t gen_xfrm_body(unsigned char *body, unsigned short nlmsg_type,
 		     size_t buflen)
 {
-	size_t body_len;
+	size_t body_len, padded;
 
 	switch (nlmsg_type) {
 	case XFRM_MSG_NEWSA:
@@ -239,13 +242,15 @@ size_t gen_xfrm_body(unsigned char *body, unsigned short nlmsg_type,
 		break;
 	}
 
-	if (body_len > buflen)
+	padded = NLMSG_ALIGN(body_len);
+	if (padded > buflen)
 		return 0;
 	if (body_len > 0) {
 		generate_rand_bytes(body, body_len);
 		xfrm_pin_family(body, body_len, nlmsg_type);
 	}
-	return body_len;
+	memset(body + body_len, 0, padded - body_len);
+	return padded;
 }
 
 /*
