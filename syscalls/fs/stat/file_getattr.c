@@ -10,7 +10,11 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <time.h>
 #include "arch.h"
+#include "ctime-rule.h"
 #include "output-poison.h"
 #include "pathnames.h"
 #include "random.h"
@@ -56,6 +60,17 @@ struct file_getattr_post_state {
 	unsigned long ufattr;
 	size_t buf_alloc_size;
 	uint64_t poison_seed;
+	/* Whether the re-call oracle runs, drawn at sanitise time so the
+	 * statx() it judges by can run at dispatch: then whether that statx
+	 * worked, the inode it found, its ctime and mount, and the coarse
+	 * clock read before it (file_getattr_ctime()). */
+	bool sampled;
+	bool seen;
+	dev_t dev;
+	ino_t ino;
+	struct timespec ctime;
+	unsigned long long mnt_id;
+	struct timespec before;
 	char pathname[PATH_MAX];
 };
 #endif
@@ -108,6 +123,7 @@ static void snapshot_file_getattr_state(struct syscallrecord *rec,
 	snap->ufattr   = rec->a3;
 	snap->buf_alloc_size = buf_alloc_size;
 	snap->poison_seed = 0;
+	snap->sampled = ONE_IN(100);
 	if (!post_snapshot_str(snap->pathname, sizeof(snap->pathname),
 			       (const char *)(unsigned long) rec->a2))
 		snap->pathname[0] = '\0';
@@ -144,6 +160,71 @@ static void snapshot_file_getattr_state(struct syscallrecord *rec,
 			FILE_ATTR_SIZE_VER0, FILE_GETATTR_POISON_SEED);
 
 	post_state_install(rec, snap);
+}
+#endif
+
+#ifdef HAVE_SYS_FILE_GETATTR
+/*
+ * The inode the re-call's lookup of @snap's path from @dfd ends on, read
+ * with a statx() that looks it up as file_getattr() does: without @check,
+ * recorded in @snap with its ctime and mount; with @check, whether it is
+ * still the inode recorded, with the same ctime, and whether that ctime
+ * marks any change made since (ctime_marks_change()).  A sibling's
+ * file_setattr() or FS_IOC_SETFLAGS on a shared file between the call and
+ * the re-call stamps the ctime, and that is all that tells it apart from a
+ * kernel that answered two ways.
+ */
+static bool file_getattr_ctime(struct file_getattr_post_state *snap, int dfd,
+			       unsigned int at_flags, bool check)
+{
+	int flags = (int) (at_flags & (AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) |
+		    AT_NO_AUTOMOUNT;
+	struct timespec ctime;
+	struct statx stx;
+	dev_t dev;
+
+	if (!check)
+		clock_gettime(CLOCK_REALTIME_COARSE, &snap->before);
+	if (statx(dfd, snap->pathname, flags, STATX_INO | STATX_CTIME, &stx) != 0 ||
+	    (stx.stx_mask & (STATX_INO | STATX_CTIME)) != (STATX_INO | STATX_CTIME))
+		return false;
+	dev = makedev(stx.stx_dev_major, stx.stx_dev_minor);
+	ctime.tv_sec = stx.stx_ctime.tv_sec;
+	ctime.tv_nsec = stx.stx_ctime.tv_nsec;
+	if (!check) {
+		snap->dev = dev;
+		snap->ino = stx.stx_ino;
+		snap->ctime = ctime;
+		snap->mnt_id = stat_mnt_id(dfd, snap->pathname, flags, dev,
+					   stx.stx_ino);
+		return true;
+	}
+	return snap->dev == dev && snap->ino == stx.stx_ino &&
+	       snap->ctime.tv_sec == ctime.tv_sec &&
+	       snap->ctime.tv_nsec == ctime.tv_nsec &&
+	       ctime_marks_change(snap->mnt_id, &ctime, &snap->before);
+}
+
+/*
+ * On a call the oracle samples, read the inode the final slots look up
+ * before the kernel does: the lookup the re-call repeats is the one the
+ * kernel was handed, which chain substitution or a RedQueen pin may have
+ * moved after the sanitiser ran.  Refuses nothing.
+ */
+static int vet_final_file_getattr(struct syscallrecord *rec,
+				  const struct syscallentry *entry)
+{
+	struct file_getattr_post_state *snap =
+		(struct file_getattr_post_state *) rec->post_state;
+
+	(void) entry;
+	if (is_corrupt_ptr_shape(snap) || !post_state_is_owned(snap) ||
+	    snap->magic != FILE_GETATTR_POST_STATE_MAGIC)
+		return 0;
+	if (snap->sampled && snap->pathname[0] != '\0')
+		snap->seen = file_getattr_ctime(snap, (int) rec->a1,
+						(unsigned int) rec->a5, false);
+	return 0;
 }
 #endif
 
@@ -308,9 +389,11 @@ static void sanitise_file_getattr(struct syscallrecord *rec)
  * report (file may have been unlinked by sibling between calls).
  *
  * Sample one in a hundred to stay in line with the rest of the oracle
- * family.  A real chattr-race divergence is itself an interesting TOCTOU
- * we want to surface; the ONE_IN(100) sampling keeps signal alive without
- * flooding the channel.
+ * family, drawn at sanitise time so the statx() the verdict rests on can
+ * run at dispatch (vet_final_file_getattr()): a divergence counts only
+ * while the inode and its ctime held across both calls
+ * (file_getattr_ctime()), which a sibling's setattr between them does
+ * not let happen.
  */
 static void post_file_getattr(struct syscallrecord *rec)
 {
@@ -355,7 +438,7 @@ static void post_file_getattr(struct syscallrecord *rec)
 		__atomic_add_fetch(&shm->stats.post_handler_untouched_out_buf,
 				   1, __ATOMIC_RELAXED);
 
-	if (!ONE_IN(100))
+	if (!snap->sampled || !snap->seen)
 		goto out_release;
 
 	if ((long) rec->retval != 0)
@@ -400,7 +483,12 @@ static void post_file_getattr(struct syscallrecord *rec)
 	if (rc != 0)
 		goto out_release;
 
-	if (memcmp(&first_attr, &recheck_attr, usize) != 0) {
+	/* XFS writeback moves the extent count with no ctime stamped, as it
+	 * does st_blocks (xfs_fill_fsxattr()). */
+	first_attr.fa_nextents = recheck_attr.fa_nextents = 0;
+
+	if (memcmp(&first_attr, &recheck_attr, usize) != 0 &&
+	    file_getattr_ctime(snap, dfd, at_flags, true)) {
 		const unsigned char *first_bytes = (const unsigned char *) &first_attr;
 		const unsigned char *recheck_bytes = (const unsigned char *) &recheck_attr;
 		char first_hex[8 * 3 + 1];
@@ -441,6 +529,9 @@ struct syscallentry syscall_file_getattr = {
 	.argname = { [0] = "dfd", [1] = "filename", [2] = "ufattr", [3] = "usize", [4] = "at_flags" },
 	.arg_params[4].list = ARGLIST(file_getattr_at_flags),
 	.sanitise = sanitise_file_getattr,
+#ifdef HAVE_SYS_FILE_GETATTR
+	.vet_final = vet_final_file_getattr,
+#endif
 	.post = post_file_getattr,
 	/* dfd (a1), usize (a4) and at_flags (a5): the re-call repeats the
 	 * lookup the kernel made and compares as much as it wrote, which

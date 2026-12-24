@@ -462,11 +462,16 @@ static void statfs_recall_cases(void)
 /* Tries for a sanitiser to draw the call a case builds on. */
 #define DRAW_TRIES	100000
 
+/* What runs after a call's final-slot hook and before its post handler,
+ * where a sibling's change to the inode falls; NULL for nothing. */
+static void (*recall_between)(void);
+
 /*
  * @entry's calls the sanitiser built on the slots @built, which the kernel
  * ran on @ran, each answering the @len bytes at @answer in the buffer in
  * slot @buf_slot; *@counter counts their anomalies.  A sanitiser that draws
- * slots of its own runs until it draws @built.
+ * slots of its own runs until it draws @built.  The entry's final-slot hook
+ * runs on the slots the kernel ran on, as dispatch runs it.
  */
 static unsigned long rewritten_anomalies(struct syscallentry *entry,
 					 const unsigned long *counter,
@@ -508,6 +513,10 @@ static unsigned long rewritten_anomalies(struct syscallentry *entry,
 			rec.arg_shadow[k] = *slots[k];
 		}
 		rec.arg_snapshot_mask = entry->arg_snapshot_mask;
+		if (entry->vet_final != NULL && entry->vet_final(&rec, entry) != 0)
+			BUG("stat recall: the final-slot hook refused a call a case builds on");
+		if (recall_between != NULL)
+			recall_between();
 		rec.retval = 0;
 		entry->post(&rec);
 	}
@@ -517,6 +526,19 @@ static unsigned long rewritten_anomalies(struct syscallentry *entry,
 static char dirs[2][sizeof("/tmp/trinity-stat-recall-test.XXXXXX")];
 
 #ifdef SYS_file_getattr
+/* A sibling's chmod of the second scratch directory's file, which stamps
+ * its ctime. */
+static int chmod_dfd;
+
+static void sibling_chmod(void)
+{
+	static mode_t mode = 0600;
+
+	mode ^= 0040;
+	if (fchmodat(chmod_dfd, "file", mode, 0) != 0)
+		BUG("stat recall: cannot chmod the scratch file");
+}
+
 extern bool (*fake_syscall)(long number, const unsigned long a[6],
 			    long *ret);		/* landlock_test.c */
 
@@ -688,6 +710,26 @@ static void rewritten_cases(void)
 		      rewritten_anomalies(&syscall_file_getattr,
 					  &shm->stats.oracle.file_getattr_oracle_anomalies,
 					  built, ran, 3, &torn, sizeof(torn)) > 0);
+
+		/* A sibling's setattr between the two calls moves the ctime
+		 * the dispatch-time statx read: nothing is judged. */
+		chmod_dfd = b;
+		recall_between = sibling_chmod;
+		check("a divergence across a sibling's chmod was reported",
+		      "file_getattr",
+		      rewritten_anomalies(&syscall_file_getattr,
+					  &shm->stats.oracle.file_getattr_oracle_anomalies,
+					  ran, ran, 3, &torn, sizeof(torn)) == 0);
+		recall_between = NULL;
+
+		/* fa_nextents moves with writeback, with no ctime stamped. */
+		torn = fake_attr[1];
+		torn.fa_nextents = 5;
+		check("an extent count that moved was reported",
+		      "file_getattr",
+		      rewritten_anomalies(&syscall_file_getattr,
+					  &shm->stats.oracle.file_getattr_oracle_anomalies,
+					  ran, ran, 3, &torn, sizeof(torn)) == 0);
 		fake_syscall = NULL;
 	}
 #endif
