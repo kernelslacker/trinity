@@ -8,13 +8,17 @@
  * either sanitiser builds for one.  A few timers carry a disposition the
  * kernel's good_sigevent() refuses, to reach its rejection path.  An
  * mq_notify SIGEV_THREAD notification carries the cookie do_mq_notify()
- * copies and, most of the time, a pooled netlink socket.
+ * copies and, most of the time, a pooled netlink socket, from which the
+ * post handler takes back the one message a registration leaves queued.
  */
 
+#include <errno.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include "debug.h"		/* BUG */
@@ -212,6 +216,66 @@ static void mq_notify_thread_cases(bool compat)
 		BUG("mq_notify: SIGEV_THREAD names a netlink socket not most of the time, or always");
 }
 
+/* Whether a message is waiting on @fd; takes it if so. */
+static bool message_waiting(int fd)
+{
+	char buf[64];
+
+	return recv(fd, buf, sizeof(buf), MSG_DONTWAIT) >= 0;
+}
+
+/*
+ * A SIGEV_THREAD registration that worked leaves its cookie queued on the
+ * socket it named once the post handler deregisters it
+ * (remove_notification() -> netlink_sendskb()), or once a message woke it,
+ * so the handler takes one message back off that socket; a datagram
+ * socketpair stands in for the netlink socket.  A call that failed, or
+ * whose notification named no socket, leaves the socket alone.
+ */
+static void mq_notify_drains_thread_socket(void)
+{
+	static const char cookie[32];
+	unsigned int i, drained = 0, kept = 0;
+	int sv[2];
+
+	if (socketpair(AF_UNIX, SOCK_DGRAM, 0, sv) != 0)
+		BUG("mq_notify: no socketpair to stand in for the netlink socket");
+	fake_socket_fd = sv[0];
+	for (i = 0; i < TIMER_CREATE_ROUNDS; i++) {
+		struct syscallrecord rec;
+		const struct sigevent *sev;
+		bool thread;
+
+		memset(&rec, 0, sizeof(rec));
+		syscall_mq_notify.sanitise(&rec);
+		sev = (const struct sigevent *) rec.a2;
+		thread = sev != NULL && sev->sigev_notify == SIGEV_THREAD &&
+			 sev->sigev_signo == sv[0];
+		if (send(sv[1], cookie, sizeof(cookie), 0) != sizeof(cookie))
+			BUG("mq_notify: cannot queue a cookie on the stand-in socket");
+		/* mq_notify(sv[1], NULL) from the handler is EBADF: no queue. */
+		rec.a1 = (unsigned long) sv[1];
+		rec.retval = (i & 1) ? 0 : (unsigned long) -1L;
+		syscall_mq_notify.post(&rec);
+		if (message_waiting(sv[0]) == (thread && rec.retval == 0)) {
+			fprintf(stderr, "mq_notify: retval %ld, thread %d\n",
+				(long) rec.retval, thread);
+			BUG("mq_notify: the post handler took a message it left no cookie for, or left the cookie");
+		}
+		if (thread && rec.retval == 0)
+			drained++;
+		else
+			kept++;
+		while (message_waiting(sv[0]))
+			;
+	}
+	fake_socket_fd = -1;
+	close(sv[0]);
+	close(sv[1]);
+	if (drained == 0 || kept == 0)
+		BUG("mq_notify: the drain was never or always judged");
+}
+
 void timer_create_self_check(void);
 void timer_create_self_check(void)
 {
@@ -241,4 +305,5 @@ void timer_create_self_check(void)
 	compat_mq_notify_cases();
 	mq_notify_thread_cases(false);
 	mq_notify_thread_cases(true);
+	mq_notify_drains_thread_socket();
 }

@@ -4,6 +4,7 @@
 #include <mqueue.h>
 #include <signal.h>
 #include <string.h>
+#include <sys/socket.h>
 #include "net.h"
 #include "random.h"
 #include "rnd.h"
@@ -18,10 +19,19 @@
 #define NOTIFY_COOKIE_LEN	32
 #endif
 
+/*
+ * The socket this child's last mq_notify named for a SIGEV_THREAD
+ * notification, -1 for none: process memory, which no sibling can write,
+ * and the call's post handler runs before the next sanitise does.
+ */
+static int thread_sock = -1;
+
 static void sanitise_mq_notify(struct syscallrecord *rec)
 {
 	struct sigevent *sev;
 	int fd;
+
+	thread_sock = -1;
 
 	/* Half the time pass NULL to deregister notification. */
 	if (RAND_BOOL()) {
@@ -59,6 +69,7 @@ static void sanitise_mq_notify(struct syscallrecord *rec)
 			fd = get_rand_socket_fd_of_triplet(proto_netlink.valid_triplets,
 							   proto_netlink.nr_triplets);
 		sev->sigev_signo = fd >= 0 ? fd : 1 + (int) rnd_modulo_u32(31);
+		thread_sock = fd;
 		break;
 	}
 	sigevent_for_abi(rec, sev);
@@ -113,6 +124,20 @@ static void post_mq_notify(struct syscallrecord *rec)
 	}
 
 	mq_notify((int) a1, NULL);
+
+	/*
+	 * The registration charged its cookie to the socket, and the
+	 * deregistration above, or a message that woke it first, queued it
+	 * there (remove_notification(), __do_notify()): take one message
+	 * back off, so a pooled socket nobody reads does not fill and stall
+	 * every later SIGEV_THREAD call in netlink_attachskb() until the
+	 * alarm.  Nothing may be queued, if another read took it first.
+	 */
+	if (thread_sock >= 0) {
+		char cookie[NOTIFY_COOKIE_LEN];
+
+		recv(thread_sock, cookie, sizeof(cookie), MSG_DONTWAIT);
+	}
 }
 
 struct syscallentry syscall_mq_notify = {
