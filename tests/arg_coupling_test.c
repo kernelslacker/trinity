@@ -1237,6 +1237,45 @@ static void send_names_by_socket_type(void)
 	fake_this_child = NULL;
 }
 
+/* sendmsg takes three arguments: a fourth slot reaches the kernel as a
+ * register it ignores, so the sanitiser keeps its own notes in the
+ * snapshot, not there, native and compat alike, whether or not it built
+ * a message. */
+static void sendmsg_leaves_fourth_slot(void)
+{
+	struct socketinfo si;
+	unsigned int abi, round;
+
+	if (get_writable_struct(1) == NULL)
+		writable_pool_init();
+	fake_socketinfo_fds = true;
+	fake_sockaddr_drawable = true;
+	memset(&si, 0, sizeof(si));
+	si.triplet.family = PF_UNIX;
+	si.triplet.type = SOCK_DGRAM;
+	si.fd = -1;
+	for (abi = 0; abi < 2; abi++) {
+		for (round = 0; round < SEND_NAME_ROUNDS; round++) {
+			struct syscallrecord *mrec = mm_call(&syscall_sendmsg);
+
+			mrec->a1 = round & 1 ? (unsigned long) &si : 0;
+			mrec->a4 = 0x5a5a5a;
+			mrec->do32bit = abi != 0;
+			syscall_sendmsg.sanitise(mrec);
+			if (mrec->a4 != 0x5a5a5a)
+				BUG("sendmsg: the sanitiser wrote a slot past the call's three arguments");
+			mrec->retval = (unsigned long) -1L;
+			syscall_sendmsg.post(mrec);
+			while (mrec->owned_count > 0)
+				free(mrec->owned[--mrec->owned_count]);
+		}
+	}
+	deferred_free_flush();
+	fake_sockaddr_drawable = false;
+	fake_socketinfo_fds = false;
+	fake_this_child = NULL;
+}
+
 /* getrandom fills every byte of its count, so its sanitiser holds the size
  * it draws to the mapping the ARG_MMAP handle names: no draw runs past it,
  * over a mapping of one page or of POOL_PAGES, and a boundary size that
@@ -7853,6 +7892,7 @@ void arg_coupling_self_check(void)
 	recv_buffer_names_mapping();
 	send_buffer_names_mapping();
 	send_names_by_socket_type();
+	sendmsg_leaves_fourth_slot();
 	getrandom_size_held_to_mapping();
 	syslog_read_held_to_mapping();
 	madvise_held();

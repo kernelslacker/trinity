@@ -197,9 +197,9 @@ struct sendmsg_post_state {
 	void *name;
 	/* si->triplet.family at sanitise time; used by the post handler to
 	 * call the per-protocol post_send hook when the gen_msg path was
-	 * taken (rec->a4 == 1).  0 when si is NULL. */
+	 * taken (gen_msg).  0 when si is NULL. */
 	unsigned int family;
-	unsigned int _pad;
+	bool gen_msg;
 };
 
 /*
@@ -226,8 +226,7 @@ static void sanitise_sendmsg_compat(struct syscallrecord *rec)
 	struct sendmsg_post_state *snap;
 	unsigned long iov_len_sum = 0;
 	unsigned int iovlen = 0;
-
-	rec->a4 = 0;
+	bool gen_msg = false;
 
 	if (si == NULL)
 		goto skip_si;
@@ -268,7 +267,7 @@ skip_si:
 							iov[0].iov_base = (unsigned int)(unsigned long) kbuf;
 							iov[0].iov_len = (unsigned int) gen_len;
 							iovlen = 1;
-							rec->a4 = 1;
+							gen_msg = true;
 						}
 					}
 					free(gen_buf);
@@ -306,7 +305,7 @@ skip_si:
 	snap->iov_len_sum = iov_len_sum;
 	snap->name = NULL;
 	snap->family = (si != NULL) ? (unsigned int) si->triplet.family : 0u;
-	snap->_pad = 0;
+	snap->gen_msg = gen_msg;
 	rec->post_state = (unsigned long) snap;
 	post_state_register(snap);
 	return;
@@ -319,7 +318,7 @@ no_msg:
 	snap->iov_len_sum = 0;
 	snap->name = NULL;
 	snap->family = 0;
-	snap->_pad = 0;
+	snap->gen_msg = false;
 	rec->post_state = (unsigned long) snap;
 	post_state_register(snap);
 	rec->a2 = 0;
@@ -334,13 +333,12 @@ static void sanitise_sendmsg(struct syscallrecord *rec)
 	struct sendmsg_post_state *snap;
 	unsigned long iov_len_sum = 0;
 	unsigned int cmsg_family;
+	bool gen_msg = false;
 
 	if (rec->do32bit) {
 		sanitise_sendmsg_compat(rec);
 		return;
 	}
-
-	rec->a4 = 0;	/* sendmsg_used_gen_msg: set to 1 if gen_msg path taken */
 
 	if (si == NULL)	// handle --disable-fds=sockets
 		goto skip_si;
@@ -419,7 +417,7 @@ skip_si:
 				iov->iov_len = gen_len;
 				msg->msg_iov = iov;
 				msg->msg_iovlen = 1;
-				rec->a4 = 1;
+				gen_msg = true;
 				goto set_control;
 			}
 		}
@@ -516,7 +514,7 @@ set_control:
 	snap->iov_len_sum = iov_len_sum;
 	snap->name = msg->msg_name;
 	snap->family = (si != NULL) ? (unsigned int) si->triplet.family : 0u;
-	snap->_pad = 0;
+	snap->gen_msg = gen_msg;
 	rec->post_state = (unsigned long) snap;
 	post_state_register(snap);
 }
@@ -617,13 +615,13 @@ static void post_sendmsg(struct syscallrecord *rec)
 skip_bound:
 	/*
 	 * Per-protocol post-send hook: called when the gen_msg path was
-	 * taken (rec->a4 == 1) so protocol observers can drain pending
+	 * taken (snap->gen_msg) so protocol observers can drain pending
 	 * replies from the fuzz socket without blocking.  The fd is still
 	 * in rec->a1 (set by fd_from_socketinfo at sanitise time; not
 	 * cleared until the framework drains args after .post returns).
 	 * snap->family carries si->triplet.family from sanitise time.
 	 */
-	if (rec->a4 == 1 && snap->family < TRINITY_PF_MAX) {
+	if (snap->gen_msg && snap->family < TRINITY_PF_MAX) {
 		const struct netproto *proto = net_protocols[snap->family].proto;
 
 		if (proto != NULL && proto->post_send != NULL)
