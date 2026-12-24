@@ -299,10 +299,13 @@ static void sanitise_io_submit(struct syscallrecord *rec)
 static void post_io_submit(struct syscallrecord *rec)
 {
 	struct io_submit_post_state *snap;
+	/* Zeroed, the widest member first so the initializer covers it all:
+	 * a copy shorter than the walk then leaves NULL entries, which are
+	 * skipped, rather than stack bytes read as iocb pointers. */
 	union {
-		uint32_t compat[IO_SUBMIT_MAX_NR];
 		struct iocb *native[IO_SUBMIT_MAX_NR];
-	} iocbpp;
+		uint32_t compat[IO_SUBMIT_MAX_NR];
+	} iocbpp = { { NULL } };
 	long ret = (long) rec->retval;
 	unsigned long ctx;
 	long i, n;
