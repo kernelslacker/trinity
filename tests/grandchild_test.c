@@ -769,6 +769,73 @@ static void check_spent_budget(void)
 }
 
 /*
+ * A burst worker that is blocked in a notification when the supervisor stops
+ * at the hard deadline has nobody to answer it, and the join waits out its
+ * grace on it and leaves by the timeout exit.  In a run nothing keeps the
+ * supervisor from being a few microseconds late to its last reply, or from
+ * taking one more EINTR, so the staging is the clock's: once the burst has
+ * served enough notifications, the supervisor's next loop check holds for
+ * long enough for the worker's next call to be waiting, and from then on
+ * every thread reads the clock past the hard deadline.  The signaller's one
+ * last SIGUSR1 can still interrupt the worker, so each trial is a draw: in
+ * one of four the worker is rescued and the trial proves nothing.
+ */
+static struct race_ctx *wedge_ctx;
+static uint32_t wedge_flipped;
+
+static bool wedge_clock(clockid_t clk, struct timespec *ts)
+{
+	struct timespec hold = { 0, 3000000L };
+	uint64_t late;
+
+	if (clk != CLOCK_MONOTONIC || wedge_ctx == NULL)
+		return false;
+	if (!__atomic_load_n(&wedge_flipped, __ATOMIC_ACQUIRE)) {
+		if (syscall(SYS_gettid) != getpid() ||
+		    race_counter_read(wedge_ctx, RC_SECCOMP_NOTIFS) < 40)
+			return false;
+		(void)nanosleep(&hold, NULL);
+		__atomic_store_n(&wedge_flipped, 1, __ATOMIC_RELEASE);
+	}
+	late = wedge_ctx->hard_deadline_ns + 1;
+	ts->tv_sec = (time_t)(late / 1000000000ULL);
+	ts->tv_nsec = (long)(late % 1000000000ULL);
+	return true;
+}
+
+static enum race_body_result body_burst_wedge(struct race_ctx *ctx)
+{
+	wedge_ctx = ctx;
+	fake_clock_read_hook = wedge_clock;
+	return race_seccomp_ops.run(ctx);
+}
+
+static void check_burst_wedge(void)
+{
+	struct race_customer_ops ops = race_seccomp_ops;
+	struct grandchild_result result;
+	unsigned int trial;
+
+	ops.run = body_burst_wedge;
+	for (trial = 0; trial < 6; trial++) {
+		struct grandchild_options opts = {
+			.burst_ms = 10000, .kill_ms = 400, .reap_ms = 500,
+			.claim_cap = false, .arg = NULL,
+		};
+		enum grandchild_outcome outcome;
+
+		outcome = grandchild_run(NULL, &ops, 0x5eed + trial, &opts,
+					 &result);
+		if (outcome == GRANDCHILD_CLEAN)
+			continue;
+		fprintf(stderr, "grandchild: seccomp burst trial %u: a worker "
+			"blocked in a notification at the hard deadline ended "
+			"the run with outcome %d\n", trial, outcome);
+		BUG("grandchild: a burst worker left blocked at the deadline");
+	}
+}
+
+/*
  * The hard deadline landing on a start barrier: role 1 arrives first and
  * is in its spin's deadline check, its view of the barrier loaded, when
  * role 0 arrives last.  The clock hook stages the two orders.  Role 0's
@@ -1447,6 +1514,7 @@ void grandchild_self_check(void)
 	check_prologue_failed();
 	check_spent_budget();
 	check_customer_names();
+	check_burst_wedge();
 	check_race_stamp();
 	check_clamped_report();
 	check_round_ends();

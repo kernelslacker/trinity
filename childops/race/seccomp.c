@@ -338,6 +338,24 @@ static void seccomp_serve(struct race_ctx *ctx, struct seccomp_state *st,
 	seccomp_reply(ctx, st, listener, &notif, arm, error, rewritten);
 }
 
+/*
+ * What a supervisor does with a worker it has stopped answering, a prologue
+ * out of budget or a burst at the hard deadline: closing the listener
+ * answers the notification the worker is blocked in with ENOSYS, and every
+ * filtered call it makes after.  Left alone, the join waits out its grace on
+ * a worker no one will answer and the grandchild leaves by the timeout exit,
+ * which the op counts as a bad exit where running out of budget is no fault
+ * of the customer's.  The listener is taken out of the state first, so a
+ * second look finds none to close.
+ */
+static void seccomp_release_worker(struct seccomp_state *st)
+{
+	int listener = __atomic_exchange_n(&st->listener, -1, __ATOMIC_ACQ_REL);
+
+	if (listener >= 0)
+		close(listener);
+}
+
 static void seccomp_supervisor(struct race_thread *t, unsigned int round)
 {
 	struct seccomp_state *st = t->state;
@@ -346,6 +364,14 @@ static void seccomp_supervisor(struct race_thread *t, unsigned int round)
 	while (!race_workers_done(t, round) &&
 	       !race_past_hard_deadline(t->ctx))
 		seccomp_serve(t->ctx, st, false);
+	/*
+	 * Past the hard deadline with the worker's round still open, its last
+	 * call may be waiting on an answer no one will send, and the signaller
+	 * that would interrupt it stops at the same deadline.  No round
+	 * follows.
+	 */
+	if (!race_workers_done(t, round))
+		seccomp_release_worker(st);
 }
 
 static void seccomp_worker(struct race_thread *t, unsigned int round)
@@ -454,24 +480,6 @@ static void seccomp_prologue_thread(struct race_thread *t)
 			st->prologue_proof &= ~SECCOMP_PROOF_CONTINUE;
 	}
 	__atomic_store_n(&st->prologue_done, 1, __ATOMIC_RELEASE);
-}
-
-/*
- * What a prologue out of budget does with its worker, which the serve loop
- * has stopped answering: closing the listener answers the notification it
- * is blocked in with ENOSYS, and every filtered call it makes after.  Left
- * alone, the join waits out its grace on a worker no one will answer and
- * the grandchild leaves by the timeout exit, which the op counts as a bad
- * exit where running out of budget is no fault of the customer's.  The
- * listener is taken out of the state first, so a second look finds none to
- * close.
- */
-static void seccomp_release_worker(struct seccomp_state *st)
-{
-	int listener = __atomic_exchange_n(&st->listener, -1, __ATOMIC_ACQ_REL);
-
-	if (listener >= 0)
-		close(listener);
 }
 
 static enum race_body_result seccomp_run(struct race_ctx *ctx)
