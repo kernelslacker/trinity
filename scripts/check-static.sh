@@ -45,9 +45,9 @@ skipped() {
 fail_count=0
 ran_count=0
 
-# No checks installed → benign pass (empty or absent check-static/ dir is
-# not an error; a freshly-cloned tree before any checks are added should
-# still pass the gate).
+# No checks installed is a failure, not a pass: an empty or absent
+# check-static/ dir (a truncated checkout, a wrong REPO_ROOT) would turn
+# the gate green having checked nothing.
 if [ ! -d "$CHECK_DIR" ] || [ -z "$(ls -A "$CHECK_DIR" 2>/dev/null)" ]; then
 	echo "check-static: no checks found in $CHECK_DIR — check your installation"
 	exit 1
