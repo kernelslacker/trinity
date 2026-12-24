@@ -15,6 +15,8 @@
 #include "rnd.h"
 #include "utils.h"
 
+#include "kernel/mman.h"
+
 /*
  * Destructor for OBJ_LOCAL mmap entries (init_child_mappings copies and
  * the children's own runtime mmaps).
@@ -569,10 +571,15 @@ retry_mmap:
 	 * away, leaving obj->map.flags at zero for every entry seeded
 	 * through this path -- map_dump() and any flag-aware consumer
 	 * then saw shared / hugetlb mappings as plain private ones.
-	 * Mirrors the alloc_zero_map() pattern in mm/maps-initial.c. */
+	 * Mirrors the alloc_zero_map() pattern in mm/maps-initial.c.
+	 * The draw can carry MAP_ANONYMOUS, or the MAP_DROPPABLE type,
+	 * which forces it, and either maps no file at all: the entry would
+	 * record an anonymous mapping as the fd's. */
 	{
-		int mmap_flags = (int) get_rand_mmap_flags();
+		int mmap_flags = (int) get_rand_mmap_flags() & ~MAP_ANONYMOUS;
 
+		if ((mmap_flags & MAP_TYPE) == MAP_DROPPABLE)
+			mmap_flags = (mmap_flags & ~MAP_TYPE) | MAP_PRIVATE;
 		obj->map.flags = mmap_flags;
 		obj->map.huge_size = mmap_huge_size(mmap_flags, fd);
 		obj->map.ptr = mmap(NULL, obj->map.size, prot, mmap_flags,

@@ -35,6 +35,8 @@
 #include "utils-macros.h"	/* ARRAY_SIZE, MB, GB */
 #include "utils-mem.h"		/* free_shared_str */
 
+#include "kernel/mman.h"	/* MAP_DROPPABLE */
+
 /* fake_shm.c's record of untrack_shared_region(). */
 extern unsigned int fake_untracks;
 extern unsigned long fake_untracked_addr, fake_untracked_size;
@@ -493,6 +495,62 @@ static void hugetlbfs_mappings_go_whole(void)
 	close(fd);
 }
 
+/* get_rand_mmap_flags()'s modifiers under mmap_fd_maps_the_file(). */
+static unsigned long anonymous_only(unsigned int num,
+				    const unsigned long *values)
+{
+	(void) num;
+	(void) values;
+	return MAP_ANONYMOUS;
+}
+
+/*
+ * mmap_fd() maps the file it is handed, whatever get_rand_mmap_flags()
+ * draws: a MAP_ANONYMOUS modifier, or the MAP_DROPPABLE type, which forces
+ * one, would make an anonymous mapping and record it as the file's entry.
+ * The draw is held to each type, with MAP_ANONYMOUS the only modifier, and
+ * run a few times, as half its draws take no modifiers.
+ */
+static void mmap_fd_maps_the_file(void)
+{
+	static const unsigned long types[] = { MAP_PRIVATE, MAP_DROPPABLE };
+	unsigned long saved[ARRAY_SIZE(mmap_excl_flags)];
+	const int fd = memfd_create("trinity-file-draw", 0);
+	unsigned int t, i, j;
+
+	if (fd < 0 || ftruncate(fd, page_size) != 0)
+		BUG("map name: no memfd to map");
+	memcpy(saved, mmap_excl_flags, sizeof(saved));
+	fake_rand_bitmask_hook = anonymous_only;
+	fake_alloc_object = fd_obj_alloc;
+	fake_add_object = keep_fd_mapped;
+	for (t = 0; t < ARRAY_SIZE(types); t++) {
+		for (j = 0; j < ARRAY_SIZE(mmap_excl_flags); j++)
+			mmap_excl_flags[j] = types[t];
+		for (i = 0; i < 16; i++) {
+			char *name;
+
+			fd_mapped = NULL;
+			mmap_fd(fd, "file-draw", page_size, PROT_READ | PROT_WRITE,
+				OBJ_MMAP_FILE);
+			if (fd_mapped == NULL)
+				BUG("map name: mmap_fd() kept no entry for a memfd");
+			if ((fd_mapped->map.flags & MAP_ANONYMOUS) ||
+			    (fd_mapped->map.flags & MAP_TYPE) == MAP_DROPPABLE ||
+			    !memfd_mapped("trinity-file-draw"))
+				BUG("map name: mmap_fd() recorded an anonymous mapping as a file's entry");
+			name = fd_mapped->map.name;
+			map_destructor_shared(fd_mapped);
+			free_shared_str(name);
+		}
+	}
+	fake_add_object = pool_add_object;
+	fake_alloc_object = pool_alloc_object;
+	fake_rand_bitmask_hook = NULL;
+	memcpy(mmap_excl_flags, saved, sizeof(saved));
+	close(fd);
+}
+
 /*
  * A huge page size past 4 GiB, which no pool mapping has and only a stray
  * write to the entry leaves, has neither destructor unmap or untrack
@@ -639,6 +697,7 @@ void maps_name_self_check(void)
 	destructor_leaves_a_holed_mapping_alone();
 	destructor_unmaps_a_hugetlb_vma_whole();
 	hugetlbfs_mappings_go_whole();
+	mmap_fd_maps_the_file();
 	mmap_fd_gives_up_on_a_fixed_refusal();
 	destructors_leave_a_scribbled_huge_size_alone();
 	fake_get_objhead = saved_hook;
