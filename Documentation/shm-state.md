@@ -363,9 +363,10 @@ just the declarations.
 ### Rotation state
 
 - `current_strategy` -- fleet-wide active strategy enum.  Children
-  read it on every syscall pick (RELAXED atomic, single int read --
-  cheap).  Updated only by the CAS-winning child at a rotation
-  boundary.
+  read it on every syscall pick (an ACQUIRE load of one int -- cheap --
+  pairing with the RELEASE store that ends a rotation, so the fields
+  published before it are in view).  Updated only by the CAS-winning
+  child at a rotation boundary.
 
 - `current_selection_reason` -- `enum strategy_selection_reason` for
   the current arm: why `select_next_strategy()` returned that arm for
