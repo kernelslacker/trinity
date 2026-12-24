@@ -3,11 +3,15 @@
 	 qid_t, id, void __user *, addr)
  */
 #include <linux/quota.h>
-#include <unistd.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#include <unistd.h>
 #include "random.h"
 #include "rnd.h"
 #include "sanitise.h"
+#include "testfile.h"
 
 static int quota_subcmds[] = {
 	Q_SYNC, Q_QUOTAON, Q_QUOTAOFF, Q_GETFMT,
@@ -76,6 +80,24 @@ static char *fill_quotafile(void)
 	return buf;
 }
 
+/*
+ * The block device the filesystem of a pooled testfile sits on, by the
+ * number udev files it under in /dev/block: quotactl() looks the special
+ * up as a block device (quotactl_block()), and a fixed /dev/sda1 is none
+ * on an nvme or virtio host.  A testfile on tmpfs names a device with no
+ * node, as does device 0:0 when there is no testfile.
+ */
+static void fill_quota_special(char *buf, size_t len)
+{
+	struct stat st;
+	int fd = get_rand_testfile_fd();
+
+	if (fd < 0 || fstat(fd, &st) != 0)
+		st.st_dev = 0;
+	snprintf(buf, len, "/dev/block/%u:%u", major(st.st_dev),
+		 minor(st.st_dev));
+}
+
 static void sanitise_quotactl(struct syscallrecord *rec)
 {
 	int subcmd, type;
@@ -89,9 +111,7 @@ static void sanitise_quotactl(struct syscallrecord *rec)
 	special = (char *) get_writable_struct(32);
 	if (!special)
 		return;
-	memset(special, 0, 32);
-	strncpy(special, "/dev/sda1", 31);
-	special[31] = '\0';
+	fill_quota_special(special, 32);
 	rec->a2 = (unsigned long) special;
 
 	/* arg3: uid/gid/projid */

@@ -28,7 +28,9 @@
 #include <sys/mman.h>
 #include <sys/msg.h>
 #include <sys/shm.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 #include <linux/aio_abi.h>
 #include <linux/mempolicy.h>
@@ -110,10 +112,13 @@ char *__wrap_get_testfile_path(void)
 	return fake_testfile_path != NULL ? strdup(fake_testfile_path) : NULL;
 }
 
+/* The testfile fd a pool draw hands out, none unless a case sets one. */
+static int fake_testfile_fd = -1;
+
 int __wrap_get_rand_testfile_fd(void);
 int __wrap_get_rand_testfile_fd(void)
 {
-	return -1;
+	return fake_testfile_fd;
 }
 
 /* Copies only for a case that sets fake_snapshot_str_copies, such as the
@@ -1274,6 +1279,41 @@ static void sendmsg_leaves_fourth_slot(void)
 	fake_sockaddr_drawable = false;
 	fake_socketinfo_fds = false;
 	fake_this_child = NULL;
+}
+
+/* quotactl() looks its special up as a block device, so the sanitiser
+ * names the one the filesystem of a pooled testfile sits on, by the number
+ * udev files it under in /dev/block, and with no testfile device 0:0,
+ * which no node has. */
+static void quotactl_special_names_a_mounted_device(void)
+{
+	char path[] = "/tmp/trinity-quotactl-test.XXXXXX";
+	char want[2][32];
+	struct stat st;
+	unsigned int c;
+	int fd;
+
+	fd = mkstemp(path);
+	if (fd < 0 || fstat(fd, &st) != 0)
+		BUG("quotactl: no file to stand in for a testfile");
+	snprintf(want[0], sizeof(want[0]), "/dev/block/%u:%u",
+		 major(st.st_dev), minor(st.st_dev));
+	strcpy(want[1], "/dev/block/0:0");
+	for (c = 0; c < 2; c++) {
+		struct syscallrecord r;
+
+		fake_testfile_fd = c == 0 ? fd : -1;
+		memset(&r, 0, sizeof(r));
+		syscall_quotactl.sanitise(&r);
+		if (r.a2 == 0 || strcmp((const char *) r.a2, want[c]) != 0) {
+			fprintf(stderr, "quotactl: special %s, wanted %s\n",
+				r.a2 ? (const char *) r.a2 : "(none)", want[c]);
+			BUG("quotactl: the special names no device a testfile's filesystem sits on");
+		}
+	}
+	fake_testfile_fd = -1;
+	close(fd);
+	unlink(path);
 }
 
 /* getrandom fills every byte of its count, so its sanitiser holds the size
@@ -7893,6 +7933,7 @@ void arg_coupling_self_check(void)
 	send_buffer_names_mapping();
 	send_names_by_socket_type();
 	sendmsg_leaves_fourth_slot();
+	quotactl_special_names_a_mounted_device();
 	getrandom_size_held_to_mapping();
 	syslog_read_held_to_mapping();
 	madvise_held();
