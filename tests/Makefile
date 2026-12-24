@@ -1188,7 +1188,8 @@ PARENT_SRCS	+= $(TOP)/syscalls/fsnotify/fanotify_init.c \
 # and whose post handlers post_oracle_test.c hands the timer id the kernel
 # writes.  syscalls/mq/mq_notify.c brings mq_notify, whose sigevent the
 # same test reads, as it does timer_create's, as a compat call's kernel
-# reads it.
+# reads it, and whose SIGEV_THREAD cookie and netlink socket it checks
+# with fake_fds.c's socket picker.
 PARENT_SRCS	+= $(TOP)/syscalls/timer/timer_create.c \
 		   $(TOP)/syscalls/mq/mq_notify.c \
 		   $(TOP)/health/signals-safelist.c

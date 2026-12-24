@@ -4,6 +4,7 @@
 #include <mqueue.h>
 #include <signal.h>
 #include <string.h>
+#include "net.h"
 #include "random.h"
 #include "rnd.h"
 #include "sanitise.h"
@@ -12,9 +13,15 @@
 #include "trinity.h"
 #include "utils.h"
 
+/* <linux/mqueue.h> has it, but its struct mq_attr clashes with libc's. */
+#ifndef NOTIFY_COOKIE_LEN
+#define NOTIFY_COOKIE_LEN	32
+#endif
+
 static void sanitise_mq_notify(struct syscallrecord *rec)
 {
 	struct sigevent *sev;
+	int fd;
 
 	/* Half the time pass NULL to deregister notification. */
 	if (RAND_BOOL()) {
@@ -36,8 +43,22 @@ static void sanitise_mq_notify(struct syscallrecord *rec)
 		sev->sigev_signo = 1 + (rnd_modulo_u32(31));
 		break;
 	default:
+		/*
+		 * do_mq_notify() copies the cookie from sival_ptr before it
+		 * looks at the socket, then attaches it to the AF_NETLINK
+		 * socket sigev_signo names (netlink_getsockbyfd(),
+		 * netlink_attachskb()).  One in eight keeps a signal number,
+		 * for the lookup's refusals.  The cookie comes from the call's
+		 * pool, the low one for a compat call, whose kernel reads
+		 * sival_ptr's low 32 bits.
+		 */
 		sev->sigev_notify = SIGEV_THREAD;
-		sev->sigev_signo = 1 + (rnd_modulo_u32(31));
+		sev->sigev_value.sival_ptr = get_writable_address(NOTIFY_COOKIE_LEN);
+		fd = -1;
+		if (!ONE_IN(8))
+			fd = get_rand_socket_fd_of_triplet(proto_netlink.valid_triplets,
+							   proto_netlink.nr_triplets);
+		sev->sigev_signo = fd >= 0 ? fd : 1 + (int) rnd_modulo_u32(31);
 		break;
 	}
 	sigevent_for_abi(rec, sev);

@@ -6,7 +6,9 @@
  * one, which the child ignores.  A compat call reads its sigevent, as
  * compat mq_notify does, as a struct compat_sigevent, so that is what
  * either sanitiser builds for one.  A few timers carry a disposition the
- * kernel's good_sigevent() refuses, to reach its rejection path.
+ * kernel's good_sigevent() refuses, to reach its rejection path.  An
+ * mq_notify SIGEV_THREAD notification carries the cookie do_mq_notify()
+ * copies and, most of the time, a pooled netlink socket.
  */
 
 #include <signal.h>
@@ -17,9 +19,14 @@
 
 #include "debug.h"		/* BUG */
 #include "kernel/compat.h"	/* struct compat_sigevent */
+#include "net.h"		/* struct socket_triplet */
 #include "signals-safelist.h"
 #include "syscall.h"		/* struct syscallrecord */
 #include "syscalls/syscalls.h"	/* syscall_timer_create, syscall_mq_notify */
+
+extern int fake_socket_fd;	/* fake_fds.c */
+extern const struct socket_triplet *fake_socket_triplets;
+extern unsigned int fake_socket_nr_triplets;
 
 #define TIMER_CREATE_ROUNDS	4000
 
@@ -140,6 +147,71 @@ static void compat_mq_notify_cases(void)
 		BUG("mq_notify: the sanitiser never built a sigevent");
 }
 
+/* The socket the netlink picker hands out here. */
+#define MQ_NETLINK_FD	77
+
+/*
+ * A SIGEV_THREAD notification, native or compat: do_mq_notify() copies a
+ * 32-byte cookie from sival_ptr before it looks the socket up, so the
+ * cookie is always there, and most of the time sigev_signo names a socket
+ * the picker found among the netlink shapes; the rest keep a signal
+ * number, for netlink_getsockbyfd()'s refusals.
+ */
+static void mq_notify_thread_cases(bool compat)
+{
+	unsigned int i, j, threads = 0, sockets = 0;
+
+	fake_socket_fd = MQ_NETLINK_FD;
+	for (i = 0; i < TIMER_CREATE_ROUNDS; i++) {
+		struct syscallrecord rec;
+		unsigned long cookie;
+		int notify, signo;
+
+		memset(&rec, 0, sizeof(rec));
+		rec.do32bit = compat;
+		if (compat)
+			rec.nr = NR_MQ_NOTIFY_I386;
+		fake_socket_triplets = NULL;
+		fake_socket_nr_triplets = 0;
+		syscall_mq_notify.sanitise(&rec);
+		if (rec.a2 == 0)
+			continue;
+		if (compat) {
+			const struct compat_sigevent *sev =
+				(const struct compat_sigevent *) rec.a2;
+
+			notify = sev->sigev_notify;
+			signo = sev->sigev_signo;
+			cookie = sev->sigev_value;
+		} else {
+			const struct sigevent *sev =
+				(const struct sigevent *) rec.a2;
+
+			notify = sev->sigev_notify;
+			signo = sev->sigev_signo;
+			cookie = (unsigned long) sev->sigev_value.sival_ptr;
+		}
+		if (notify != SIGEV_THREAD)
+			continue;
+		threads++;
+		if (cookie == 0)
+			BUG("mq_notify: a SIGEV_THREAD notification carries no cookie for do_mq_notify() to copy");
+		if (signo == MQ_NETLINK_FD) {
+			if (fake_socket_nr_triplets == 0)
+				BUG("mq_notify: a socket was picked from no shapes");
+			for (j = 0; j < fake_socket_nr_triplets; j++)
+				if (fake_socket_triplets[j].family != PF_NETLINK)
+					BUG("mq_notify: a SIGEV_THREAD socket may be one netlink_getsockbyfd() refuses");
+			sockets++;
+		} else if (signo < 1 || signo > 31) {
+			BUG("mq_notify: a SIGEV_THREAD notification names neither a netlink socket nor a signal");
+		}
+	}
+	fake_socket_fd = -1;
+	if (threads == 0 || sockets * 2 < threads || sockets == threads)
+		BUG("mq_notify: SIGEV_THREAD names a netlink socket not most of the time, or always");
+}
+
 void timer_create_self_check(void);
 void timer_create_self_check(void)
 {
@@ -167,4 +239,6 @@ void timer_create_self_check(void)
 
 	compat_timer_cases();
 	compat_mq_notify_cases();
+	mq_notify_thread_cases(false);
+	mq_notify_thread_cases(true);
 }

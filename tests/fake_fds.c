@@ -186,16 +186,19 @@ int __wrap_get_rand_bpf_token_fd(void)
 /* The stand-in for fds/sockets-pick.c's picker, which socket_pick_test.c
  * runs through __real_: every other caller, the netlink attributes that
  * name a socket among them, gets the fd a test sets, -1 from an empty
- * pool, whatever the shapes. */
+ * pool, whatever the shapes.  It keeps the shapes the last caller asked
+ * for. */
 int fake_socket_fd = -1;
+const struct socket_triplet *fake_socket_triplets;
+unsigned int fake_socket_nr_triplets;
 
 int __wrap_get_rand_socket_fd_of_triplet(const struct socket_triplet *triplets,
 					 unsigned int n_triplets);
 int __wrap_get_rand_socket_fd_of_triplet(const struct socket_triplet *triplets,
 					 unsigned int n_triplets)
 {
-	(void)triplets;
-	(void)n_triplets;
+	fake_socket_triplets = triplets;
+	fake_socket_nr_triplets = n_triplets;
 	return fake_socket_fd;
 }
 
