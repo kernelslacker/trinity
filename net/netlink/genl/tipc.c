@@ -8,12 +8,14 @@
 
 #if __has_include(<linux/tipc_netlink.h>)
 
+#include <string.h>
 #include <sys/socket.h>
 #include <linux/tipc.h>
 #include <linux/tipc_config.h>
 #include <linux/tipc_netlink.h>
 
 #include "netlink-genl-families.h"
+#include "random.h"
 #include "utils.h"
 
 /*
@@ -127,22 +129,49 @@ static const struct nla_attr_spec tipc_mon_attrs[] = {
 };
 
 /* MON_PEER_GET's dumpit refuses a MON nest without REF, the bearer whose
- * monitor peers it lists. */
+ * monitor peers it lists, and one at MAX_BEARERS, 3, or past it. */
 static const struct nla_attr_spec tipc_mon_peer_attrs[] = {
-	{ TIPC_NLA_MON_REF,		NLA_KIND_U32,    4 },
+	{ TIPC_NLA_MON_REF,		NLA_KIND_U32_RANGE, 2, 0 },
 };
+
+/*
+ * KEY as tipc_aead_key_validate() takes it: it answers -ENODEV unless
+ * crypto_has_alg() finds alg_name, and then anything but "gcm(aes)", so
+ * the key names that, with a keylen of a 128-, 192- or 256-bit AES key and
+ * the 4-byte salt, followed by that many key bytes, which
+ * tipc_nl_retrieve_key() wants after the struct.
+ */
+static size_t build_tipc_aead_key(unsigned char *p, size_t avail,
+				  const struct nla_attr_spec *spec)
+{
+	static const unsigned int keylens[] = { 16 + 4, 24 + 4, 32 + 4 };
+	struct tipc_aead_key key;
+	size_t len;
+
+	(void)spec;
+	memset(&key, 0, sizeof(key));
+	strcpy(key.alg_name, "gcm(aes)");
+	key.keylen = RAND_ARRAY(keylens);
+	len = sizeof(key) + key.keylen;
+	if (len > avail)
+		return 0;
+	memcpy(p, &key, sizeof(key));
+	generate_rand_bytes(p + sizeof(key), key.keylen);
+	return len;
+}
 
 /*
  * KEY_SET's nest, which it parses strictly against tipc_nl_node_policy.  ID
  * is at most TIPC_NODEID_LEN bytes and the handler wants that many; KEY is
- * a struct tipc_aead_key and its key, at most TIPC_AEAD_KEY_SIZE_MAX bytes.
- * The handler needs KEY or REKEYING, which a mark cannot say.
+ * a struct tipc_aead_key and its key, at most TIPC_AEAD_KEY_SIZE_MAX bytes,
+ * built as build_tipc_aead_key() says.  The handler needs KEY or REKEYING,
+ * which a mark cannot say.
  */
 static const struct nla_attr_spec tipc_node_attrs[] = {
 	{ TIPC_NLA_NODE_ID,		NLA_KIND_BINARY, TIPC_NODEID_LEN,
 	  TIPC_NODEID_LEN },
-	{ TIPC_NLA_NODE_KEY,		NLA_KIND_BINARY, TIPC_AEAD_KEY_SIZE_MAX,
-	  sizeof(struct tipc_aead_key) },
+	{ TIPC_NLA_NODE_KEY,		NLA_KIND_BUILT, TIPC_AEAD_KEY_SIZE_MAX,
+	  sizeof(struct tipc_aead_key), .build = build_tipc_aead_key },
 	{ TIPC_NLA_NODE_KEY_MASTER,	NLA_KIND_FLAG,   0 },
 	{ TIPC_NLA_NODE_REKEYING,	NLA_KIND_U32,    4 },
 };

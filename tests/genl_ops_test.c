@@ -2086,8 +2086,9 @@ static struct slot tipc_net[] = {
 static struct slot tipc_mon[] = {
 	S_U32_RANGE(TIPC_NLA_MON_ACTIVATION_THRESHOLD, 0, TIPC_CLUSTER_SIZE),
 };
+/* tipc_nl_node_dump_monitor_peer() takes a REF below MAX_BEARERS, 3. */
 static struct slot tipc_mon_peer[] = {
-	S_U32(TIPC_NLA_MON_REF),
+	S_U32_RANGE(TIPC_NLA_MON_REF, 0, 2),
 };
 static struct slot tipc_node_key[] = {
 	S_BLOB(TIPC_NLA_NODE_ID, 0, TIPC_NODEID_LEN),
@@ -4521,6 +4522,72 @@ size_t append_required_attrs(unsigned char *buf, size_t offset, size_t buflen,
 
 #define REQUIRED_ROUNDS	20000
 
+#if __has_include(<linux/tipc_netlink.h>)
+/*
+ * KEY_SET's key passes tipc_aead_key_validate() only as a struct
+ * tipc_aead_key naming "gcm(aes)", which it tests after crypto_has_alg()
+ * and before the length, with a keylen of 20, 28 or 36, an AES key of 128,
+ * 192 or 256 bits and the 4-byte salt, and tipc_nl_retrieve_key() wants
+ * that many key bytes after the struct.  Seven draws in eight are such a
+ * key, each length among them; over 4000 draws the fraction has a standard
+ * deviation of 0.005, so the bounds of 0.84 and 0.91 are seven of them out.
+ */
+#define TIPC_KEY_DRAWS	4000
+
+static void check_tipc_key(void)
+{
+	const struct nla_attr_spec *table, *node = NULL, *key = NULL;
+	unsigned int round, good = 0, lens = 0;
+	unsigned char buf[256];
+	size_t n_table = 0, i;
+
+	table = genl_cmd_attrs(&fam_tipc, TIPC_NL_KEY_SET, false, &n_table);
+	for (i = 0; table != NULL && i < n_table; i++) {
+		if (table[i].type == TIPC_NLA_NODE)
+			node = &table[i];
+	}
+	for (i = 0; node != NULL && node->nest != NULL && i < node->n_nest; i++) {
+		if (node->nest[i].type == TIPC_NLA_NODE_KEY)
+			key = &node->nest[i];
+	}
+	if (key == NULL)
+		BUG("genl ops: KEY_SET has no node key to draw");
+
+	for (round = 0; round < TIPC_KEY_DRAWS; round++) {
+		struct tipc_aead_key hdr;
+		struct nlattr nla;
+		size_t plen;
+
+		memset(buf, 0, sizeof(buf));
+		if (append_specced_nlattr(buf, 0, sizeof(buf), key, 1, NULL) == 0)
+			BUG("genl ops: a node key emitted nothing");
+		memcpy(&nla, buf, sizeof(nla));
+		plen = nla.nla_len - NLA_HDRLEN;
+		if (plen < sizeof(hdr))
+			continue;
+		memcpy(&hdr, buf + NLA_HDRLEN, sizeof(hdr));
+		if (strncmp(hdr.alg_name, "gcm(aes)", sizeof(hdr.alg_name)) != 0 ||
+		    plen != sizeof(hdr) + hdr.keylen)
+			continue;
+		if (hdr.keylen == 20)
+			lens |= 1;
+		else if (hdr.keylen == 28)
+			lens |= 2;
+		else if (hdr.keylen == 36)
+			lens |= 4;
+		else
+			continue;
+		good++;
+	}
+	if (good < TIPC_KEY_DRAWS * 0.84 || good > TIPC_KEY_DRAWS * 0.91 ||
+	    lens != 7) {
+		fprintf(stderr, "tipc key: %u of %u draws a gcm(aes) key, lengths %#x\n",
+			good, TIPC_KEY_DRAWS, lens);
+		BUG("genl ops: a node key is not drawn as tipc_aead_key_validate() takes it");
+	}
+}
+#endif
+
 #if __has_include(<linux/batman_adv.h>)
 /*
  * net/batman-adv/netlink.c: the GETs that look a mesh interface up, the
@@ -4976,6 +5043,9 @@ void genl_ops_self_check(void)
 	check_policy_values();
 #if __has_include(<linux/batman_adv.h>)
 	check_batadv_gets();
+#endif
+#if __has_include(<linux/tipc_netlink.h>)
+	check_tipc_key();
 #endif
 	close(peer_fd);
 	fake_socket_fd = -1;
