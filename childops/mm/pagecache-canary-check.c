@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <sys/mman.h>
 #include <sys/sendfile.h>
+#include <sys/stat.h>
 #include <sys/uio.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -349,13 +350,25 @@ static void mode_mmap(int fd, unsigned int file_idx, size_t size,
 		      const char *path, unsigned long *direct_calls)
 {
 	struct sigaction sa, old_bus;
+	struct stat st;
 	void *map;
 	volatile bool aborted = false;
+	volatile size_t walk = size;
 
 	map = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
 	(*direct_calls)++;
 	if (map == MAP_FAILED)
 		return;
+
+	/*
+	 * A sibling's truncate to a length that is no page multiple leaves
+	 * the file's last page mapped, with zeros past the new end, so the
+	 * SIGBUS guard never fires for it and the walk would call those
+	 * zeros corruption.  Walk what the file holds now.
+	 */
+	if (fstat(fd, &st) == 0 && st.st_size >= 0 && (size_t)st.st_size < size)
+		walk = (size_t)st.st_size;
+	(*direct_calls)++;
 
 	memset(&sa, 0, sizeof(sa));
 	sigemptyset(&sa.sa_mask);
@@ -384,9 +397,9 @@ static void mode_mmap(int fd, unsigned int file_idx, size_t size,
 		const unsigned char *p = map;
 		size_t mis;
 
-		if (!canary_walk(p, size, file_idx, 0, &mis)) {
+		if (!canary_walk(p, walk, file_idx, 0, &mis)) {
 			report_mismatch(file_idx, path, "mmap", mis,
-					p, size, 0);
+					p, walk, 0);
 		}
 	} else {
 		aborted = true;

@@ -382,6 +382,49 @@ static void check_every_read_path(void)
 }
 
 /*
+ * A sibling's truncate to a length that is no page multiple leaves the file's
+ * last page mapped with zeros past the new end, which is no corruption and
+ * must not be reported as one by the mmap walk.  What the file still holds is
+ * walked, so a wrong byte in it is.
+ */
+#define CUT_BYTES	700
+
+static void check_cut_file(void)
+{
+	unsigned long opened, corrupt;
+	unsigned int seen = 0, passes = 0, i;
+
+	for (i = 0; i < canary_pool_size(); i++) {
+		const struct canary_file_info *info = canary_file_get(i);
+
+		if (truncate(info->path, (off_t)(info->size - CUT_BYTES)) != 0)
+			BUG("canary path: cannot cut a pool file");
+	}
+	run_verifier(8 * NR_VERIFY, &opened, &corrupt);
+	expect(corrupt == 0,
+	       "corruption reported for files cut to no page multiple", corrupt);
+
+	for (i = 0; i < canary_pool_size(); i++) {
+		const struct canary_file_info *info = canary_file_get(i);
+		off_t last = (off_t)(info->size - CUT_BYTES - 1);
+		unsigned char wrong = canary_expected_byte(i, last) ^ 0xff;
+		int fd = open(info->path, O_WRONLY);
+
+		if (fd < 0 || pwrite(fd, &wrong, 1, last) != 1)
+			BUG("canary path: cannot corrupt the end of a cut file");
+		close(fd);
+	}
+	fake_child.op_type = CHILD_OP_PAGECACHE_CANARY_CHECK;
+	while (!seen && passes++ < MAX_READ_PATH_PASSES) {
+		fake_output_log[0] = '\0';
+		pagecache_canary_check(&fake_child);
+		seen = strstr(fake_output_log, "read_path=mmap") != NULL;
+	}
+	fake_output_log[0] = '\0';
+	expect(seen, "mmap passes that missed a wrong byte before the cut end", 1);
+}
+
+/*
  * A pool file that is no longer there, as when a sibling removes it, costs
  * the pass that drew it its work and nothing else: no corruption is reported.
  */
@@ -429,6 +472,7 @@ static void check_verifier_arms(int (*init)(void), const char *run)
 		void (*check)(void);
 	} arms[] = {
 		{ "every read path, at the end of a file", check_every_read_path },
+		{ "a file cut to no page multiple", check_cut_file },
 		{ "a file gone from the pool", check_missing_file },
 		{ "an op_type outside the enum", check_op_outside_the_enum },
 	};
