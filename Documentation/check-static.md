@@ -292,10 +292,12 @@ update this section to match `ls scripts/check-static/*.sh`.)
   a tree with no arms or no doc sections at all.  It does not read prose
   preambles, bullets written `* x` or `- **x**`, single-value
   `--option=x` examples, help strings that mix `/` and `|`, or the
-  parser's own error strings.  Self-tests both directions on synthetic
-  parser, help and doc text, including the `!= 0` guard form, an
-  unbalanced brace in a string and in a char literal, a slash pair that
-  is not a value list, and a tracked-versus-untracked file listing.
+  parser's own error strings.  The `option_descs[]` row grammar is
+  `scripts/check-static/option_descs.py`.  Self-tests both directions on
+  synthetic parser, help and doc text, including the `!= 0` guard form,
+  an unbalanced brace in a string and in a char literal, a slash pair
+  that is not a value list, a help row with no option name, and a
+  tracked-versus-untracked file listing.
 - `parse-bug-line-selftest`: runs `scripts/parse-bug-line.sh` over a log
   that holds both shapes a BUG takes there and pins the canonical line of
   each.  The process's own `__BUG()` writes the text, the version and

@@ -55,7 +55,7 @@ for f in "$PARAMS"/*.c; do
 	strip_c_comments "$f" > "$stripped/$(basename "$f")"
 done
 
-python3 - "$stripped" "$NAME" "$ROOT" <<'PYEOF'
+python3 - "$stripped" "$NAME" "$ROOT" "$(dirname "$0")" <<'PYEOF'
 import io
 import os
 import re
@@ -65,6 +65,9 @@ import tempfile
 from pathlib import Path
 
 stripped_dir, name, root = sys.argv[1:4]
+sys.path.insert(0, sys.argv[4])
+sys.dont_write_bytecode = True
+import option_descs
 
 VALUE = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 
@@ -75,14 +78,6 @@ VALUE = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 OPTION_RE = re.compile(
     r'strcmp\s*\(\s*"(' + VALUE + r')"\s*,\s*name\s*\)\s*(==|!=)\s*0')
 ARM_RE = re.compile(r'strcmp\s*\(\s*arg\s*,\s*"([^"\\\n]*)"\s*\)\s*==\s*0')
-
-# { "option", 'c' or 0, "description" or NULL }, the description possibly
-# several adjacent literals.
-ROW_RE = re.compile(
-    r'\{\s*"([^"\\]+)"\s*,\s*(?:\'[^\'\\]\'|0)\s*,\s*'
-    r'(NULL|(?:"(?:[^"\\]|\\.)*"\s*)+)\s*\}')
-END_RE = re.compile(r'\{\s*NULL\s*,\s*0\s*,\s*NULL\s*\}')
-STRING_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
 
 # A value list as help text spells it: a/b/c, "a (default) / b" or "a or b".
 # The lookbehind keeps the match out of paths and identifiers.
@@ -153,25 +148,16 @@ def parse_options(files):
 
 def parse_help(src):
     # {option: [(description or None, line)]} from option_descs[].
-    table = re.search(r"option_descs\s*\[\s*\]\s*=\s*\{(.*?)\n\};", src,
-                      re.DOTALL)
-    if not table:
-        raise GateFailure("could not locate option_descs[] in "
-                          "main/params/help.c")
-    body = table.group(1)
-    first = src.count("\n", 0, table.start(1)) + 1
+    try:
+        table = option_descs.table_rows(src, "option_descs")
+    except option_descs.TableError as e:
+        raise GateFailure(str(e))
     rows = {}
-    for m in ROW_RE.finditer(body):
-        desc = None if m.group(2) == "NULL" else "".join(
-            STRING_RE.findall(m.group(2)))
-        line = first + body.count("\n", 0, m.start())
-        rows.setdefault(m.group(1), []).append((desc, line))
-    # Text left over once the rows are removed is a row the extractor did
-    # not read; ignoring it would pass on a partial table.
-    leftover = END_RE.sub("", ROW_RE.sub("", body)).strip(" \t\n,")
-    if leftover:
-        raise GateFailure("option_descs[] holds text the extractor cannot "
-                          f"read: {leftover[:60]!r}")
+    for option, _, desc, line in table:
+        if option is None:
+            raise GateFailure(f"option_descs[] line {line} has no option "
+                              f"name, which the extractor cannot read")
+        rows.setdefault(option, []).append((desc, line))
     return rows
 
 
@@ -460,13 +446,14 @@ static const struct option_help option_descs[] = {
         if len(problems) != count:
             raise GateFailure(f"self-test: {label}: expected {count} "
                               f"problem(s), got {problems}")
-    try:
-        parse_help(help_src.replace('"alpha",     0,', '"alpha",     flags,'))
-    except GateFailure:
-        pass
-    else:
-        raise GateFailure("self-test: an unreadable option_descs[] row was "
-                          "accepted")
+    for broken in ('"alpha",     flags,', 'NULL,        0,'):
+        try:
+            parse_help(help_src.replace('"alpha",     0,', broken))
+        except GateFailure:
+            pass
+        else:
+            raise GateFailure(f"self-test: an unreadable option_descs[] row "
+                              f"was accepted: {broken}")
 
     doc = ("## --alpha\n\n- `off`: a\n- `shadow-only` (default): b\n\n"
            "## --beta\n\n- `auto` / `on` (default): a\n- `off`: b\n"
