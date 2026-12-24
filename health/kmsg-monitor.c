@@ -75,8 +75,9 @@ static const char * const kmsg_triggers[] = {
  * the output stream so the backtrace and supporting context get
  * captured.  Bounded so a misbehaving kernel logging a flood doesn't
  * drown out trinity's own progress output.  The window closes sooner
- * when the report ends: at its "end trace" record, at the "cut here"
- * line of the next one, or after KMSG_FOLLOW_SILENCE_S of quiet.
+ * when the report ends: a short tail after its "end trace" record, the
+ * "cut here" line of the next report, or KMSG_FOLLOW_SILENCE_S of quiet
+ * in the kernel's own timestamps.
  */
 #define KMSG_FOLLOW_MAX_RECORDS 200
 
@@ -209,6 +210,26 @@ static char *kmsg_record_body(char *buf)
 	return semi + 1;
 }
 
+uint64_t kmsg_record_timestamp_us(const char *record)
+{
+	const char *p = record;
+	unsigned long long ts;
+	char *end;
+	int i;
+
+	for (i = 0; i < 2; i++) {
+		p += strcspn(p, ",;");
+		if (*p != ',')
+			return 0;
+		p++;
+	}
+	errno = 0;
+	ts = strtoull(p, &end, 10);
+	if (errno != 0 || end == p || (*end != ',' && *end != ';'))
+		return 0;
+	return ts;
+}
+
 /*
  * Trim the message body in place: cut at the first newline so any
  * trailing structured-data lines don't get printed, and drop any
@@ -300,26 +321,33 @@ static void kmsg_emit_race_stamps(pre_crash_emit_fn emit)
 }
 
 void kmsg_follow_record(struct kmsg_follow *st, const char *body,
-			pre_crash_emit_fn emit)
+			uint64_t ts_us, pre_crash_emit_fn emit)
 {
 	bool match = line_matches_trigger(body);
-	struct timespec now;
 	unsigned int i;
 
-	clock_gettime(CLOCK_MONOTONIC, &now);
+	/* A header with no timestamp is no evidence of a quiet spell. */
+	if (ts_us == 0)
+		ts_us = st->follow_last_us;
 
 	/*
 	 * A window holds one report: a "cut here" line is the start of
-	 * another, and a report that has gone quiet for
-	 * KMSG_FOLLOW_SILENCE_S is over, so what comes next is an event of
-	 * its own rather than a tail to copy.  Without this a WARN or a
-	 * KASAN report soon after, or hours after on a quiet host, was
-	 * printed but not counted, and got no banner, race stamps or
-	 * pre-crash dump.
+	 * another, a trigger once the report's end trace is behind it is
+	 * one, and a report that has gone quiet for KMSG_FOLLOW_SILENCE_S
+	 * is over, so what comes next is an event of its own rather than a
+	 * tail to copy.  Without this a WARN or a KASAN report soon after,
+	 * or hours after on a quiet host, was printed but not counted, and
+	 * got no banner, race stamps or pre-crash dump.  The quiet is
+	 * read off the records' own timestamps: the helper's reads are
+	 * only as far apart as it was scheduled, and one starved mid-report
+	 * would split it.
 	 */
 	if (st->follow_remaining > 0 &&
-	    (now.tv_sec >= st->follow_last_at + KMSG_FOLLOW_SILENCE_S ||
-	     strstr(body, "[ cut here ]") != NULL))
+	    ((ts_us > st->follow_last_us &&
+	      ts_us - st->follow_last_us >=
+			KMSG_FOLLOW_SILENCE_S * 1000000ULL) ||
+	     strstr(body, "[ cut here ]") != NULL ||
+	     (st->follow_tail && match)))
 		st->follow_remaining = 0;
 
 	/*
@@ -330,15 +358,19 @@ void kmsg_follow_record(struct kmsg_follow *st, const char *body,
 	 * window.  Emit it for context, as any other record of the window,
 	 * but do NOT re-count, re-dump, or re-arm: counting it double-counts
 	 * one event (kmsg_warn_fires +2) and re-fires
-	 * pre_crash_ring_dump_all.  The "end trace" record is the last of
-	 * the report and closes the window.
+	 * pre_crash_ring_dump_all.  The "end trace" record ends the
+	 * report, and the window with it but for a short tail of what
+	 * the kernel prints after it.
 	 */
 	if (st->follow_remaining > 0) {
 		emit("KMSG: %s\n", body);
 		st->follow_remaining--;
-		st->follow_last_at = now.tv_sec;
-		if (strstr(body, "---[ end trace") != NULL)
-			st->follow_remaining = 0;
+		st->follow_last_us = ts_us;
+		if (!st->follow_tail && strstr(body, "---[ end trace") != NULL) {
+			st->follow_tail = true;
+			if (st->follow_remaining > KMSG_FOLLOW_TAIL_RECORDS)
+				st->follow_remaining = KMSG_FOLLOW_TAIL_RECORDS;
+		}
 		return;
 	}
 
@@ -394,7 +426,8 @@ void kmsg_follow_record(struct kmsg_follow *st, const char *body,
 			pre_crash_ring_dump_all(emit);
 		}
 		st->follow_remaining = KMSG_FOLLOW_MAX_RECORDS;
-		st->follow_last_at = now.tv_sec;
+		st->follow_tail = false;
+		st->follow_last_us = ts_us;
 		return;
 	}
 
@@ -586,7 +619,8 @@ static void __attribute__((noreturn)) kmsg_helper_main(void)
 		if (*body == '\0')
 			continue;
 
-		kmsg_follow_record(&follow, body, kmsg_emit);
+		kmsg_follow_record(&follow, body, kmsg_record_timestamp_us(buf),
+				   kmsg_emit);
 	}
 
 	close(fd);

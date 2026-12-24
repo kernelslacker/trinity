@@ -9,18 +9,22 @@
  * the first report dumps the pre-crash rings, a repeat within
  * KMSG_RCU_DUMP_INTERVAL_S does not, and no other kind waits on it.  A
  * window holds one report: a trigger after an "end trace" record, a
- * "cut here" line or KMSG_FOLLOW_SILENCE_S of quiet is an event of its
- * own, and one inside a report, such as the "Oops:" after the "BUG:" that
- * opened it, is not.
+ * "cut here" line or KMSG_FOLLOW_SILENCE_S of quiet between the records'
+ * own timestamps is an event of its own, and one inside a report, such as
+ * the "Oops:" after the "BUG:" that opened it, is not.  What the kernel
+ * prints after the end trace of an oops, its register summary and the
+ * panic line of panic_on_oops, still belongs to the report.
  */
 
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
 #include "debug.h"		/* BUG */
 #include "kmsg-monitor.h"
+#include "utils-macros.h"	/* ARRAY_SIZE */
 
 #include "fake_parent.h"	/* fake_clock_start, fake_parent_reset */
 
@@ -53,9 +57,20 @@ void __wrap_pre_crash_ring_dump_all(pre_crash_emit_fn emit)
 	dumps++;
 }
 
+/* Kernel time, in microseconds since boot, that the next record is stamped
+ * with.  A record is a millisecond after the last unless the test lets a
+ * spell of quiet pass. */
+static uint64_t record_us = 100 * 1000000ULL;
+
+static void quiet(unsigned int seconds)
+{
+	record_us += seconds * 1000000ULL;
+}
+
 static void feed(const char *record)
 {
-	kmsg_follow_record(&st, record, capture);
+	record_us += 1000;
+	kmsg_follow_record(&st, record, record_us, capture);
 }
 
 /* What came out since the last check must be @want; start afresh. */
@@ -159,12 +174,13 @@ static void check_rcu_stalls(void)
  * What a window takes in: back to back WARNs, one without and one with
  * the end of the first's trace between them, give each its own banner and
  * dump; a trigger after the silence that ends a report is one of its own,
- * and after a shorter spell is not; and a "BUG:" followed by its "Oops:"
- * is one report.  The records of a report are spaced on a clock that
- * sleep() steers.
+ * and after a shorter spell is not, whatever the helper's own clock says;
+ * and a "BUG:" followed by its "Oops:" is one report.  The records of a
+ * report are spaced by their timestamps.
  */
 static void check_report_windows(void)
 {
+	unsigned int i;
 	static const char warn[] =
 		"WARNING: lib/x.c:28 at x+0x13e/0x210, CPU#2: trinity-c3/1234";
 	static const char kasan[] =
@@ -215,7 +231,7 @@ static void check_report_windows(void)
 	/* Quiet for KMSG_FOLLOW_SILENCE_S ends a report, a second less does
 	 * not, and every record of a report starts the quiet afresh. */
 	feed(warn);
-	sleep(KMSG_FOLLOW_SILENCE_S);
+	quiet(KMSG_FOLLOW_SILENCE_S);
 	feed(kasan);
 	snprintf(want, sizeof(want),
 		 "KMSG: {event:%d, banner:\"%s\"}\n"
@@ -226,9 +242,9 @@ static void check_report_windows(void)
 	expect("a report after silence", want);
 
 	feed(warn);
-	sleep(KMSG_FOLLOW_SILENCE_S - 1);
+	quiet(KMSG_FOLLOW_SILENCE_S - 1);
 	feed("Call Trace:");
-	sleep(KMSG_FOLLOW_SILENCE_S - 1);
+	quiet(KMSG_FOLLOW_SILENCE_S - 1);
 	feed(kasan);
 	snprintf(want, sizeof(want),
 		 "KMSG: {event:%d, banner:\"%s\"}\n"
@@ -254,8 +270,118 @@ static void check_report_windows(void)
 		BUG("kmsg follow: a BUG: and its Oops: did not make one report");
 	expect("a BUG: and its Oops:", want);
 
+	/* A helper that was not scheduled for longer than the silence, with
+	 * the kernel's records moments apart, has read one report. */
+	feed(warn);
+	sleep(KMSG_FOLLOW_SILENCE_S + 5);
+	feed("Call Trace:");
+	snprintf(want, sizeof(want),
+		 "KMSG: {event:%d, banner:\"%s\"}\n"
+		 "KMSG: Call Trace:\n",
+		 (int) KMSG_WARN, warn);
+	if (dumps != 1)
+		BUG("kmsg follow: a helper starved mid-report split it in two");
+	expect("a report read late", want);
+
+	/* An x86-64 oops under panic_on_oops: the register summary and the
+	 * panic line come after the end trace, and are the same report. */
+	feed(pf);
+	feed("Oops: 0000 [#1] SMP PTI");
+	feed("Call Trace:");
+	feed(end_trace);
+	feed("RIP: 0010:x+0x13e/0x210");
+	feed("Code: 0f 0b 48 8b 45 f8 c9 c3");
+	feed("Kernel panic - not syncing: Fatal exception");
+	snprintf(want, sizeof(want),
+		 "KMSG: {event:%d, banner:\"%s\"}\n"
+		 "KMSG: Oops: 0000 [#1] SMP PTI\n"
+		 "KMSG: Call Trace:\n"
+		 "KMSG: %s\n"
+		 "KMSG: RIP: 0010:x+0x13e/0x210\n"
+		 "KMSG: Code: 0f 0b 48 8b 45 f8 c9 c3\n"
+		 "KMSG: Kernel panic - not syncing: Fatal exception\n",
+		 (int) KMSG_OOPS, pf, end_trace);
+	if (dumps != 1)
+		BUG("kmsg follow: the panic after an oops made a report of its own");
+	expect("an oops and its panic", want);
+
+	/* Records of one report are stamped a little out of order when they
+	 * come from other CPUs, and a header may carry no timestamp: neither
+	 * is a spell of quiet. */
+	feed(warn);
+	kmsg_follow_record(&st, "Call Trace:", record_us - 500, capture);
+	kmsg_follow_record(&st, "RIP: 0010:x+0x13e/0x210", 0, capture);
+	feed("Code: 0f 0b 48 8b 45 f8 c9 c3");
+	snprintf(want, sizeof(want),
+		 "KMSG: {event:%d, banner:\"%s\"}\n"
+		 "KMSG: Call Trace:\n"
+		 "KMSG: RIP: 0010:x+0x13e/0x210\n"
+		 "KMSG: Code: 0f 0b 48 8b 45 f8 c9 c3\n",
+		 (int) KMSG_WARN, warn);
+	if (dumps != 1)
+		BUG("kmsg follow: records out of order or with no timestamp split a report");
+	expect("records out of order", want);
+
+	/* The tail of one report does not carry into the next: the Oops: of
+	 * the BUG: that ends it is the same report. */
+	feed(warn);
+	feed(end_trace);
+	feed(pf);
+	feed("Oops: 0000 [#1] SMP PTI");
+	snprintf(want, sizeof(want),
+		 "KMSG: {event:%d, banner:\"%s\"}\n"
+		 "KMSG: %s\n"
+		 "KMSG: {event:%d, banner:\"%s\"}\n"
+		 "KMSG: Oops: 0000 [#1] SMP PTI\n",
+		 (int) KMSG_WARN, warn, end_trace, (int) KMSG_OOPS, pf);
+	if (dumps != 2)
+		BUG("kmsg follow: a report after the tail of another did not dump once");
+	expect("a report after a tail", want);
+
+	/* The tail is short: the record after it is not the report's. */
+	feed(warn);
+	feed(end_trace);
+	snprintf(want, sizeof(want),
+		 "KMSG: {event:%d, banner:\"%s\"}\nKMSG: %s\n",
+		 (int) KMSG_WARN, warn, end_trace);
+	for (i = 0; i < KMSG_FOLLOW_TAIL_RECORDS; i++) {
+		feed("after");
+		strcat(want, "KMSG: after\n");
+	}
+	feed("unrelated");
+	expect("the tail of a report", want);
+
 	/* Stop the fake clock for later suites. */
 	fake_parent_reset();
+}
+
+/* The third field of a /dev/kmsg header, microseconds since boot. */
+static void check_record_timestamps(void)
+{
+	static const struct {
+		const char *record;
+		uint64_t want;
+	} cases[] = {
+		{ "6,1182,1234567,-;WARNING: x", 1234567 },
+		{ "4,7,89,c,caller=T123;body", 89 },
+		{ "6,1,5;body, with, commas", 5 },
+		{ "6,1,0,-;no stamp the kernel prints", 0 },
+		{ "6,1182;no timestamp field", 0 },
+		{ "6;nothing but a priority", 0 },
+		{ "6,1,12x,-;a number that does not end", 0 },
+		{ "6,1,,-;an empty one", 0 },
+		{ "6,1,99999999999999999999,-;one too big for 64 bits", 0 },
+		{ "no header at all, 1, 2", 0 },
+	};
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(cases); i++) {
+		if (kmsg_record_timestamp_us(cases[i].record) != cases[i].want) {
+			fprintf(stderr, "\n    kmsg follow: header of \"%s\"\n",
+				cases[i].record);
+			BUG("kmsg follow: a record's timestamp was misread");
+		}
+	}
 }
 
 void kmsg_follow_self_check(void);
@@ -284,4 +410,5 @@ void kmsg_follow_self_check(void)
 
 	check_rcu_stalls();
 	check_report_windows();
+	check_record_timestamps();
 }

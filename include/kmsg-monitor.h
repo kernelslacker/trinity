@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stdbool.h>
+#include <stdint.h>
 #include <sys/types.h>
 #include <time.h>
 
@@ -49,30 +51,50 @@ enum kmsg_event_kind {
 #define KMSG_RCU_DUMP_INTERVAL_S	300
 
 /*
- * Seconds of CLOCK_MONOTONIC silence that close the follow window a
- * report opened.  The records of one report reach /dev/kmsg within
- * moments of each other, so a quiet spell this long means the report is
- * over and the next trigger is an event of its own, which gets its
- * banner and its pre-crash dump.
+ * Seconds between the kernel's own timestamps of two records that close
+ * the follow window a report opened.  The records of one report are
+ * printed within moments of each other, so a quiet spell this long means
+ * the report is over and the next trigger is an event of its own, which
+ * gets its banner and its pre-crash dump.  The spell is the kernel's, not
+ * the helper's: a helper that is not scheduled for longer than this, with
+ * a report half read, finds its records still moments apart.
  */
 #define KMSG_FOLLOW_SILENCE_S		5
+
+/*
+ * Records the window still takes after "end trace".  An x86 oops_end()
+ * prints the executive summary of the registers after the marker, about
+ * fifteen records, and under panic_on_oops the panic line follows it, so
+ * the marker is not the last record of what a report is for.  A trigger
+ * in the tail is a report of its own and ends it.
+ */
+#define KMSG_FOLLOW_TAIL_RECORDS	32
 
 /* What the helper carries from one /dev/kmsg record to the next. */
 struct kmsg_follow {
 	unsigned int follow_remaining;	/* records left in the window a trigger opened */
-	time_t follow_last_at;		/* CLOCK_MONOTONIC second the window last took a record */
+	uint64_t follow_last_us;	/* kernel timestamp of the last record the window took */
+	bool follow_tail;		/* the report has ended: only a short tail of non-triggers follows */
 	unsigned int held;		/* records in hold[]; 0 when nothing is held */
 	time_t rcu_dumped_at;		/* CLOCK_MONOTONIC second of the last RCU stall's dump; 0 before the first */
 	char hold[KMSG_HOLD_MAX_RECORDS][KMSG_HOLD_RECORD_LEN];
 };
 
 /*
- * Take one trimmed record body: open, extend or close a report, emitting
- * through @emit what belongs to one.  The helper runs it on every record;
- * public for the self-check.
+ * Take one trimmed record body, stamped @ts_us, its microseconds since
+ * boot from the record's header, or 0 where it had none: open, extend or
+ * close a report, emitting through @emit what belongs to one.  The helper
+ * runs it on every record; public for the self-check.
  */
 void kmsg_follow_record(struct kmsg_follow *st, const char *body,
-			pre_crash_emit_fn emit);
+			uint64_t ts_us, pre_crash_emit_fn emit);
+
+/*
+ * The timestamp, in microseconds since boot, in the third field of the
+ * "priority,sequence,timestamp,flags" header of a /dev/kmsg record, or 0
+ * for a header that does not have one.
+ */
+uint64_t kmsg_record_timestamp_us(const char *record);
 
 void kmsg_monitor_start(void);
 void kmsg_monitor_stop(void);
