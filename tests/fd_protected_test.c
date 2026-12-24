@@ -3,9 +3,10 @@
  * and every child keeps: a fuzzed syscall on its number would tear the
  * one file they all append to, and an exec'd image must not inherit it.
  * Runs the real stats_rotation_event_*() entry points against the
- * protected-fd registry; its other inputs (stderr memfd, taint fd) are
- * stubbed as not open, and the bug-log directory handle is a settable
- * stub so the registry's consultation of it is checked too.
+ * protected-fd registry; its other inputs (stderr memfd, taint fd, the
+ * bug-log directory handle, a child's own fds) are settable stubs, stubbed
+ * as not open unless a case sets them, so the registry's consultation of
+ * each is checked too.
  */
 
 #include <errno.h>
@@ -19,6 +20,7 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
+#include "child.h"		/* struct childdata */
 #include "debug.h"		/* BUG */
 #include "fd.h"
 #include "params.h"		/* show_stats */
@@ -30,18 +32,24 @@
 /* Owned by dispatch/pids.c in production. */
 pid_t cached_pid;
 
-/* Live only in a running fuzzer: the registry sees them as not open.  The
- * real ones, of health/signals-precrash.c, answer for the memfd and the tmp
- * dir handle that buglog_open_test.c's own child makes. */
+extern struct childdata *fake_this_child;	/* fake_shm.c */
+
+/* Live only in a running fuzzer: the registry sees them as not open unless
+ * check_every_source() sets them.  The real ones, of
+ * health/signals-precrash.c, answer for the memfd and the tmp dir handle
+ * that buglog_open_test.c's own child makes. */
+static int stderr_memfd_stub = -1;
+static int tainted_fd_cached_stub = -1;
+
 int __wrap_trinity_stderr_memfd(void);
 int __wrap_trinity_stderr_memfd(void)
 {
-	return -1;
+	return stderr_memfd_stub;
 }
 
 int trinity_tainted_fd_cached(void)
 {
-	return -1;
+	return tainted_fd_cached_stub;
 }
 
 /* Set by check_buglog_dir_fd(): the handle init_stderr_memfd() opens
@@ -110,6 +118,65 @@ static void check_buglog_dir_fd(int other)
 		BUG("fd protected: a bug-log dir fd stayed protected after the stub cleared");
 }
 
+/*
+ * Every source the registry reads, set to a number of its own, is named by
+ * both predicates: fd_is_protected() and the range walk agree on every
+ * number, and the walk finds the protected ones in order.  A source dropped
+ * from the registry, or a bound a predicate gets wrong, shows here.  The
+ * canary pool's directory and the --writer-watch breakpoint are opened only
+ * by their own code, and stay out.
+ */
+static void check_every_source(int sink)
+{
+	static struct childdata child;
+	int expected[2 + 7];	/* stderr, the sink, the stubs from 40 to 46 */
+	unsigned int i, n = 0;
+	int fd, prev = -1;
+
+	stderr_memfd_stub = 40;
+	buglog_dir_fd_stub = 41;
+	tainted_fd_cached_stub = 42;
+	child.kcov.fd = 43;
+	child.kcov.cmp_fd = 44;
+	child.tainted_fd = 45;
+	child.fail_nth_fd = 46;
+	fake_this_child = &child;
+
+	expected[n++] = STDERR_FILENO;
+	expected[n++] = sink;
+	for (fd = 40; fd <= 46; fd++)
+		expected[n++] = fd;
+
+	for (fd = 0; fd < 64; fd++) {
+		bool named = false;
+
+		for (i = 0; i < n; i++)
+			named |= expected[i] == fd;
+		if (fd_is_protected(fd) != named ||
+		    lowest_protected_fd_in_range((unsigned int) fd,
+						 (unsigned int) fd) !=
+			    (named ? fd : -1)) {
+			fprintf(stderr, "fd protected: fd %d is %sprotected\n",
+				fd, named ? "not " : "");
+			BUG("fd protected: a source is named by one predicate and not the other");
+		}
+	}
+	for (i = 0, fd = lowest_protected_fd_in_range(0, UINT_MAX); fd >= 0;
+	     fd = lowest_protected_fd_in_range((unsigned int) fd + 1, UINT_MAX), i++) {
+		if (fd <= prev)
+			BUG("fd protected: the range walk went backwards");
+		prev = fd;
+	}
+	if (i != n)
+		BUG("fd protected: the range walk missed a protected fd");
+
+	fake_this_child = NULL;
+	stderr_memfd_stub = -1;
+	buglog_dir_fd_stub = -1;
+	tainted_fd_cached_stub = -1;
+	memset(&child, 0, sizeof(child));
+}
+
 void fd_protected_self_check(void);
 void fd_protected_self_check(void)
 {
@@ -168,6 +235,7 @@ void fd_protected_self_check(void)
 		BUG("fd protected: a failed move closed the sink");
 	check_registry(sink, other);
 	check_buglog_dir_fd(other);
+	check_every_source(sink);
 
 	/* Moving the sink up needs a soft limit above the base, and a login
 	 * shell's 1024 is not.  Ask for as much as the hard limit allows. */
