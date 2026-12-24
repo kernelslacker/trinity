@@ -36,13 +36,10 @@
  * POPULATE_READ, POPULATE_WRITE, DONTNEED_LOCKED, HWPOISON, SOFT_OFFLINE,
  * DOFORK, GUARD_INSTALL, and GUARD_REMOVE.
  *
- * GUARD_INSTALL/GUARD_REMOVE are intentionally not given their own bucket
- * here.  GUARD_INSTALL must be neutralised to madvise(0,0,...) whenever
- * it is drawn (see below), so a dedicated bucket would burn 20 % of the
- * bias budget producing no guard-PTE installs at all.  Guard-PTE coverage
- * currently comes from the long-tail bucket only and is therefore low;
- * a sacrificial mapping pool (see comment on madvise_bucket_destructive)
- * would let GUARD_INSTALL run for real and is the right fix.
+ * GUARD_INSTALL/GUARD_REMOVE have no bucket of their own, so their
+ * guard-PTE coverage comes from the long-tail bucket alone.  A
+ * GUARD_INSTALL drawn there runs on a throwaway mapping of its own (see
+ * sanitise_madvise()), never on a pool entry.
  */
 static const unsigned long madvise_bucket_safe[] = {
 	MADV_NORMAL, MADV_RANDOM, MADV_SEQUENTIAL, MADV_WILLNEED,
