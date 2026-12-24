@@ -1223,7 +1223,10 @@ static unsigned int fake_sockaddr_draws;
  * generator hands back, a sockaddr_in. */
 bool fake_sockaddr_alloc;
 
-void generate_sockaddr(struct sockaddr **addr, socklen_t *addrlen, int pf)
+void __wrap_generate_sockaddr(struct sockaddr **addr, socklen_t *addrlen,
+			      int pf);
+void __wrap_generate_sockaddr(struct sockaddr **addr, socklen_t *addrlen,
+			      int pf)
 {
 	(void) pf;
 	if (fake_sockaddr_alloc) {

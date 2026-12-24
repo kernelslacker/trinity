@@ -18,7 +18,9 @@ shared struct-of-callbacks pattern).
 - `sockaddr.c` — `generate_sockaddr()`: picks a family (or honors
   `--domain`), looks up `net_protocols[pf]`, and calls its
   `gen_sockaddr` hook; falls back to a random blob for unregistered
-  families. 50/50 chance it just emits `AF_UNSPEC` instead.
+  families, its length drawn from what `move_addr_to_kernel()` takes
+  (up to `sizeof(struct sockaddr_storage)`) fifteen times in sixteen and
+  from a page the sixteenth. 50/50 chance it just emits `AF_UNSPEC` instead.
 - `domains.c` — name<->`PF_*` lookup table for `--domain`
   and `--no_domain` CLI parsing (`find_specific_domain`,
   `parse_exclude_domains`).

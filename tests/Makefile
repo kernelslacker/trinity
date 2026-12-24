@@ -233,6 +233,11 @@ LDFLAGS		+= -Wl,--wrap=get_objhead
 # calls go to the real alloc_object() and add_object().
 LDFLAGS		+= -Wl,--wrap=alloc_object -Wl,--wrap=add_object
 
+# generate_sockaddr() stand-in: arg_coupling_test.c counts the sockaddrs the
+# send sanitisers ask for, and net/sockaddr.c is linked for sockaddr_test.c,
+# which reaches the real generator as __real_generate_sockaddr().
+LDFLAGS		+= -Wl,--wrap=generate_sockaddr
+
 # The byte generators of rand/random-page.c: the netlink builders and the
 # sanitisers other tests run take genl_ops_test.c's generate_rand_bytes(),
 # and child_fault_test.c's generate_random_page() leaves its page alone.
@@ -1310,6 +1315,11 @@ PARENT_SRCS	+= $(TOP)/ioctls/snd.c $(TOP)/ioctls/snd-ctl.c \
 		   $(TOP)/ioctls/snd-timer.c $(TOP)/ioctls/snd-seq.c \
 		   $(TOP)/ioctls/snd-oss.c $(TOP)/ioctls/snd-compress.c
 FAKE_SRCS	+= snd_pcm_test.c snd_seq_test.c snd_fd_test.c
+
+# net/sockaddr.c brings generate_sockaddr(), whose fallback for a family with
+# no generator sockaddr_test.c holds to the lengths the kernel takes.
+PARENT_SRCS	+= $(TOP)/net/sockaddr.c
+FAKE_SRCS	+= sockaddr_test.c
 
 # ioctls/binder.c brings the binder group, whose BINDER_WRITE_READ struct and
 # share of protocol words binder_args_test.c holds to what binder_ioctl() reads.

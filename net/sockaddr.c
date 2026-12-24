@@ -46,5 +46,18 @@ void generate_sockaddr(struct sockaddr **addr, socklen_t *addrlen, int pf)
 	*addr = (struct sockaddr *) zmalloc_tracked(page_size);
 	generate_rand_bytes((unsigned char *) *addr, page_size);
 	((struct sockaddr_storage *) *addr)->ss_family = pf;
-	*addrlen = rnd_modulo_u32(page_size - 1) + 1;
+
+	/*
+	 * move_addr_to_kernel() answers -EINVAL to a length past
+	 * sizeof(struct sockaddr_storage) before it copies a byte, which a
+	 * length drawn from a 4096-byte page is 97 times in 100.  Draw most
+	 * from what the kernel takes, and keep the page-sized one in sixteen
+	 * for that refusal.
+	 */
+	if (ONE_IN(16))
+		*addrlen = rnd_modulo_u32(page_size - 1) + 1;
+	else
+		*addrlen = sizeof(sa_family_t) +
+			rnd_modulo_u32(sizeof(struct sockaddr_storage) -
+				       sizeof(sa_family_t) + 1);
 }

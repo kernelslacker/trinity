@@ -154,6 +154,7 @@ void iommufd_args_self_check(void);
 void vhost_args_self_check(void);
 void vduse_args_self_check(void);
 void binder_args_self_check(void);
+void sockaddr_self_check(void);
 void snd_pcm_self_check(void);
 void snd_seq_self_check(void);
 void snd_fd_self_check(void);
@@ -999,6 +1000,11 @@ int main(int argc, char **argv)
 	printf("  binder_args_self_check ... ");
 	fflush(stdout);
 	binder_args_self_check();
+	printf("OK\n");
+
+	printf("  sockaddr_self_check ... ");
+	fflush(stdout);
+	sockaddr_self_check();
 	printf("OK\n");
 
 	printf("  snd_pcm_self_check ... ");
