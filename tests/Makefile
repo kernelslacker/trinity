@@ -1291,22 +1291,21 @@ FAKE_SRCS	+= vhost_args_test.c
 # checks.
 FAKE_SRCS	+= vduse_args_test.c
 
-# ioctls/snd-pcm.c brings the PCM sanitiser, whose hw_params snd_pcm_test.c
-# holds to a model of the kernel's mask and interval checks.  pcm_rates, which
-# ioctls/snd.c defines, is the test's.
-PARENT_SRCS	+= $(TOP)/ioctls/snd-pcm.c
-FAKE_SRCS	+= snd_pcm_test.c
+# ioctls/snd.c and the class files it dispatches to bring the sound group
+# whole: snd_pcm_test.c holds the PCM sanitiser's hw_params to a model of the
+# kernel's mask and interval checks, snd_seq_test.c the sequencer's client
+# numbers to the kernel's client table, and snd_fd_test.c the request the
+# group picks for an fd to the class of node the fd is.
+PARENT_SRCS	+= $(TOP)/ioctls/snd.c $(TOP)/ioctls/snd-ctl.c \
+		   $(TOP)/ioctls/snd-pcm.c $(TOP)/ioctls/snd-rawmidi.c \
+		   $(TOP)/ioctls/snd-timer.c $(TOP)/ioctls/snd-seq.c \
+		   $(TOP)/ioctls/snd-oss.c $(TOP)/ioctls/snd-compress.c
+FAKE_SRCS	+= snd_pcm_test.c snd_seq_test.c snd_fd_test.c
 
 # ioctls/binder.c brings the binder group, whose BINDER_WRITE_READ struct and
 # share of protocol words binder_args_test.c holds to what binder_ioctl() reads.
 PARENT_SRCS	+= $(TOP)/ioctls/binder.c
 FAKE_SRCS	+= binder_args_test.c
-
-# ioctls/snd-seq.c brings the sequencer sanitiser, whose client numbers
-# snd_seq_test.c holds to the kernel's client table, and ioctls/snd-timer.c
-# the fill_snd_timer_id() its queue timer calls.
-PARENT_SRCS	+= $(TOP)/ioctls/snd-seq.c $(TOP)/ioctls/snd-timer.c
-FAKE_SRCS	+= snd_seq_test.c
 
 # syscalls/sched/sched_setattr.c brings syscall_sched_setattr, whose
 # utilization clamps sched_setattr_test.c holds to what uclamp_validate()

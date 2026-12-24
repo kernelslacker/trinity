@@ -26,10 +26,6 @@
 
 #define ROUNDS		4000
 
-/* Defined by ioctls/snd.c, which is not linked. */
-const unsigned int pcm_rates[] = { 8000, 44100, 48000, 96000 };
-const unsigned int pcm_rates_count = ARRAY_SIZE(pcm_rates);
-
 static unsigned int popcount64(const struct snd_mask *m)
 {
 	return __builtin_popcount(m->bits[0]) + __builtin_popcount(m->bits[1]);

@@ -1,5 +1,10 @@
 
 #include <inttypes.h>
+#include <limits.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 #include <linux/types.h>
 #include <linux/ioctl.h>
 #include <linux/soundcard.h>
@@ -245,9 +250,88 @@ static int dispatch_oss_copr(struct syscallrecord *rec)
 }
 #endif
 
+/*
+ * The ioctl magic of the class of node an fd is, read from the name of its
+ * node under /dev/snd: the sequencer, the timer, a card's control, PCM,
+ * rawmidi, UMP, hwdep or compress device.  Its minor says nothing, since the
+ * kernel hands minors out in the order the devices register.  0 for an fd
+ * that is no such node, an OSS device among them.
+ */
+static char snd_node_magic(int fd)
+{
+	static const struct {
+		const char *name;
+		bool prefix;
+		char magic;
+	} nodes[] = {
+		{ "seq", false, 'S' },
+		{ "timer", false, 'T' },
+		{ "controlC", true, 'U' },
+		{ "pcmC", true, 'A' },
+		{ "midiC", true, 'W' },
+		{ "umpC", true, 'W' },
+		{ "hwC", true, 'H' },
+		{ "compressC", true, 'C' },
+	};
+	char link[32], path[PATH_MAX];
+	const char *name;
+	ssize_t len;
+	size_t i;
+
+	snprintf(link, sizeof(link), "/proc/self/fd/%d", fd);
+	len = readlink(link, path, sizeof(path) - 1);
+	if (len < 0)
+		return 0;
+	path[len] = '\0';
+
+	name = strrchr(path, '/');
+	if (name == NULL || name - path < 4 || strncmp(name - 4, "/snd", 4) != 0)
+		return 0;
+	name++;
+	for (i = 0; i < ARRAY_SIZE(nodes); i++) {
+		if (nodes[i].prefix ? strncmp(name, nodes[i].name, strlen(nodes[i].name)) == 0
+				    : strcmp(name, nodes[i].name) == 0)
+			return nodes[i].magic;
+	}
+	return 0;
+}
+
+/*
+ * A node answers the ioctls of its own class and -ENOTTY to the other 90 in
+ * 100 of a table that holds every class, and the sequencer, which the
+ * dev_template provider opens, is most of the sound fds a child has.  Draw
+ * from the requests of the node's class alone, as the group's picker did
+ * for every fd.
+ */
+static void snd_pick_for_node(const struct ioctl_group *grp,
+			      struct syscallrecord *rec)
+{
+	const char magic = snd_node_magic((int) rec->a1);
+	unsigned int n = 0, pick;
+	size_t i;
+
+	if (magic == 0)
+		return;
+	for (i = 0; i < grp->ioctls_cnt; i++)
+		n += _IOC_TYPE(grp->ioctls[i].request) == (unsigned int) magic;
+	if (n == 0)
+		return;
+
+	pick = rnd_modulo_u32(n);
+	for (i = 0; i < grp->ioctls_cnt; i++) {
+		if (_IOC_TYPE(grp->ioctls[i].request) != (unsigned int) magic)
+			continue;
+		if (pick-- == 0)
+			break;
+	}
+	rec->a2 = grp->ioctls[i].request;
+	rec->a3 = ioctl_arg_for_request(grp, (int) rec->a1, rec->a2);
+}
+
 static void sound_sanitise(const struct ioctl_group *grp, struct syscallrecord *rec)
 {
 	pick_random_ioctl(grp, rec);
+	snd_pick_for_node(grp, rec);
 
 	if (dispatch_snd_hwdep(rec))    return;
 	if (dispatch_snd_hda_verb(rec)) return;
