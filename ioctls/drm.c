@@ -504,12 +504,40 @@ static void drm_room_for(__u32 *count, __u64 *ptr, size_t elem,
 		*ptr2 = (unsigned long) buf2;
 }
 
+/*
+ * drm_version() copies each of the driver's name, date and description into
+ * the caller's buffer, up to the length given, and reports the length the
+ * string has; a zero length asks for the lengths alone.  drm_getunique()
+ * copies the bus id, 16 characters for a PCI device, once the length given
+ * reaches it.  Half the draws, a string at a time, give a buffer of up to
+ * DRM_FUZZ_STRING.
+ */
+#define DRM_FUZZ_STRING	64
+
+static void drm_string_room(char **buf, size_t *len)
+{
+	size_t n;
+	char *b;
+
+	if (RAND_BOOL())
+		return;
+	n = 1 + rnd_modulo_u32(DRM_FUZZ_STRING);
+	b = get_writable_address(n);
+	if (b == NULL)
+		return;
+	*buf = b;
+	*len = n;
+}
+
 static void drm_sanitise_version(struct syscallrecord *rec)
 {
 	struct drm_version *p = get_writable_struct(sizeof(*p));
 	if (!p)
 		return;
 	memset(p, 0, sizeof(*p));
+	drm_string_room(&p->name, &p->name_len);
+	drm_string_room(&p->date, &p->date_len);
+	drm_string_room(&p->desc, &p->desc_len);
 	rec->a3 = (unsigned long) p;
 }
 
@@ -656,8 +684,7 @@ static void drm_sanitise_get_unique(struct syscallrecord *rec)
 	if (!p)
 		return;
 	memset(p, 0, sizeof(*p));
-	p->unique_len = 0;
-	p->unique = NULL;
+	drm_string_room(&p->unique, &p->unique_len);
 	rec->a3 = (unsigned long) p;
 }
 

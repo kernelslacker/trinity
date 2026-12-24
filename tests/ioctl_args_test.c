@@ -321,6 +321,82 @@ static void drm_getters_give_room_for_what_they_copy(void)
 	}
 }
 
+/*
+ * drm_version() copies each of the driver's name, date and description into
+ * the caller's buffer, up to the length given, and reports the length the
+ * string has; a zero length or a null buffer asks for the lengths alone.
+ * drm_getunique() does the same for the bus id, once the length reaches it.
+ */
+static void drm_version_gets_room_for_its_strings(void)
+{
+	static struct syscallrecord rec;
+	const struct ioctl_group *grp = fake_ioctl_group("drm");
+	unsigned int i, s, room[3] = { 0 };
+
+	if (grp == NULL)
+		BUG("ioctl args: the drm group is not linked");
+
+	for (i = 0; i < ROUNDS; i++) {
+		const struct drm_version *v;
+		unsigned long start[3];
+		size_t lens[3];
+
+		memset(&rec, 0, sizeof(rec));
+		fake_ioctl_request = DRM_IOCTL_VERSION;
+		grp->sanitise(grp, &rec);
+		if (rec.a3 == FAKE_IOCTL_JUNK_ARG)
+			BUG("ioctl args: DRM_IOCTL_VERSION got no struct");
+		v = (const struct drm_version *) rec.a3;
+		start[0] = (unsigned long) v->name;
+		start[1] = (unsigned long) v->date;
+		start[2] = (unsigned long) v->desc;
+		lens[0] = v->name_len;
+		lens[1] = v->date_len;
+		lens[2] = v->desc_len;
+
+		for (s = 0; s < 3; s++) {
+			unsigned int t;
+
+			if ((start[s] == 0) != (lens[s] == 0) || lens[s] > 64 ||
+			    (lens[s] != 0 && !range_in_writable_pool(start[s], lens[s]))) {
+				fprintf(stderr, "string %u: len %zu, ptr %#lx\n", s,
+					lens[s], start[s]);
+				BUG("ioctl args: a DRM_IOCTL_VERSION string is not room for its length");
+			}
+			room[s] += lens[s] != 0;
+			for (t = 0; t < 3; t++)
+				if (t != s && lens[s] != 0 && lens[t] != 0 &&
+				    start[t] < start[s] + lens[s] &&
+				    start[s] < start[t] + lens[t])
+					BUG("ioctl args: two DRM_IOCTL_VERSION strings share a buffer");
+		}
+	}
+	for (s = 0; s < 3; s++)
+		if (room[s] < ROUNDS * 40 / 100 || room[s] > ROUNDS * 60 / 100) {
+			fprintf(stderr, "string %u: %u of %d with room\n", s, room[s],
+				ROUNDS);
+			BUG("ioctl args: DRM_IOCTL_VERSION does not ask for a string in half its calls");
+		}
+
+	for (i = 0, s = 0; i < ROUNDS; i++) {
+		const struct drm_unique *u;
+
+		memset(&rec, 0, sizeof(rec));
+		fake_ioctl_request = DRM_IOCTL_GET_UNIQUE;
+		grp->sanitise(grp, &rec);
+		if (rec.a3 == FAKE_IOCTL_JUNK_ARG)
+			BUG("ioctl args: DRM_IOCTL_GET_UNIQUE got no struct");
+		u = (const struct drm_unique *) rec.a3;
+		if ((u->unique == NULL) != (u->unique_len == 0) || u->unique_len > 64 ||
+		    (u->unique_len != 0 &&
+		     !range_in_writable_pool((unsigned long) u->unique, u->unique_len)))
+			BUG("ioctl args: DRM_IOCTL_GET_UNIQUE's buffer is not room for its length");
+		s += u->unique_len != 0;
+	}
+	if (s < ROUNDS * 40 / 100 || s > ROUNDS * 60 / 100)
+		BUG("ioctl args: DRM_IOCTL_GET_UNIQUE does not ask for the string in half its calls");
+}
+
 /* The gamma tables are three arrays of u16 the CRTC's size, and a blob is
  * copied only when the caller's length is its own. */
 static void drm_gamma_and_blob_getters_give_room(void)
@@ -2166,6 +2242,7 @@ void ioctl_args_self_check(void)
 	drm_object_ioctls_name_a_known_object_type();
 	drm_getters_give_room_for_what_they_copy();
 	drm_gamma_and_blob_getters_give_room();
+	drm_version_gets_room_for_its_strings();
 	drm_creators_build_what_the_driver_takes();
 	drm_lists_no_ioctl_the_core_table_dropped();
 #endif
