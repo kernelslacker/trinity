@@ -406,6 +406,12 @@
 
 #ifndef TCP_REPAIR
 #define TCP_REPAIR		19
+#define TCP_REPAIR_ON		1
+#define TCP_REPAIR_OFF		0
+#endif
+
+#ifndef TCP_REPAIR_OFF_NO_WP
+#define TCP_REPAIR_OFF_NO_WP	-1	/* Turn off without window probes */
 #endif
 
 #ifndef TCP_REPAIR_QUEUE

@@ -98,6 +98,22 @@ void tcp_setsockopt(struct sockopt *so, struct socket_triplet *triplet)
 		break;
 	}
 
+	case TCP_REPAIR: {
+		/*
+		 * do_tcp_setsockopt() takes these three and answers any other
+		 * value -EINVAL; ON is what lets the repair-mode options after
+		 * it through, so it is the common draw.
+		 */
+		int *mode = (int *) so->optval;
+
+		if (ONE_IN(4))
+			*mode = RAND_BOOL() ? TCP_REPAIR_OFF : TCP_REPAIR_OFF_NO_WP;
+		else
+			*mode = TCP_REPAIR_ON;
+		so->optlen = sizeof(int);
+		break;
+	}
+
 	case TCP_FASTOPEN_KEY:
 		/* Key is 16 bytes (AES-128), kernel accepts 1 or 2 keys */
 		switch (rnd_modulo_u32(3)) {

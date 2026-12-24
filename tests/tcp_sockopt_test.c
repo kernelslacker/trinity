@@ -3,7 +3,9 @@
  * checks before it looks at anything else: the MD5 keys name a peer in
  * tcpm_addr, which tcp_v4_parse_md5_keys() and tcp_v6_parse_md5_keys()
  * (net/ipv4/tcp_ipv4.c, net/ipv6/tcp_ipv6.c) answer -EINVAL to unless it is
- * of the socket's family with a prefix of at most its 32 or 128 bits.
+ * of the socket's family with a prefix of at most its 32 or 128 bits, and
+ * TCP_REPAIR, which do_tcp_setsockopt() (net/ipv4/tcp.c) takes only as one
+ * of its three modes.
  */
 
 #include <arpa/inet.h>
@@ -67,6 +69,38 @@ static void md5_names_a_peer_of_the_family(unsigned char *optval, int family)
 		BUG("tcp: the MD5 prefixes of an IPv6 socket stop at 32 bits");
 }
 
+static void repair_takes_a_mode_the_kernel_knows(unsigned char *optval)
+{
+	unsigned int i, seen = 0, on = 0, off = 0, off_no_wp = 0;
+
+	for (i = 0; i < TCP_ROUNDS; i++) {
+		struct sockopt so = { .optval = (unsigned long) optval };
+		int mode;
+
+		memset(optval, 0xa5, TCP_OPTVAL_LEN);
+		tcp_setsockopt(&so, NULL);
+		if (so.optname != TCP_REPAIR)
+			continue;
+
+		seen++;
+		if (so.optlen != sizeof(mode))
+			BUG("tcp: a TCP_REPAIR payload that is not an int");
+		memcpy(&mode, optval, sizeof(mode));
+		if (mode == TCP_REPAIR_ON)
+			on++;
+		else if (mode == TCP_REPAIR_OFF)
+			off++;
+		else if (mode == TCP_REPAIR_OFF_NO_WP)
+			off_no_wp++;
+		else
+			BUG("tcp: a TCP_REPAIR mode the kernel answers -EINVAL");
+	}
+
+	/* ON is three in four, and each of the others is drawn. */
+	if (seen == 0 || on < seen * 6 / 10 || off == 0 || off_no_wp == 0)
+		BUG("tcp: TCP_REPAIR is not mostly ON, or never OFF or OFF_NO_WP");
+}
+
 void tcp_sockopt_self_check(void);
 void tcp_sockopt_self_check(void)
 {
@@ -79,6 +113,7 @@ void tcp_sockopt_self_check(void)
 
 	md5_names_a_peer_of_the_family(optval, PF_INET);
 	md5_names_a_peer_of_the_family(optval, PF_INET6);
+	repair_takes_a_mode_the_kernel_knows(optval);
 
 	free(optval);
 	rnd_state = rng;
