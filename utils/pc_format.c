@@ -84,6 +84,35 @@ const char *pc_to_string(void *pc, char *buf, size_t buflen)
 }
 
 /*
+ * poll() @pfd for POLLIN until it is ready or @deadline passes: poll()'s
+ * return, 0 for the deadline.  The wait is recomputed from the deadline
+ * before every poll(), the retries after EINTR included, so a signal the
+ * parent takes while addr2line is wedged does not give the wait a fresh
+ * start.
+ */
+static int poll_until(struct pollfd *pfd, const struct timespec *deadline)
+{
+	for (;;) {
+		struct timespec now;
+		long remaining_ms;
+		int pr;
+
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		remaining_ms =
+			(deadline->tv_sec  - now.tv_sec)  * 1000L +
+			(deadline->tv_nsec - now.tv_nsec) / 1000000L;
+		if (remaining_ms < 0)
+			remaining_ms = 0;
+
+		pfd->revents = 0;
+		pr = poll(pfd, 1, (int)remaining_ms);
+		if (pr < 0 && errno == EINTR)
+			continue;
+		return pr;
+	}
+}
+
+/*
  * Drain the pipe until addr2line closes its stdout (read() == 0)
  * or the buffer is full.  A single read() can return a short count
  * and leave the "file:line" tail of a long symbolized line behind
@@ -111,21 +140,9 @@ static ssize_t addr2line_drain(int fd, pid_t pid,
 	pfd.events = POLLIN;
 
 	for (;;) {
-		struct timespec now;
-		long remaining_ms;
 		ssize_t r;
 
-		clock_gettime(CLOCK_MONOTONIC, &now);
-		remaining_ms =
-			(deadline->tv_sec  - now.tv_sec)  * 1000L +
-			(deadline->tv_nsec - now.tv_nsec) / 1000000L;
-		if (remaining_ms < 0)
-			remaining_ms = 0;
-
-		pfd.revents = 0;
-		do {
-			pr = poll(&pfd, 1, (int)remaining_ms);
-		} while (pr < 0 && errno == EINTR);
+		pr = poll_until(&pfd, deadline);
 		if (pr <= 0) {
 			close(fd);
 			(void)kill(pid, SIGKILL);
@@ -246,7 +263,7 @@ const char *pc_to_source_line(void *pc, char *buf, size_t buflen)
 
 	/*
 	 * Anchor a wall-clock deadline for the whole symbolize: the
-	 * existing poll() gate below bounds the wait for the FIRST byte,
+	 * poll() gate below bounds the wait for the FIRST byte against it,
 	 * and the subsequent drain loop reuses the same deadline so a
 	 * live-but-stalled addr2line still gets SIGKILLed within
 	 * ADDR2LINE_TIMEOUT_MS of entry rather than per-iteration.
@@ -274,10 +291,7 @@ const char *pc_to_source_line(void *pc, char *buf, size_t buflen)
 
 		pfd.fd = pipefd[0];
 		pfd.events = POLLIN;
-		pfd.revents = 0;
-		do {
-			pr = poll(&pfd, 1, ADDR2LINE_TIMEOUT_MS);
-		} while (pr < 0 && errno == EINTR);
+		pr = poll_until(&pfd, &deadline);
 
 		if (pr <= 0) {
 			close(pipefd[0]);
