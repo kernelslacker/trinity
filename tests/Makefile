@@ -803,6 +803,13 @@ FAKE_SRCS	+= canary_path_test.c
 PARENT_SRCS	+= $(TOP)/childops/fs/xattr-thrash.c
 FAKE_SRCS	+= xattr_thrash_test.c
 
+# childops/mm/pagemap-wp-scan.c brings the pagemap_wp_scan childop, which
+# pagemap_wp_scan_test.c runs against stand-ins for the userfaultfd syscall
+# and ioctls, through landlock_test.c's syscall() hook and
+# procfs_self_test.c's ioctl() ones, and for the scan.
+PARENT_SRCS	+= $(TOP)/childops/mm/pagemap-wp-scan.c
+FAKE_SRCS	+= pagemap_wp_scan_test.c
+
 # fds/testfiles.c brings the testfile pool's provider, which registers itself
 # at load time, and fds/files.c the fopen() opener it draws from.
 # testfile_pool_test.c runs the provider's init hook against the object-pool

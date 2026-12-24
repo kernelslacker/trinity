@@ -632,6 +632,10 @@ int __wrap_ioctl(int fd, unsigned long request, ...);
  * all to the kernel. */
 int (*fake_ioctl_hook)(int fd, unsigned long request, void *arg);
 
+/* The stand-in of a test of code that sends scans of its own, answered in
+ * the model's place when set. */
+int (*fake_pagemap_scan_hook)(int fd, struct pm_scan_arg *arg);
+
 /*
  * A PAGEMAP_SCAN is answered by the model and never reaches the kernel.  The
  * only one the group sends is the probe for the categories the kernel has,
@@ -652,6 +656,8 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
 	arg = va_arg(ap, void *);
 	va_end(ap);
 
+	if (request == PAGEMAP_SCAN && fake_pagemap_scan_hook != NULL)
+		return fake_pagemap_scan_hook(fd, arg);
 	if (request != PAGEMAP_SCAN)
 		return fake_ioctl_hook != NULL ?
 		       fake_ioctl_hook(fd, request, arg) :
