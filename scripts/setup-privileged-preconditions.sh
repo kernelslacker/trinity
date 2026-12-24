@@ -28,7 +28,9 @@
 #   --mount-point PATH   Tracefs mount point (default: /sys/kernel/tracing)
 #   --group GROUP        Group to own the tracefs tree (default: current user's
 #                        primary group, or "nogroup" if run as root without a
-#                        target user set via TRINITY_USER)
+#                        target user set via TRINITY_USER).  Stands against
+#                        the SUDO_USER default; only --user and TRINITY_USER
+#                        override it
 #   --user USER          Unprivileged user that will run trinity
 #                        (overrides --group: uses that user's primary group)
 #   --mode MODE          Permission bits for tracefs files (default: 0664)
@@ -53,6 +55,11 @@ set -Eeuo pipefail
 MOUNT_POINT="/sys/kernel/tracing"
 TARGET_USER="${TRINITY_USER:-${SUDO_USER:-}}"
 TARGET_GROUP=""
+# Whether the user, or the group, was asked for and not left to default from
+# SUDO_USER: only a user asked for, by --user or TRINITY_USER, overrides a
+# group that was.
+USER_ASKED="${TRINITY_USER:+1}"
+GROUP_ASKED=
 FILE_MODE="0664"
 DRY_RUN=
 
@@ -70,8 +77,8 @@ info() { echo "setup-privileged-preconditions: $*"; }
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --mount-point) MOUNT_POINT="$2"; shift 2 ;;
-        --group)       TARGET_GROUP="$2"; shift 2 ;;
-        --user)        TARGET_USER="$2"; shift 2 ;;
+        --group)       TARGET_GROUP="$2"; GROUP_ASKED=1; shift 2 ;;
+        --user)        TARGET_USER="$2"; USER_ASKED=1; shift 2 ;;
         --mode)        FILE_MODE="$2"; shift 2 ;;
         --dry-run)     DRY_RUN=1; shift ;;
         -h|--help)     usage 0 ;;
@@ -82,9 +89,11 @@ done
 # ---------------------------------------------------------------------------
 # Resolve target group
 # ---------------------------------------------------------------------------
-# If --user or TRINITY_USER was given, look up their primary group.
-# Fall back to the invoking user's group (common when run via sudo --user).
-if [[ -n "${TARGET_USER}" ]]; then
+# If --user or TRINITY_USER was given, look up their primary group; so is
+# the user sudo ran this for, unless a group was asked for.  Fall back to the
+# invoking user's group (common when run via sudo --user).
+if [[ -n "${TARGET_USER}" ]] &&
+   { [[ -n "${USER_ASKED}" ]] || [[ -z "${GROUP_ASKED}" ]]; }; then
     TARGET_GROUP=$(id -gn "${TARGET_USER}" 2>/dev/null) \
         || die "cannot resolve primary group for user '${TARGET_USER}'"
 elif [[ -z "${TARGET_GROUP}" ]]; then
