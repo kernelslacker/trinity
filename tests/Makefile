@@ -1886,8 +1886,11 @@ FAKE_SRCS	+= json_type_graph_test.c
 
 # stats/dump/strategy.c and stats/periodic/strategy-topn.c bring the
 # end-of-run strategy summary, whose per-syscall rows
-# strategy_dump_test.c holds to the ABI of the syscall they name.
+# strategy_dump_test.c holds to the ABI of the syscall they name, and
+# strategy/strategy-stats-dump.c the bandit block, whose edge race it holds
+# to the slots that earn edges.
 PARENT_SRCS	+= $(TOP)/stats/dump/strategy.c
+PARENT_SRCS	+= $(TOP)/strategy/strategy-stats-dump.c
 # stats/dump/subsystems.c brings the end-of-run fuzzer-subsystem rows, whose
 # genetlink family counters genl_family_calls_test.c holds to one row each.
 PARENT_SRCS	+= $(TOP)/stats/dump/subsystems.c

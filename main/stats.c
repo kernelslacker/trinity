@@ -402,7 +402,12 @@ static void print_stats_pool_ratio(void)
 			count_quarantined_in_range(alt_op_children,
 						   alt_op_children +
 						   explorer_children);
-		unsigned int live_band = live_child_slots - live_expl;
+		/* The dedicated alt-op slots run their childop and earn no
+		 * bandit edges: they are not bandit children. */
+		unsigned int live_dedicated = live_dedicated_altop_slots();
+		unsigned int live_band = live_child_slots >
+					 live_expl + live_dedicated ?
+			live_child_slots - live_expl - live_dedicated : 0;
 		static unsigned int last_eb_explorers;
 		static unsigned int last_eb_max;
 		static unsigned int last_eb_live;
@@ -431,9 +436,11 @@ static void print_stats_pool_ratio(void)
 		}
 		last_explorer_edges = e_cur;
 	} else {
-		/* No explorer pool: every live slot, the alt-op lane's
-		 * included, counts as bandit, as live_band does above. */
-		unsigned int live_band_solo = live_child_slots;
+		/* No explorer pool: every live slot but the dedicated alt-op
+		 * ones counts as bandit, as live_band does above. */
+		unsigned int live_dedicated = live_dedicated_altop_slots();
+		unsigned int live_band_solo = live_child_slots > live_dedicated ?
+			live_child_slots - live_dedicated : 0;
 		if (b_delta > 0)
 			output(0, "bandit: %u/%u children, %lu edges (+%lu)\n",
 				live_band_solo, live_child_slots,

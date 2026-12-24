@@ -238,6 +238,9 @@ static void dump_strategy_stats_edge_race(void)
 	unsigned long explorer_edges, bandit_edges;
 
 	if (explorer_children > 0) {
+		unsigned int dedicated = live_dedicated_altop_slots();
+		unsigned int fleet = max_children > dedicated ?
+			max_children - dedicated : 0;
 		unsigned int bandit_children;
 		unsigned long total_edges;
 		unsigned long per_explorer, per_bandit;
@@ -250,8 +253,8 @@ static void dump_strategy_stats_edge_race(void)
 		bandit_edges = __atomic_load_n(
 			&shm->stats.picker_bandit.bandit_pool_edges_discovered,
 			__ATOMIC_RELAXED);
-		bandit_children = max_children > explorer_children ?
-			max_children - explorer_children : 0;
+		bandit_children = fleet > explorer_children ?
+			fleet - explorer_children : 0;
 		total_edges = explorer_edges + bandit_edges;
 
 		/* Per-child rate: rounded down to nearest whole edge.  A run
@@ -295,19 +298,21 @@ static void dump_strategy_stats_edge_race(void)
 		 * no bandit children -- nothing meaningful to compare. */
 		if (total_edges > 0 && bandit_children > 0) {
 			unsigned int fleet_pct_x10 =
-				explorer_children * 1000U / max_children;
+				explorer_children * 1000U / fleet;
 
 			output(0, "    fleet share: explorer %u/%u children (%u.%u%%)\n",
-			       explorer_children, max_children,
+			       explorer_children, fleet,
 			       fleet_pct_x10 / 10U, fleet_pct_x10 % 10U);
 
 			/* ratio = (explorer_edges / total_edges) /
-			 *        (explorer_children / max_children)
+			 *        (explorer_children / fleet)
 			 * computed as a single integer division to avoid
 			 * losing precision when the fleet share is tiny
-			 * (e.g. --explorer-children=1 with -C16384). */
+			 * (e.g. --explorer-children=1 with -C16384).  The
+			 * fleet is the slots that earn pool edges: the live
+			 * dedicated alt-op slots are not among them. */
 			ratio_x100 = (explorer_edges *
-				      (unsigned long)max_children * 100UL) /
+				      (unsigned long)fleet * 100UL) /
 				     (total_edges *
 				      (unsigned long)explorer_children);
 			if (ratio_x100 >= 200)

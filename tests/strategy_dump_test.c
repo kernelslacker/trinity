@@ -3,7 +3,9 @@
  * (stats/dump/strategy.c).  A biarch build's two tables give one number
  * to different syscalls, so each row names one table's syscall with its
  * own ABI's count, and a compat syscall past the native table's end is
- * listed too.
+ * listed too.  The bandit block's edge race (strategy/strategy-stats-dump.c)
+ * counts the slots that earn edges: the dedicated alt-op slots, which run
+ * their childop, are in neither pool.
  */
 
 #include <stdbool.h>
@@ -12,6 +14,8 @@
 
 #include "arch.h"		/* biarch, ARCH_IS_BIARCH */
 #include "debug.h"		/* BUG */
+#include "main-internal.h"	/* zombie_quarantined */
+#include "params.h"
 #include "picker-context.h"	/* PICKER_CTX_INIT, PICKER_CTX_USERNS */
 #include "shm.h"
 #include "stats.h"
@@ -24,10 +28,12 @@
 
 #define NR	3
 
-/* strategy/strategy-stats-dump.c, which the test binary does not link,
- * prints the bandit's own block at the summary's end. */
-void dump_strategy_stats(void)
+/* strategy/strategy.c, which the test binary does not link, names the
+ * picker on the first line of the bandit block. */
+const char *picker_mode_name(enum picker_mode_t mode)
 {
+	(void)mode;
+	return "test";
 }
 
 static struct syscallentry native_entry = { .name = "native" };
@@ -99,6 +105,78 @@ static unsigned int occurrences(const char *needle)
 		p += strlen(needle);
 	}
 	return n;
+}
+
+/* The edge race with the dedicated slots on syscalls, as the run named by
+ * @what has them: they are bandit slots like the rest. */
+static void edge_race_counts_the_dedicated_slots(const char *what)
+{
+	static const char want[] =
+		"    explorer: 2 children, 30 edges (15 per child)\n"
+		"    bandit:   14 children, 100 edges (7 per child)\n"
+		"    fleet share: explorer 2/16 children (12.5%)\n"
+		"    verdict: explorer pool at parity (edge-share/fleet-share ratio 1.84x)\n";
+
+	fake_output_log[0] = '\0';
+	dump_stats_strategy_summary();
+	if (strstr(fake_output_log, want) == NULL) {
+		fprintf(stderr, "\n    %s, strategy summary printed:\n%s", what,
+			fake_output_log);
+		BUG("strategy dump: the dedicated slots are not bandit slots where they run syscalls");
+	}
+}
+
+/*
+ * The edge race of the bandit block, over a fleet of sixteen slots of which
+ * the first four are dedicated alt-op slots and the next two the explorer
+ * pool: two dedicated slots are quarantined, so two are live.  Those run
+ * their childop and earn no edges, so the bandit pool is the other twelve
+ * and the explorer's fleet share is of fourteen, not sixteen.  Where
+ * --dry-run, -c, -r or -g puts the dedicated slots on syscalls they are
+ * bandit slots.
+ */
+static void edge_race_leaves_out_the_dedicated_slots(void)
+{
+	static const char want_live[] =
+		"    explorer: 2 children, 30 edges (15 per child)\n"
+		"    bandit:   12 children, 100 edges (8 per child)\n"
+		"    fleet share: explorer 2/14 children (14.2%)\n"
+		"    verdict: explorer pool at parity (edge-share/fleet-share ratio 1.61x)\n";
+
+	fake_parent_reset();
+	alt_op_children = 4;
+	explorer_children = 2;
+	zombie_quarantined[1] = true;
+	zombie_quarantined[3] = true;
+	shm->stats.picker_bandit.explorer_pool_edges_discovered = 30;
+	shm->stats.picker_bandit.bandit_pool_edges_discovered = 100;
+
+	fake_output_log[0] = '\0';
+	dump_stats_strategy_summary();
+	if (strstr(fake_output_log, want_live) == NULL) {
+		fprintf(stderr, "\n    strategy summary printed:\n%s", fake_output_log);
+		BUG("strategy dump: the edge race counts the dedicated alt-op slots as bandit");
+	}
+
+	dry_run = true;
+	edge_race_counts_the_dedicated_slots("--dry-run");
+	dry_run = false;
+	do_specific_syscall = true;
+	edge_race_counts_the_dedicated_slots("-c");
+	do_specific_syscall = false;
+	random_selection = true;
+	edge_race_counts_the_dedicated_slots("-r");
+	random_selection = false;
+	desired_group = GROUP_VM;
+	edge_race_counts_the_dedicated_slots("-g");
+	desired_group = GROUP_NONE;
+
+	shm->stats.picker_bandit.explorer_pool_edges_discovered = 0;
+	shm->stats.picker_bandit.bandit_pool_edges_discovered = 0;
+	alt_op_children = 0;
+	explorer_children = 0;
+	fake_parent_reset();
+	fake_output_log[0] = '\0';
 }
 
 void strategy_dump_self_check(void);
@@ -229,4 +307,6 @@ void strategy_dump_self_check(void)
 	max_nr_64bit_syscalls = 0;
 	max_nr_32bit_syscalls = 0;
 	fake_output_log[0] = '\0';
+
+	edge_race_leaves_out_the_dedicated_slots();
 }

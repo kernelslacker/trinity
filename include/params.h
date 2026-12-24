@@ -141,6 +141,14 @@ extern bool kernel_taint_param_occured;
 extern unsigned int user_specified_children;
 extern unsigned int alt_op_children;
 extern bool user_specified_alt_op_children;
+/*
+ * The dedicated alt-op slots, [0, alt_op_children), that are not
+ * quarantined.  They run their childop and earn no bandit or explorer
+ * edges, so the per-pool figures leave them out of the fleet, except where
+ * choose_op_type() puts them on syscalls (--dry-run, -c/-r/-g), which makes
+ * them bandit slots like the rest and this 0.  Parent-side.
+ */
+unsigned int live_dedicated_altop_slots(void);
 void clamp_default_alt_op_children(void);
 
 /* Canary queue (child-canary-*.c).  canary_slots is carved from the

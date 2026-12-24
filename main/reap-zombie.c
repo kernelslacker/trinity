@@ -9,6 +9,7 @@
 #include "child-api.h"
 #include "debug.h"
 #include "locks.h"
+#include "params.h"
 #include "pids.h"
 #include "shm.h"
 #include "stats.h"
@@ -443,4 +444,12 @@ unsigned int count_quarantined_in_range(unsigned int lo, unsigned int hi)
 			count++;
 	}
 	return count;
+}
+
+unsigned int live_dedicated_altop_slots(void)
+{
+	if (dry_run || do_specific_syscall || random_selection ||
+	    desired_group != GROUP_NONE)
+		return 0;
+	return alt_op_children - count_quarantined_in_range(0, alt_op_children);
 }
