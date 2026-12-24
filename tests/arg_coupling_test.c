@@ -7404,15 +7404,17 @@ static struct syscallrecord *io_submit_batch(bool compat, size_t ptr_size,
 
 /* io_submit's post handler walks its own snapshot of the iocb array the
  * sanitiser built, not rec->a3: only as many entries as it built, since a
- * rewritten nr lets the kernel take entries past them, copied out only
- * when they can be proved readable, and pooled under the ctx the kernel
- * was handed, whatever a sibling has left in the slot since. */
+ * rewritten nr lets the kernel take entries past them, read at the width
+ * it built them, copied out only when they can be proved readable, and
+ * pooled under the ctx the kernel was handed, whatever a sibling has left
+ * in the record since. */
 static void io_submit_post_walks_its_snapshot(bool compat)
 {
 	const size_t ptr_size = compat ? sizeof(uint32_t) : sizeof(struct iocb *);
 	const unsigned long ctx = 0x7f2a0000c000UL;
 	struct syscallrecord *r;
 	unsigned long built, i;
+	unsigned int tries;
 	int fd = open("/dev/null", O_RDWR);
 
 	if (fd < 0)
@@ -7453,6 +7455,36 @@ static void io_submit_post_walks_its_snapshot(bool compat)
 	stomps_expected = false;
 	if (iocbs_pooled != r->a2 || iocb_pooled_ctx != ctx)
 		BUG("io_submit: an iocb was pooled under another ctx than the kernel was handed");
+
+	/* A sibling flips do32bit after the call: the entries are as wide
+	 * as the sanitiser built them.  Two compat entries read as one
+	 * native pointer name no iocb, and the zeroed pair after them none
+	 * at all; that pointer cannot be proved readable. */
+	if (compat) {
+		for (tries = 0; tries < 1000; tries++) {
+			r = io_submit_batch(compat, ptr_size, 2);
+			if (r->a2 == 2)
+				break;
+			r->retval = -1UL;
+			syscall_io_submit.post(r);
+		}
+		if (tries == 1000)
+			BUG("io_submit: the sanitiser never built a batch of two");
+		memset((char *) r->a3 + 2 * ptr_size, 0, 2 * ptr_size);
+		r->arg_shadow[0] = r->a1;
+		r->arg_shadow[1] = r->a2;
+		r->arg_snapshot_mask = syscall_io_submit.arg_snapshot_mask;
+		r->retval = r->a2;
+		snapshot_refused = (const void *)
+			(((unsigned long) ((uint32_t *) r->a3)[1] << 32) |
+			 ((uint32_t *) r->a3)[0]);
+		r->do32bit = false;
+		iocbs_pooled = 0;
+		syscall_io_submit.post(r);
+		snapshot_refused = NULL;
+		if (iocbs_pooled != 2)
+			BUG("io_submit: the post handler read the iocb array at a width a sibling left");
+	}
 
 	/* The array is not provably readable. */
 	r = io_submit_batch(compat, ptr_size, ULONG_MAX);

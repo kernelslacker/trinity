@@ -18,16 +18,18 @@
 #define IO_SUBMIT_MAX_NR	4
 
 /*
- * The iocb pointer array the sanitiser built and how many entries it
- * holds, for the post handler to walk instead of rec->a3 and rec->a2: a
- * sibling can stomp either slot after the call, and chain substitution
- * can rewrite nr, letting the kernel take entries past the built ones.
+ * The iocb pointer array the sanitiser built, how many entries it holds
+ * and how wide they are, for the post handler to walk instead of
+ * rec->a3, rec->a2 and rec->do32bit: a sibling can stomp any of them
+ * after the call, and chain substitution can rewrite nr, letting the
+ * kernel take entries past the built ones.
  */
 #define IO_SUBMIT_POST_STATE_MAGIC	0x494F5355424D4954UL	/* "IOSUBMIT" */
 struct io_submit_post_state {
 	unsigned long magic;
 	unsigned long iocbpp;
 	unsigned int nr;
+	bool compat;
 };
 
 static int iocb_cmds[] = {
@@ -290,6 +292,7 @@ static void sanitise_io_submit(struct syscallrecord *rec)
 	snap->magic = IO_SUBMIT_POST_STATE_MAGIC;
 	snap->iocbpp = rec->a3;
 	snap->nr = nr;
+	snap->compat = rec->do32bit;
 	post_state_install(rec, snap);
 }
 
@@ -331,7 +334,7 @@ static void post_io_submit(struct syscallrecord *rec)
 	if (n > IO_SUBMIT_MAX_NR)
 		n = IO_SUBMIT_MAX_NR;
 	if (!post_snapshot_or_skip(&iocbpp, (const void *) snap->iocbpp,
-				   n * (rec->do32bit ? sizeof(uint32_t) :
+				   n * (snap->compat ? sizeof(uint32_t) :
 						       sizeof(struct iocb *))))
 		goto out_release;
 	ctx = get_arg_snapshot(rec, 1);
@@ -345,7 +348,7 @@ static void post_io_submit(struct syscallrecord *rec)
 	 * those beyond it never reached io_submit_one().
 	 */
 	for (i = 0; i < n; i++) {
-		struct iocb *iocb = rec->do32bit ?
+		struct iocb *iocb = snap->compat ?
 			(struct iocb *) (unsigned long) iocbpp.compat[i] :
 			iocbpp.native[i];
 		struct object *obj;
