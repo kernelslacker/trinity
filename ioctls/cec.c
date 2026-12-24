@@ -5,6 +5,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "efault_cache.h"
 #include "files.h"
 #include "ioctls.h"
 #include "params.h"
@@ -321,6 +322,15 @@ static void cec_sanitise(const struct ioctl_group *grp,
 			 struct syscallrecord *rec)
 {
 	pick_random_ioctl(grp, rec);
+
+	/*
+	 * Drawn without regard to the fd, S_PHYS_ADDR, S_LOG_ADDRS and
+	 * TRANSMIT would reach the bus of whatever adapter the call holds,
+	 * and a real one is never the group's to drive: fd_test() took
+	 * only virtual ones.  The arg stays as generated.
+	 */
+	if (!ioctl_fd_claimed)
+		return;
 
 	switch (rec->a2) {
 #ifdef CEC_ADAP_G_CAPS

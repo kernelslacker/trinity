@@ -4,7 +4,9 @@
  * nothing, and under --dangerous any.  A line request on a real chip drives
  * a free line there, and S_PHYS_ADDR, S_LOG_ADDRS and CEC_TRANSMIT on a real
  * adapter reach the HDMI bus, and neither kernel handler checks a
- * capability.  The kernel's answers come through the ioctl() stand-in.
+ * capability.  The kernel's answers come through the ioctl() stand-in.  A
+ * group drawn without regard to the fd builds no request, for a real chip
+ * or adapter could be the fd it lands on.
  */
 
 #include <errno.h>
@@ -15,7 +17,12 @@
 #include <string.h>
 
 #include "debug.h"		/* BUG */
+#include "efault_cache.h"	/* ioctl_fd_claimed */
+#include "fake_ioctls.h"	/* fake_ioctl_group, fake_ioctl_request */
+#include "ioctls.h"		/* struct ioctl_group */
 #include "params.h"		/* dangerous */
+#include "sanitise.h"		/* get_writable_struct, writable_pool_init */
+#include "syscall.h"		/* struct syscallrecord */
 
 extern int (*fake_ioctl_hook)(int fd, unsigned long request, void *arg);	/* procfs_self_test.c */
 
@@ -101,6 +108,44 @@ static void run(const char *group, bool (*test)(int fd),
 		BUG("ioctl claim: --dangerous still questioned the chip");
 }
 
+/*
+ * Every cmd of the group builds a request when the group claimed the fd,
+ * and leaves the arg pick_random_ioctl() made when it did not: the call
+ * then lands on whatever device the fd is, which may be a real chip or
+ * adapter the claim test above turned away.
+ */
+static void sanitiser_builds_nothing_unclaimed(const char *name)
+{
+	const struct ioctl_group *grp = fake_ioctl_group(name);
+	size_t i;
+
+	if (grp == NULL || grp->ioctls_cnt == 0)
+		BUG("ioctl claim: the group is not linked, or lists nothing");
+
+	for (i = 0; i < grp->ioctls_cnt; i++) {
+		struct syscallrecord rec;
+
+		fake_ioctl_request = grp->ioctls[i].request;
+
+		memset(&rec, 0, sizeof(rec));
+		ioctl_fd_claimed = true;
+		grp->sanitise(grp, &rec);
+		if (rec.a3 == FAKE_IOCTL_JUNK_ARG) {
+			fprintf(stderr, "%s: %s\n", name, grp->ioctls[i].name);
+			BUG("ioctl claim: a claimed fd got no request built, so the check below proves nothing for the cmd");
+		}
+
+		memset(&rec, 0, sizeof(rec));
+		ioctl_fd_claimed = false;
+		grp->sanitise(grp, &rec);
+		if (rec.a3 != FAKE_IOCTL_JUNK_ARG) {
+			fprintf(stderr, "%s: %s\n", name, grp->ioctls[i].name);
+			BUG("ioctl claim: a request was built for an fd the group did not claim");
+		}
+	}
+	ioctl_fd_claimed = true;
+}
+
 void ioctl_hw_claim_self_check(void);
 void ioctl_hw_claim_self_check(void)
 {
@@ -135,4 +180,9 @@ void ioctl_hw_claim_self_check(void)
 	run("cec", cec_adapter_may_be_driven, adapters,
 	    sizeof(adapters) / sizeof(adapters[0]));
 	fake_ioctl_hook = NULL;
+
+	if (get_writable_struct(1) == NULL)
+		writable_pool_init();
+	sanitiser_builds_nothing_unclaimed("gpio");
+	sanitiser_builds_nothing_unclaimed("cec");
 }

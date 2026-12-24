@@ -14,6 +14,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "efault_cache.h"
 #include "ioctls.h"
 #include "params.h"
 #include "random.h"
@@ -355,6 +356,15 @@ static void gpio_sanitise(const struct ioctl_group *grp,
 			  struct syscallrecord *rec)
 {
 	pick_random_ioctl(grp, rec);
+
+	/*
+	 * Drawn without regard to the fd, the group's requests land on
+	 * whatever chip the call holds, and a real one is never the group's
+	 * to drive: fd_test() took only simulators.  The arg stays as
+	 * generated, which no chip takes for a line request.
+	 */
+	if (!ioctl_fd_claimed)
+		return;
 
 	switch (rec->a2) {
 	case GPIO_GET_CHIPINFO_IOCTL:
