@@ -241,6 +241,7 @@ static void reset_child_fault_beacons(struct childdata *child)
 	child->bug_dumped = false;
 	__atomic_store_n(&child->bug_backtrace.count, 0, __ATOMIC_RELAXED);
 	child->bug_text = NULL;
+	child->bug_file = NULL;
 	child->bug_func = NULL;
 	child->bug_lineno = 0;
 

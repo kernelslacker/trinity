@@ -357,7 +357,8 @@ struct childdata {
 	 * inflicted assertion failure rather than a kernel zombie or wild
 	 * SIGKILL.  bug_text is a string-literal pointer (the bugtxt arg
 	 * passed to __BUG, which is always a literal at the call site).
-	 * bug_lineno + bug_func let the parent print the call site too. */
+	 * bug_lineno + bug_func + bug_file let the parent print the call
+	 * site too. */
 	bool hit_bug;
 	/* Latched once the parent's dump_child_bug() has surfaced this
 	 * child's BUG to the real stderr.  Idempotent gate so the per-tick
@@ -366,6 +367,7 @@ struct childdata {
 	 * can still attribute "child gone" to the assertion. */
 	bool bug_dumped;
 	const char *bug_text;
+	const char *bug_file;
 	const char *bug_func;
 	unsigned int bug_lineno;
 	/* Raw backtrace frame pointers captured inside __BUG() before the

@@ -96,10 +96,11 @@ static void timed_out_bug_line_prints_no_child_string(void)
 {
 	struct childdata *child;
 	char *text = strdup("scribbled-bug-text");
+	char *file = strdup("scribbled_bug_file.c");
 	char *func = strdup("scribbled_bug_func");
 	pid_t pid;
 
-	if (text == NULL || func == NULL)
+	if (text == NULL || file == NULL || func == NULL)
 		BUG("reap zombie: out of memory");
 
 	fake_parent_reset();
@@ -110,6 +111,7 @@ static void timed_out_bug_line_prints_no_child_string(void)
 		BUG("reap zombie: register_zombie_slot did not park the slot");
 
 	child->bug_text = text;
+	child->bug_file = file;
 	child->bug_func = func;
 	child->bug_lineno = 4242;
 	__atomic_store_n(&child->hit_bug, true, __ATOMIC_RELEASE);
@@ -126,11 +128,13 @@ static void timed_out_bug_line_prints_no_child_string(void)
 
 	__atomic_store_n(&child->hit_bug, false, __ATOMIC_RELEASE);
 	child->bug_text = NULL;
+	child->bug_file = NULL;
 	child->bug_func = NULL;
 	child->bug_lineno = 0;
 	if (kill(pid, SIGKILL) != 0 || waitpid_eintr(pid, NULL, 0) != pid)
 		BUG("reap zombie: cannot end the held task");
 	free(text);
+	free(file);
 	free(func);
 }
 

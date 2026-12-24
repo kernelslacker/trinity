@@ -322,9 +322,10 @@ update this section to match `ls scripts/check-static/*.sh`.)
   each.  The process's own `__BUG()` writes the text, the version and
   `[pid] file:func:line`; a child's stderr never reaches a run log, so a
   child's BUG is the parent's `dump_child_bug()` triplet, `(child N pid P)
-  text`, the version and `func:line`, with a `fleet halted` line after the
-  dump.  A child's BUG has no file (`?`) and loses its tag, so two children
-  that hit the same bug collapse to one line, a location line with no text
+  text`, the version and `file:func:line`, with a `fleet halted` line after
+  the dump.  A child's BUG loses its tag, and keeps its file, which is `?`
+  where the parent could not vouch for the pointer, so two children that
+  hit the same bug collapse to one line, a location line with no text
   before it gets `?`, and a text that looks like a location line is not
   taken for one.  A parser that knew only the first shape aggregated a run
   log without a single child BUG.  The script is a filter over stdin, so

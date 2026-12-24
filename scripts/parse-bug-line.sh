@@ -15,18 +15,18 @@
 #
 #     BUG!: (child <N> pid <pid>) <bugtext>
 #     BUG!: <VERSION>
-#     BUG!: <funcname>:<lineno>
+#     BUG!: <filename>:<funcname>:<lineno>
 #
-# which names no file: childdata keeps only the function and the line.  The
-# parent's dump ends with a "BUG!: fleet halted" line after the backtrace and
-# the pre-crash rings; it is no part of a triplet and the two lines of the
-# next one push it out of the ring.  This script reads stdin, finds those
-# triplets, and emits one canonical line per BUG:
+# whose file is "?" where the parent could not vouch for the pointer the
+# child stamped.  The parent's dump ends with a "BUG!: fleet halted" line
+# after the backtrace and the pre-crash rings; it is no part of a triplet
+# and the two lines of the next one push it out of the ring.  This script
+# reads stdin, finds those triplets, and emits one canonical line per BUG:
 #
 #     <file>:<line> in <func>() <bugtext>
 #
-# with "?" for the file of a child's BUG.  Pid, child number and version are
-# dropped so identical bugs collapse cleanly under
+# Pid, child number and version are dropped so identical bugs collapse
+# cleanly under
 #   sort | uniq -c
 # or
 #   grep -c
@@ -59,16 +59,17 @@ exec awk '
         next
     }
 
-    # Location line of a child BUG, as the parent prints it:  <func>:<lineno>.
-    # The text line before the version carries the "(child N pid P)" tag,
-    # which differs from run to run and would keep equal bugs apart.  The
-    # shape is also one a text may have, so it counts only behind the two
-    # lines of the triplet.
-    if (prev2 != "" && match(line, /^[A-Za-z_][A-Za-z0-9_]*:[0-9]+$/)) {
+    # Location line of a child BUG, as the parent prints it:
+    # <file>:<func>:<lineno>.  The text line before the version carries the
+    # "(child N pid P)" tag, which differs from run to run and would keep
+    # equal bugs apart.  The shape is also one a text may have, so it counts
+    # only behind the two lines of the triplet.
+    if (prev2 != "" &&
+        match(line, /^[^: ]+:[A-Za-z_][A-Za-z0-9_]*:[0-9]+$/)) {
         split(line, a, ":")
         text = prev2
         sub(/^\(child [0-9]+ pid -?[0-9]+\) */, "", text)
-        printf "?:%s in %s() %s\n", a[2], a[1], text
+        printf "%s:%s in %s() %s\n", a[1], a[3], a[2], text
         prev1 = ""; prev2 = ""
         next
     }

@@ -8,7 +8,7 @@
  * The child's stdout/stderr are redirected to /dev/null in init_child,
  * so any backtrace_symbols output produced from inside __BUG() is lost
  * even though the BUG header itself reaches the parent via the
- * bug_text/bug_func/bug_lineno stamp in shared childdata.  Recover the
+ * bug_text/bug_file/bug_func/bug_lineno stamp in shared childdata.  Recover the
  * backtrace by having the child stamp raw frame pointers from
  * backtrace(3) into this shared block before it starts spinning; the
  * parent re-symbolises them from its own (real-stderr) context via

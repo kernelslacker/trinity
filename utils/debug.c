@@ -149,6 +149,7 @@ void __attribute__((noreturn)) __BUG(const char *bugtxt, const char *filename, c
 	 */
 	if (child != NULL) {
 		child->bug_text = bugtxt;
+		child->bug_file = filename;
 		child->bug_func = funcname;
 		child->bug_lineno = lineno;
 		__atomic_store_n(&child->hit_bug, true, __ATOMIC_RELEASE);
@@ -222,17 +223,18 @@ void __attribute__((noreturn)) __BUG(const char *bugtxt, const char *filename, c
 /*
  * @childno is the slot the caller found @child in: childdata, num with the
  * rest, is the child's to write, so a scribbled num would index pids[] out
- * of bounds.  bug_text and bug_func are the child's pointers too, to string
- * literals in the image both processes map at one address: print one only
- * from there, as anything else could fault the parent.
+ * of bounds.  bug_text, bug_file and bug_func are the child's pointers too,
+ * to string literals in the image both processes map at one address: print
+ * one only from there, as anything else could fault the parent.
  */
 void dump_child_bug(struct childdata *child, unsigned int childno)
 {
-	const char *text, *func;
+	const char *text, *file, *func;
 
 	if (child == NULL)
 		return;
 	text = child->bug_text;
+	file = child->bug_file;
 	func = child->bug_func;
 
 	/* Idempotent once-only: bug_dumped cmpxchg gates the print so the
@@ -249,12 +251,14 @@ void dump_child_bug(struct childdata *child, unsigned int childno)
 
 	if (text == NULL || !range_overlaps_image((unsigned long) text, 0))
 		text = "?";
+	if (file == NULL || !range_overlaps_image((unsigned long) file, 0))
+		file = "?";
 	if (func == NULL || !range_overlaps_image((unsigned long) func, 0))
 		func = "?";
 	outputerr("BUG!: (child %u pid %d) %s\n",
 		  childno, pids[childno], text);
 	outputerr("BUG!: %s\n", VERSION);
-	outputerr("BUG!: %s:%u\n", func, child->bug_lineno);
+	outputerr("BUG!: %s:%s:%u\n", file, func, child->bug_lineno);
 
 #ifdef USE_BACKTRACE
 	/* Acquire-load on .count pairs with the child's release-store in

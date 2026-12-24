@@ -251,8 +251,8 @@ void process_zombie_pending(void)
 				__atomic_load_n(&child->hit_bug, __ATOMIC_ACQUIRE));
 			unsigned long qcount;
 
-			/* No bug_text or bug_func here: the child writes
-			 * those pointers, and dump_child_bug() already
+			/* No bug_text, bug_file or bug_func here: the child
+			 * writes those pointers, and dump_child_bug() already
 			 * printed the strings once it had checked them. */
 			if (from_bug) {
 				output(0, "child %d zombie (pid %u) still pending "
