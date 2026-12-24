@@ -723,10 +723,10 @@ static enum grandchild_outcome grandchild_run_op(struct childdata *child,
 		waited = wait_observed(pid, pidfd, total_deadline);
 	}
 	if (waited == GC_WAIT_RUNNING) {
-		/* Still there past the total: D state, SIGKILL pending.  The group again,
-		 * for a tracee forked after the first kill, then the
-		 * abandoned slot and the debit: the lease will expire,
-		 * the debit will not. */
+		/* Still there past the total: D state, SIGKILL pending.
+		 * The group again, for a tracee forked after the first
+		 * kill, then the abandoned slot and the debit: the lease
+		 * will expire, the debit will not. */
 		if (pid > 1)
 			(void)kill(-pid, SIGKILL);
 		(void)kill(pid, SIGKILL);

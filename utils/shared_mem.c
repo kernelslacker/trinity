@@ -521,21 +521,20 @@ enum region_verdict {
 
 /*
  * The final page-rounded range of one entry, or why there is none.
- * The registry is scribbleable BSS and an entry can be stale, so
- * the range that would be unmapped -- hugetlb rounding and page
- * rounding in, not the size that was tracked -- is what is proved:
- * user VA, no wrap, at most 16 GiB (a 1 GiB mapping on an
- * 8 GiB huge page, the largest mm/hugepages.c probes, and room
- * past it), an unmap_len that is the size or a hugetlb rounding
- * of it (under that huge page
- * past it, on a page boundary), and no touch of the image, the
- * heap, the current stack or the kept page.  A touch is EINVAL,
- * never a silent skip: a scribbled shm extent reaching the image
- * must refuse the run, not leave shm mapped.  What this cannot
- * tell is a stale VA recycled to an untracked mapping of the
- * child's own; unmapping that here is process-local and no
- * customer object exists yet.  A scribbled holed flag likewise
- * leaves its region, which is the holed residual.
+ * The registry is scribbleable BSS and an entry can be stale, so the
+ * range that would be unmapped -- hugetlb rounding and page rounding
+ * in, not the size that was tracked -- is what is proved: user VA, no
+ * wrap, at most 16 GiB (a 1 GiB mapping on an 8 GiB huge page, the
+ * largest mm/hugepages.c probes, and room past it), an unmap_len that
+ * is the size or a hugetlb rounding of it (under 8 GiB past the size,
+ * and on a page boundary once it differs from it), and no touch of
+ * the image, the heap, the current stack or the kept page.  A touch is
+ * EINVAL, never a silent skip: a scribbled shm extent reaching the
+ * image must refuse the run, not leave shm mapped.  What this cannot
+ * tell is a stale VA recycled to an untracked mapping of the child's
+ * own; unmapping that here is process-local and no customer object
+ * exists yet.  A scribbled holed flag likewise leaves its region,
+ * which is the holed residual.
  */
 static enum region_verdict region_unmap_range(
 		const struct shared_region_entry *r,
@@ -582,11 +581,10 @@ static enum region_verdict region_unmap_range(
  * and after shm goes, and no copy is needed.  Counts are still
  * clamped: BSS is a wild-write target like any other.  Every range
  * is proved and collected before the first unmap: the heap snapshot
- * is read whole,
- * and a refusal halfway would have unmapped for nothing.  What
- * remains mapped is the image, heap, stacks, vDSO, guard pages,
- * the rest of a holed mapping and every untracked map -- a runtime
- * MAP_SHARED or shmat is routine, not an edge.
+ * is read whole, and a refusal halfway would have unmapped for
+ * nothing.  What remains mapped is the image, heap, stacks, vDSO,
+ * guard pages, the rest of a holed mapping and every untracked map -- a
+ * runtime MAP_SHARED or shmat is routine, not an edge.
  */
 int unmap_tracked_shared_regions(unsigned long keep_addr,
 				 unsigned long keep_len,

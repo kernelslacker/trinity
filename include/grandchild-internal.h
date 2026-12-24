@@ -31,11 +31,14 @@
 #define GC_TIMER_SLACK_NS	50000UL
 
 /* Report clamps, against the quotas: the largest counter a customer
- * can draw is the mm touchers' 2 x 1536 x 256 rounds, under 800k,
- * and direct calls add a monitor spinning on a level-triggered fd
- * for the burst to the quotas.  A scribbled page can still lie
- * inside them (see clamp_report()); it cannot move a stats total
- * by itself. */
+ * can draw under its quota is the mm touchers' 2 x 1536 x 256 rounds,
+ * under 800k, and direct calls add a monitor spinning on a
+ * level-triggered fd for the burst to the quotas.  The touchers also
+ * touch before the round's first drop, with no quota: that loop runs
+ * until the drop, the mutator's finish or the burst deadline, so a
+ * mutator that never drops could draw past the clamp, which then only
+ * saturates the total.  A scribbled page can still lie inside them
+ * (see clamp_report()); it cannot move a stats total by itself. */
 #define GC_COUNTER_MAX		((uint64_t)1 << 21)
 #define GC_DIRECT_MAX		((uint64_t)1 << 22)
 #define GC_CAUSAL_BEFORE_MAX	((uint64_t)1024)	/* a prologue's causal events */
