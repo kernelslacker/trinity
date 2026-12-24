@@ -176,6 +176,13 @@
 #define KCOV_SAT_CAP_RATIO    200U
 #define KCOV_SAT_CAP_SKIP_PCT 95U
 
+/* The most a per-syscall prior holds.  Every reader adds this run's
+ * count to it with a plain +, so a prior saturated at ULONG_MAX, after
+ * very many sessions or from a scribbled save, would wrap the sum to a
+ * small count and flip the verdict; a quarter of the range leaves room
+ * for any one run's count. */
+#define KCOV_PRIOR_MAX	(ULONG_MAX / 4)
+
 /* Coverage-plateau detector: window length and trigger thresholds.
  * The window is fixed at 600s (10 minutes) so a single below-threshold
  * sample already represents "sustained for ≥ 10 min".  The entry

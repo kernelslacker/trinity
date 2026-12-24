@@ -758,15 +758,55 @@ static void save_after_load(const char *path)
 	good_save(path);
 }
 
+/* The prior @off bytes into the priors block of the saved file at @path. */
+static unsigned long file_prior(const char *path, size_t off)
+{
+	unsigned long v;
+	int fd;
+
+	fd = open(path, O_RDONLY);
+	if (fd < 0 ||
+	    pread(fd, &v, sizeof(v), (off_t) (PRIORS_OFF + off)) != sizeof(v))
+		BUG("kcov persist: cannot read a prior back");
+	close(fd);
+	return v;
+}
+
+/* Set the native edges prior of slot @nr in the saved file at @path to
+ * @val, and the header's priors CRC to match, as an older writer that
+ * saturated at ULONG_MAX, or a save of a scribbled prior, leaves it. */
+static void patch_prior(const char *path, unsigned int nr, unsigned long val)
+{
+	const size_t priors_size = PRIORS_SIZE(MAX_NR_SYSCALL, FILE_VERSION);
+	unsigned char *buf = malloc(FILE_SIZE);
+	uint32_t crc;
+	int fd;
+
+	fd = open(path, O_RDWR);
+	if (buf == NULL || fd < 0 ||
+	    read_all(fd, buf, FILE_SIZE) != (ssize_t) FILE_SIZE)
+		BUG("kcov persist: cannot read the priors cache");
+	memcpy(buf + PRIORS_OFF + (nr * 2) * sizeof(val), &val, sizeof(val));
+	crc = crc32(buf + PRIORS_OFF, priors_size);
+	memcpy(buf + ENVELOPE_SIZE + offsetof(struct file_header, priors_crc32),
+	       &crc, sizeof(crc));
+	if (pwrite(fd, buf, FILE_SIZE, 0) != (ssize_t) FILE_SIZE)
+		BUG("kcov persist: cannot patch the priors cache");
+	close(fd);
+	free(buf);
+}
+
 /*
  * The priors are every earlier session's evidence: each save adds this
  * run's counts to the priors its load set beside them, so a short run
- * cannot replace a long one's.  A sum past ULONG_MAX saturates.
+ * cannot replace a long one's.  A sum past KCOV_PRIOR_MAX saturates
+ * there, and a file that holds more loads held to it, so a reader's sum
+ * of prior and count cannot wrap.
  */
 static void check_prior_accumulation(const char *dir)
 {
 	char path[PATH_MAX];
-	unsigned int nr = sample_nr[0];
+	unsigned int nr = sample_nr[0], round;
 
 	snprintf(path, sizeof(path), "%s/priors", dir);
 	reset_state();
@@ -787,16 +827,26 @@ static void check_prior_accumulation(const char *dir)
 	expect(priors_are(3), "prior accumulation",
 	       "a second save-load round lost a session");
 
-	kcov_shm->per_syscall.per_syscall_edges_prior[nr][1] = ULONG_MAX - 5;
-	kcov_shm->per_syscall.per_syscall_calls_prior[nr][1] = ULONG_MAX - 5;
-	set_run_counts();
-	good_save(path);
+	/* A sum past ULONG_MAX, then one past the cap alone. */
+	for (round = 0; round < 2; round++) {
+		unsigned long prior = round ? KCOV_PRIOR_MAX - 5 : ULONG_MAX - 5;
+
+		kcov_shm->per_syscall.per_syscall_edges_prior[nr][1] = prior;
+		kcov_shm->per_syscall.per_syscall_calls_prior[nr][1] = prior;
+		set_run_counts();
+		good_save(path);
+		expect(file_prior(path, (nr * 2 + 1) * sizeof(long)) == KCOV_PRIOR_MAX &&
+		       file_prior(path, PRIORS_SIZE(MAX_NR_SYSCALL, FILE_VERSION) / 2 +
+					(nr * 2 + 1) * sizeof(long)) == KCOV_PRIOR_MAX,
+		       "prior accumulation", "a save wrote a prior past KCOV_PRIOR_MAX");
+	}
+
+	patch_prior(path, nr, ULONG_MAX);
 	reset_state();
 	if (!kcov_bitmap_load_file(path))
 		BUG("kcov persist: cannot reload the priors cache");
-	expect(kcov_shm->per_syscall.per_syscall_edges_prior[nr][1] == ULONG_MAX &&
-	       kcov_shm->per_syscall.per_syscall_calls_prior[nr][1] == ULONG_MAX,
-	       "prior accumulation", "a prior past ULONG_MAX wrapped");
+	expect(kcov_shm->per_syscall.per_syscall_edges_prior[nr][0] == KCOV_PRIOR_MAX,
+	       "prior accumulation", "a load let a prior past KCOV_PRIOR_MAX");
 
 	if (unlink(path) != 0)
 		BUG("kcov persist: cannot remove the priors cache");

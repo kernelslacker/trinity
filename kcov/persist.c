@@ -531,8 +531,8 @@ struct kcov_bitmap_blobs {
  * biarch build's two tables give one number to different syscalls.
  * Each slot packs this run's count on top of the prior the load put
  * beside it, so the blob carries every earlier session's evidence
- * and a short run cannot replace a long one's; a sum past ULONG_MAX
- * saturates rather than wrapping to a small count. */
+ * and a short run cannot replace a long one's; a sum past
+ * KCOV_PRIOR_MAX saturates there. */
 static void kcov_bitmap_pack_priors(unsigned char *priors_blob,
 				    size_t one_array_size)
 {
@@ -555,12 +555,14 @@ static void kcov_bitmap_pack_priors(unsigned char *priors_blob,
 			}
 			if (__builtin_add_overflow(edges_sum,
 					kcov_shm->per_syscall.per_syscall_edges_prior[i][abi],
-					&p_edges[i][abi]))
-				p_edges[i][abi] = ULONG_MAX;
+					&p_edges[i][abi]) ||
+			    p_edges[i][abi] > KCOV_PRIOR_MAX)
+				p_edges[i][abi] = KCOV_PRIOR_MAX;
 			if (__builtin_add_overflow(calls_sum,
 					kcov_shm->per_syscall.per_syscall_calls_prior[i][abi],
-					&p_calls[i][abi]))
-				p_calls[i][abi] = ULONG_MAX;
+					&p_calls[i][abi]) ||
+			    p_calls[i][abi] > KCOV_PRIOR_MAX)
+				p_calls[i][abi] = KCOV_PRIOR_MAX;
 		}
 	}
 }
@@ -1010,6 +1012,26 @@ static bool kcov_bitmap_load_bitmap(int fd,
 	return true;
 }
 
+/* An older writer saturated a prior at ULONG_MAX, and a save of a
+ * scribbled prior can carry anything, so the load holds each to
+ * KCOV_PRIOR_MAX, as a save does, before a reader sums it. */
+static void kcov_bitmap_cap_priors(void)
+{
+	unsigned int i, abi;
+
+	for (i = 0; i < MAX_NR_SYSCALL; i++) {
+		for (abi = 0; abi < 2; abi++) {
+			unsigned long *e = &kcov_shm->per_syscall.per_syscall_edges_prior[i][abi];
+			unsigned long *c = &kcov_shm->per_syscall.per_syscall_calls_prior[i][abi];
+
+			if (*e > KCOV_PRIOR_MAX)
+				*e = KCOV_PRIOR_MAX;
+			if (*c > KCOV_PRIOR_MAX)
+				*c = KCOV_PRIOR_MAX;
+		}
+	}
+}
+
 /* The priors block is a soft signal -- any failure mode here logs
  * and falls through with priors zeroed, but must not invalidate the
  * bitmap load. */
@@ -1078,6 +1100,7 @@ static void kcov_bitmap_load_priors(int fd,
 			}
 			free(priors_blob);
 		}
+		kcov_bitmap_cap_priors();
 	}
 }
 

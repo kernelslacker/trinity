@@ -7,6 +7,7 @@
  * shield a dead one.
  */
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,6 +97,18 @@ void cold_skip_self_check(void)
 		fprintf(stderr, "\n    cold skip: first step %u%% (want 50)",
 			kcov_syscall_cold_skip_pct(NR, true));
 		BUG("cold skip: the ramp skipped its 50% first step");
+	}
+
+	/* A prior held at KCOV_PRIOR_MAX, the most a load leaves, has room
+	 * for this run's count on top: the sum stays past the cap's floor
+	 * rather than wrapping to a few calls. */
+	set_priors(false, KCOV_PRIOR_MAX, 0);
+	set_counts(false, 5, 0);
+	if (kcov_syscall_cold_skip_pct(NR, false) != KCOV_SAT_CAP_SKIP_PCT) {
+		fprintf(stderr, "\n    cold skip: a full prior and 5 calls: %u%% (want %u)",
+			kcov_syscall_cold_skip_pct(NR, false),
+			KCOV_SAT_CAP_SKIP_PCT);
+		BUG("cold skip: a full prior wrapped with this run's count");
 	}
 
 	free(kcov_shm);
