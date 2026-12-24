@@ -35,6 +35,7 @@
 #ifdef USE_AUTOFS_DEV_IOCTL
 #include <linux/auto_dev-ioctl.h>
 #endif
+#include <linux/atmdev.h>
 #include <linux/cdrom.h>
 #include <linux/hidraw.h>
 #include <linux/input.h>
@@ -43,6 +44,7 @@
 #include <linux/perf_event.h>
 #include <linux/rtc.h>
 #include <linux/seccomp.h>
+#include <linux/sonet.h>
 #include <linux/uinput.h>
 #ifdef USE_VFIO
 #include <linux/vfio.h>
@@ -1384,6 +1386,79 @@ static void seccomp_set_flags_takes_a_value(void)
 }
 
 /*
+ * A SONET request reaches the device the way an ATM_* one does:
+ * do_vcc_ioctl() reads the arg as a struct atmif_sioc and atm_dev_ioctl()
+ * hands the device's ioctl op the pointer in it, never the arg itself.  The
+ * payload built bare, as an int or a stats struct, is read as the sioc and
+ * names no device and no buffer.
+ */
+static void sonet_requests_are_wrapped_in_a_sioc(void)
+{
+	static const struct {
+		unsigned long request;
+		size_t size;
+		int value_max;		/* -1: the driver writes it */
+	} cases[] = {
+		{ SONET_GETSTAT, sizeof(struct sonet_stats), -1 },
+		{ SONET_GETSTATZ, sizeof(struct sonet_stats), -1 },
+		{ SONET_SETDIAG, sizeof(int), 0xff },
+		{ SONET_CLRDIAG, sizeof(int), 0xff },
+		{ SONET_GETDIAG, sizeof(int), -1 },
+		{ SONET_SETFRAMING, sizeof(int), 1 },
+		{ SONET_GETFRAMING, sizeof(int), -1 },
+		{ SONET_GETFRSENSE, SONET_FRSENSE_SIZE, -1 },
+	};
+	const struct ioctl_group *grp = fake_ioctl_group("atm");
+	unsigned int c, round;
+
+	if (grp == NULL)
+		BUG("ioctl args: the atm group is not linked");
+
+	for (c = 0; c < ARRAY_SIZE(cases); c++) {
+		unsigned int first = 0;
+		bool varied = false;
+
+		for (round = 0; round < 64; round++) {
+			static struct syscallrecord rec;
+			struct atmif_sioc *sioc;
+
+			memset(&rec, 0, sizeof(rec));
+			fake_ioctl_request = cases[c].request;
+			grp->sanitise(grp, &rec);
+
+			sioc = (struct atmif_sioc *) rec.a3;
+			if (rec.a3 == FAKE_IOCTL_JUNK_ARG ||
+			    !range_in_writable_pool(rec.a3, sizeof(*sioc)))
+				BUG("ioctl args: a SONET request got no struct atmif_sioc");
+			if (sioc->arg == NULL || sioc->length < (int) cases[c].size ||
+			    !range_in_writable_pool((unsigned long) sioc->arg, sioc->length)) {
+				fprintf(stderr, "request %#lx: arg %p, length %d, want %zu\n",
+					cases[c].request, sioc->arg, sioc->length,
+					cases[c].size);
+				BUG("ioctl args: a SONET request's sioc holds less than it moves");
+			}
+			if (cases[c].value_max >= 0) {
+				unsigned int value = *(unsigned int *) sioc->arg;
+
+				if (value > (unsigned int) cases[c].value_max) {
+					fprintf(stderr, "request %#lx: value %#x\n",
+						cases[c].request, value);
+					BUG("ioctl args: a SONET request moves a value the driver refuses");
+				}
+				if (round == 0)
+					first = value;
+				else if (value != first)
+					varied = true;
+			}
+		}
+		if (cases[c].value_max >= 0 && !varied) {
+			fprintf(stderr, "request %#lx\n", cases[c].request);
+			BUG("ioctl args: a SONET request that takes a value always got the same one");
+		}
+	}
+}
+
+/*
  * hidraw_ioctl() refuses HIDIOCREVOKE with -EINVAL for a non-zero arg, which
  * a pointer is.
  */
@@ -2390,6 +2465,7 @@ void ioctl_args_self_check(void)
 	evdev_requests_take_a_value();
 	hidraw_revoke_takes_a_value();
 	seccomp_set_flags_takes_a_value();
+	sonet_requests_are_wrapped_in_a_sioc();
 #ifdef USE_VFIO
 	vfio_extension_requests_take_a_value();
 #endif

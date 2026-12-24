@@ -66,23 +66,27 @@ static int atm_fd_test(int fd, const struct stat *st __attribute__((unused)))
 
 /*
  * Most ATM device ioctls pass a struct atmif_sioc where number selects the
- * interface and arg points to ioctl-specific data.  Allocate a generic blob
- * large enough for the common cases (stats, addresses, ci-range, etc.).
+ * interface and arg points to ioctl-specific data, the SONET ones among them:
+ * atm_dev_ioctl() hands a device's own ioctl op that pointer.  A caller that
+ * built the payload passes it in; otherwise allocate a generic blob large
+ * enough for the common cases (stats, addresses, ci-range, etc.).
  */
-static void sanitise_atmif_sioc(struct syscallrecord *rec)
+static void sanitise_atmif_sioc(struct syscallrecord *rec, void *arg, int length)
 {
 	struct atmif_sioc *sioc;
-	void *arg;
 
 	sioc = (struct atmif_sioc *) get_writable_struct(sizeof(*sioc));
 	if (!sioc)
 		return;
 	memset(sioc, 0, sizeof(*sioc));
 	sioc->number = rnd_modulo_u32(16);
-	arg = get_writable_struct(64);
+	if (arg == NULL) {
+		arg = get_writable_struct(64);
+		length = 64;
+	}
 	if (arg) {
 		sioc->arg = arg;
-		sioc->length = 64;
+		sioc->length = length;
 	} else {
 		sioc->arg = NULL;
 		sioc->length = 0;
@@ -168,8 +172,30 @@ static void atm_sanitise(const struct ioctl_group *grp, struct syscallrecord *re
 	case ATM_GETLOOP:
 	case ATM_SETLOOP:
 	case ATM_QUERYLOOP:
-		sanitise_atmif_sioc(rec);
+	/* the SONET ones the driver writes (sonet_stats, an int, 6 bytes) fit it too */
+	case SONET_GETSTAT:
+	case SONET_GETSTATZ:
+	case SONET_GETDIAG:
+	case SONET_GETFRAMING:
+	case SONET_GETFRSENSE:
+		sanitise_atmif_sioc(rec, NULL, 0);
 		break;
+
+	case SONET_SETDIAG:
+	case SONET_CLRDIAG:
+	case SONET_SETFRAMING: {
+		/* IOWR/IOW(int): SONET_INS_* error-insertion bits, or 0=SONET, 1=SDH */
+		int *val = (int *) get_writable_struct(sizeof(*val));
+
+		if (val) {
+			if (rec->a2 == SONET_SETFRAMING)
+				*val = rnd_modulo_u32(2);
+			else
+				*val = rnd_u32() & 0xFF;
+		}
+		sanitise_atmif_sioc(rec, val, sizeof(*val));
+		break;
+	}
 
 	case ATM_SETCIRANGE:
 		sanitise_atm_cirange(rec);
@@ -219,57 +245,6 @@ static void atm_sanitise(const struct ioctl_group *grp, struct syscallrecord *re
 	case BR2684_SETFILT:
 		sanitise_br2684_filter_set(rec);
 		break;
-
-	case SONET_GETSTAT:
-	case SONET_GETSTATZ: {
-		/* output: struct sonet_stats */
-		struct sonet_stats *stats = get_writable_struct(sizeof(*stats));
-		if (stats) {
-			memset(stats, 0, sizeof(*stats));
-			rec->a3 = (unsigned long) stats;
-		}
-		break;
-	}
-
-	case SONET_SETDIAG:
-	case SONET_CLRDIAG: {
-		/* IOWR(int): set/clear error-insertion bits */
-		int *diag = (int *) get_writable_struct(sizeof(int));
-		if (diag) {
-			*diag = rnd_u32() & 0xFF;	/* SONET_INS_* flags, bits 0-7 */
-			rec->a3 = (unsigned long) diag;
-		}
-		break;
-	}
-
-	case SONET_GETDIAG:
-	case SONET_GETFRAMING: {
-		/* output: int */
-		int *p = (int *) get_writable_struct(sizeof(int));
-		if (p)
-			rec->a3 = (unsigned long) p;
-		break;
-	}
-
-	case SONET_SETFRAMING: {
-		/* _IOW(int): 0=SONET, 1=SDH */
-		int *framing = (int *) get_writable_struct(sizeof(int));
-		if (framing) {
-			*framing = rnd_modulo_u32(2);
-			rec->a3 = (unsigned long) framing;
-		}
-		break;
-	}
-
-	case SONET_GETFRSENSE: {
-		/* output: unsigned char[SONET_FRSENSE_SIZE] (6 bytes) */
-		unsigned char *sense = (unsigned char *) get_writable_struct(SONET_FRSENSE_SIZE);
-		if (sense) {
-			memset(sense, 0, SONET_FRSENSE_SIZE);
-			rec->a3 = (unsigned long) sense;
-		}
-		break;
-	}
 
 	default:
 		break;
