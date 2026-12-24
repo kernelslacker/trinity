@@ -469,8 +469,8 @@ static size_t build_one_nlmsg(unsigned char *msg, size_t offset, size_t buflen,
 	offset = append_required_attrs(msg, offset, buflen, spec_table, nr_specs,
 				       &once_used);
 
-	/* A nexthop add, a filter add and a bridge bulk delete mostly take
-	 * one shape's attributes instead. */
+	/* A nexthop add, a qdisc or filter add and a bridge bulk delete
+	 * mostly take one shape's attributes instead. */
 	if (rtnl_group >= 0) {
 		size_t len = offset - msg_start, shaped = len;
 
@@ -478,6 +478,10 @@ static size_t build_one_nlmsg(unsigned char *msg, size_t offset, size_t buflen,
 		case RTM_NEWNEXTHOP:
 			shaped = append_nexthop_shape(nlh, len,
 						      buflen - msg_start);
+			break;
+		case RTM_NEWQDISC:
+			shaped = append_qdisc_shape(nlh, len,
+						    buflen - msg_start);
 			break;
 		case RTM_NEWTFILTER:
 			shaped = append_tfilter_shape(nlh, len,

@@ -534,6 +534,259 @@ static void expect_tca_hints(const struct tca_hints *t)
 			"rtnl: a qdisc add's block index is not one of 1 to 63");
 }
 
+/* ---------- The qdisc adds ---------------------------------------------- */
+
+enum {
+	SCH_PFIFO, SCH_BFIFO, SCH_PRIO, SCH_SFQ, SCH_TBF, SCH_HTB,
+	SCH_INGRESS, SCH_CLSACT, SCH_NR,
+};
+
+static const char *const sch_kinds[SCH_NR] = {
+	"pfifo", "bfifo", "prio", "sfq", "tbf", "htb", "ingress", "clsact",
+};
+
+struct qdisc_shape {
+	unsigned int adds;
+	unsigned int named[SCH_NR];	/* ... naming the kind */
+	unsigned int kind[SCH_NR];	/* ... a qdisc its init() takes */
+	unsigned int egress;		/* ... clsact making an egress block */
+};
+
+/* The nested attribute of @type in the payload of @nest, or NULL. */
+static const struct nlattr *nested_attr(const struct nlattr *nest,
+					unsigned short type)
+{
+	const unsigned char *p = (const unsigned char *) nest + NLA_HDRLEN;
+	size_t len = nest->nla_len - NLA_HDRLEN;
+	const struct nlattr *nla;
+
+	while ((nla = fit_attr(p, len)) != NULL) {
+		size_t total = NLA_ALIGN(nla->nla_len);
+
+		if ((nla->nla_type & NLA_TYPE_MASK) == type)
+			return nla;
+		if (total >= len)
+			break;
+		p += total;
+		len -= total;
+	}
+	return NULL;
+}
+
+/* prio_tune(): 2 to TCQ_PRIO_BANDS bands, each priority mapped to one. */
+static bool prio_takes(const struct nlattr *opt)
+{
+	struct tc_prio_qopt q;
+	unsigned int i;
+
+	if (opt->nla_len < NLA_HDRLEN + sizeof(q))
+		return false;
+	memcpy(&q, (const unsigned char *) opt + NLA_HDRLEN, sizeof(q));
+	if (q.bands < TCQ_MIN_PRIO_BANDS || q.bands > TCQ_PRIO_BANDS)
+		return false;
+	for (i = 0; i <= TC_PRIO_MAX; i++)
+		if (q.priomap[i] >= q.bands)
+			return false;
+	return true;
+}
+
+/* sfq_change(): a power-of-two divisor up to 65536, a quantum up to 1 << 20,
+ * a perturb period that HZ times keeps an int, a v1's RED thresholds as
+ * red_check_params() takes them, and a limit that does not come to 1. */
+static bool sfq_takes(const struct nlattr *opt)
+{
+	struct tc_sfq_qopt_v1 q;
+	unsigned int flows, depth = 127;
+	size_t plen;
+
+	memset(&q, 0, sizeof(q));
+	if (opt->nla_len < NLA_HDRLEN + sizeof(q.v0))
+		return false;
+	plen = opt->nla_len - NLA_HDRLEN;
+	memcpy(&q, (const unsigned char *) opt + NLA_HDRLEN,
+	       plen < sizeof(q) ? plen : sizeof(q));
+	if (plen >= sizeof(q)) {
+		if (q.Wlog >= 32 || q.Scell_log >= 32 ||
+		    q.qth_max < q.qth_min)
+			return false;
+		if (q.depth)
+			depth = q.depth < 127 ? q.depth : 127;
+	}
+	flows = q.v0.flows ? q.v0.flows : 128;
+	return (!q.v0.divisor || (!(q.v0.divisor & (q.v0.divisor - 1)) &&
+				  q.v0.divisor <= 65536)) &&
+	       q.v0.quantum <= 1U << 20 && q.v0.perturb_period >= 0 &&
+	       q.v0.perturb_period <= INT_MAX / 1000 && q.v0.limit != 1 &&
+	       !(q.v0.limit && depth * flows == 1);
+}
+
+/* tbf_change(): TCA_TBF_PARMS, whose rate names a link layer or comes with
+ * a rate table, and whose burst, from TCA_TBF_BURST or the buffer's ticks
+ * of 64ns at that rate, is a byte at least; a peak rate past the rate, with
+ * an MTU that comes to a byte at it. */
+static bool tbf_takes(const struct nlattr *opt)
+{
+	const struct nlattr *parms = nested_attr(opt, TCA_TBF_PARMS);
+	const struct nlattr *burst = nested_attr(opt, TCA_TBF_BURST);
+	struct tc_tbf_qopt q;
+
+	if (parms == NULL || parms->nla_len < NLA_HDRLEN + sizeof(q))
+		return false;
+	memcpy(&q, (const unsigned char *) parms + NLA_HDRLEN, sizeof(q));
+	if (q.rate.linklayer == TC_LINKLAYER_UNAWARE &&
+	    nested_attr(opt, TCA_TBF_RTAB) == NULL)
+		return false;
+	if (burst == NULL &&
+	    ((uint64_t) q.buffer << 6) * q.rate.rate < 1000000000ULL)
+		return false;
+	return !q.peakrate.rate ||
+	       (q.peakrate.rate > q.rate.rate &&
+		((uint64_t) q.mtu << 6) * q.peakrate.rate >= 1000000000ULL);
+}
+
+/* htb_init(): TCA_HTB_INIT of TC_HTB_PROTOVER, and no offload, which takes
+ * a device that can. */
+static bool htb_takes(const struct nlattr *opt)
+{
+	const struct nlattr *init = nested_attr(opt, TCA_HTB_INIT);
+	struct tc_htb_glob g;
+
+	if (init == NULL || init->nla_len < NLA_HDRLEN + sizeof(g) ||
+	    nested_attr(opt, TCA_HTB_OFFLOAD) != NULL)
+		return false;
+	memcpy(&g, (const unsigned char *) init + NLA_HDRLEN, sizeof(g));
+	return g.version == TC_HTB_PROTOVER;
+}
+
+static bool block_takes(const struct nlattr *nla)
+{
+	uint32_t v;
+
+	if (nla->nla_len != NLA_HDRLEN + sizeof(v))
+		return false;
+	memcpy(&v, (const unsigned char *) nla + NLA_HDRLEN, sizeof(v));
+	return v >= 1 && v <= 63;
+}
+
+/* The kind the add names, or SCH_NR, and whether its init() and
+ * qdisc_create() take it: the parent the kind wants, a block only for a
+ * direction the kind has, and its options. */
+static unsigned int qdisc_add_kind(const struct nlmsghdr *nlh, bool *taken,
+				   bool *egress)
+{
+	const struct tcmsg *tcm = NLMSG_DATA(nlh);
+	const unsigned char *p = (const unsigned char *) nlh +
+				 NLMSG_SPACE(sizeof(*tcm));
+	size_t len = nlh->nlmsg_len - NLMSG_SPACE(sizeof(*tcm));
+	const struct nlattr *nla, *kind = NULL, *opt = NULL;
+	const struct nlattr *in_block = NULL, *out_block = NULL;
+	bool ingress, other = false;
+	unsigned int k;
+
+	while ((nla = fit_attr(p, len)) != NULL) {
+		size_t total = NLA_ALIGN(nla->nla_len);
+
+		switch (nla->nla_type & NLA_TYPE_MASK) {
+		case TCA_KIND:		kind = nla; break;
+		case TCA_OPTIONS:	opt = nla; break;
+		case TCA_INGRESS_BLOCK:	in_block = nla; break;
+		case TCA_EGRESS_BLOCK:	out_block = nla; break;
+		default:		other = true;
+		}
+		if (total >= len)
+			break;
+		p += total;
+		len -= total;
+	}
+	if (kind == NULL)
+		return SCH_NR;
+	for (k = 0; k < SCH_NR; k++)
+		if (kind->nla_len == NLA_HDRLEN + strlen(sch_kinds[k]) + 1 &&
+		    !memcmp((const unsigned char *) kind + NLA_HDRLEN,
+			    sch_kinds[k], strlen(sch_kinds[k]) + 1))
+			break;
+	if (k == SCH_NR)
+		return SCH_NR;
+
+	ingress = k == SCH_INGRESS || k == SCH_CLSACT;
+	*egress = out_block != NULL;
+	*taken = false;
+	if (other ||
+	    (ingress ? tcm->tcm_parent != TC_H_INGRESS :
+		       tcm->tcm_parent != TC_H_ROOT &&
+		       TC_H_MAJ(tcm->tcm_parent) == TC_H_MAJ(TC_H_INGRESS)))
+		return k;
+	if ((in_block && (!ingress || !block_takes(in_block))) ||
+	    (out_block && (k != SCH_CLSACT || !block_takes(out_block))))
+		return k;
+	switch (k) {
+	case SCH_PFIFO:
+	case SCH_BFIFO:
+		*taken = !opt || opt->nla_len >= NLA_HDRLEN + sizeof(__u32);
+		break;
+	case SCH_PRIO:
+		*taken = opt && prio_takes(opt);
+		break;
+	case SCH_SFQ:
+		*taken = !opt || sfq_takes(opt);
+		break;
+	case SCH_TBF:
+		*taken = opt && tbf_takes(opt);
+		break;
+	case SCH_HTB:
+		*taken = opt && htb_takes(opt);
+		break;
+	default:
+		*taken = true;
+	}
+	return k;
+}
+
+static void tally_qdisc_shape(struct qdisc_shape *t, const struct nlmsghdr *nlh)
+{
+	bool taken, egress;
+	unsigned int k;
+
+	if (nlh->nlmsg_len < NLMSG_SPACE(sizeof(struct tcmsg)))
+		return;
+	t->adds++;
+	k = qdisc_add_kind(nlh, &taken, &egress);
+	if (k == SCH_NR)
+		return;
+	t->named[k]++;
+	if (!taken)
+		return;
+	t->kind[k]++;
+	t->egress += k == SCH_CLSACT && egress;
+}
+
+/*
+ * Every qdisc parses its own TCA_OPTIONS, flat for pfifo, bfifo, prio and
+ * sfq, a nest of its own namespace for tbf and htb, and ingress and clsact
+ * none, but want TC_H_INGRESS for a parent, under which qdisc_create()
+ * refuses any other kind, as tc_modify_qdisc() does under a clsact minor;
+ * qdisc_block_indexes_set() refuses a block for a direction the kind does
+ * not have.  The builder sends seven qdisc adds in eight as one of the
+ * eight kinds, drawn evenly, that its init() takes, and a clsact makes an
+ * egress block half the time.
+ */
+static void expect_qdisc_shape(const struct qdisc_shape *t)
+{
+	unsigned int taken = 0, k;
+
+	for (k = 0; k < SCH_NR; k++) {
+		expect_fraction(t->named[k], t->adds, 0.08, 0.14, sch_kinds[k],
+				"rtnl: a qdisc kind is not drawn for one qdisc add in eight");
+		expect_fraction(t->kind[k], t->named[k], 0.97, 1.0, sch_kinds[k],
+				"rtnl: a qdisc add of a kind is not one its init() takes");
+		taken += t->kind[k];
+	}
+	expect_fraction(taken, t->adds, 0.84, 0.92, "RTM_NEWQDISC",
+			"rtnl: a qdisc add is seldom one of a kind its init() takes");
+	expect_fraction(t->egress, t->kind[SCH_CLSACT], 0.40, 0.60, "clsact",
+			"rtnl: a clsact qdisc does not make an egress block half the time");
+}
+
 /* ---------- The ifaddrmsg of RTM_NEWADDR, RTM_DELADDR and RTM_GETADDR ---- */
 
 struct addr_header {
@@ -5906,6 +6159,7 @@ struct tallies {
 	struct link_header getlink, linkprop, link;
 	struct tc_header qdisc, tclass, filter, chain;
 	struct tca_hints tca_hints;
+	struct qdisc_shape qdisc_shape;
 	struct addr_header getaddr, newdeladdr;
 	struct neigh_header getneigh, newdelneigh;
 	struct getneigh_attrs getneigh_attrs;
@@ -6064,6 +6318,8 @@ static void run_rounds(struct tallies *t)
 		case RTM_GETQDISC:
 			tally_tc_header(&t->qdisc, nlh);
 			tally_tca_hints(&t->tca_hints, nlh);
+			if (nlh->nlmsg_type == RTM_NEWQDISC)
+				tally_qdisc_shape(&t->qdisc_shape, nlh);
 			break;
 		case RTM_NEWTCLASS:
 		case RTM_DELTCLASS:
@@ -6128,6 +6384,7 @@ void rtnl_gen_self_check(void)
 	expect_link_header(&t.getlink, &t.linkprop, &t.link);
 	expect_tc_headers(&t.qdisc, &t.tclass, &t.filter, &t.chain);
 	expect_tca_hints(&t.tca_hints);
+	expect_qdisc_shape(&t.qdisc_shape);
 	expect_addr_header(&t.getaddr, &t.newdeladdr);
 	expect_neigh_header(&t.getneigh, &t.newdelneigh);
 	expect_getneigh_attrs(&t.getneigh_attrs);

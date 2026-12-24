@@ -221,6 +221,15 @@ size_t append_nexthop_shape(struct nlmsghdr *nlh, size_t len, size_t cap);
 size_t append_tfilter_shape(struct nlmsghdr *nlh, size_t len, size_t cap);
 
 /*
+ * A qdisc of a kind from a table, its KIND and the OPTIONS its init()
+ * parses, for a qdisc add whose header is the message's first len bytes in
+ * a buffer of cap bytes; returns the new length, or len to leave the
+ * message to the random draws.  Defined in tc/sch.c, called from
+ * build_one_nlmsg() in place of them.
+ */
+size_t append_qdisc_shape(struct nlmsghdr *nlh, size_t len, size_t cap);
+
+/*
  * An fdb or mdb flush for a bridge RTM_DELNEIGH or RTM_DELMDB that carries
  * NLM_F_BULK, header fields and attributes, the message's first len bytes
  * holding its header in a buffer of cap bytes; returns the new length, or
