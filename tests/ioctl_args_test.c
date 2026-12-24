@@ -199,6 +199,184 @@ static void drm_object_ioctls_name_a_known_object_type(void)
 		}
 	}
 }
+
+/*
+ * The getters that count what they copy out put element i of an array only
+ * while i is below the count the caller passes, and drm_mode_getresources()
+ * and the others only fill an array whose count the device does not exceed.
+ * A zero count and a null array ask for the counts alone, which the first of
+ * userspace's two calls does; the rest of the draws give room for what the
+ * kernel writes, in the writable pool.  drm_mode_gamma_get_ioctl() copies
+ * only where gamma_size is the CRTC's own, 256 for most, and
+ * drm_mode_getblob_ioctl() only where the length is the blob's.
+ */
+#define DRM_ROOM_MAX	32
+
+struct drm_array {
+	size_t ptr, count, elem;
+};
+
+#define DRM_ARRAY(_type, _ptr, _count, _elem) \
+	{ offsetof(_type, _ptr), offsetof(_type, _count), _elem }
+
+static const struct drm_getter {
+	unsigned long request;
+	struct drm_array arrays[4];
+} drm_getters[] = {
+	{ DRM_IOCTL_MODE_GETRESOURCES, {
+		DRM_ARRAY(struct drm_mode_card_res, fb_id_ptr, count_fbs, 4),
+		DRM_ARRAY(struct drm_mode_card_res, crtc_id_ptr, count_crtcs, 4),
+		DRM_ARRAY(struct drm_mode_card_res, connector_id_ptr, count_connectors, 4),
+		DRM_ARRAY(struct drm_mode_card_res, encoder_id_ptr, count_encoders, 4) } },
+	{ DRM_IOCTL_MODE_GETPLANERESOURCES, {
+		DRM_ARRAY(struct drm_mode_get_plane_res, plane_id_ptr, count_planes, 4) } },
+	{ DRM_IOCTL_MODE_GETCONNECTOR, {
+		DRM_ARRAY(struct drm_mode_get_connector, encoders_ptr, count_encoders, 4),
+		DRM_ARRAY(struct drm_mode_get_connector, modes_ptr, count_modes,
+			  sizeof(struct drm_mode_modeinfo)),
+		DRM_ARRAY(struct drm_mode_get_connector, props_ptr, count_props, 4),
+		DRM_ARRAY(struct drm_mode_get_connector, prop_values_ptr, count_props, 8) } },
+	{ DRM_IOCTL_MODE_GETPLANE, {
+		DRM_ARRAY(struct drm_mode_get_plane, format_type_ptr, count_format_types, 4) } },
+	{ DRM_IOCTL_MODE_GETPROPERTY, {
+		DRM_ARRAY(struct drm_mode_get_property, values_ptr, count_values, 8),
+		DRM_ARRAY(struct drm_mode_get_property, enum_blob_ptr, count_enum_blobs,
+			  sizeof(struct drm_mode_property_enum)) } },
+	{ DRM_IOCTL_MODE_OBJ_GETPROPERTIES, {
+		DRM_ARRAY(struct drm_mode_obj_get_properties, props_ptr, count_props, 4),
+		DRM_ARRAY(struct drm_mode_obj_get_properties, prop_values_ptr, count_props, 8) } },
+};
+
+static void drm_getters_give_room_for_what_they_copy(void)
+{
+	static struct syscallrecord rec;
+	const struct ioctl_group *grp = fake_ioctl_group("drm");
+	unsigned int g, a, b, i;
+
+	if (grp == NULL)
+		BUG("ioctl args: the drm group is not linked");
+
+	for (g = 0; g < ARRAY_SIZE(drm_getters); g++) {
+		unsigned int room[ARRAY_SIZE(drm_getters[g].arrays)] = { 0 };
+		unsigned int n = 0;
+
+		while (n < ARRAY_SIZE(drm_getters[g].arrays) &&
+		       drm_getters[g].arrays[n].elem != 0)
+			n++;
+
+		for (i = 0; i < ROUNDS; i++) {
+			unsigned long long start[ARRAY_SIZE(drm_getters[g].arrays)];
+			unsigned long long end[ARRAY_SIZE(drm_getters[g].arrays)];
+
+			memset(&rec, 0, sizeof(rec));
+			fake_ioctl_request = drm_getters[g].request;
+			grp->sanitise(grp, &rec);
+			if (rec.a3 == FAKE_IOCTL_JUNK_ARG)
+				BUG("ioctl args: a drm getter got no struct");
+
+			for (a = 0; a < n; a++) {
+				const struct drm_array *arr = &drm_getters[g].arrays[a];
+				const unsigned char *p = (const unsigned char *) rec.a3;
+				uint64_t ptr;
+				uint32_t count;
+
+				memcpy(&ptr, p + arr->ptr, sizeof(ptr));
+				memcpy(&count, p + arr->count, sizeof(count));
+				if ((ptr == 0) != (count == 0) || count > DRM_ROOM_MAX ||
+				    (count != 0 &&
+				     !range_in_writable_pool(ptr, count * arr->elem))) {
+					fprintf(stderr, "request %#lx: array %u: count %u, ptr %#llx\n",
+						drm_getters[g].request, a, count,
+						(unsigned long long) ptr);
+					BUG("ioctl args: a drm getter's array is not room for its count");
+				}
+				start[a] = ptr;
+				end[a] = ptr + count * arr->elem;
+				room[a] += count != 0;
+			}
+
+			/* Each array is a buffer of its own: the one that ends
+			 * the call's draws runs to what the pool hands out
+			 * next, and the others stop short of the next. */
+			for (a = 0; a < n; a++) {
+				size_t kept = reserved_after((const void *) (uintptr_t) start[a]);
+
+				if (start[a] == 0 || kept == SIZE_MAX)
+					continue;
+				if (end[a] - start[a] > kept)
+					BUG("ioctl args: a drm getter's array is shorter than its count");
+				for (b = 0; b < n; b++)
+					if (b != a && start[b] != 0 &&
+					    start[b] < end[a] && start[a] < end[b])
+						BUG("ioctl args: two arrays of a drm getter share a buffer");
+			}
+		}
+		for (a = 0; a < n; a++) {
+			if (room[a] < ROUNDS * 40 / 100 || room[a] > ROUNDS * 60 / 100) {
+				fprintf(stderr, "request %#lx: array %u: %u of %d with room\n",
+					drm_getters[g].request, a, room[a], ROUNDS);
+				BUG("ioctl args: a drm getter does not ask for room in half its calls");
+			}
+		}
+	}
+}
+
+/* The gamma tables are three arrays of u16 the CRTC's size, and a blob is
+ * copied only when the caller's length is its own. */
+static void drm_gamma_and_blob_getters_give_room(void)
+{
+	static struct syscallrecord rec;
+	const struct ioctl_group *grp = fake_ioctl_group("drm");
+	unsigned int i, gamma = 0, blob = 0;
+
+	if (grp == NULL)
+		BUG("ioctl args: the drm group is not linked");
+
+	for (i = 0; i < ROUNDS; i++) {
+		const struct drm_mode_crtc_lut *lut;
+		const struct drm_mode_get_blob *b;
+
+		memset(&rec, 0, sizeof(rec));
+		fake_ioctl_request = DRM_IOCTL_MODE_GETGAMMA;
+		grp->sanitise(grp, &rec);
+		if (rec.a3 == FAKE_IOCTL_JUNK_ARG)
+			BUG("ioctl args: MODE_GETGAMMA got no struct");
+		lut = (const struct drm_mode_crtc_lut *) rec.a3;
+		if (lut->gamma_size != 0) {
+			if (lut->gamma_size != 256 ||
+			    !range_in_writable_pool(lut->red, 256 * 2) ||
+			    !range_in_writable_pool(lut->green, 256 * 2) ||
+			    !range_in_writable_pool(lut->blue, 256 * 2) ||
+			    lut->green < lut->red + 256 * 2 ||
+			    lut->blue < lut->green + 256 * 2 ||
+			    reserved_after((const void *) (uintptr_t) lut->blue) <
+			    256 * 2)
+				BUG("ioctl args: MODE_GETGAMMA's tables are not room for 256 entries");
+			gamma++;
+		} else if (lut->red != 0 || lut->green != 0 || lut->blue != 0) {
+			BUG("ioctl args: MODE_GETGAMMA has tables but no size");
+		}
+
+		memset(&rec, 0, sizeof(rec));
+		fake_ioctl_request = DRM_IOCTL_MODE_GETPROPBLOB;
+		grp->sanitise(grp, &rec);
+		if (rec.a3 == FAKE_IOCTL_JUNK_ARG)
+			BUG("ioctl args: MODE_GETPROPBLOB got no struct");
+		b = (const struct drm_mode_get_blob *) rec.a3;
+		if (b->length != 0) {
+			if (b->length > 4096 || !range_in_writable_pool(b->data, b->length) ||
+			    reserved_after((const void *) (uintptr_t) b->data) < b->length)
+				BUG("ioctl args: MODE_GETPROPBLOB's buffer is not room for its length");
+			blob++;
+		} else if (b->data != 0) {
+			BUG("ioctl args: MODE_GETPROPBLOB has a buffer but no length");
+		}
+	}
+	if (gamma < ROUNDS * 40 / 100 || gamma > ROUNDS * 60 / 100)
+		BUG("ioctl args: MODE_GETGAMMA does not ask for tables in half its calls");
+	if (blob < ROUNDS * 40 / 100 || blob > ROUNDS * 60 / 100)
+		BUG("ioctl args: MODE_GETPROPBLOB does not ask for the blob in half its calls");
+}
 #endif /* USE_DRM */
 
 static const struct ioctl_group *ext_group(void)
@@ -1841,6 +2019,8 @@ void ioctl_args_self_check(void)
 #ifdef USE_DRM
 	drm_draws_every_client_cap();
 	drm_object_ioctls_name_a_known_object_type();
+	drm_getters_give_room_for_what_they_copy();
+	drm_gamma_and_blob_getters_give_room();
 #endif
 	ext_lists_no_cmd_that_rewrites_the_fs();
 #ifdef USE_AUTOFS_DEV_IOCTL

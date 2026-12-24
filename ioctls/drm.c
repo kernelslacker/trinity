@@ -504,6 +504,39 @@ static const char *const drm_devs[] = {
 	"drm",
 };
 
+/*
+ * The getters that count what they copy out put element i of an array only
+ * while i is below the count the caller passes, and fill an array only when
+ * the count is what the device has: drm_mode_getresources() and its
+ * kin.  A zero count and a null array ask for the counts alone, which the
+ * first of userspace's two calls does; half the draws take that path and the
+ * rest pass room for up to DRM_FUZZ_ROOM elements, two arrays of one count
+ * together where a getter has them.
+ */
+#define DRM_FUZZ_ROOM	32
+#define DRM_FUZZ_GAMMA	256		/* entries of a legacy gamma table */
+#define DRM_FUZZ_BLOB_MAX	4096
+
+static void drm_room_for(__u32 *count, __u64 *ptr, size_t elem,
+			 __u64 *ptr2, size_t elem2)
+{
+	void *buf, *buf2 = NULL;
+	unsigned int n;
+
+	if (RAND_BOOL())
+		return;
+	n = 1 + rnd_modulo_u32(DRM_FUZZ_ROOM);
+	buf = get_writable_address(n * elem);
+	if (ptr2 != NULL)
+		buf2 = get_writable_address(n * elem2);
+	if (buf == NULL || (ptr2 != NULL && buf2 == NULL))
+		return;
+	*count = n;
+	*ptr = (unsigned long) buf;
+	if (ptr2 != NULL)
+		*ptr2 = (unsigned long) buf2;
+}
+
 static void drm_sanitise_version(struct syscallrecord *rec)
 {
 	struct drm_version *p = get_writable_struct(sizeof(*p));
@@ -580,6 +613,12 @@ static void drm_sanitise_mode_getresources(struct syscallrecord *rec)
 	if (!p)
 		return;
 	memset(p, 0, sizeof(*p));
+	drm_room_for(&p->count_fbs, &p->fb_id_ptr, sizeof(__u32), NULL, 0);
+	drm_room_for(&p->count_crtcs, &p->crtc_id_ptr, sizeof(__u32), NULL, 0);
+	drm_room_for(&p->count_connectors, &p->connector_id_ptr, sizeof(__u32),
+		     NULL, 0);
+	drm_room_for(&p->count_encoders, &p->encoder_id_ptr, sizeof(__u32),
+		     NULL, 0);
 	rec->a3 = (unsigned long) p;
 }
 
@@ -590,6 +629,7 @@ static void drm_sanitise_mode_getplaneresources(struct syscallrecord *rec)
 	if (!p)
 		return;
 	memset(p, 0, sizeof(*p));
+	drm_room_for(&p->count_planes, &p->plane_id_ptr, sizeof(__u32), NULL, 0);
 	rec->a3 = (unsigned long) p;
 }
 #endif
@@ -601,6 +641,11 @@ static void drm_sanitise_mode_getconnector(struct syscallrecord *rec)
 		return;
 	memset(p, 0, sizeof(*p));
 	p->connector_id = rnd_modulo_u32(64);
+	drm_room_for(&p->count_encoders, &p->encoders_ptr, sizeof(__u32), NULL, 0);
+	drm_room_for(&p->count_modes, &p->modes_ptr,
+		     sizeof(struct drm_mode_modeinfo), NULL, 0);
+	drm_room_for(&p->count_props, &p->props_ptr, sizeof(__u32),
+		     &p->prop_values_ptr, sizeof(__u64));
 	rec->a3 = (unsigned long) p;
 }
 
@@ -632,6 +677,8 @@ static void drm_sanitise_mode_getplane(struct syscallrecord *rec)
 		return;
 	memset(p, 0, sizeof(*p));
 	p->plane_id = rnd_modulo_u32(64);
+	drm_room_for(&p->count_format_types, &p->format_type_ptr, sizeof(__u32),
+		     NULL, 0);
 	rec->a3 = (unsigned long) p;
 }
 #endif
@@ -663,10 +710,22 @@ static void drm_sanitise_mode_getgamma(struct syscallrecord *rec)
 		return;
 	memset(p, 0, sizeof(*p));
 	p->crtc_id = rnd_modulo_u32(64);
-	p->gamma_size = 0;
-	p->red = 0;
-	p->green = 0;
-	p->blue = 0;
+
+	/*
+	 * drm_mode_gamma_get_ioctl() copies the three tables only where
+	 * gamma_size is the CRTC's own, 256 for one with a gamma table and
+	 * 0 for one with none, which every call before passed.
+	 */
+	if (RAND_BOOL()) {
+		__u16 *tables = get_writable_address(3 * DRM_FUZZ_GAMMA * sizeof(__u16));
+
+		if (tables != NULL) {
+			p->gamma_size = DRM_FUZZ_GAMMA;
+			p->red = (unsigned long) tables;
+			p->green = (unsigned long) (tables + DRM_FUZZ_GAMMA);
+			p->blue = (unsigned long) (tables + 2 * DRM_FUZZ_GAMMA);
+		}
+	}
 	rec->a3 = (unsigned long) p;
 }
 
@@ -677,10 +736,9 @@ static void drm_sanitise_mode_getproperty(struct syscallrecord *rec)
 		return;
 	memset(p, 0, sizeof(*p));
 	p->prop_id = rnd_modulo_u32(128);
-	p->count_values = 0;
-	p->count_enum_blobs = 0;
-	p->values_ptr = 0;
-	p->enum_blob_ptr = 0;
+	drm_room_for(&p->count_values, &p->values_ptr, sizeof(__u64), NULL, 0);
+	drm_room_for(&p->count_enum_blobs, &p->enum_blob_ptr,
+		     sizeof(struct drm_mode_property_enum), NULL, 0);
 	rec->a3 = (unsigned long) p;
 }
 
@@ -691,8 +749,24 @@ static void drm_sanitise_mode_getpropblob(struct syscallrecord *rec)
 		return;
 	memset(p, 0, sizeof(*p));
 	p->blob_id = rnd_modulo_u32(128);
-	p->length = 0;
-	p->data = 0;
+
+	/*
+	 * drm_mode_getblob_ioctl() copies the blob only when the length is its
+	 * own, which a caller learns from the first call, and none is zero
+	 * bytes.  Guess one of the sizes the blobs of a connector or a CRTC
+	 * have: a mode, a CTM, an EDID, a gamma table.
+	 */
+	if (RAND_BOOL()) {
+		static const unsigned int lengths[] = {
+			68, 72, 128, 256, 512, 1024, 2048, 4096,
+		};
+		void *buf = get_writable_address(DRM_FUZZ_BLOB_MAX);
+
+		if (buf != NULL) {
+			p->length = RAND_ARRAY(lengths);
+			p->data = (unsigned long) buf;
+		}
+	}
 	rec->a3 = (unsigned long) p;
 }
 
@@ -724,9 +798,8 @@ static void drm_sanitise_mode_obj_getproperties(struct syscallrecord *rec)
 	memset(p, 0, sizeof(*p));
 	p->obj_id = rnd_modulo_u32(64);
 	p->obj_type = RAND_ARRAY(drm_obj_types);
-	p->count_props = 0;
-	p->props_ptr = 0;
-	p->prop_values_ptr = 0;
+	drm_room_for(&p->count_props, &p->props_ptr, sizeof(__u32),
+		     &p->prop_values_ptr, sizeof(__u64));
 	rec->a3 = (unsigned long) p;
 }
 #endif
