@@ -1889,6 +1889,60 @@ static void expect_dump_bits(const struct dump_bits *dumps,
 			"rtnl: a GET with both handlers seldom reaches its doit");
 }
 
+/* ---------- NLM_F_BULK on a delete --------------------------------------- */
+
+struct bulk_flags {
+	unsigned int refused, refused_bulk;	/* deletes but the bridge's two */
+	unsigned int bridge, bridge_bulk;	/* the bridge's DELNEIGH and DELMDB */
+	unsigned int delaction, flushes;	/* ROOT and no BULK */
+};
+
+/* Both an ndmsg and a br_port_msg open with their family. */
+static void tally_bulk_flags(struct bulk_flags *t, const struct nlmsghdr *nlh)
+{
+	unsigned short type = nlh->nlmsg_type;
+	bool bulk = nlh->nlmsg_flags & NLM_F_BULK;
+
+	if (type < RTM_BASE || type >= RTM_MAX || (type - RTM_BASE) % 4 != 1 ||
+	    nlh->nlmsg_len < NLMSG_LENGTH(1))
+		return;
+	if ((type == RTM_DELNEIGH || type == RTM_DELMDB) &&
+	    *(const unsigned char *) NLMSG_DATA(nlh) == AF_BRIDGE) {
+		t->bridge++;
+		t->bridge_bulk += bulk;
+		return;
+	}
+	t->refused++;
+	t->refused_bulk += bulk;
+	if (type == RTM_DELACTION) {
+		t->delaction++;
+		t->flushes += (nlh->nlmsg_flags & NLM_F_ROOT) && !bulk;
+	}
+}
+
+/*
+ * rtnetlink_rcv_msg() turns away a delete that carries NLM_F_BULK unless
+ * its handler has RTNL_FLAG_BULK_DEL_SUPPORTED, which only the bridge's
+ * rtnl_fdb_del() and rtnl_mdb_del() have.  BULK is the EXCL/MATCH bit,
+ * which the dump draw sets half the time and the modifiers drawn on every
+ * delete more, 13 times in 16 between them; the other deletes keep it one
+ * time in eight of those, and the chaos message in ten has it half the
+ * time, so 0.14 of them carry it, and 0.78 of the bridge's two.  The other
+ * dump bit, ROOT, is RTM_DELACTION's flush in tca_action_gd(), which a
+ * request reaches only without BULK: 0.68 of them.
+ */
+static void expect_bulk_flags(const struct bulk_flags *t)
+{
+	expect_fraction(t->refused_bulk, t->refused, 0.11, 0.17,
+			"the deletes but the bridge's fdb and mdb ones",
+			"rtnl: a delete whose handler refuses NLM_F_BULK carries it more than one time in eight");
+	expect_fraction(t->bridge_bulk, t->bridge, 0.72, 0.84,
+			"the bridge's RTM_DELNEIGH and RTM_DELMDB",
+			"rtnl: the bridge's fdb and mdb deletes, which take NLM_F_BULK, lose it");
+	expect_fraction(t->flushes, t->delaction, 0.60, 0.75, "RTM_DELACTION",
+			"rtnl: an RTM_DELACTION seldom asks for a flush without the NLM_F_BULK that refuses it");
+}
+
 /* ---------- The rtmsg of RTM_NEWROUTE and RTM_DELROUTE ------------------ */
 
 struct route_header {
@@ -5427,6 +5481,7 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 struct tallies {
 	unsigned int msgs, unhandled;
 	struct dump_bits dumps, dcb, both;
+	struct bulk_flags bulk_flags;
 	struct link_header getlink, linkprop, link;
 	struct tc_header qdisc, tclass, filter, chain;
 	struct addr_header getaddr, newdeladdr;
@@ -5485,6 +5540,7 @@ static void run_rounds(struct tallies *t)
 			 nlh->nlmsg_type < RTM_MAX &&
 			 (nlh->nlmsg_type - RTM_BASE) % 4 == 2)	/* a GET */
 			tally_dump_bits(&t->both, nlh);
+		tally_bulk_flags(&t->bulk_flags, nlh);
 
 		switch (nlh->nlmsg_type) {
 		case RTM_GETADDR:
@@ -5639,6 +5695,7 @@ void rtnl_gen_self_check(void)
 	fake_get_rand_bpf_prog_fd_of_type = NULL;
 	expect_handled_types(t.unhandled, t.msgs);
 	expect_dump_bits(&t.dumps, &t.dcb, &t.both);
+	expect_bulk_flags(&t.bulk_flags);
 	expect_link_header(&t.getlink, &t.linkprop, &t.link);
 	expect_tc_headers(&t.qdisc, &t.tclass, &t.filter, &t.chain);
 	expect_addr_header(&t.getaddr, &t.newdeladdr);

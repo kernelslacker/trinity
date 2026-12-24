@@ -97,6 +97,14 @@ static unsigned short gen_nlmsg_modifiers(void)
  * so drawing them every time would send more than nine in ten requests for
  * an op, family or GET with both handlers to its dumpit.
  *
+ * bulk_refused is an rtnl delete whose handler lacks
+ * RTNL_FLAG_BULK_DEL_SUPPORTED, every one but the bridge's fdb and mdb
+ * deletes, which rtnetlink_rcv_msg() turns away with NLM_F_BULK before
+ * the doit runs.  BULK is the EXCL/MATCH bit, which the dump draw sets half
+ * the time and the modifiers more, so such a delete keeps it one time in
+ * eight.  The other dump bit, NONREC/ROOT, stays as drawn: RTM_DELACTION
+ * takes it as a flush (tca_action_gd()).
+ *
  * caps is the GENL_CMD_CAP_DO / GENL_CMD_CAP_DUMP shape of the handlers
  * the message's genl cmd, rtnl GET type, nldev op or sock_diag family has:
  * one bit pins the dump bits, and both, or 0 for one that is unknown, leave
@@ -108,7 +116,7 @@ static unsigned short gen_nlmsg_modifiers(void)
  * (REPLACE/NONREC, EXCL/BULK), so the pin comes after them.
  */
 static unsigned short gen_nlmsg_flags(bool chaos, bool rare_modifiers,
-				      unsigned char caps)
+				      bool bulk_refused, unsigned char caps)
 {
 	unsigned short flags = NLM_F_REQUEST; /* almost always set */
 
@@ -127,6 +135,9 @@ static unsigned short gen_nlmsg_flags(bool chaos, bool rare_modifiers,
 
 	if (!rare_modifiers || ONE_IN(8))
 		flags |= gen_nlmsg_modifiers();
+
+	if (bulk_refused && !ONE_IN(8))
+		flags &= ~NLM_F_BULK;
 
 	if (caps == GENL_CMD_CAP_DUMP)
 		flags |= NLM_F_DUMP;
@@ -361,6 +372,7 @@ static size_t build_one_nlmsg(unsigned char *msg, size_t offset, size_t buflen,
 	unsigned char body_family = AF_UNSPEC;
 	unsigned char caps = 0;
 	bool rare_modifiers = false;
+	bool bulk_refused = false;
 	bool chaos;
 	int rtnl_group = -1;
 	int num_attrs;
@@ -393,8 +405,13 @@ static size_t build_one_nlmsg(unsigned char *msg, size_t offset, size_t buflen,
 					 buflen - offset, &body_family);
 		rtnl_group = (nlmsg_type - RTM_BASE) / 4;
 		caps = rtnl_get_caps(nlmsg_type);
-		/* A GET is the third type of each group of four. */
+		/* A GET is the third type of each group of four and a delete
+		 * the second. */
 		rare_modifiers = (nlmsg_type - RTM_BASE) % 4 == 2;
+		bulk_refused = (nlmsg_type - RTM_BASE) % 4 == 1 &&
+			       !(body_family == AF_BRIDGE &&
+				 (nlmsg_type == RTM_DELNEIGH ||
+				  nlmsg_type == RTM_DELMDB));
 	} else if (triplet->protocol == NETLINK_GENERIC) {
 		body_len = gen_genl_body(msg + offset, nlmsg_type,
 					 buflen - offset, chaos, &caps);
@@ -435,8 +452,10 @@ static size_t build_one_nlmsg(unsigned char *msg, size_t offset, size_t buflen,
 	offset += body_len;
 
 	/* After the body: the handlers of a genl cmd or an rtnl GET decide
-	 * the dump bits. */
-	nlh->nlmsg_flags = gen_nlmsg_flags(chaos, rare_modifiers, caps);
+	 * the dump bits, and an rtnl delete's family whether its handler
+	 * takes NLM_F_BULK. */
+	nlh->nlmsg_flags = gen_nlmsg_flags(chaos, rare_modifiers, bulk_refused,
+					   caps);
 
 	/* Append nlattr TLVs with protocol-appropriate types.  A genl
 	 * cmd's table depends on its cmd and dump flag, both set above.
