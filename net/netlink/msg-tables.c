@@ -76,12 +76,18 @@ const unsigned short xfrm_types[] = {
 	XFRM_MSG_NEWAE, XFRM_MSG_GETAE,
 	XFRM_MSG_GETSADINFO, XFRM_MSG_GETSPDINFO,
 	XFRM_MSG_MIGRATE,
-	XFRM_MSG_NEWSADINFO, XFRM_MSG_NEWSPDINFO,
-	XFRM_MSG_MAPPING, XFRM_MSG_REPORT,
+	XFRM_MSG_NEWSPDINFO,
 	XFRM_MSG_SETDEFAULT, XFRM_MSG_GETDEFAULT,
 	XFRM_MSG_MIGRATE_STATE,
 };
 const size_t xfrm_types_n = ARRAY_SIZE(xfrm_types);
+
+/* The xfrm types with no doit, which xfrm_user_rcv_msg() answers -EINVAL
+ * once its parse is done, whatever they hold. */
+const unsigned short xfrm_nodoit_types[] = {
+	XFRM_MSG_NEWSADINFO, XFRM_MSG_MAPPING, XFRM_MSG_REPORT,
+};
+const size_t xfrm_nodoit_types_n = ARRAY_SIZE(xfrm_nodoit_types);
 
 const unsigned short audit_types[] = {
 	AUDIT_GET, AUDIT_SET, AUDIT_LIST_RULES, AUDIT_ADD_RULE,

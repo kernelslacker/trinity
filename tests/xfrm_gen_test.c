@@ -575,6 +575,25 @@ static void expect_migrate(const struct tallies *t)
 }
 
 /*
+ * NEWSADINFO, MAPPING and REPORT have no doit, which xfrm_user_rcv_msg()
+ * answers -EINVAL once the parse is done, so the builder sends them one
+ * request in sixteen of those whose type it picks, 0.06 of them all.
+ */
+static void expect_nodoit_share(const struct tallies *t)
+{
+	unsigned int all = 0, nodoit, i;
+
+	for (i = 0; i < NR_TYPES; i++)
+		all += t->msgs[i];
+	nodoit = t->msgs[XFRM_MSG_NEWSADINFO - XFRM_MSG_BASE] +
+		 t->msgs[XFRM_MSG_MAPPING - XFRM_MSG_BASE] +
+		 t->msgs[XFRM_MSG_REPORT - XFRM_MSG_BASE];
+	expect_fraction(nodoit, all, 0.045, 0.075,
+			"NEWSADINFO, MAPPING and REPORT",
+			"xfrm: the types with no doit are not one request in sixteen");
+}
+
+/*
  * xfrm_do_migrate_state() refuses an SPI of 0, a nonzero reserved word and
  * a flag past CLEAR_OFFLOAD and UPDATE_H2H_SEL, then looks the SA up by the
  * id's family; the builder keeps all of that, and the new family the id's,
@@ -598,4 +617,5 @@ void xfrm_gen_self_check(void)
 	expect_attr_lens(&t.lens);
 	expect_migrate(&t);
 	expect_migrate_state(&t);
+	expect_nodoit_share(&t);
 }

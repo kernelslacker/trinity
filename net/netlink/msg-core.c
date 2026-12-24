@@ -169,6 +169,10 @@ static unsigned short pick_nlmsg_type(int protocol)
 	case NETLINK_ROUTE:
 		return rtnl_types[rnd_modulo_u32(rtnl_types_n)];
 	case NETLINK_XFRM:
+		/* The types with no doit get only the -EINVAL after the
+		 * parse, so one request in sixteen is enough for them. */
+		if (ONE_IN(16))
+			return xfrm_nodoit_types[rnd_modulo_u32(xfrm_nodoit_types_n)];
 		return xfrm_types[rnd_modulo_u32(xfrm_types_n)];
 	case NETLINK_AUDIT:
 		return audit_types[rnd_modulo_u32(audit_types_n)];

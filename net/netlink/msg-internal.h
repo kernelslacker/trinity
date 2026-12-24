@@ -76,6 +76,8 @@ extern const size_t rtnl_types_n;
 
 extern const unsigned short xfrm_types[];
 extern const size_t xfrm_types_n;
+extern const unsigned short xfrm_nodoit_types[];
+extern const size_t xfrm_nodoit_types_n;
 
 extern const unsigned short audit_types[];
 extern const size_t audit_types_n;
