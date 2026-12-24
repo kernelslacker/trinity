@@ -47,6 +47,9 @@
 #include <linux/vfio.h>
 #endif
 #include <mtd/mtd-abi.h>
+#include <scsi/scsi.h>
+#include <scsi/scsi_ioctl.h>
+#include <scsi/sg.h>
 
 #include "arch.h"		/* page_size */
 #include "debug.h"		/* BUG */
@@ -1330,6 +1333,41 @@ static void evdev_requests_take_a_value(void)
 }
 
 /*
+ * The kernel has no handler left for these: a cdrom or a SCSI generic node
+ * answers each -ENOTTY (or -EINVAL) without reading the arg, so a draw of one
+ * is a call that can only fail.  By name, since CDROMAUDIOBUFSIZ is the number
+ * of SCSI_IOCTL_GET_IDLUN, which a SCSI node does answer.
+ */
+static void cdrom_and_scsi_list_no_cmd_without_a_handler(void)
+{
+	static const char *const dead[] = {
+		"CDROMAUDIOBUFSIZ", "CDROMGETSPINDOWN", "CDROMSETSPINDOWN",
+		"CDROMREADALL", "CDROMREADCOOKED", "CDROMSEEK",
+		"DVD_WRITE_STRUCT", "SCSI_IOCTL_TAGGED_ENABLE",
+		"SCSI_IOCTL_TAGGED_DISABLE", "SG_SET_TRANSFORM",
+	};
+	const struct ioctl_group *const *grps;
+	unsigned int n, g, d;
+	size_t i;
+
+	grps = fake_ioctl_groups(&n);
+	for (g = 0; g < n; g++) {
+		for (i = 0; i < grps[g]->ioctls_cnt; i++) {
+			for (d = 0; d < ARRAY_SIZE(dead); d++) {
+				if (strcmp(grps[g]->ioctls[i].name, dead[d]) != 0)
+					continue;
+				fprintf(stderr, "%s\n", dead[d]);
+				BUG("ioctl args: a group lists a cmd no kernel handler is left for");
+			}
+		}
+	}
+	if (group_listing(CDROMREADMODE1) == NULL ||
+	    group_listing(SG_IO) == NULL ||
+	    group_listing(SCSI_IOCTL_SEND_COMMAND) == NULL)
+		BUG("ioctl args: the cdrom or a SCSI group is not linked");
+}
+
+/*
  * hidraw_ioctl() refuses HIDIOCREVOKE with -EINVAL for a non-zero arg, which
  * a pointer is.
  */
@@ -2318,6 +2356,7 @@ void ioctl_args_self_check(void)
 	drm_syncobj_arrays_name_handles_a_file_has();
 	drm_lists_no_ioctl_the_core_table_dropped();
 #endif
+	cdrom_and_scsi_list_no_cmd_without_a_handler();
 	ext_lists_no_cmd_that_rewrites_the_fs();
 #ifdef USE_AUTOFS_DEV_IOCTL
 	autofs_lists_only_the_dev_ioctls();

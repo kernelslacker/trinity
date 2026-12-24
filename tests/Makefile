@@ -603,6 +603,8 @@ PARENT_SRCS	:= \
 	$(TOP)/ioctls/input.c \
 	$(TOP)/ioctls/joystick.c \
 	$(TOP)/ioctls/cdrom.c \
+	$(TOP)/ioctls/scsi.c \
+	$(TOP)/ioctls/sg.c \
 	$(TOP)/ioctls/procfs-self.c \
 	$(TOP)/ioctls/nsfs.c \
 	$(TOP)/ioctls/efault_cache.c \

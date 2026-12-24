@@ -46,9 +46,6 @@ static const struct ioctl sg_ioctls[] = {
 #ifdef SG_EMULATED_HOST
 	IOCTL(SG_EMULATED_HOST),
 #endif
-#ifdef SG_SET_TRANSFORM
-	IOCTL(SG_SET_TRANSFORM),
-#endif
 #ifdef SG_GET_TRANSFORM
 	IOCTL(SG_GET_TRANSFORM),
 #endif

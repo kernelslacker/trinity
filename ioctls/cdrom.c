@@ -30,12 +30,7 @@ static const struct ioctl cdrom_ioctls[] = {
 	IOCTL(CDROMRESET),
 	IOCTL(CDROMVOLREAD),
 	IOCTL(CDROMREADRAW),
-	IOCTL(CDROMREADCOOKED),
-	IOCTL(CDROMSEEK),
 	IOCTL(CDROMPLAYBLK),
-	IOCTL(CDROMREADALL),
-	IOCTL(CDROMGETSPINDOWN),
-	IOCTL(CDROMSETSPINDOWN),
 	IOCTL(CDROMCLOSETRAY),
 	IOCTL(CDROM_SET_OPTIONS),
 	IOCTL(CDROM_CLEAR_OPTIONS),
@@ -48,9 +43,7 @@ static const struct ioctl cdrom_ioctls[] = {
 	IOCTL(CDROM_LOCKDOOR),
 	IOCTL(CDROM_DEBUG),
 	IOCTL(CDROM_GET_CAPABILITY),
-	IOCTL(CDROMAUDIOBUFSIZ),
 	IOCTL(DVD_READ_STRUCT),
-	IOCTL(DVD_WRITE_STRUCT),
 	IOCTL(DVD_AUTH),
 	IOCTL(CDROM_SEND_PACKET),
 	IOCTL(CDROM_NEXT_WRITABLE),
@@ -237,24 +230,6 @@ static void sanitise_cdrom_subchnl(struct syscallrecord *rec)
 	rec->a3 = (unsigned long) sc;
 }
 
-static void sanitise_cdrom_read(struct syscallrecord *rec, int bufsz)
-{
-	struct cdrom_read *cr;
-	char *bufaddr;
-
-	cr = (struct cdrom_read *) get_writable_struct(sizeof(*cr));
-	if (!cr)
-		return;
-	memset(cr, 0, sizeof(*cr));
-	bufaddr = get_writable_struct(bufsz);
-	if (!bufaddr)
-		return;
-	cr->cdread_lba     = rnd_u32();
-	cr->cdread_bufaddr = bufaddr;
-	cr->cdread_buflen  = bufsz;
-	rec->a3 = (unsigned long) cr;
-}
-
 /*
  * READMODE1, READMODE2 and READRAW read a struct cdrom_msf from the arg and
  * copy the block they read back over it (mmc_ioctl_cdrom_read_data()), so
@@ -300,23 +275,6 @@ static void sanitise_cdrom_readaudio(struct syscallrecord *rec)
 	ra->nframes = nframes;
 	ra->buf = buf;
 	rec->a3 = (unsigned long) ra;
-}
-
-static void sanitise_cdrom_seek(struct syscallrecord *rec)
-{
-	struct cdrom_msf *msf;
-
-	msf = (struct cdrom_msf *) get_writable_struct(sizeof(*msf));
-	if (!msf)
-		return;
-	memset(msf, 0, sizeof(*msf));
-	msf->cdmsf_min0   = rnd_modulo_u32(80);
-	msf->cdmsf_sec0   = rnd_modulo_u32(60);
-	msf->cdmsf_frame0 = rnd_modulo_u32(75);
-	msf->cdmsf_min1   = 0;
-	msf->cdmsf_sec1   = 0;
-	msf->cdmsf_frame1 = 0;
-	rec->a3 = (unsigned long) msf;
 }
 
 static void sanitise_cdrom_playblk(struct syscallrecord *rec)
@@ -426,23 +384,14 @@ static void cdrom_sanitise(const struct ioctl_group *grp, struct syscallrecord *
 	case CDROMREADMODE1:
 		sanitise_cdrom_read_msf(rec, CD_FRAMESIZE);
 		break;
-	case CDROMREADCOOKED:
-		sanitise_cdrom_read(rec, 2048);
-		break;
 	case CDROMREADMODE2:
 		sanitise_cdrom_read_msf(rec, CD_FRAMESIZE_RAW0);
 		break;
 	case CDROMREADRAW:
 		sanitise_cdrom_read_msf(rec, CD_FRAMESIZE_RAW);
 		break;
-	case CDROMREADALL:
-		sanitise_cdrom_read(rec, 2646);
-		break;
 	case CDROMREADAUDIO:
 		sanitise_cdrom_readaudio(rec);
-		break;
-	case CDROMSEEK:
-		sanitise_cdrom_seek(rec);
 		break;
 	case CDROMPLAYBLK:
 		sanitise_cdrom_playblk(rec);
@@ -454,7 +403,6 @@ static void cdrom_sanitise(const struct ioctl_group *grp, struct syscallrecord *
 		sanitise_cdrom_get_mcn(rec);
 		break;
 	case DVD_READ_STRUCT:
-	case DVD_WRITE_STRUCT:
 		sanitise_dvd_struct(rec);
 		break;
 	case CDROM_TIMED_MEDIA_CHANGE:
@@ -463,15 +411,6 @@ static void cdrom_sanitise(const struct ioctl_group *grp, struct syscallrecord *
 	case CDROM_NEXT_WRITABLE:
 	case CDROM_LAST_WRITTEN:
 		sanitise_cdrom_long_out(rec);
-		break;
-	case CDROMGETSPINDOWN: {
-		void *p = get_writable_struct(4);
-		if (p)
-			rec->a3 = (unsigned long) p;
-		break;
-	}
-	case CDROMSETSPINDOWN:
-		rec->a3 = rnd_modulo_u32(4);
 		break;
 	case CDROMEJECT_SW:
 	case CDROM_LOCKDOOR:
@@ -495,9 +434,6 @@ static void cdrom_sanitise(const struct ioctl_group *grp, struct syscallrecord *
 		break;
 	case DVD_AUTH:
 		cdrom_dvd_auth_sanitise(rec);
-		break;
-	case CDROMAUDIOBUFSIZ:
-		rec->a3 = rnd_u32();
 		break;
 	case CDROM_SELECT_SPEED:
 		rec->a3 = rnd_modulo_u32(56);
