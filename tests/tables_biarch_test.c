@@ -8,6 +8,7 @@
  */
 
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "arch.h"		/* biarch */
@@ -261,6 +262,47 @@ static void a_width_suffix_excludes_only_that_width(void)
 	do_exclude_syscall = false;
 }
 
+/*
+ * --print-disabled-syscalls lists a call AVOID_SYSCALL keeps out of the run
+ * and counts it disabled, and lists one NEED_ALARM lets run under an alarm
+ * and counts it as that, the two apart in each width.  A call with both
+ * never runs: it is disabled, and no alarm call.
+ */
+static void disabled_and_alarmed_are_listed_and_counted_apart(void)
+{
+	static const char want[] =
+		"[32-bit]: 0 syscalls disabled\n"
+		"[32-bit] 21 both : NEED_ALARM\n"
+		"[32-bit]: 1 syscall run under an alarm\n"
+		"[64-bit] 10 only64 : AVOID_SYSCALL\n"
+		"[64-bit] 12 mixed : AVOID_SYSCALL\n"
+		"[64-bit]: 2 syscalls disabled\n"
+		"[64-bit] 11 both : NEED_ALARM\n"
+		"[64-bit]: 1 syscall run under an alarm\n";
+	unsigned int i;
+
+	reset(true, true);
+	entry32[BOTH].number = 21;
+	entry32[BOTH].flags = NEED_ALARM;
+	entry64[ONLY].number = 10;
+	entry64[ONLY].flags = AVOID_SYSCALL;
+	entry64[BOTH].number = 11;
+	entry64[BOTH].flags = NEED_ALARM;
+	entry64[MIXED].number = 12;
+	entry64[MIXED].flags = AVOID_SYSCALL | NEED_ALARM;
+
+	print_disabled_syscalls();
+
+	for (i = 0; i < NR_PROBES; i++) {
+		entry32[i].number = 0;
+		entry64[i].number = 0;
+	}
+	if (strcmp(fake_output_log, want) != 0) {
+		fprintf(stderr, "\nwanted:\n%sgot:\n%s", want, fake_output_log);
+		BUG("tables biarch: the disabled and the alarm syscalls were not listed and counted apart");
+	}
+}
+
 void tables_biarch_self_check(void);
 void tables_biarch_self_check(void)
 {
@@ -268,5 +310,6 @@ void tables_biarch_self_check(void)
 	an_enable_marks_nothing_in_the_width_it_leaves();
 	a_disable_excludes_both_widths_whatever_the_run_selects();
 	a_width_suffix_excludes_only_that_width();
+	disabled_and_alarmed_are_listed_and_counted_apart();
 	restore();
 }

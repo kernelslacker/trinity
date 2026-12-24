@@ -380,8 +380,16 @@ void clear_check_user_specified_arch(const char *arg, char **arg_name)
 	}
 }
 
-static void print_disabled_in_table(const struct syscalltable *table,
-				    unsigned int nr, const char *label)
+/*
+ * One group of --print-disabled-syscalls: the entries of @table with @flag
+ * set and none of @unless, then how many.  AVOID_SYSCALL keeps a call out
+ * of the active table; NEED_ALARM lets it run, under an alarm, so a call
+ * with both never runs and is no member of the alarm group.
+ */
+static void print_flagged_in_table(const struct syscalltable *table,
+				   unsigned int nr, const char *label,
+				   unsigned int flag, unsigned int unless,
+				   const char *flag_name, const char *what)
 {
 	struct syscallentry *entry;
 	unsigned int i, count = 0;
@@ -391,20 +399,25 @@ static void print_disabled_in_table(const struct syscalltable *table,
 		if (entry == NULL)
 			continue;
 
-		if (!(entry->flags & (AVOID_SYSCALL | NEED_ALARM)))
+		if (!(entry->flags & flag) || (entry->flags & unless))
 			continue;
 
-		outputstd("%s %u %s :", label, entry->number, entry->name);
-		if (entry->flags & AVOID_SYSCALL)
-			outputstd(" AVOID_SYSCALL");
-		if (entry->flags & NEED_ALARM)
-			outputstd(" NEED_ALARM");
-		outputstd("\n");
+		outputstd("%s %u %s : %s\n", label, entry->number,
+			  entry->name, flag_name);
 		count++;
 	}
 
-	outputstd("%s: %u disabled syscall%s\n",
-		label, count, count == 1 ? "" : "s");
+	outputstd("%s: %u syscall%s %s\n",
+		label, count, count == 1 ? "" : "s", what);
+}
+
+static void print_disabled_in_table(const struct syscalltable *table,
+				    unsigned int nr, const char *label)
+{
+	print_flagged_in_table(table, nr, label, AVOID_SYSCALL, 0,
+			       "AVOID_SYSCALL", "disabled");
+	print_flagged_in_table(table, nr, label, NEED_ALARM, AVOID_SYSCALL,
+			       "NEED_ALARM", "run under an alarm");
 }
 
 void print_disabled_syscalls(void)

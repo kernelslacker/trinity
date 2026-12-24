@@ -108,7 +108,7 @@ static const struct option_help option_descs[] = {
 	{ "no-startup-isolation", 0,  "skip parent-side unshare(CLONE_NEWNET|CLONE_NEWNS) in root fuzzer" },
 	{ "no-warm-start",	 0,  "back-compat alias for --no-minicorpus-warm-start (prefer --hermetic)" },
 	{ "no_domain",		'E', "specify network domains to be excluded from testing" },
-	{ "print-disabled-syscalls", 0, "print syscalls disabled via AVOID_SYSCALL or NEED_ALARM and exit" },
+	{ "print-disabled-syscalls", 0, "print the syscalls disabled via AVOID_SYSCALL and those that run under an alarm (NEED_ALARM), and exit" },
 	{ "quiet",		'q', "suppress the per-second progress line (other output unchanged)" },
 	{ "self-corrupt-canary", 0, "checksum critical child self-state per dispatch (default off; heavyweight)" },
 	{ "no-deferred-free-batch", 0, "bracket every deferred-free metadata mutation with its own mprotect pair (slow; debugging)" },

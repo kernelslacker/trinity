@@ -266,7 +266,8 @@ back\-compat alias for \-\-no\-minicorpus\-warm\-start (prefer \-\-hermetic)
 specify network domains to be excluded from testing
 .TP
 \fB\-\-print\-disabled\-syscalls\fR
-print syscalls disabled via AVOID_SYSCALL or NEED_ALARM and exit
+print the syscalls disabled via AVOID_SYSCALL and those that run under an
+alarm (NEED_ALARM), and exit
 .TP
 \fB\-\-quiet\fR, \fB\-q\fR
 suppress the per\-second progress line (other output unchanged)

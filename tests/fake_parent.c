@@ -473,21 +473,32 @@ void debugf(const char *fmt, ...)
 	(void)fmt;
 }
 
-/* print_syscall_name()'s complaint about a number past its table. */
+static void log_output(const char *fmt, va_list args)
+{
+	size_t used = strlen(fake_output_log);
+
+	vsnprintf(fake_output_log + used, sizeof(fake_output_log) - used,
+		  fmt, args);
+}
+
+/* The listing of --print-disabled-syscalls, and print_syscall_name()'s
+ * complaint about a number past its table: in the log with output()'s. */
 void outputstd(const char *fmt, ...)
 {
-	(void)fmt;
+	va_list args;
+
+	va_start(args, fmt);
+	log_output(fmt, args);
+	va_end(args);
 }
 
 void output(int level, const char *fmt, ...)
 {
-	size_t used = strlen(fake_output_log);
 	va_list args;
 
 	(void)level;
 	va_start(args, fmt);
-	vsnprintf(fake_output_log + used, sizeof(fake_output_log) - used,
-		  fmt, args);
+	log_output(fmt, args);
 	va_end(args);
 }
 
