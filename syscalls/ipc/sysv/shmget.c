@@ -139,8 +139,12 @@ int get_random_sysv_shm(void)
 	else
 		obj = get_random_object(OBJ_SYSV_SHM, OBJ_GLOBAL);
 
+	/* -1, which names no segment, when neither pool holds one: 0 is an
+	 * IPC namespace's first segment, which may be another program's.
+	 * A caller handing the id straight to the kernel gets EINVAL; one
+	 * that needs a segment of its own tests for it. */
 	if (obj == NULL)
-		return 0;
+		return -1;
 	return obj->sysv_shm.id;
 }
 

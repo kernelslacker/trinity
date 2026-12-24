@@ -6665,7 +6665,8 @@ int get_random_sysv_msg(void)
 	return 0;
 }
 
-/* The pool's segment, 0 for an empty pool, unless a test sets one. */
+/* The pool's segment, the namespace's first unless a test sets another,
+ * or -1 for an empty pool. */
 static int fake_sysv_shm_id;
 
 int get_random_sysv_shm(void)
@@ -6691,31 +6692,39 @@ void *__wrap_shmat(int shmid, const void *shmaddr, int shmflg)
 
 /* shmdt detaches only what a shmat() returned, so its sanitiser attaches a
  * segment for it: one of the child's pool, as shmat()'s stand-in sees it
- * asked for, and none at all when the pool has none, whose answer, 0, may
- * be another program's segment. */
+ * asked for, the namespace's first segment, id 0, included, and none at
+ * all when the pool has none. */
 static void shmdt_attaches_a_pooled_segment(void)
 {
+	static const int pooled[] = { 0x18003, 0 };
 	struct syscallrecord r;
+	unsigned int i;
 
 	shmat_armed = true;
-	fake_sysv_shm_id = 0x18003;
-	memset(&r, 0, sizeof(r));
-	r.a1 = 0x1234;
-	syscall_shmdt.sanitise(&r);
-	if (shmat_asked != 0x18003 || r.a1 != (unsigned long) shmat_page)
-		BUG("shmdt: the sanitiser attached another segment than the pool's");
-	r.retval = 0;
-	syscall_shmdt.post(&r);
+	for (i = 0; i < ARRAY_SIZE(pooled); i++) {
+		fake_sysv_shm_id = pooled[i];
+		shmat_asked = -1;
+		memset(&r, 0, sizeof(r));
+		r.a1 = 0x1234;
+		syscall_shmdt.sanitise(&r);
+		if (shmat_asked != pooled[i] ||
+		    r.a1 != (unsigned long) shmat_page)
+			BUG("shmdt: the sanitiser attached another segment than the pool's");
+		r.retval = 0;
+		syscall_shmdt.post(&r);
+	}
 
-	fake_sysv_shm_id = 0;
-	shmat_asked = -1;
+	/* Not an id the empty pool's answer could pass for. */
+	fake_sysv_shm_id = -1;
+	shmat_asked = INT_MAX;
 	memset(&r, 0, sizeof(r));
 	r.a1 = 0x1234;
 	syscall_shmdt.sanitise(&r);
-	if (shmat_asked != -1 || r.a1 != 0x1234)
+	if (shmat_asked != INT_MAX || r.a1 != 0x1234)
 		BUG("shmdt: the sanitiser attached a segment with nothing pooled");
 	r.retval = 0;
 	syscall_shmdt.post(&r);
+	fake_sysv_shm_id = 0;
 	shmat_armed = false;
 }
 

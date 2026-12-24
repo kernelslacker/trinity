@@ -20,10 +20,8 @@ static void sanitise_shmdt(struct syscallrecord *rec)
 	int shmid;
 
 	shmdt_shmat_addr = NULL;
-	/* What an empty pool answers, and the id of whatever segment the
-	 * host made first. */
 	shmid = get_random_sysv_shm();
-	if (shmid == 0)
+	if (shmid == -1)
 		return;
 	addr = shmat(shmid, NULL, 0);
 	if (addr != (void *) -1) {
