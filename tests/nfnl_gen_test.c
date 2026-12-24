@@ -19,6 +19,8 @@
 #include <linux/netfilter/nfnetlink_acct.h>
 #include <linux/netfilter/nfnetlink_conntrack.h>
 #include <linux/netfilter/nfnetlink_cttimeout.h>
+#include <linux/netfilter/nfnetlink_log.h>
+#include <linux/netfilter/nfnetlink_queue.h>
 #include <linux/netlink.h>
 
 #include "kernel/ipset.h"
@@ -352,6 +354,10 @@ static const unsigned int helper_statuses[] = { 0, 1 };
  */
 static const unsigned int ipset_families[] = { 0, 2, 10 };
 
+/* nfulnl_recv_config() takes BIND, UNBIND, PF_BIND and PF_UNBIND, and
+ * answers any other command -ENOTSUPP. */
+static const unsigned int ulog_cmds[] = { 1, 2, 3, 4 };
+
 /* A helper's tuple takes any L4 number, but the cthelper commands find a
  * helper by its name and tuple together, so the tuple keeps to the ones a
  * userspace helper serves, TCP and UDP, as its L3 number does to IPv4 and
@@ -407,6 +413,9 @@ static const struct bounded_slot oneof_slots[] = {
 	{ "IPSET_ATTR_FAMILY flat", NFNL_SUBSYS_IPSET, 5, NLA_KIND_U8_ONEOF, 0,
 	  ipset_families, ARRAY_SIZE(ipset_families), .scoped = true,
 	  .cmd = IPSET_CMD_NONE },
+	/* nfula_cfg_policy takes CMD, a one-byte struct, at its length */
+	{ "NFULA_CFG_CMD", NFNL_SUBSYS_ULOG, 1, NLA_KIND_U8_ONEOF, 0,
+	  ulog_cmds, ARRAY_SIZE(ulog_cmds) },
 };
 
 static bool has_value(const struct bounded_slot *slot, unsigned int v)
@@ -1873,6 +1882,28 @@ static struct pslot ipset_byindex[] = {
 	PS(IPSET_ATTR_INDEX, true, NLA_KIND_U16),
 };
 
+/*
+ * nfqa_cfg_policy and nfula_cfg_policy, which the one config command of
+ * nfqueue and of ulog reads.  nfqnl_recv_config() and nfulnl_recv_config()
+ * apply every other attribute to the queue or group a BIND made, and answer
+ * -ENODEV without one, so the command, which a BIND is, is marked.
+ */
+static struct pslot nfqueue_config[] = {
+	PS(NFQA_CFG_CMD, true, NLA_KIND_BUILT),
+	PS(NFQA_CFG_PARAMS, false, NLA_KIND_BUILT),
+	PS(NFQA_CFG_QUEUE_MAXLEN, false, NLA_KIND_U32),
+	PSB(NFQA_CFG_FLAGS, false, NLA_KIND_BE32_MASK, 0, 0x1f),
+	PS(NFQA_CFG_MASK, false, NLA_KIND_U32),
+};
+static struct pslot ulog_config[] = {
+	PS(NFULA_CFG_CMD, true, NLA_KIND_U8_ONEOF),
+	PS(NFULA_CFG_MODE, false, NLA_KIND_BUILT),
+	PS(NFULA_CFG_NLBUFSIZ, false, NLA_KIND_U32),
+	PS(NFULA_CFG_TIMEOUT, false, NLA_KIND_U32),
+	PS(NFULA_CFG_QTHRESH, false, NLA_KIND_U32),
+	PSB(NFULA_CFG_FLAGS, false, NLA_KIND_BE16_MASK, 0, 0x7),
+};
+
 static struct cmd_row cmd_rows[] = {
 	{ "NFT_MSG_NEWTABLE", NFTABLES, 0, table_new, ARRAY_SIZE(table_new) },
 	{ "NFT_MSG_GETTABLE", NFTABLES, 1, table_get, ARRAY_SIZE(table_get) },
@@ -1935,6 +1966,10 @@ static struct cmd_row cmd_rows[] = {
 	{ "IPSET_CMD_TYPE", IPSET, IPSET_CMD_TYPE, ipset_type, ARRAY_SIZE(ipset_type) },
 	{ "IPSET_CMD_GET_BYNAME", IPSET, IPSET_CMD_GET_BYNAME, ipset_setname_req, ARRAY_SIZE(ipset_setname_req) },
 	{ "IPSET_CMD_GET_BYINDEX", IPSET, IPSET_CMD_GET_BYINDEX, ipset_byindex, ARRAY_SIZE(ipset_byindex) },
+	{ "NFQNL_MSG_CONFIG", NFNL_SUBSYS_QUEUE, NFQNL_MSG_CONFIG, nfqueue_config,
+	  ARRAY_SIZE(nfqueue_config) },
+	{ "NFULNL_MSG_CONFIG", NFNL_SUBSYS_ULOG, NFULNL_MSG_CONFIG, ulog_config,
+	  ARRAY_SIZE(ulog_config) },
 };
 
 /*
@@ -2346,6 +2381,101 @@ static void check_word_slot(const struct word_slot *slot)
 	check_word_draws(slot->name, spec);
 }
 
+/* The spec of attribute id in the table the config cmd of subsys draws
+ * from. */
+static const struct nla_attr_spec *config_spec(unsigned char subsys,
+					       unsigned char cmd,
+					       unsigned short id)
+{
+	const struct nla_attr_spec *table;
+	size_t n = 0, i;
+
+	table = nfnl_cmd_attrs(nfnl_lookup_by_subsys(subsys), cmd, &n);
+	for (i = 0; table != NULL && i < n; i++) {
+		if (table[i].type == id)
+			return &table[i];
+	}
+	BUG("nfnl grammar: a config command lacks an attribute");
+}
+
+/* One attribute drawn from spec into buf; returns its payload length. */
+static size_t draw_config(unsigned char *buf, size_t buflen,
+			  const struct nla_attr_spec *spec)
+{
+	struct nlattr nla;
+
+	memset(buf, 0, buflen);
+	if (append_specced_nlattr(buf, 0, buflen, spec, 1, NULL) == 0)
+		BUG("nfnl grammar: a config struct emitted nothing");
+	memcpy(&nla, buf, sizeof(nla));
+	return nla.nla_len - NLA_HDRLEN;
+}
+
+/*
+ * nfqnl_recv_config() takes BIND, UNBIND and the PF_BIND and PF_UNBIND it
+ * answers 0 at once, and any other command -EOPNOTSUPP; nfqnl_set_mode()
+ * and nfulnl_set_mode() take the copy modes NONE, META and PACKET, and any
+ * other -EINVAL, and cap copy_range a little under 0xffff.  Seven of the
+ * structs built in eight are one of those, nfqueue's command with a pf of
+ * AF_INET or AF_INET6 and its pad 0, and the eighth random bytes.
+ */
+static void check_config_builds(void)
+{
+	const struct nla_attr_spec *qcmd = config_spec(NFNL_SUBSYS_QUEUE,
+						       NFQNL_MSG_CONFIG, NFQA_CFG_CMD);
+	const struct nla_attr_spec *qparams = config_spec(NFNL_SUBSYS_QUEUE,
+							  NFQNL_MSG_CONFIG,
+							  NFQA_CFG_PARAMS);
+	const struct nla_attr_spec *umode = config_spec(NFNL_SUBSYS_ULOG,
+							NFULNL_MSG_CONFIG,
+							NFULA_CFG_MODE);
+	unsigned int round, cmds = 0, params = 0, modes = 0;
+	unsigned int cmd_seen = 0, pf_seen = 0, param_seen = 0, mode_seen = 0;
+	unsigned char buf[64];
+
+	for (round = 0; round < SLOT_ROUNDS; round++) {
+		struct nfqnl_msg_config_cmd c;
+		struct nfqnl_msg_config_params p;
+		struct nfulnl_msg_config_mode m;
+
+		if (draw_config(buf, sizeof(buf), qcmd) == sizeof(c)) {
+			memcpy(&c, buf + NLA_HDRLEN, sizeof(c));
+			if (c.command >= NFQNL_CFG_CMD_BIND &&
+			    c.command <= NFQNL_CFG_CMD_PF_UNBIND && c._pad == 0 &&
+			    (ntohs(c.pf) == AF_INET || ntohs(c.pf) == AF_INET6)) {
+				cmds++;
+				cmd_seen |= 1U << c.command;
+				pf_seen |= ntohs(c.pf) == AF_INET ? 1 : 2;
+			}
+		}
+		if (draw_config(buf, sizeof(buf), qparams) == sizeof(p)) {
+			memcpy(&p, buf + NLA_HDRLEN, sizeof(p));
+			if (p.copy_mode <= NFQNL_COPY_PACKET &&
+			    ntohl(p.copy_range) <= 0xffff) {
+				params++;
+				param_seen |= 1U << p.copy_mode;
+			}
+		}
+		if (draw_config(buf, sizeof(buf), umode) == sizeof(m)) {
+			memcpy(&m, buf + NLA_HDRLEN, sizeof(m));
+			if (m.copy_mode <= NFULNL_COPY_PACKET && m._pad == 0 &&
+			    ntohl(m.copy_range) <= 0xffff) {
+				modes++;
+				mode_seen |= 1U << m.copy_mode;
+			}
+		}
+	}
+
+	check_slot_fraction("NFQA_CFG_CMD", cmds);
+	check_slot_fraction("NFQA_CFG_PARAMS", params);
+	check_slot_fraction("NFULA_CFG_MODE", modes);
+	if (cmd_seen != 0x1e || pf_seen != 3 || param_seen != 7 || mode_seen != 7) {
+		fprintf(stderr, "config structs: commands %#x pfs %#x nfqueue modes %#x ulog modes %#x\n",
+			cmd_seen, pf_seen, param_seen, mode_seen);
+		BUG("nfnl grammar: a config struct leaves out a value its handler takes");
+	}
+}
+
 #define BATCH_ROUNDS	60000
 
 /* BEGIN or END at buf: just the header and an nfgenmsg, and a request. */
@@ -2670,4 +2800,5 @@ void nfnl_gen_self_check(void)
 	check_ipset_addrs();
 	for (i = 0; i < ARRAY_SIZE(word_slots); i++)
 		check_word_slot(&word_slots[i]);
+	check_config_builds();
 }
