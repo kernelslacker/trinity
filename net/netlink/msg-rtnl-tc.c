@@ -231,6 +231,11 @@ size_t gen_rta_tc_payload(unsigned char *p, size_t avail,
 		if (avail >= 4) {
 			__u32 val = rnd_modulo_u32(64);
 
+			/* qdisc_block_indexes_set() refuses block 0; 1 to 63
+			 * are the shared blocks a filter names. */
+			if (nla_type == TCA_INGRESS_BLOCK ||
+			    nla_type == TCA_EGRESS_BLOCK)
+				val = 1 + rnd_modulo_u32(63);
 			memcpy(p, &val, 4);
 			return 4;
 		}

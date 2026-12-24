@@ -443,6 +443,97 @@ static void expect_tc_headers(const struct tc_header *qdisc,
 	expect_tc_header(chain, "the chain types", true);
 }
 
+/* ---------- The TCA_* a qdisc add and the tc dumps read ----------------- */
+
+struct tca_hints {
+	unsigned int qdisc_dumps, invisible;	/* ... with TCA_DUMP_INVISIBLE */
+	unsigned int filter_dumps, terse;	/* ... with TCA_DUMP_FLAGS */
+	unsigned int blocks, blocks_taken;	/* a qdisc add's, 1 to 63 */
+};
+
+/* NLA_POLICY_BITFIELD32(TCA_DUMP_FLAGS_TERSE): no bit outside it in the
+ * value or the selector, and none in the value outside the selector. */
+static bool dump_flags_taken(const struct nlattr *nla)
+{
+	struct nla_bitfield32 bf;
+
+	if (nla->nla_len != NLA_HDRLEN + sizeof(bf))
+		return false;
+	memcpy(&bf, (const unsigned char *) nla + NLA_HDRLEN, sizeof(bf));
+	return !(bf.value & ~TCA_DUMP_FLAGS_TERSE) &&
+	       !(bf.selector & ~TCA_DUMP_FLAGS_TERSE) &&
+	       !(bf.value & ~bf.selector);
+}
+
+static void tally_tca_hints(struct tca_hints *t, const struct nlmsghdr *nlh)
+{
+	const unsigned char *p = (const unsigned char *) nlh +
+				 NLMSG_SPACE(sizeof(struct tcmsg));
+	bool dump = nlh->nlmsg_flags & NLM_F_DUMP;
+	bool invisible = false, terse = false;
+	const struct nlattr *nla;
+	size_t len;
+	uint32_t v;
+
+	if (nlh->nlmsg_len < NLMSG_SPACE(sizeof(struct tcmsg)))
+		return;
+	len = nlh->nlmsg_len - NLMSG_SPACE(sizeof(struct tcmsg));
+	while ((nla = fit_attr(p, len)) != NULL) {
+		unsigned short type = nla->nla_type & NLA_TYPE_MASK;
+		size_t total = NLA_ALIGN(nla->nla_len);
+
+		if (!(nla->nla_type & NLA_F_NESTED)) {
+			invisible |= type == TCA_DUMP_INVISIBLE &&
+				     nla->nla_len == NLA_HDRLEN;
+			terse |= type == TCA_DUMP_FLAGS && dump_flags_taken(nla);
+			if (nlh->nlmsg_type == RTM_NEWQDISC &&
+			    (type == TCA_INGRESS_BLOCK ||
+			     type == TCA_EGRESS_BLOCK)) {
+				t->blocks++;
+				if (nla->nla_len == NLA_HDRLEN + sizeof(v)) {
+					memcpy(&v, p + NLA_HDRLEN, sizeof(v));
+					t->blocks_taken += v >= 1 && v <= 63;
+				}
+			}
+		}
+		if (total >= len)
+			break;
+		p += total;
+		len -= total;
+	}
+	if (nlh->nlmsg_type == RTM_GETQDISC && dump) {
+		t->qdisc_dumps++;
+		t->invisible += invisible;
+	} else if (nlh->nlmsg_type == RTM_GETTFILTER && dump) {
+		t->filter_dumps++;
+		t->terse += terse;
+	}
+}
+
+/*
+ * tc_dump_qdisc() reads TCA_DUMP_INVISIBLE, an NLA_FLAG, which
+ * validate_nla() refuses with a payload, and tc_dump_tfilter() parses
+ * tcf_tfilter_dump_policy, TCA_CHAIN and TCA_DUMP_FLAGS, an
+ * NLA_BITFIELD32 of TCA_DUMP_FLAGS_TERSE; qdisc_block_indexes_set()
+ * refuses a block index of 0.  The builder draws a dump's attributes from
+ * what it reads all but one time in eight, sends the flag empty all but
+ * one time in eight, and keeps a qdisc add's blocks to 1 to 63; with up to
+ * seven attributes, one in seven a nest, 0.78 of the qdisc dumps ask for
+ * the invisible qdiscs and 0.64 of the filter dumps for a terse dump.
+ */
+static void expect_tca_hints(const struct tca_hints *t)
+{
+	expect_fraction(t->invisible, t->qdisc_dumps, 0.72, 0.84,
+			"RTM_GETQDISC dumps",
+			"rtnl: a qdisc dump seldom asks for the invisible qdiscs");
+	expect_fraction(t->terse, t->filter_dumps, 0.58, 0.70,
+			"RTM_GETTFILTER dumps",
+			"rtnl: a filter dump seldom asks for a terse dump");
+	expect_fraction(t->blocks_taken, t->blocks, 0.99, 1.0,
+			"a qdisc add's TCA_INGRESS_BLOCK and TCA_EGRESS_BLOCK",
+			"rtnl: a qdisc add's block index is not one of 1 to 63");
+}
+
 /* ---------- The ifaddrmsg of RTM_NEWADDR, RTM_DELADDR and RTM_GETADDR ---- */
 
 struct addr_header {
@@ -5814,6 +5905,7 @@ struct tallies {
 	struct bulk_deletes bulk_deletes;
 	struct link_header getlink, linkprop, link;
 	struct tc_header qdisc, tclass, filter, chain;
+	struct tca_hints tca_hints;
 	struct addr_header getaddr, newdeladdr;
 	struct neigh_header getneigh, newdelneigh;
 	struct getneigh_attrs getneigh_attrs;
@@ -5971,6 +6063,7 @@ static void run_rounds(struct tallies *t)
 		case RTM_DELQDISC:
 		case RTM_GETQDISC:
 			tally_tc_header(&t->qdisc, nlh);
+			tally_tca_hints(&t->tca_hints, nlh);
 			break;
 		case RTM_NEWTCLASS:
 		case RTM_DELTCLASS:
@@ -5984,6 +6077,7 @@ static void run_rounds(struct tallies *t)
 		case RTM_DELTFILTER:
 		case RTM_GETTFILTER:
 			tally_tc_header(&t->filter, nlh);
+			tally_tca_hints(&t->tca_hints, nlh);
 			break;
 		case RTM_NEWCHAIN:
 		case RTM_DELCHAIN:
@@ -6033,6 +6127,7 @@ void rtnl_gen_self_check(void)
 	expect_bulk_deletes(&t.bulk_deletes);
 	expect_link_header(&t.getlink, &t.linkprop, &t.link);
 	expect_tc_headers(&t.qdisc, &t.tclass, &t.filter, &t.chain);
+	expect_tca_hints(&t.tca_hints);
 	expect_addr_header(&t.getaddr, &t.newdeladdr);
 	expect_neigh_header(&t.getneigh, &t.newdelneigh);
 	expect_getneigh_attrs(&t.getneigh_attrs);

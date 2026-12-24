@@ -236,11 +236,14 @@ size_t append_nlattr(unsigned char *buf, size_t offset, size_t buflen,
 					nla_type, family, rtnl_group);
 	/* An NLA_FLAG takes no payload, and validate_nla() refuses one with
 	 * any (-ERANGE), where a 0 from gen_rta_payload() means it has none
-	 * to offer: the nexthop group's flags go out empty but one time in
-	 * eight. */
-	flag = structured_len == 0 && (rtnl_group == 22 || rtnl_group == 25) &&
-	       (nla_type == NHA_BLACKHOLE || nla_type == NHA_FDB ||
-		nla_type == NHA_GROUPS) && !ONE_IN(8);
+	 * to offer: the nexthop group's flags and a qdisc request's
+	 * TCA_DUMP_INVISIBLE go out empty but one time in eight. */
+	flag = structured_len == 0 &&
+	       (((rtnl_group == 22 || rtnl_group == 25) &&
+		 (nla_type == NHA_BLACKHOLE || nla_type == NHA_FDB ||
+		  nla_type == NHA_GROUPS)) ||
+		(rtnl_group == 5 && nla_type == TCA_DUMP_INVISIBLE)) &&
+	       !ONE_IN(8);
 	if (structured_len > 0 || flag) {
 		payload_len = structured_len;
 	} else {
@@ -351,6 +354,18 @@ static const unsigned short nda_fdb_get_attrs[] = {
 };
 static const unsigned short nda_dump_attrs[] = { NDA_IFINDEX, NDA_MASTER };
 
+/* The TCA_* types a qdisc add reads besides its kind's options, as
+ * rtm_tca_policy types them: a rate estimator, a size table and a shared
+ * block for each direction.  A qdisc dump reads TCA_DUMP_INVISIBLE alone,
+ * and a filter dump tcf_tfilter_dump_policy's TCA_CHAIN and TCA_DUMP_FLAGS. */
+static const unsigned short tca_qdisc_new_attrs[] = {
+	TCA_KIND, TCA_OPTIONS, TCA_RATE, TCA_STAB, TCA_INGRESS_BLOCK,
+	TCA_EGRESS_BLOCK,
+};
+static const unsigned short tca_filter_dump_attrs[] = {
+	TCA_CHAIN, TCA_DUMP_FLAGS,
+};
+
 /* The NHA_* types of each nexthop op's policy in net/ipv4/nexthop.c.  Every
  * op parses strictly, so an attribute outside its policy refuses the
  * request, and a delete takes NHA_ID alone. */
@@ -406,7 +421,20 @@ unsigned short pick_rtnl_attr_type(const struct nlmsghdr *nlh)
 	case 4: return fra_attrs[rnd_modulo_u32(fra_attrs_n)];
 	case 5:
 	case 6:
-	case 7: return tca_attrs[rnd_modulo_u32(tca_attrs_n)].type;
+	case 7:
+		/* A qdisc add and the qdisc and filter dumps draw what they
+		 * read all but one time in eight. */
+		if (!ONE_IN(8)) {
+			bool dump = nlh->nlmsg_flags & NLM_F_DUMP;
+
+			if (nlmsg_type == RTM_NEWQDISC)
+				return RAND_ARRAY(tca_qdisc_new_attrs);
+			if (nlmsg_type == RTM_GETQDISC && dump)
+				return TCA_DUMP_INVISIBLE;
+			if (nlmsg_type == RTM_GETTFILTER && dump)
+				return RAND_ARRAY(tca_filter_dump_attrs);
+		}
+		return tca_attrs[rnd_modulo_u32(tca_attrs_n)].type;
 	case 8: return RAND_ARRAY(tca_root_attrs);
 	case 10:
 	case 11: return IFA_TARGET_NETNSID;
