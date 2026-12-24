@@ -224,6 +224,7 @@ void packet_sockopt_self_check(void);
 void inet_sockopt_self_check(void);
 void ipv4_sockopt_self_check(void);
 void ipv6_sockopt_self_check(void);
+void tcp_sockopt_self_check(void);
 void udp_sockopt_self_check(void);
 void netlink_sockopt_self_check(void);
 void rds_sockopt_self_check(void);
@@ -1350,6 +1351,11 @@ int main(int argc, char **argv)
 	printf("  ipv6_sockopt_self_check ... ");
 	fflush(stdout);
 	ipv6_sockopt_self_check();
+	printf("OK\n");
+
+	printf("  tcp_sockopt_self_check ... ");
+	fflush(stdout);
+	tcp_sockopt_self_check();
 	printf("OK\n");
 
 	printf("  udp_sockopt_self_check ... ");

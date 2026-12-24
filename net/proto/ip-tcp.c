@@ -1,3 +1,4 @@
+#include <netinet/in.h>
 #include <linux/tcp.h>
 #include <string.h>
 #include "net.h"
@@ -32,7 +33,32 @@ static const char *cc_algos[] = {
 
 static const char *ao_algos[] = { "hmac(sha1)", "cmac(aes)", "hmac(sha256)" };
 
-void tcp_setsockopt(struct sockopt *so, __unused__ struct socket_triplet *triplet)
+/*
+ * The MD5 key options name the peer by address, and tcp_v4_parse_md5_keys()
+ * and tcp_v6_parse_md5_keys() answer -EINVAL to one that is not of the
+ * socket's family, as the zeroed address of an unset payload never is.  The
+ * peer a fuzzed connect() reaches is on loopback.  Returns the longest
+ * prefix the family takes.
+ */
+static unsigned int tcp_loopback_peer(struct sockaddr_storage *ss,
+				      const struct socket_triplet *triplet)
+{
+	if (triplet != NULL && triplet->family == PF_INET6) {
+		struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *) ss;
+
+		sin6->sin6_family = AF_INET6;
+		sin6->sin6_addr = in6addr_loopback;
+		return 128;
+	} else {
+		struct sockaddr_in *sin = (struct sockaddr_in *) ss;
+
+		sin->sin_family = AF_INET;
+		sin->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		return 32;
+	}
+}
+
+void tcp_setsockopt(struct sockopt *so, struct socket_triplet *triplet)
 {
 	char *ptr;
 	const char *str;
@@ -57,13 +83,16 @@ void tcp_setsockopt(struct sockopt *so, __unused__ struct socket_triplet *triple
 	case TCP_MD5SIG:
 	case TCP_MD5SIG_EXT: {
 		struct tcp_md5sig *md5 = (struct tcp_md5sig *) so->optval;
+		unsigned int max_prefix;
 
 		memset(md5, 0, sizeof(struct tcp_md5sig));
+		max_prefix = tcp_loopback_peer((struct sockaddr_storage *) &md5->tcpm_addr,
+					       triplet);
 		md5->tcpm_keylen = rnd_modulo_u32(TCP_MD5SIG_MAXKEYLEN + 1);
 		generate_rand_bytes(md5->tcpm_key, md5->tcpm_keylen);
 		if (so->optname == TCP_MD5SIG_EXT) {
 			md5->tcpm_flags = rnd_u32() & 0x3;
-			md5->tcpm_prefixlen = rnd_modulo_u32(129);
+			md5->tcpm_prefixlen = rnd_modulo_u32(max_prefix + 1);
 		}
 		so->optlen = sizeof(struct tcp_md5sig);
 		break;

@@ -924,6 +924,10 @@ FAKE_SRCS	+= inet_sockopt_test.c \
 		   ipv4_sockopt_test.c \
 		   ipv6_sockopt_test.c
 
+# tcp_sockopt_test.c holds the TCP options of the net/proto/ip-tcp.c linked
+# above to the addresses and values the kernel parses before anything else.
+FAKE_SRCS	+= tcp_sockopt_test.c
+
 # udp_sockopt_test.c holds the UDP options of the net/proto/ip-udp.c and
 # ip-udplite.c linked above to the ones udp_lib_setsockopt() takes.
 FAKE_SRCS	+= udp_sockopt_test.c
