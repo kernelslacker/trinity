@@ -162,6 +162,9 @@ stats	object
     stats.genl_family_calls.hsr	u64
     stats.genl_family_calls.fou	u64
     stats.genl_family_calls.psample	u64
+    stats.genl_family_calls.ncsi	u64
+    stats.genl_family_calls.tcmu	u64
+    stats.genl_family_calls.nfsd	u64
     stats.genl_family_calls.ila	u64
     stats.genl_family_calls.ioam6	u64
     stats.genl_family_calls.seg6	u64

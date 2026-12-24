@@ -23,47 +23,6 @@ static void dump_stats_render_vfs_writes(void)
 	}
 }
 
-static void dump_stats_render_genl_family_calls(void)
-{
-	if (shm->stats.genl_family_calls_devlink   ||
-	    shm->stats.genl_family_calls_nl80211   ||
-	    shm->stats.genl_family_calls_taskstats ||
-	    shm->stats.genl_family_calls_ethtool   ||
-	    shm->stats.genl_family_calls_mptcp_pm  ||
-	    shm->stats.genl_family_calls_tipc      ||
-	    shm->stats.genl_family_calls_wireguard ||
-	    shm->stats.genl_family_calls_netlabel  ||
-	    shm->stats.genl_family_calls_team      ||
-	    shm->stats.genl_family_calls_hsr       ||
-	    shm->stats.genl_family_calls_fou       ||
-	    shm->stats.genl_family_calls_psample   ||
-	    shm->stats.genl_family_calls_nfsd      ||
-	    shm->stats.genl_family_calls_ila       ||
-	    shm->stats.genl_family_calls_ioam6     ||
-	    shm->stats.genl_family_calls_seg6      ||
-	    shm->stats.genl_family_calls_thermal   ||
-	    shm->stats.genl_family_calls_ipvs) {
-		stat_row("genl_family_calls", "devlink",   shm->stats.genl_family_calls_devlink);
-		stat_row("genl_family_calls", "nl80211",   shm->stats.genl_family_calls_nl80211);
-		stat_row("genl_family_calls", "taskstats", shm->stats.genl_family_calls_taskstats);
-		stat_row("genl_family_calls", "ethtool",   shm->stats.genl_family_calls_ethtool);
-		stat_row("genl_family_calls", "mptcp_pm",  shm->stats.genl_family_calls_mptcp_pm);
-		stat_row("genl_family_calls", "tipc",      shm->stats.genl_family_calls_tipc);
-		stat_row("genl_family_calls", "wireguard", shm->stats.genl_family_calls_wireguard);
-		stat_row("genl_family_calls", "netlabel",  shm->stats.genl_family_calls_netlabel);
-		stat_row("genl_family_calls", "team",      shm->stats.genl_family_calls_team);
-		stat_row("genl_family_calls", "hsr",       shm->stats.genl_family_calls_hsr);
-		stat_row("genl_family_calls", "fou",       shm->stats.genl_family_calls_fou);
-		stat_row("genl_family_calls", "psample",   shm->stats.genl_family_calls_psample);
-		stat_row("genl_family_calls", "nfsd",      shm->stats.genl_family_calls_nfsd);
-		stat_row("genl_family_calls", "ila",       shm->stats.genl_family_calls_ila);
-		stat_row("genl_family_calls", "ioam6",     shm->stats.genl_family_calls_ioam6);
-		stat_row("genl_family_calls", "seg6",      shm->stats.genl_family_calls_seg6);
-		stat_row("genl_family_calls", "thermal",   shm->stats.genl_family_calls_thermal);
-		stat_row("genl_family_calls", "ipvs",      shm->stats.genl_family_calls_ipvs);
-	}
-}
-
 static void dump_stats_render_nfnl_subsys(void)
 {
 	if (shm->stats.nfnl_subsys_calls_ctnetlink     ||
@@ -209,7 +168,7 @@ void dump_stats_fuzzer_subsystems(void)
 
 	stat_category_emit_text(&userns_bootstrap_category);
 
-	dump_stats_render_genl_family_calls();
+	stat_category_emit_text(&genl_family_calls_category);
 
 	dump_stats_render_nfnl_subsys();
 

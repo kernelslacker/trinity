@@ -96,6 +96,7 @@ void json_syscalls_self_check(void);
 void json_kcov_self_check(void);
 void json_type_graph_self_check(void);
 void strategy_dump_self_check(void);
+void genl_family_calls_self_check(void);
 void wedge_topn_self_check(void);
 void errno_gradient_self_check(void);
 void iovec_oracle_self_check(void);
@@ -701,6 +702,11 @@ int main(int argc, char **argv)
 	printf("  strategy_dump_self_check ... ");
 	fflush(stdout);
 	strategy_dump_self_check();
+	printf("OK\n");
+
+	printf("  genl_family_calls_self_check ... ");
+	fflush(stdout);
+	genl_family_calls_self_check();
 	printf("OK\n");
 
 	printf("  wedge_topn_self_check ... ");
