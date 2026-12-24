@@ -504,6 +504,13 @@ update this section to match `ls scripts/check-static/*.sh`.)
   its newest calls, is not checked.  The slots that hold a descriptor by
   another name on purpose are listed, each with its reason, in
   `scripts/check-static/syscall-table-numbers.baseline`.
+- `taint-sh-selftest`: sources `scripts/taint.sh` over a stub `cat` that
+  reads a canned taint word and pins what `check_tainted()` does.  The test
+  runners that source it stop when the word changes, and have to stop with a
+  failing status, so that a loop around them sees the run did not end well:
+  a bare `exit` took the status of the `echo` before it, always 0.  With the
+  word unchanged it returns and the runner goes on.  The stub is the whole
+  `PATH`, so the host's own taint word is never read.
 - `track-shared-region-pairing`: every `track_shared_region()` must
   have a matching `untrack_shared_region()` on every cleanup-goto exit
   path that can free or recycle the backing mapping.
