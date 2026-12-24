@@ -522,6 +522,18 @@ update this section to match `ls scripts/check-static/*.sh`.)
   a bare `exit` took the status of the `echo` before it, always 0.  With the
   word unchanged it returns and the runner goes on.  The stub is the whole
   `PATH`, so the host's own taint word is never read.
+- `tests-wired`: every `tests/*.c` is named on a non-comment line of
+  `tests/Makefile`, and every non-static `void NAME(void)` in them whose
+  name ends in `_check` (the `_self_check` suites, and
+  `rnd_stream_golden_check` and `shared_str_heap_free_size_check`, which
+  do not end in `_self_check`) is called from `main()` in `test_main.c`.
+  A suite is a `FAKE_SRCS` line, a prototype and a call; a file the
+  Makefile does not name is not built, and an extern self-check without
+  its call compiles and links clean and never runs.  Self-tests on scratch
+  trees: an unnamed file, a name only a comment gives, a suite without
+  its call, a `_check` that is no `_self_check`, a call from another
+  function, one whose name only ends in the suite's, and a file name that
+  another's contains are flagged; a static helper and a prototype are not.
 - `track-shared-region-pairing`: every `track_shared_region()` must
   have a matching `untrack_shared_region()` on every cleanup-goto exit
   path that can free or recycle the backing mapping.
