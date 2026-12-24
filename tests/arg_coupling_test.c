@@ -65,6 +65,7 @@
 #ifdef __x86_64__
 #include <asm/prctl.h>			/* ARCH_SET_FS, ARCH_SET_CPUID */
 #endif
+#include "utils-internal.h"		/* shared_regions, for_each_shared_region */
 #include "utils-macros.h"		/* ARRAY_SIZE */
 #include "utils-mem.h"			/* range_overlaps_image */
 #include "valresult.h"			/* valresult_alloc */
@@ -1836,6 +1837,87 @@ static void munmap_compat_whole_mapping(struct syscallentry *entry)
 	entry->post(mrec);
 }
 
+/* Whether the registry holds the region (@addr, @size) tagged holed: what a
+ * retired entry's extent may hold is anything by then, and a grandchild's
+ * containment leaves it mapped. */
+static bool registry_holed(unsigned long addr, unsigned long size)
+{
+	struct shared_region_entry *r;
+	unsigned int i;
+
+	for_each_shared_region(i, r) {
+		if (r->addr == addr && r->size == size)
+			return r->holed;
+	}
+	BUG("retire: the registry lost a region the test tracked");
+}
+
+/*
+ * Which retirements tag the registry's region holed.  The tag is what keeps
+ * a containment from unmapping an extent the kernel may have given to
+ * something else, so a call that took pages tags it, whether the entry owns
+ * its VMA or borrows it, and so does an owner's unmap of all of a VMA the
+ * call left whole.  A VMA left mapped is intact, and tagging it would leave
+ * a live shared mapping writable in every grandchild for nothing: a borrowed
+ * clone's source, an owner whose base is below the band it unmaps in, and
+ * an owner whose munmap was refused.  No pool holds the entries, which the
+ * caller's fake_no_objhead says.
+ */
+struct tag_case {
+	bool owns_vma, kept;
+	unsigned long low_base;	/* a base below the band, nothing mapped there */
+	unsigned int misalign;	/* added to the base, which munmap refuses */
+	bool tagged;
+	const char *what;
+};
+
+static void retire_tags_what_may_hold_anything(void)
+{
+	static const struct tag_case cases[] = {
+		{ true, false, 0, 0, true, "a call that took pages of an owned VMA" },
+		{ false, false, 0, 0, true, "a call that took pages of a borrowed one" },
+		{ true, true, 0, 0, true, "a kept VMA the owner unmapped" },
+		{ false, true, 0, 0, false, "a kept VMA a clone left mapped" },
+		{ true, true, 0x8000UL, 0, false, "a kept VMA below the band" },
+		{ true, true, 0, 1, false, "a kept VMA whose munmap was refused" },
+	};
+	const unsigned long len = 4 * page_size;
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(cases); i++) {
+		const struct tag_case *c = &cases[i];
+		struct map map;
+		char *p;
+
+		p = mmap(NULL, len, PROT_READ | PROT_WRITE,
+			 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		if (p == MAP_FAILED)
+			BUG("retire: no mapping to retire");
+		memset(&map, 0, sizeof(map));
+		map.ptr = c->low_base ? (void *) c->low_base : p + c->misalign;
+		map.size = map.tracked_size = len;
+		map.prot = PROT_READ | PROT_WRITE;
+		map.owns_vma = c->owns_vma;
+		fake_track_region((unsigned long) map.ptr, len);
+
+		retire_holed_map(&map, OBJ_NONE, (unsigned long) p + page_size,
+				 page_size, c->kept);
+
+		if (!map.holed || map.prot != 0) {
+			fprintf(stderr, "retire: %s left the entry for a pick\n",
+				c->what);
+			BUG("retire: a retired entry was left for a pick");
+		}
+		if (registry_holed((unsigned long) map.ptr, len) != c->tagged) {
+			fprintf(stderr, "retire: %s %s the registry's region\n",
+				c->what, c->tagged ? "did not tag" : "tagged");
+			BUG("retire: the registry's holed tag is wrong");
+		}
+		fake_untrack_regions();
+		munmap(p, len);
+	}
+}
+
 /* The global entry a borrowed clone was made from, which the munmap
  * retirement test installs alone in the anon global pool. */
 static struct object retire_global;
@@ -1878,6 +1960,7 @@ static void munmap_retires_what_it_holed(struct syscallentry *entry)
 	mrec->a2 = page_size;
 	if (validate_arg_coupling(mrec, mrec->entry) != 0)
 		BUG("munmap: a page inside the mapping was refused");
+	fake_track_region((unsigned long) p, len);
 	munmap(p + page_size, page_size);
 	mrec->retval = 0;
 	entry->post(mrec);
@@ -1887,6 +1970,9 @@ static void munmap_retires_what_it_holed(struct syscallentry *entry)
 	}
 	if (!pool_obj.map.holed || pool_obj.map.prot != 0)
 		BUG("munmap: a holed entry was left for a pick");
+	if (!registry_holed((unsigned long) p, len))
+		BUG("munmap: a holed entry's region was left for a containment to unmap");
+	fake_untrack_regions();
 	pool_obj.map.owns_vma = false;
 
 	memset(&retire_global, 0, sizeof(retire_global));
@@ -1900,10 +1986,14 @@ static void munmap_retires_what_it_holed(struct syscallentry *entry)
 	mrec->a2 = page_size;
 	if (validate_arg_coupling(mrec, mrec->entry) != 0)
 		BUG("munmap: a page inside the mapping was refused");
+	fake_track_region(POOL_MAP, pool_obj.map.size);
 	mrec->retval = 0;
 	entry->post(mrec);
 	if (!pool_obj.map.holed || !retire_global.map.holed)
 		BUG("munmap: a holed clone left its global entry to be cloned back");
+	if (!registry_holed(POOL_MAP, pool_obj.map.size))
+		BUG("munmap: a holed clone's region was left for a containment to unmap");
+	fake_untrack_regions();
 	fake_get_objhead = fake_no_objhead;
 }
 
@@ -1962,6 +2052,7 @@ static void munmap_range_held_to_mapping(void)
 	munmap_post_acts_on_final_range(&munmap_entry);
 	munmap_retires_what_it_holed(&munmap_entry);
 	munmap_retires_hugetlb_vma(&munmap_entry);
+	retire_tags_what_may_hold_anything();
 	munmap_needs_its_snapshot(&munmap_entry);
 	munmap_compat_slots_truncated(&munmap_entry);
 
@@ -4041,6 +4132,7 @@ static void mremap_retires_what_it_took(void)
 	mrec->a3 = 3 * page_size;
 	if (validate_arg_coupling(mrec, mrec->entry) != 0)
 		BUG("mremap: a move of the mapping's first half was refused");
+	fake_track_region((unsigned long) p, len);
 	moved = mremap(p, 2 * page_size, 3 * page_size, MREMAP_MAYMOVE);
 	if (moved == MAP_FAILED || moved == p)
 		BUG("mremap: the first half of the mapping did not move");
@@ -4052,6 +4144,9 @@ static void mremap_retires_what_it_took(void)
 	}
 	if (!pool_obj.map.holed || pool_obj.map.prot != 0)
 		BUG("mremap: an entry whose first half moved was left for a pick");
+	if (!registry_holed((unsigned long) p, len))
+		BUG("mremap: a retired entry's region was left for a containment to unmap");
+	fake_untrack_regions();
 	if (mincore(moved, page_size, &vec) == 0)
 		BUG("mremap: the mapping the call returned was left mapped");
 	pool_obj.map.owns_vma = false;
@@ -4065,9 +4160,13 @@ static void mremap_retires_what_it_took(void)
 	if (validate_arg_coupling(mrec, mrec->entry) != 0)
 		BUG("mremap: a move of the mapping's first pages was refused");
 	mrec->retval = POOL_MAP + 0x40000000UL;
+	fake_track_region(POOL_MAP, pool_obj.map.size);
 	mremap_entry.post(mrec);
 	if (!pool_obj.map.holed || !retire_global.map.holed)
 		BUG("mremap: a clone whose first pages moved left its global entry to be cloned back");
+	if (!registry_holed(POOL_MAP, pool_obj.map.size))
+		BUG("mremap: a retired clone's region was left for a containment to unmap");
+	fake_untrack_regions();
 
 	/* And it leaves the pool it is found in. */
 	fake_get_objhead = entry_pool;
