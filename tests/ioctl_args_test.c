@@ -32,6 +32,9 @@
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
 #endif
+#ifdef USE_AUTOFS_DEV_IOCTL
+#include <linux/auto_dev-ioctl.h>
+#endif
 #include <linux/cdrom.h>
 #include <linux/hidraw.h>
 #include <linux/input.h>
@@ -1778,6 +1781,35 @@ static void mtd_ranges_fall_inside_the_device(void)
 	close(fd);
 }
 
+#ifdef USE_AUTOFS_DEV_IOCTL
+/*
+ * _autofs_dev_ioctl() in fs/autofs/dev-ioctl.c answers -ENOTTY to a request
+ * outside the run from AUTOFS_DEV_IOCTL_VERSION to
+ * AUTOFS_DEV_IOCTL_ISMOUNTPOINT.  The AUTOFS_IOC_* commands are the root
+ * directory of an autofs mount's, which trinity never has, so /dev/autofs's
+ * group lists the dev-ioctl run alone.
+ */
+static void autofs_lists_only_the_dev_ioctls(void)
+{
+	const struct ioctl_group *grp = fake_ioctl_group("autofs");
+	size_t i;
+
+	if (grp == NULL || grp->ioctls_cnt == 0)
+		BUG("ioctl args: the autofs group is not linked, or lists nothing");
+
+	for (i = 0; i < grp->ioctls_cnt; i++) {
+		unsigned int req = grp->ioctls[i].request;
+
+		if (_IOC_TYPE(req) == AUTOFS_IOCTL &&
+		    _IOC_NR(req) >= _IOC_NR(AUTOFS_DEV_IOCTL_VERSION) &&
+		    _IOC_NR(req) <= _IOC_NR(AUTOFS_DEV_IOCTL_ISMOUNTPOINT))
+			continue;
+		fprintf(stderr, "%s\n", grp->ioctls[i].name);
+		BUG("ioctl args: the autofs group lists a request /dev/autofs answers -ENOTTY");
+	}
+}
+#endif
+
 void ioctl_args_self_check(void);
 void ioctl_args_self_check(void)
 {
@@ -1789,6 +1821,9 @@ void ioctl_args_self_check(void)
 	drm_object_ioctls_name_a_known_object_type();
 #endif
 	ext_lists_no_cmd_that_rewrites_the_fs();
+#ifdef USE_AUTOFS_DEV_IOCTL
+	autofs_lists_only_the_dev_ioctls();
+#endif
 	ext_getfsuuid_args_fit_the_copy();
 	ext_get_es_cache_args_fit_the_extents();
 	ext_checkpoint_never_flushes_the_journal();

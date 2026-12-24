@@ -464,6 +464,8 @@ REAL_SRCS	:= \
 # fds the per-child provider seeds.
 # ioctls/ext.c brings the ext group, whose sanitiser ioctl_args_test.c runs
 # with the drm group's, for the args they build; its fd_test is not run.
+# ioctls/autofs.c brings the autofs group, whose table the same test holds
+# to the requests /dev/autofs answers.
 # ioctls/mtd.c brings the mtd group, whose sanitiser the same test runs on
 # fds that are no MTD device, and the sysfs name check it runs on a class
 # directory of its own.
@@ -570,6 +572,7 @@ PARENT_SRCS	:= \
 	$(TOP)/ioctls/epoll.c \
 	$(TOP)/ioctls/perf_event.c \
 	$(TOP)/ioctls/ext.c \
+	$(TOP)/ioctls/autofs.c \
 	$(TOP)/ioctls/mtd.c \
 	$(TOP)/ioctls/hidraw.c \
 	$(TOP)/ioctls/input.c \
