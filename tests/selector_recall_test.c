@@ -79,7 +79,9 @@ struct selector_oracle {
 
 /* @o's calls the sanitiser drew on selector @built, which the kernel ran
  * on @ran, each answering the @len bytes at @answer; the anomalies the
- * re-call reports. */
+ * re-call reports.  Each buffer is a page of the pool: a sanitiser poisons
+ * its native struct whatever the call's width, past a compat answer's
+ * end, and a slot of only @len bytes can end at the pool's guard page. */
 static unsigned long selector_anomalies(const struct selector_oracle *o,
 					unsigned long built, unsigned long ran,
 					const void *answer, size_t len)
@@ -91,7 +93,7 @@ static unsigned long selector_anomalies(const struct selector_oracle *o,
 		for (tries = 0; tries < DRAW_TRIES; tries++) {
 			memset(&rec, 0, sizeof(rec));
 			rec.a1 = built;
-			rec.a2 = (unsigned long) get_writable_address(len);
+			rec.a2 = (unsigned long) get_writable_address(page_size);
 			o->entry->sanitise(&rec);
 			if (rec.a1 == built)
 				break;
