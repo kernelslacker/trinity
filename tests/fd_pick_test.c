@@ -1,11 +1,12 @@
 /*
- * Self-check for get_random_fd() (fds/fds-pick.c): the number it hands a
- * caller is never one the protected-fd registry names.  The pools publish no
- * such number, but a pooled number a kcov recovery has since reopened onto
- * is one, the picker takes an untracked draw after ten rerolls, and a number
- * cached for a few calls can become one.  SCM_RIGHTS, and the fd numbers
- * nested in ioctl and aio structs, take whatever it returns.  The provider
- * is scripted and the child is a fake of the fields the picker reads.
+ * Self-check for get_random_fd() and get_typed_fd() (fds/fds-pick.c): the
+ * number they hand a caller is never one the protected-fd registry names.
+ * The pools publish no such number, but a pooled number a kcov recovery has
+ * since reopened onto is one, the picker takes an untracked draw after ten
+ * rerolls, and a number cached for a few calls can become one.  SCM_RIGHTS,
+ * and the fd numbers nested in ioctl and aio structs, take whatever they
+ * return.  The provider is scripted and the child is a fake of the fields
+ * the pickers read.
  */
 
 #include <stdbool.h>
@@ -25,6 +26,7 @@ extern struct childdata *fake_this_child;			/* fake_shm.c */
 extern struct fd_hash_entry *(*fake_fd_hash_lookup)(int fd);	/* dup_pool_test.c */
 
 int __real_get_random_fd(void);
+int __real_get_typed_fd(enum argtype type);
 
 /* A protected number, and numbers that are not. */
 #define PROTECTED	1111
@@ -59,6 +61,14 @@ struct object *local_fd_find_by_fd(int fd)
 {
 	(void)fd;
 	return NULL;
+}
+
+/* fds/epoll.c is not linked: only the pick of an epoll arms one, and the
+ * pool here is of pipes. */
+void arm_epoll_if_needed(struct epollobj *eo)
+{
+	(void)eo;
+	BUG("fd pick: an epoll was armed by the pick of a pipe");
 }
 
 static struct objhead *one_entry(enum obj_scope scope, enum objecttype type)
@@ -113,7 +123,41 @@ static void expect(const char *what, int got, int want)
 	if (got == want)
 		return;
 	fprintf(stderr, "fd pick: %s: got %d, want %d\n", what, got, want);
-	BUG("fd pick: get_random_fd() handed out a protected number, or lost a good one");
+	BUG("fd pick: a picker handed out a protected number, or lost a good one");
+}
+
+/*
+ * A pooled pipe whose number is protected now, tracked still because this
+ * child never saw the close: get_typed_fd() falls back to a draw of
+ * get_random_fd(), which refuses it as it would any other, and a pooled
+ * number that is not protected comes back as it is.
+ */
+static void typed_pick_refuses_a_protected_number(void)
+{
+	static struct {
+		struct object *array[1];
+		struct object obj;
+	} store;
+	static const int only_good[] = { GOOD };
+
+	store.obj.obj_type = OBJ_FD_PIPE;
+	store.array[0] = &store.obj;
+	head.array = store.array;
+
+	fresh_child();
+	store.obj.pipeobj.fd = PROTECTED;
+	tracked[0] = PROTECTED;
+	tracked[1] = GOOD;
+	tracked[2] = OTHER;
+	draws(ARRAY_SIZE(only_good), only_good);
+	expect("a protected number from the typed pool",
+	       __real_get_typed_fd(ARG_FD_PIPE), GOOD);
+
+	store.obj.pipeobj.fd = OTHER;
+	expect("a pooled number that is not protected",
+	       __real_get_typed_fd(ARG_FD_PIPE), OTHER);
+
+	head.array = NULL;
 }
 
 void fd_pick_self_check(void);
@@ -185,6 +229,8 @@ void fd_pick_self_check(void)
 	expect("a good number, cached", __real_get_random_fd(), GOOD);
 	if (drawn != 1)
 		BUG("fd pick: a cached number was drawn again");
+
+	typed_pick_refuses_a_protected_number();
 
 	fake_fd_hash_lookup = NULL;
 	fake_this_child = NULL;

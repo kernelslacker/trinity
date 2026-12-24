@@ -335,8 +335,12 @@ retry:
 	if (fd < 0)
 		return get_random_fd();
 
-	/* Don't hand out stdin/stdout/stderr to syscalls. */
-	if (fd <= 2)
+	/*
+	 * Don't hand out stdin/stdout/stderr to syscalls, nor a protected
+	 * number: a pooled one this child has not seen closed can have been
+	 * reopened onto one since, as get_random_fd() allows for.
+	 */
+	if (fd <= 2 || fd_is_protected(fd))
 		return get_random_fd();
 
 	/*
