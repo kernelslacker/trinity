@@ -16,7 +16,7 @@ cmp_hints/.
 | heap_bounds.c | glibc brk-arena bounds tracking from `/proc/self/maps`; `is_in_glibc_heap()`, `range_overlaps_libc_heap()` guard mm-syscalls against clobbering the malloc arena |
 | corrupt_ptr.c | `looks_like_corrupted_ptr()` heuristic (NULL-ish/pid-shaped/kernel-VA/misaligned bands) plus per-child attribution rings (by syscall, by callsite PC, by rejection site) for the cluster-1/2/3 SIGSEGV triage |
 | locks.c | `lock_t` primitive: `trylock`/`lock`/`unlock`, dead-owner reaping via (pid, start_time) fingerprint, `check_all_locks()` periodic sweep across shm/children/cmp_hints/minicorpus/chain_corpus lock families and the shared cmp tier's lock, reserved-bit scribble recovery |
-| debug.c | Backtraces, `BUG()`/panic path, child crash dump (`dump_child_bug`, `dump_child_fault_beacon`, `dump_childdata`), list-corruption assertions, `debugf`/`syslogf` |
+| debug.c | Backtraces, `BUG()`/panic path, child crash dump (`dump_child_bug`, `dump_childdata`), list-corruption assertions, `debugf`/`syslogf` |
 | isolation.c | Parent-side one-shot namespace provisioning: `unshare(CLONE_NEWNET\|CLONE_NEWNS)`, hand-rolled netlink RTM_NEWLINK/RTM_NEWADDR to bring up lo+loopback addrs, MS_PRIVATE remount; publishes `net_ready`/`mnt_ready` latches to shm. Its lo half, `setup_private_net()`, also runs in each userns-admin lane child and after each successful fuzzed `unshare(CLONE_NEWNET)` |
 | utils.c | Misc: `sizeunit()`, `kill_pid()`, `sanitize_inherited_fds()`, `get_num_fds()`, `cached_online_cpus()` |
 | proc-status.c | `/proc/self/status` seq_file-safe reader (loops read() to EOF) plus field parsers (uint, uid/gid quad, hex sigmask, ns-last-uint) |

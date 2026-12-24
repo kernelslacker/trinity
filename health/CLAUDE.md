@@ -7,6 +7,7 @@ The layer that decides whether what just happened is a *finding* (a real kernel 
 | File | Role |
 |---|---|
 | breadcrumb_ring.c | Per-child ring of `post_handler_corrupt_ptr` fires: the scribbled pointer, the arg slot and a site tag the headline counters leave out. The child writes it, the parent reads it at dump time. |
+| fault-beacon.c | Parent side of a child's signal-time fault beacon: `dump_child_fault_beacon()` surfaces it once, `classify_child_buglog()` sorts the bug log the handler left into complete, partial, unreadable or missing, and `beacon_loss_report()` prints the counts as one FAULT-CAPTURE line. |
 | kmsg-monitor.c | `/dev/kmsg` scraper in a forked helper: captures the kernel's own KASAN/KMSAN/KCSAN/UBSAN, lockdep, RCU-stall and hung-task dumps before the taint bit flips and the printk ring rolls them out. Detects and logs only. |
 | post-mortem.c | Crash post-mortem dump assembly — gathers the syscall record, rings, and context into the crash report. |
 | pre_crash_ring.c | Per-child ring of the syscalls before an assertion failure, written after every syscall return and drained by `__BUG()`. |
