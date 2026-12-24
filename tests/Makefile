@@ -2126,15 +2126,16 @@ LDFLAGS		+= -Wl,--wrap=stats_log_write
 # shared_region_test.c holds to an exact scan of the regions it tracks.
 # The two registration calls are wrapped: fake_shm.c's stand-ins take the
 # production callers' and track nothing, so the tracker holds only what a
-# test puts in, through fake_track_region() or __real_.  alloc_shared() is
-# wrapped too, for fake_stubs.c's allocator, which maps zeroed memory and
-# tracks nothing.
+# test puts in, through fake_track_region() or __real_.  alloc_shared() and
+# alloc_shared_page_aligned() are wrapped too, for fake_stubs.c's
+# allocators, which map zeroed memory and track nothing.
 PARENT_SRCS	+= $(TOP)/utils/shared_mem.c \
 		   $(TOP)/utils/shared_mem_bitmap.c \
 		   $(TOP)/utils/range_overlap.c
 FAKE_SRCS	+= shared_region_test.c
 LDFLAGS		+= -Wl,--wrap=track_shared_region -Wl,--wrap=track_shared_region_vma -Wl,--wrap=track_shared_region_image \
-		   -Wl,--wrap=untrack_shared_region -Wl,--wrap=alloc_shared
+		   -Wl,--wrap=untrack_shared_region -Wl,--wrap=alloc_shared \
+		   -Wl,--wrap=alloc_shared_page_aligned
 
 # utils/locks.c brings trylock(), lock() and unlock() and the recovery of a
 # lock whose holder is gone: check_all_locks()'s sweep, the spin in lock()

@@ -502,11 +502,12 @@ static void open_fds_from_path(const char *dirpath)
 
 /*
  * Build the fileindex from the namelist, storing all strings in a single
- * alloc_shared_pool() slab so children inherit them via MAP_SHARED rather
- * than as COW heap pages.  Pool routing lets --guard-shared=pools wrap
- * both the index array and the string slab in PROT_NONE guard pages so a
- * wild child write past either end faults instead of silently corrupting
- * the pathname set.
+ * slab, both in shared mappings so children inherit them via MAP_SHARED
+ * rather than as COW heap pages.  Built once, before fork, and never
+ * written again, so both are made read-only once built: a stray write,
+ * which would hand every child a wild index pointer or a string without
+ * its NUL, faults where it lands.  Page-aligned, as mprotect() needs and
+ * alloc_shared_pool() under --guard-shared=pools is not.
  */
 static const char ** list_to_index(struct namelist *namelist)
 {
@@ -517,6 +518,7 @@ static const char ** list_to_index(struct namelist *namelist)
 	size_t total_str_bytes = 0;
 	char *slab;
 	size_t slab_off = 0;
+	size_t findex_len, slab_len;
 
 	/* First pass: measure total string storage needed. */
 	list_for_each(node, &namelist->list) {
@@ -532,9 +534,10 @@ static const char ** list_to_index(struct namelist *namelist)
 				  files_in_index);
 			exit(EXIT_FAILURE);
 		}
-		findex = alloc_shared_pool(findex_bytes);
+		findex = alloc_shared_page_aligned(findex_bytes, &findex_len);
 	}
-	slab = alloc_shared_pool(total_str_bytes ? total_str_bytes : 1);
+	slab = alloc_shared_page_aligned(total_str_bytes ? total_str_bytes : 1,
+					 &slab_len);
 
 	/* Second pass: copy strings into the slab and build the index. */
 	list_for_each_safe(node, tmp, &namelist->list) {
@@ -551,6 +554,13 @@ static const char ** list_to_index(struct namelist *namelist)
 	}
 	free(names);
 	names = NULL;
+
+	if (mprotect(findex, findex_len, PROT_READ) != 0)
+		log_mprotect_failure(findex, findex_len, PROT_READ,
+				     __builtin_return_address(0), errno);
+	if (mprotect(slab, slab_len, PROT_READ) != 0)
+		log_mprotect_failure(slab, slab_len, PROT_READ,
+				     __builtin_return_address(0), errno);
 
 	return findex;
 }

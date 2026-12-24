@@ -2,8 +2,9 @@
  * Self-check for the pathname pool (args/pools/pathnames.c): each -V
  * directory, up to the parser's MAX_VICTIM_PATHS, gets a pool of its own,
  * so get_filename(), which draws a pool first, reaches the last
- * directory's files as it does the first's.  The directories are made
- * under /tmp, one file in each.
+ * directory's files as it does the first's; and once built, the pool's
+ * index and its strings are read-only.  The directories are made under
+ * /tmp, one file in each.
  */
 
 #include <stdbool.h>
@@ -53,6 +54,28 @@ static void getters_survive_an_unbuilt_index(char *dir)
 		BUG("pathname pool: a getter read the index an aborted walk never built");
 }
 
+/*
+ * Whether @len bytes at @p take a write: a pipe read puts back the bytes
+ * already there, or fails EFAULT on a read-only page, with no fault in
+ * the test.
+ */
+static bool takes_a_write(void *p, size_t len)
+{
+	char was[sizeof(char *)];
+	bool took;
+	int fds[2];
+
+	memcpy(was, p, len);
+	if (pipe(fds) != 0)
+		BUG("pathname pool: pipe failed");
+	if (write(fds[1], was, len) != (ssize_t) len)
+		BUG("pathname pool: pipe write failed");
+	took = read(fds[0], p, len) == (ssize_t) len;
+	close(fds[0]);
+	close(fds[1]);
+	return took;
+}
+
 void pathname_pool_self_check(void);
 void pathname_pool_self_check(void)
 {
@@ -77,6 +100,10 @@ void pathname_pool_self_check(void)
 
 	getters_survive_an_unbuilt_index(dirs[0]);
 	generate_filelist();
+	if (fileindex == NULL ||
+	    takes_a_write((void *) &fileindex[0], sizeof(fileindex[0])) ||
+	    takes_a_write((char *) fileindex[0], 1))
+		BUG("pathname pool: the built index or its strings take a write");
 	for (i = 0; i < DRAWS && !reached; i++) {
 		const char *name = get_filename();
 

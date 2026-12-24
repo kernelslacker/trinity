@@ -24,6 +24,7 @@
 #include <linux/sctp.h>
 #endif
 
+#include "arch.h"		/* page_size */
 #include "args-internal.h"
 #include "debug.h"
 #include "deferred-free.h"	/* deferred_alloc_track */
@@ -82,6 +83,26 @@ void *__wrap_alloc_shared(size_t size)
 		abort();
 	}
 	return (char *) p + fake_alloc_shared_offset;
+}
+
+/* The page-aligned allocator likewise: zeroed, rounded up to a page as
+ * the production one is, and tracked nowhere. */
+void *__wrap_alloc_shared_page_aligned(size_t inner_size,
+				       size_t *out_rounded_len);
+void *__wrap_alloc_shared_page_aligned(size_t inner_size,
+				       size_t *out_rounded_len)
+{
+	size_t len = (inner_size + page_size - 1) / page_size * page_size;
+	void *p = mmap(NULL, len, PROT_READ | PROT_WRITE,
+		       MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+
+	if (p == MAP_FAILED) {
+		fprintf(stderr, "fake alloc_shared_page_aligned mmap %zu failed\n",
+			len);
+		abort();
+	}
+	*out_rounded_len = len;
+	return p;
 }
 
 /* The same (file, func, line, msg) payload as the production __BUG, so a
