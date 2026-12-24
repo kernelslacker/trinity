@@ -224,6 +224,8 @@ struct bounded_slot {
 	const unsigned int *values;	/* what a *_ONEOF slot's handler accepts */
 	unsigned int n_values;
 	unsigned int lo;	/* a range's smallest number; 0 for the rest */
+	bool scoped;		/* looked for only in the table cmd draws from */
+	unsigned char cmd;
 };
 
 /*
@@ -341,6 +343,15 @@ static const unsigned int flowtable_hooknums[] = { 0 };
  * NFCT_HELPER_STATUS_DISABLED and ENABLED and pass over any other status. */
 static const unsigned int helper_statuses[] = { 0, 1 };
 
+/*
+ * ip_set_create() and ip_set_type() hand IPSET_ATTR_FAMILY to
+ * find_set_type(), which takes only NFPROTO_IPV4 for bitmap:ip and
+ * bitmap:ip,mac and any family for the other types; the hash types' create()
+ * then takes NFPROTO_IPV4 or NFPROTO_IPV6, and hash:mac's NFPROTO_UNSPEC
+ * alone.
+ */
+static const unsigned int ipset_families[] = { 0, 2, 10 };
+
 /* A helper's tuple takes any L4 number, but the cthelper commands find a
  * helper by its name and tuple together, so the tuple keeps to the ones a
  * userspace helper serves, TCP and UDP, as its L3 number does to IPv4 and
@@ -385,6 +396,17 @@ static const struct bounded_slot oneof_slots[] = {
 	  NLA_KIND_BE16_ONEOF, 0, l3protos, ARRAY_SIZE(l3protos) },
 	{ "NFCTH_TUPLE_L4PROTONUM", NFNL_SUBSYS_CTHELPER, 2,
 	  NLA_KIND_U8_ONEOF, 0, helper_l4protos, ARRAY_SIZE(helper_l4protos) },
+	/* ip_set_create_policy and ip_set_type_policy type FAMILY NLA_U8; the
+	 * flat table, which an unlisted cmd draws from, has it too */
+	{ "IPSET_ATTR_FAMILY create", NFNL_SUBSYS_IPSET, 5, NLA_KIND_U8_ONEOF, 0,
+	  ipset_families, ARRAY_SIZE(ipset_families), .scoped = true,
+	  .cmd = IPSET_CMD_CREATE },
+	{ "IPSET_ATTR_FAMILY type", NFNL_SUBSYS_IPSET, 5, NLA_KIND_U8_ONEOF, 0,
+	  ipset_families, ARRAY_SIZE(ipset_families), .scoped = true,
+	  .cmd = IPSET_CMD_TYPE },
+	{ "IPSET_ATTR_FAMILY flat", NFNL_SUBSYS_IPSET, 5, NLA_KIND_U8_ONEOF, 0,
+	  ipset_families, ARRAY_SIZE(ipset_families), .scoped = true,
+	  .cmd = IPSET_CMD_NONE },
 };
 
 static bool has_value(const struct bounded_slot *slot, unsigned int v)
@@ -433,7 +455,7 @@ static const struct nla_attr_spec *search_slot_spec(const struct nla_attr_spec *
 }
 
 /* The slot's spec in the subsystem's table or in the table of one of its
- * cmds. */
+ * cmds, or for a scoped slot in the table its cmd draws from. */
 static const struct nla_attr_spec *find_slot_spec(const struct bounded_slot *slot)
 {
 	const struct nfnl_subsys_grammar *sub = nfnl_lookup_by_subsys(slot->subsys);
@@ -446,9 +468,17 @@ static const struct nla_attr_spec *find_slot_spec(const struct bounded_slot *slo
 		BUG("nfnl grammar: a bounded scalar's subsystem is missing");
 	}
 
-	found = search_slot_spec(sub->attrs, sub->n_attrs, slot);
-	for (i = 0; found == NULL && i < sub->n_cmds; i++)
-		found = search_slot_spec(sub->cmds[i].attrs, sub->cmds[i].n_attrs, slot);
+	if (slot->scoped) {
+		size_t n = 0;
+		const struct nla_attr_spec *table = nfnl_cmd_attrs(sub, slot->cmd, &n);
+
+		found = search_slot_spec(table, n, slot);
+	} else {
+		found = search_slot_spec(sub->attrs, sub->n_attrs, slot);
+		for (i = 0; found == NULL && i < sub->n_cmds; i++)
+			found = search_slot_spec(sub->cmds[i].attrs,
+						 sub->cmds[i].n_attrs, slot);
+	}
 	if (found != NULL)
 		return found;
 
@@ -1733,6 +1763,8 @@ static struct pslot cthelper_find[] = {
  * a set-name command needs the protocol, and a header or a lookup by
  * name the name as well; a type lookup needs the protocol, the type
  * name and the family; a lookup by index the protocol and the index.
+ * The type name is one a set type registers (ipset_types[]) and the
+ * family one of ipset_families[].
  * The protocol is at least IPSET_PROTOCOL_MIN where a minimum is
  * checked, and exactly IPSET_PROTOCOL where it is compared.  DATA's
  * children are the set types' adt_policy ids, and a CREATE's DATA the
@@ -1796,9 +1828,9 @@ static struct pslot ipset_protocol[] = {
 static struct pslot ipset_create[] = {
 	PSB(IPSET_ATTR_PROTOCOL, true, NLA_KIND_U8_RANGE, 6, 255),
 	PS(IPSET_ATTR_SETNAME, true, NLA_KIND_STRING_WORD),
-	PS(IPSET_ATTR_TYPENAME, true, NLA_KIND_STRING),
+	PS(IPSET_ATTR_TYPENAME, true, NLA_KIND_STRING_ONEOF),
 	PSB(IPSET_ATTR_REVISION, true, NLA_KIND_U8_RANGE, 0, 9),
-	PS(IPSET_ATTR_FAMILY, true, NLA_KIND_U8),
+	PS(IPSET_ATTR_FAMILY, true, NLA_KIND_U8_ONEOF),
 	PSN(IPSET_ATTR_DATA, false, ipset_create_data),
 };
 static struct pslot ipset_setname[] = {
@@ -1833,8 +1865,8 @@ static struct pslot ipset_test[] = {
 };
 static struct pslot ipset_type[] = {
 	PSB(IPSET_ATTR_PROTOCOL, true, NLA_KIND_U8_RANGE, 6, 255),
-	PS(IPSET_ATTR_TYPENAME, true, NLA_KIND_STRING),
-	PS(IPSET_ATTR_FAMILY, true, NLA_KIND_U8),
+	PS(IPSET_ATTR_TYPENAME, true, NLA_KIND_STRING_ONEOF),
+	PS(IPSET_ATTR_FAMILY, true, NLA_KIND_U8_ONEOF),
 };
 static struct pslot ipset_byindex[] = {
 	PSB(IPSET_ATTR_PROTOCOL, true, NLA_KIND_U8_RANGE, 7, 7),
@@ -2229,7 +2261,9 @@ static void check_nftables_tables(void)
 struct word_slot {
 	const char *name;
 	unsigned char subsys;
-	unsigned char cmd;	/* the cmd whose own table holds the spec */
+	unsigned char cmd;	/* the cmd whose table holds the spec: its own,
+				 * or the subsystem's for one the grammar
+				 * does not list */
 	unsigned short id;
 	const char *const *words;
 	unsigned int n_words;
@@ -2252,23 +2286,46 @@ static const char *const xt_names[] = {
 	"MARK", "NFQUEUE", "CT", "NFLOG", "TRACE", "CLASSIFY",
 };
 
+/*
+ * ip_set_create() and ip_set_type() look IPSET_ATTR_TYPENAME up with
+ * find_set_type(), and for a name no type has load_settype() runs
+ * request_module() for "ip_set_<name>" and warns "Can't find ip_set type".
+ * These are the types that the bitmap:, hash: and list: modules register.
+ */
+static const char *const ipset_types[] = {
+	"bitmap:ip", "bitmap:ip,mac", "bitmap:port", "hash:ip", "hash:ip,mac",
+	"hash:ip,mark", "hash:ip,port", "hash:ip,port,ip", "hash:ip,port,net",
+	"hash:mac", "hash:net", "hash:net,iface", "hash:net,net",
+	"hash:net,port", "hash:net,port,net", "list:set",
+};
+
+/* The flat ipset table, which IPSET_CMD_NONE draws from, reuses the type
+ * name's id for IPSET_ATTR_CIDR, so the word list is the spec looked for. */
 static const struct word_slot word_slots[] = {
 	{ "NFTA_CHAIN_TYPE", NFTABLES, 3, 7, chain_types, ARRAY_SIZE(chain_types) },
 	{ "NFTA_COMPAT_NAME", NFT_COMPAT, 0, 1, xt_names, ARRAY_SIZE(xt_names) },
+	{ "IPSET_ATTR_TYPENAME create", IPSET, IPSET_CMD_CREATE,
+	  IPSET_ATTR_TYPENAME, ipset_types, ARRAY_SIZE(ipset_types) },
+	{ "IPSET_ATTR_TYPENAME type", IPSET, IPSET_CMD_TYPE,
+	  IPSET_ATTR_TYPENAME, ipset_types, ARRAY_SIZE(ipset_types) },
+	{ "IPSET_ATTR_TYPENAME flat", IPSET, IPSET_CMD_NONE,
+	  IPSET_ATTR_TYPENAME, ipset_types, ARRAY_SIZE(ipset_types) },
 };
 
 static void check_word_slot(const struct word_slot *slot)
 {
 	const struct nfnl_subsys_grammar *sub = nfnl_lookup_by_subsys(slot->subsys);
-	const struct nfnl_cmd_grammar *cmd = sub ? find_cmd(sub, slot->cmd) : NULL;
-	const struct nla_attr_spec *spec = NULL;
+	const struct nla_attr_spec *table, *spec = NULL;
+	size_t n_table = 0;
 	unsigned int i, j, matched = 0;
 
-	if (cmd == NULL || cmd->attrs == NULL)
-		BUG("nfnl grammar: a word list's command has no table of its own");
-	for (i = 0; i < cmd->n_attrs; i++) {
-		if (cmd->attrs[i].type == slot->id)
-			spec = &cmd->attrs[i];
+	table = nfnl_cmd_attrs(sub, slot->cmd, &n_table);
+	if (table == NULL)
+		BUG("nfnl grammar: a word list's command has no table");
+	for (i = 0; i < n_table; i++) {
+		if (table[i].type == slot->id &&
+		    table[i].kind == NLA_KIND_STRING_ONEOF)
+			spec = &table[i];
 	}
 	if (spec == NULL || spec->kind != NLA_KIND_STRING_ONEOF ||
 	    spec->n_words != slot->n_words) {

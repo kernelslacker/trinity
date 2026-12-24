@@ -9,6 +9,7 @@
  */
 
 #include <linux/if.h>
+#include <linux/netfilter.h>
 #include <linux/netfilter/nfnetlink.h>
 
 #include "netlink-attrs.h"
@@ -21,6 +22,27 @@
  * CREATE made, and the second name a rename takes or a swap looks for. */
 static const char ipset_word[] = "trinity";
 static const char ipset_word2[] = "trinity2";
+
+/*
+ * CREATE and TYPE look the type name up with find_set_type(), and a name no
+ * type has costs load_settype() a request_module("ip_set_%s") and a warning
+ * per request.  These are the types the bitmap:, hash: and list: modules
+ * register.  find_set_type() takes only NFPROTO_IPV4 for bitmap:ip and
+ * bitmap:ip,mac and any family for the rest; the hash types' create() then
+ * takes NFPROTO_IPV4 or NFPROTO_IPV6, and hash:mac's NFPROTO_UNSPEC alone.
+ * Every type's revision_min is 0, so REVISION stays the policy's 0 to
+ * IPSET_REVISION_MAX.
+ */
+static const char *const ipset_types[] = {
+	"bitmap:ip", "bitmap:ip,mac", "bitmap:port", "hash:ip", "hash:ip,mac",
+	"hash:ip,mark", "hash:ip,port", "hash:ip,port,ip", "hash:ip,port,net",
+	"hash:mac", "hash:net", "hash:net,iface", "hash:net,net",
+	"hash:net,port", "hash:net,port,net", "list:set",
+};
+
+static const unsigned int ipset_families[] = {
+	NFPROTO_UNSPEC, NFPROTO_IPV4, NFPROTO_IPV6,
+};
 
 /*
  * The children of IPSET_ATTR_DATA, from the set types' adt_policy ids,
@@ -107,11 +129,14 @@ static const struct nla_attr_spec ipset_create_attrs[] = {
 	  IPSET_PROTOCOL_MIN, .required = true },
 	{ IPSET_ATTR_SETNAME,     NLA_KIND_STRING_WORD, 0, 0,
 	  .word = ipset_word, .required = true },
-	{ IPSET_ATTR_TYPENAME,    NLA_KIND_STRING, IPSET_MAXNAMELEN - 1, 1,
+	{ IPSET_ATTR_TYPENAME,    NLA_KIND_STRING_ONEOF, 0, 0,
+	  .words = ipset_types, .n_words = ARRAY_SIZE(ipset_types),
 	  .required = true },
 	{ IPSET_ATTR_REVISION,    NLA_KIND_U8_RANGE, IPSET_REVISION_MAX, 0,
 	  .required = true },
-	{ IPSET_ATTR_FAMILY,      NLA_KIND_U8,     1, .required = true },
+	{ IPSET_ATTR_FAMILY,      NLA_KIND_U8_ONEOF, 0, 0,
+	  .oneof = ipset_families, .n_oneof = ARRAY_SIZE(ipset_families),
+	  .required = true },
 	{ IPSET_ATTR_DATA,        NLA_KIND_NESTED, 0, 0,
 	  ipset_create_data_attrs, ARRAY_SIZE(ipset_create_data_attrs) },
 };
@@ -171,9 +196,12 @@ static const struct nla_attr_spec ipset_test_attrs[] = {
 static const struct nla_attr_spec ipset_type_attrs[] = {
 	{ IPSET_ATTR_PROTOCOL,    NLA_KIND_U8_RANGE, 255,
 	  IPSET_PROTOCOL_MIN, .required = true },
-	{ IPSET_ATTR_TYPENAME,    NLA_KIND_STRING, IPSET_MAXNAMELEN - 1, 1,
+	{ IPSET_ATTR_TYPENAME,    NLA_KIND_STRING_ONEOF, 0, 0,
+	  .words = ipset_types, .n_words = ARRAY_SIZE(ipset_types),
 	  .required = true },
-	{ IPSET_ATTR_FAMILY,      NLA_KIND_U8,     1, .required = true },
+	{ IPSET_ATTR_FAMILY,      NLA_KIND_U8_ONEOF, 0, 0,
+	  .oneof = ipset_families, .n_oneof = ARRAY_SIZE(ipset_families),
+	  .required = true },
 };
 
 static const struct nla_attr_spec ipset_byindex_attrs[] = {
@@ -229,9 +257,11 @@ static const struct nla_attr_spec ipset_attrs[] = {
 	  IPSET_PROTOCOL_MIN },
 	{ IPSET_ATTR_SETNAME,     NLA_KIND_STRING_WORD, 0, 0,
 	  .word = ipset_word },
-	{ IPSET_ATTR_TYPENAME,    NLA_KIND_STRING, IPSET_MAXNAMELEN - 1, 1 },
+	{ IPSET_ATTR_TYPENAME,    NLA_KIND_STRING_ONEOF, 0, 0,
+	  .words = ipset_types, .n_words = ARRAY_SIZE(ipset_types) },
 	{ IPSET_ATTR_REVISION,    NLA_KIND_U8_RANGE, IPSET_REVISION_MAX, 0 },
-	{ IPSET_ATTR_FAMILY,      NLA_KIND_U8,     1 },
+	{ IPSET_ATTR_FAMILY,      NLA_KIND_U8_ONEOF, 0, 0,
+	  .oneof = ipset_families, .n_oneof = ARRAY_SIZE(ipset_families) },
 	{ IPSET_ATTR_FLAGS,       NLA_KIND_U32,    4 },
 	{ IPSET_ATTR_DATA,        NLA_KIND_NESTED, 0 },
 	{ IPSET_ATTR_LINENO,      NLA_KIND_U32,    4 },
