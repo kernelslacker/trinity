@@ -210,7 +210,10 @@ static bool serial_is_shared_keyring(int32_t id)
  * and RESTRICT_KEYRING act on, and the keyring UNLINK and MOVE take a
  * link from.  Possession grants KEY_POS_ALL on a session keyring and the
  * owner's uid KEY_USR_ALL on the user keyrings, so the call would go
- * through for any child, root run or not.
+ * through for any child, root run or not.  And for the key LINK hangs
+ * into a keyring: a shared keyring linked into one of the child's own
+ * puts its keys in reach of a SEARCH there, which recurses into linked
+ * keyrings, and post_keyctl() would pool what it finds.
  */
 static long random_owned_key_id(void)
 {
@@ -385,8 +388,10 @@ static void sanitise_keyctl_read_like(struct syscallrecord *rec)
 
 static void sanitise_keyctl_link(struct syscallrecord *rec)
 {
-	/* arg2=key, arg3=keyring: UNLINK takes the link out of it */
-	rec->a2 = (unsigned long) random_key_id();
+	/* arg2=key, arg3=keyring: LINK hangs the key in it, UNLINK takes
+	 * the link out of it */
+	rec->a2 = (unsigned long) (rec->a1 == KEYCTL_LINK ?
+				   random_owned_key_id() : random_key_id());
 	rec->a3 = (unsigned long) (rec->a1 == KEYCTL_UNLINK ?
 				   random_owned_key_id() : random_key_id());
 }
@@ -764,11 +769,12 @@ static void post_keyctl(struct syscallrecord *rec)
 
 /*
  * The sanitiser keeps the shared keyrings out of the slot a destructive
- * cmd changes, but a rewrite after it can put one back or turn the cmd
- * into one that changes what a slot already names: chain substitution
- * hands any slot a number, and a RedQueen pin of a REEXEC_OK arm can land
- * any of the KEY_SPEC_* cases lookup_user_key() switches on, which KCOV's
- * switch tracing hands it, or a shared keyring's own serial
+ * cmd changes and out of the key a LINK hangs into a keyring
+ * (random_owned_key_id()), but a rewrite after it can put one back or
+ * turn the cmd into one that acts on what a slot already names: chain
+ * substitution hands any slot a number, and a RedQueen pin of a REEXEC_OK
+ * arm can land any of the KEY_SPEC_* cases lookup_user_key() switches on,
+ * which KCOV's switch tracing hands it, or a shared keyring's own serial
  * (serial_is_shared_keyring()).  The kernel reads the cmd as an int.
  */
 static int vet_final_keyctl(struct syscallrecord *rec,
@@ -783,6 +789,7 @@ static int vet_final_keyctl(struct syscallrecord *rec,
 	case KEYCTL_SET_TIMEOUT:
 	case KEYCTL_SETPERM:
 	case KEYCTL_RESTRICT_KEYRING:
+	case KEYCTL_LINK:
 		id = rec->a2;
 		break;
 	case KEYCTL_UNLINK:
@@ -817,7 +824,7 @@ static int vet_final_keyctl(struct syscallrecord *rec,
 	if (!keyring_is_shared(id) &&
 	    ((int32_t) id <= 0 || !serial_is_shared_keyring((int32_t) id)))
 		return 0;
-	outputerr("arg-coupling: %s rejected: cmd %d would change keyring %d, which processes outside the run hold\n",
+	outputerr("arg-coupling: %s rejected: cmd %d would act on keyring %d, which processes outside the run hold\n",
 		  entry->name, (int) rec->a1, (int32_t) id);
 	return -1;
 }

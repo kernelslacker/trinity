@@ -7,7 +7,8 @@
  * keyring a slot names for every holder of it never names one that
  * processes outside the run hold, the session keyring included until
  * join_own_session_keyring() has given the process one of its own, by
- * id or by serial, nor does a join name a per-uid keyring, nor does a key
+ * id or by serial, nor does a LINK hang one into a keyring, nor does a
+ * join name a per-uid keyring, nor does a key
  * SEARCH finds in such a keyring join the pool.  add_key's
  * post handler arms an expiry on a key it linked into a user keyring,
  * which it reads off the ring id the kernel was handed.
@@ -44,8 +45,9 @@ extern bool stomps_expected;	/* post_oracle_test.c */
 
 /* The slot whose keyring @cmd changes for every holder of it: the key
  * REVOKE, CLEAR, INVALIDATE, SET_TIMEOUT, SETPERM and RESTRICT_KEYRING
- * act on, the keyring UNLINK and MOVE take a link from.  0 for a cmd
- * that changes no keyring it names. */
+ * act on, the keyring UNLINK and MOVE take a link from; and the key LINK
+ * hangs into a keyring, held off the shared keyrings the same way, as a
+ * SEARCH of that keyring would reach their keys.  0 for any other cmd. */
 static unsigned int destructive_slot(unsigned long cmd)
 {
 	switch (cmd) {
@@ -55,6 +57,7 @@ static unsigned int destructive_slot(unsigned long cmd)
 	case KEYCTL_SET_TIMEOUT:
 	case KEYCTL_SETPERM:
 	case KEYCTL_RESTRICT_KEYRING:
+	case KEYCTL_LINK:
 		return 2;
 	case KEYCTL_UNLINK:
 	case KEYCTL_MOVE:
@@ -86,13 +89,12 @@ static void destructive_slots_skip_shared_keyrings(bool lane, bool own_session)
 
 		memset(&rec, 0, sizeof(rec));
 		syscall_keyctl.sanitise(&rec);
+		if (rec.a1 == KEYCTL_LINK &&
+		    (int32_t) rec.a3 == KEY_SPEC_USER_KEYRING)
+			user_elsewhere++;
 		slot = destructive_slot(rec.a1);
-		if (slot == 0) {
-			if (rec.a1 == KEYCTL_LINK &&
-			    (int32_t) rec.a3 == KEY_SPEC_USER_KEYRING)
-				user_elsewhere++;
+		if (slot == 0)
 			continue;
-		}
 		destructive++;
 		id = slot == 2 ? rec.a2 : rec.a3;
 		switch ((int32_t) id) {
@@ -226,6 +228,13 @@ static void rewrites_kept_off_shared_keyrings(void)
 		  USER_RING, false, false },
 		{ "LINK(into user)", KEYCTL_LINK, THREAD_RING, USER_RING, 0,
 		  false, false },
+		{ "LINK(user into thread)", KEYCTL_LINK, USER_RING, THREAD_RING,
+		  0, false, true },
+		{ "LINK(requestor into thread)", KEYCTL_LINK,
+		  (unsigned long) KEY_SPEC_REQUESTOR_KEYRING, THREAD_RING, 0,
+		  false, true },
+		{ "lane LINK(user into thread)", KEYCTL_LINK, USER_RING,
+		  THREAD_RING, 0, true, false },
 		{ "DESCRIBE(user)", KEYCTL_DESCRIBE, USER_RING, 0, 0, false, false },
 		{ "lane REVOKE(user)", KEYCTL_REVOKE, USER_RING, 0, 0, true, false },
 		{ "lane CLEAR(user session)", KEYCTL_CLEAR,
@@ -310,6 +319,8 @@ static void shared_keyring_serials_refused(bool own_session)
 		{ "UNLINK(user from a keyring of trinity's)", KEYCTL_UNLINK,
 		  0x1001, 0x1004, false, false },
 		{ "LINK(into user)", KEYCTL_LINK, 0x1004, 0x1001, false, false },
+		{ "LINK(user into a keyring of trinity's)", KEYCTL_LINK, 0x1001,
+		  0x1004, false, true },
 		{ "DESCRIBE(user)", KEYCTL_DESCRIBE, 0x1001, 0, false, false },
 	};
 	struct syscallrecord rec;
