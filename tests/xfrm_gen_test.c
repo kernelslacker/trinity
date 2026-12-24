@@ -67,6 +67,7 @@ static long xfrm_hdrlen(unsigned short type)
 	case XFRM_MSG_FLUSHPOLICY:	return 0;
 	case XFRM_MSG_NEWAE:
 	case XFRM_MSG_GETAE:		return sizeof(struct xfrm_aevent_id);
+	case XFRM_MSG_MIGRATE:		return sizeof(struct xfrm_userpolicy_id);
 	case XFRM_MSG_GETSADINFO:
 	case XFRM_MSG_NEWSPDINFO:
 	case XFRM_MSG_GETSPDINFO:	return sizeof(uint32_t);
@@ -117,6 +118,7 @@ static bool attrs_follow(const struct nlmsghdr *nlh, size_t hdrlen)
 struct tallies {
 	unsigned int msgs[NR_TYPES];
 	unsigned int whole[NR_TYPES];	/* its header, then whole attributes */
+	unsigned int migrate, migrate_inet;	/* MIGRATE, its selector inet */
 };
 
 static void run_rounds(struct tallies *t)
@@ -149,6 +151,14 @@ static void run_rounds(struct tallies *t)
 		hdrlen = xfrm_hdrlen(nlh->nlmsg_type);
 		if (hdrlen >= 0 && attrs_follow(nlh, hdrlen))
 			t->whole[i]++;
+		if (nlh->nlmsg_type == XFRM_MSG_MIGRATE &&
+		    nlh->nlmsg_len >= NLMSG_LENGTH(sizeof(struct xfrm_userpolicy_id))) {
+			const struct xfrm_userpolicy_id *pi = NLMSG_DATA(nlh);
+
+			t->migrate++;
+			t->migrate_inet += pi->sel.family == AF_INET ||
+					   pi->sel.family == AF_INET6;
+		}
 next:
 		free(buf);
 	}
@@ -174,6 +184,18 @@ static void expect_headers(const struct tallies *t)
 	}
 }
 
+/*
+ * xfrm_do_migrate() looks the policy up by the selector of the
+ * xfrm_userpolicy_id it reads, whose family the builder pins to AF_INET or
+ * AF_INET6 as it does a DELPOLICY's.
+ */
+static void expect_migrate(const struct tallies *t)
+{
+	expect_fraction(t->migrate_inet, t->migrate, 0.99, 1.0,
+			"XFRM_MSG_MIGRATE",
+			"xfrm: a MIGRATE request's selector is not for an inet family");
+}
+
 void xfrm_gen_self_check(void);
 void xfrm_gen_self_check(void)
 {
@@ -181,4 +203,5 @@ void xfrm_gen_self_check(void)
 
 	run_rounds(&t);
 	expect_headers(&t);
+	expect_migrate(&t);
 }

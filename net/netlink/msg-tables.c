@@ -495,6 +495,9 @@ const struct xfrm_family_offset xfrm_family_offsets[] = {
 	{ XFRM_MSG_GETPOLICY,
 	  offsetof(struct xfrm_userpolicy_id, sel) +
 		offsetof(struct xfrm_selector, family), ~0u },
+	{ XFRM_MSG_MIGRATE,
+	  offsetof(struct xfrm_userpolicy_id, sel) +
+		offsetof(struct xfrm_selector, family), ~0u },
 	{ XFRM_MSG_ALLOCSPI,
 	  offsetof(struct xfrm_userspi_info, info) +
 		offsetof(struct xfrm_usersa_info, family),

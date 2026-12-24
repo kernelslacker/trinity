@@ -218,7 +218,9 @@ size_t gen_xfrm_body(unsigned char *body, unsigned short nlmsg_type,
 		body_len = sizeof(struct xfrm_aevent_id);
 		break;
 	case XFRM_MSG_MIGRATE:
-		body_len = sizeof(struct xfrm_user_migrate);
+		/* xfrm_do_migrate() reads the policy it moves; the
+		 * xfrm_user_migrate entries are XFRMA_MIGRATE attributes. */
+		body_len = sizeof(struct xfrm_userpolicy_id);
 		break;
 	case XFRM_MSG_GETSADINFO:
 	case XFRM_MSG_GETSPDINFO:
