@@ -85,6 +85,7 @@ static struct object *no_object(int fd)
 #define NR_SETTIMEOFDAY_TIME32		79
 #define NR_SETITIMER_TIME32		104
 #define NR_FUTIMESAT_TIME32		299
+#define NR_UTIMES_TIME32		271
 #define NR_UTIMENSAT_TIME32		320
 #define NR_TIMERFD_SETTIME_TIME32	325
 #define NR_NEWSELECT_TIME32		142
@@ -380,6 +381,10 @@ void gen_arg_time_self_check(void)
 	if (!sanitised(&syscall_futimesat, NR_FUTIMESAT_TIME32, 3,
 		       compat_usec_past_second))
 		BUG("gen_arg_time: futimesat's invalid tv_usec never reached a time32 call");
+	/* utimes() reads the pair as futimesat() does (do_futimesat()). */
+	if (!sanitised(&syscall_utimes, NR_UTIMES_TIME32, 2,
+		       compat_usec_past_second))
+		BUG("gen_arg_time: utimes's invalid tv_usec never reached a time32 call");
 	/* timerfd_settime's sanitiser looks the timerfd's clock up in
 	 * its pool, which stays empty here too. */
 	fake_get_objhead = fake_no_objhead;

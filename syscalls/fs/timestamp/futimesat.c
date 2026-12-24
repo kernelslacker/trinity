@@ -44,35 +44,17 @@ static void fill_invalid_tv(struct timeval *tv)
 	tv->tv_usec = 1000000L + rnd_modulo_u32(1000000);
 }
 
-static void sanitise_futimesat(struct syscallrecord *rec)
+void fill_utimes_timevals(struct syscallrecord *rec, unsigned long *slot)
 {
 	struct timeval *tv;
 	unsigned int bucket;
 	unsigned int i;
 
-	/*
-	 * ARG_PATHNAME plumbed a random pathname into rec->a2, but it
-	 * is almost never a real file, so futimesat returns ENOENT at
-	 * the path walk before reaching the per-fs timestamp setattr.
-	 * Half the draws pin a2 to an absolute trinity-owned testfile
-	 * so the call penetrates the VFS path; an absolute path
-	 * ignores the dfd in a1, so no valid dirfd is needed.  The
-	 * other half preserves the random pathname so the ENOENT /
-	 * -ENOTDIR reject arms stay exercised.  The a3 timeval logic
-	 * below runs in both branches.
-	 */
-	if (rec->a2 && rnd_modulo_u32(2) == 0) {
-		char *path = get_testfile_path();
-
-		if (path != NULL)
-			rec->a2 = (unsigned long) path;
-	}
-
 	bucket = rnd_modulo_u32(100);
 
 	if (bucket < 20) {
 		/* NULL utimes -- kernel uses current time. */
-		rec->a3 = 0;
+		*slot = 0;
 		return;
 	}
 
@@ -104,26 +86,49 @@ static void sanitise_futimesat(struct syscallrecord *rec)
 			tv[i].tv_usec = rnd_modulo_u32(1000000);
 		}
 	}
-	/* A time32 call is sys_futimesat_time32(), which reads the pair as
-	 * struct old_timeval32. */
+	/* A time32 call is sys_futimesat_time32() or sys_utimes_time32(),
+	 * which read the pair as struct old_timeval32. */
 	time_struct_for_abi(rec, tv, 2);
 
-	rec->a3 = (unsigned long) tv;
+	*slot = (unsigned long) tv;
 
 	/*
-	 * utimes (a3) is the curated [atime, mtime] pair the kernel reads.
+	 * The slot is the curated [atime, mtime] pair the kernel reads.
 	 * ARG_ADDRESS slots are subject to the post-sanitise blanket address
 	 * scrub, which relocates the pointer to a fresh pool page; the plain
 	 * _out variant would publish the new pointer without the curated
 	 * bytes and the kernel would read pool garbage for tv_sec/tv_usec,
 	 * defeating the near-now / far / invalid-usec buckets above.  _inout
-	 * relocates AND memcpys the payload, so the scrub no-ops on a3 and
-	 * the kernel sees the real timeval pair we built.  Only reached on
-	 * the curated branch -- the NULL-utimes early-return and the
-	 * gwa-failure early-return both bail before this point, so a3 == 0
-	 * and a3 == unwritten paths are untouched.
+	 * relocates AND memcpys the payload, so the scrub no-ops on the slot
+	 * and the kernel sees the real timeval pair we built.  Only reached
+	 * on the curated branch -- the NULL-utimes early-return and the
+	 * gwa-failure early-return both bail before this point, so a slot
+	 * left 0 or unwritten is untouched.
 	 */
-	avoid_shared_buffer_inout(&rec->a3, sizeof(struct timeval) * 2);
+	avoid_shared_buffer_inout(slot, sizeof(struct timeval) * 2);
+}
+
+static void sanitise_futimesat(struct syscallrecord *rec)
+{
+	/*
+	 * ARG_PATHNAME plumbed a random pathname into rec->a2, but it
+	 * is almost never a real file, so futimesat returns ENOENT at
+	 * the path walk before reaching the per-fs timestamp setattr.
+	 * Half the draws pin a2 to an absolute trinity-owned testfile
+	 * so the call penetrates the VFS path; an absolute path
+	 * ignores the dfd in a1, so no valid dirfd is needed.  The
+	 * other half preserves the random pathname so the ENOENT /
+	 * -ENOTDIR reject arms stay exercised.  The a3 timeval logic
+	 * runs in both branches.
+	 */
+	if (rec->a2 && rnd_modulo_u32(2) == 0) {
+		char *path = get_testfile_path();
+
+		if (path != NULL)
+			rec->a2 = (unsigned long) path;
+	}
+
+	fill_utimes_timevals(rec, &rec->a3);
 }
 
 struct syscallentry syscall_futimesat = {

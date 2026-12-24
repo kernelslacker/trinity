@@ -33,7 +33,6 @@ syscalls/fs/pipe.c:syscall_pipe2
 syscalls/fs/read.c:syscall_read
 syscalls/fs/stat/cachestat.c:syscall_cachestat
 syscalls/fs/stat/sysfs.c:syscall_sysfs
-syscalls/fs/timestamp/futimesat.c:syscall_futimesat
 syscalls/fs/timestamp/utimensat.c:syscall_utimensat
 syscalls/ioctl.c:syscall_ioctl
 syscalls/ipc/sysv/msgctl.c:syscall_msgctl

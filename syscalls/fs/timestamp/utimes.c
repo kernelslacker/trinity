@@ -16,12 +16,9 @@ static void sanitise_utimes(struct syscallrecord *rec)
 	 * random path is most often not a real file at all -- utimes
 	 * returns ENOENT at the path walk before ever reaching
 	 * notify_change / inode_operations->setattr and the per-fs
-	 * timestamp-update path.  The timeval pair at rec->a2 is auto-
-	 * filled with arbitrary values that the kernel accepts
-	 * unconditionally, so the struct is not the limiter -- the path
-	 * is.  Same "high calls, low edges" cold-syscall shape the xattr,
-	 * utime, utimensat, and chmod/chown families were in before their
-	 * testfile-pin fixes.
+	 * timestamp-update path.  Same "high calls, low edges" cold-syscall
+	 * shape the xattr, utime, utimensat, and chmod/chown families were
+	 * in before their testfile-pin fixes.
 	 *
 	 * Half the draws now repoint at one of the trinity-testfile<N>
 	 * absolute paths so the subsequent utimes lands on a real
@@ -31,14 +28,16 @@ static void sanitise_utimes(struct syscallrecord *rec)
 	 * as the generic draw left it, so the ENOENT reject arm stays
 	 * exercised.
 	 */
-	if (rnd_modulo_u32(2) != 0)
-		return;
+	if (rnd_modulo_u32(2) == 0) {
+		path = get_testfile_path();
+		if (path != NULL)
+			rec->a1 = (unsigned long) path;
+	}
 
-	path = get_testfile_path();
-	if (path == NULL)
-		return;
-
-	rec->a1 = (unsigned long) path;
+	/* do_futimesat() refuses a tv_usec outside 0-999999 before it
+	 * looks the path up, which random bytes at a2 seldom pass, so a2
+	 * gets the pair futimesat's does. */
+	fill_utimes_timevals(rec, &rec->a2);
 }
 
 struct syscallentry syscall_utimes = {
@@ -49,14 +48,12 @@ struct syscallentry syscall_utimes = {
 	.argtype = { [0] = ARG_PATHNAME, [1] = ARG_ADDRESS },
 	.argname = { [0] = "filename", [1] = "utimes" },
 	/*
-	 * REEXEC_SANITISE_OK: utimes had no sanitise before this change so
-	 * it was eligible for the CMP RedQueen re-exec step.  This
-	 * sanitiser only rewrites an input pathname buffer in place --
-	 * no nested pointer chains, no INOUT / output buffers, no
-	 * shared-buffer relocation, no post_state oracle -- so opt back
-	 * in explicitly and preserve the re-exec coverage that the
-	 * blanket sanitise-bearing exclusion in redqueen_reexec_step()
-	 * would otherwise drop.
+	 * REEXEC_SANITISE_OK: the sanitiser picks a pathname and builds
+	 * input in pool memory, as futimesat's does -- no nested pointer
+	 * chains, no output buffers, no post_state oracle, nothing a re-run
+	 * leaks -- so opt back in explicitly and preserve the re-exec
+	 * coverage that the blanket sanitise-bearing exclusion in
+	 * redqueen_reexec_step() would otherwise drop.
 	 */
 	.flags = REEXEC_SANITISE_OK,
 	.sanitise = sanitise_utimes,

@@ -115,6 +115,10 @@ void time_struct_for_abi(const struct syscallrecord *rec, void *buf,
 /* The reverse, widening a snapshot of the struct the kernel wrote. */
 void time_struct_from_abi(const struct syscallrecord *rec, void *buf,
 			  unsigned int pairs);
+/* The [atime, mtime] timeval pair utimes() and futimesat() read, in the
+ * layout of @rec's call, into @slot, or NULL there one time in five
+ * (syscalls/fs/timestamp/futimesat.c). */
+void fill_utimes_timevals(struct syscallrecord *rec, unsigned long *slot);
 /* The same rewrite for struct timex, which such a call reads as struct
  * old_timex32. */
 struct timex;
