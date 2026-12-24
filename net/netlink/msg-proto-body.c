@@ -329,16 +329,19 @@ size_t gen_audit_body(unsigned char *body, unsigned short nlmsg_type,
  * sockets whose state and ports the request matches, so seven in eight ask
  * for every state with both ports 0; the rest of the id stays random for the
  * single-socket lookups.  raw_diag reads the pad byte as the protocol of the
- * raw socket it looks up, which is random; the others leave it 0.  Returns
- * the length written, or 0 when it does not fit.
+ * raw socket it looks up, which is random; the others leave it 0.  Only TCP,
+ * UDP and RAW have a destroy, which inet_diag_cmd_exact() calls for
+ * SOCK_DESTROY and answers -EOPNOTSUPP without, so a destroy names one of
+ * the three.  Returns the length written, or 0 when it does not fit.
  */
-static size_t gen_inet_diag_req(unsigned char *body, size_t buflen)
+static size_t gen_inet_diag_req(unsigned char *body, size_t buflen,
+				bool destroy)
 {
 	static const unsigned char protocols[] = {
 		IPPROTO_TCP, IPPROTO_UDP, IPPROTO_RAW, IPPROTO_SCTP,
 	};
 	struct inet_diag_req_v2 req;
-	bool mptcp = ONE_IN(5);
+	bool mptcp = !destroy && ONE_IN(5);
 	size_t len = sizeof(req);
 
 	if (mptcp)
@@ -348,7 +351,11 @@ static size_t gen_inet_diag_req(unsigned char *body, size_t buflen)
 
 	generate_rand_bytes((unsigned char *) &req, sizeof(req));
 	req.sdiag_family = RAND_BOOL() ? AF_INET : AF_INET6;
-	req.sdiag_protocol = mptcp ? IPPROTO_TCP : RAND_ARRAY(protocols);
+	if (mptcp)
+		req.sdiag_protocol = IPPROTO_TCP;
+	else
+		req.sdiag_protocol = protocols[rnd_modulo_u32(destroy ? 3 :
+						ARRAY_SIZE(protocols))];
 	if (req.sdiag_protocol != IPPROTO_RAW)
 		req.pad = 0;
 	if (!ONE_IN(8)) {
@@ -406,7 +413,7 @@ static size_t gen_sockdiag_by_family(unsigned char *body, size_t buflen,
 		return sizeof(req);
 	}
 	if (RAND_BOOL())
-		return gen_inet_diag_req(body, buflen);
+		return gen_inet_diag_req(body, buflen, false);
 
 	family = RAND_ARRAY(families);
 	switch (family) {
@@ -474,7 +481,7 @@ static size_t gen_sockdiag_by_family(unsigned char *body, size_t buflen,
  * Generate body for NETLINK_SOCK_DIAG messages.
  * - SOCK_DIAG_BY_FAMILY (20): the request of the family's own handler, as
  *   gen_sockdiag_by_family() builds it.
- * - SOCK_DESTROY (21): inet_diag_req_v2 with socket identification.
+ * - SOCK_DESTROY (21): an inet_diag_req_v2 for a protocol with a destroy.
  * - TCPDIAG_GETSOCK (18): the legacy struct inet_diag_req.
  * - The other legacy types, which sock_diag_rcv_msg() answers -EINVAL:
  *   inet_diag_req_v2.
@@ -488,6 +495,8 @@ size_t gen_sockdiag_body(unsigned char *body, unsigned short nlmsg_type,
 	switch (nlmsg_type) {
 	case SOCK_DIAG_BY_FAMILY:
 		return gen_sockdiag_by_family(body, buflen, caps);
+	case SOCK_DESTROY:
+		return gen_inet_diag_req(body, buflen, true);
 	case TCPDIAG_GETSOCK: {
 		/* inet_diag_rcv_msg_compat() wants the 60-byte struct whole
 		 * and serves TCP from it; its single-socket lookup reads the
@@ -508,9 +517,9 @@ size_t gen_sockdiag_body(unsigned char *body, unsigned short nlmsg_type,
 	}
 	default: {
 		/*
-		 * SOCK_DESTROY and legacy inet_diag types use
-		 * inet_diag_req_v2 (56 bytes). Fill with random data
-		 * but set sdiag_family to something useful.
+		 * The other legacy numbers, which sock_diag_rcv_msg()
+		 * answers -EINVAL without reading a byte, and the random
+		 * types: an inet_diag_req_v2 (56 bytes) of random data.
 		 */
 		struct inet_diag_req_v2 req;
 

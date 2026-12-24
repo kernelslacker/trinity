@@ -333,6 +333,51 @@ static void expect_by_family(const struct by_family *t)
 			"sock_diag: a netlink request names a protocol with no table");
 }
 
+struct destroy {
+	unsigned int msgs;
+	unsigned int whole;		/* an inet_diag_req_v2 whole, attributes after */
+	unsigned int inet;		/* ... for AF_INET or AF_INET6 */
+	unsigned int destroyable;	/* ... reaching a handler with a destroy */
+};
+
+static void tally_destroy(struct destroy *t, const struct nlmsghdr *nlh)
+{
+	const struct inet_diag_req_v2 *req = NLMSG_DATA(nlh);
+	long protocol;
+
+	t->msgs++;
+	if (!attrs_follow(nlh, sizeof(*req)))
+		return;
+	t->whole++;
+	if (req->sdiag_family != AF_INET && req->sdiag_family != AF_INET6)
+		return;
+	t->inet++;
+	protocol = inet_protocol(nlh);
+	t->destroyable += protocol == IPPROTO_TCP || protocol == IPPROTO_UDP ||
+			  protocol == IPPROTO_RAW;
+}
+
+/*
+ * __sock_diag_cmd() hands SOCK_DESTROY to the family's destroy, which only
+ * inet has, and inet_diag_cmd_exact() to the protocol handler's, which only
+ * TCP, UDP and RAW have; the rest answer -EOPNOTSUPP.  The builder names one
+ * of those three in an inet_diag_req_v2 for AF_INET or AF_INET6, but the
+ * attribute draws after it put an INET_DIAG_REQ_PROTOCOL in 0.64 of the
+ * requests, and the last of them, the one inet_diag_get_protocol() takes,
+ * names SCTP, MPTCP or nothing 0.475 of the time: so 0.70 reach a destroy.
+ */
+static void expect_destroy(const struct destroy *t)
+{
+	const char *what = "SOCK_DESTROY";
+
+	expect_fraction(t->whole, t->msgs, 0.99, 1.0, what,
+			"sock_diag: a SOCK_DESTROY request does not carry an inet_diag_req_v2 whole");
+	expect_fraction(t->inet, t->whole, 0.99, 1.0, what,
+			"sock_diag: a SOCK_DESTROY request is not for an inet family");
+	expect_fraction(t->destroyable, t->inet, 0.62, 0.80, what,
+			"sock_diag: a SOCK_DESTROY request does not reach a handler with a destroy");
+}
+
 struct legacy {
 	unsigned int msgs;
 	unsigned int whole;	/* an inet_diag_req whole, attributes after */
@@ -369,6 +414,7 @@ static void expect_legacy(const struct legacy *t)
 
 struct tallies {
 	struct req_protocol destroy_protocol;
+	struct destroy destroy;
 	struct by_family by_family;
 	struct legacy legacy;
 };
@@ -393,9 +439,11 @@ static void run_rounds(struct tallies *t)
 		    NLMSG_ALIGN(nlh->nlmsg_len) != len)
 			goto next;
 
-		if (nlh->nlmsg_type == SOCK_DESTROY)
+		if (nlh->nlmsg_type == SOCK_DESTROY) {
 			tally_req_protocol(&t->destroy_protocol, nlh,
 					   sizeof(struct inet_diag_req_v2));
+			tally_destroy(&t->destroy, nlh);
+		}
 		else if (nlh->nlmsg_type == SOCK_DIAG_BY_FAMILY)
 			tally_by_family(&t->by_family, nlh);
 		else if (nlh->nlmsg_type == TCPDIAG_GETSOCK)
@@ -412,6 +460,7 @@ void sock_diag_gen_self_check(void)
 
 	run_rounds(&t);
 	expect_req_protocol(&t.destroy_protocol);
+	expect_destroy(&t.destroy);
 	expect_by_family(&t.by_family);
 	expect_legacy(&t.legacy);
 }
