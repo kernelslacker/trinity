@@ -136,6 +136,24 @@ static void retire_skips_a_stray_global_slot(void)
 	fake_get_objhead = the_anon_pool;
 }
 
+/*
+ * A pointer into a runtime mapping the child made is live, by
+ * addr_in_local_runtime_map(), unless a syscall has taken the mapping, whose
+ * range can hold anything now, or the entry borrows the VMA of a global
+ * source, which is the source's to vouch for.
+ */
+static bool runtime_map_reads_live(bool owns_vma, bool holed)
+{
+	struct map *m;
+
+	fill_anon_pool(LOW_MAP, HIGH_MAP);
+	m = &store.objs[0].map;
+	m->type = CHILD_ANON;
+	m->owns_vma = owns_vma;
+	m->holed = holed;
+	return addr_in_local_runtime_map(LOW_MAP + page_size, page_size);
+}
+
 void maps_pick_self_check(void);
 void maps_pick_self_check(void)
 {
@@ -166,6 +184,13 @@ void maps_pick_self_check(void)
 		BUG("maps pick: a mapping outside the user address range was handed out");
 
 	retire_skips_a_stray_global_slot();
+
+	if (!runtime_map_reads_live(true, false))
+		BUG("maps pick: a pointer into a runtime mapping the child owns was not live");
+	if (runtime_map_reads_live(true, true))
+		BUG("maps pick: a pointer into a holed mapping read live");
+	if (runtime_map_reads_live(false, false))
+		BUG("maps pick: a pointer into a mapping borrowed from a global entry read live");
 
 	fake_this_child = NULL;
 	fake_get_objhead = NULL;

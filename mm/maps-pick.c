@@ -509,15 +509,20 @@ bool get_map_handle(struct map_handle *h)
  * land in the per-child object pool via post_mmap() but are not added
  * to shared_regions[] -- that tracker exists to defend trinity's own
  * bookkeeping from fuzzed kernel writes, not to enumerate every VMA
- * the child legitimately owns.  Without this helper the post-mprotect
- * tracked-shared gate in get_writable_address() drops every runtime
- * mapping as if it were a scribbled slot.
+ * the child legitimately owns.  The arena liveness probe asks this
+ * after the tracker, so a pointer into such a mapping is not called
+ * stale.
  *
  * INITIAL_ANON entries copied in by init_child_mappings() share their
  * ptr with the OBJ_GLOBAL entry seeded by setup_initial_mappings(),
  * which IS registered with track_shared_region().  range_in_tracked_
  * shared() already accepts those, so we deliberately skip them here
  * to keep the two acceptance paths from masking double-tracking bugs.
+ * The same goes for any clone that borrows the VMA of its global source
+ * (owns_vma false: the FILE and TESTFILE seeds and the ANON refills),
+ * which the source's own tracking decides, and for a holed entry, whose
+ * VMA a syscall took and whose range the kernel can have refilled with
+ * anything since.
  *
  * Overflow defense: a wild write into map->size could fabricate a
  * (ptr, size) pair that wraps past ULONG_MAX, which would otherwise
@@ -580,6 +585,8 @@ bool addr_in_local_runtime_map(unsigned long addr, unsigned long len)
 			if (m->type != CHILD_ANON && m->type != MMAPED_FILE)
 				continue;
 			if (m->ptr == NULL || m->size == 0)
+				continue;
+			if (m->holed || !m->owns_vma)
 				continue;
 
 			base = (unsigned long) m->ptr;
