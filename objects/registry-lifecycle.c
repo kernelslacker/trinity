@@ -340,10 +340,9 @@ static bool add_object_publish(struct object *obj, enum obj_scope scope,
  * Files obj in the pool for @scope and @type and returns true, or turns
  * it away -- release_obj() has zeroed it by then -- and returns false:
  * an fd outside [0, FD_NR_MAX), an OBJ_GLOBAL add after fork, no pool
- * for @type, a pool whose array cannot grow, an OBJ_GLOBAL fd the
- * parent's hash has no room for.  What it returns true for is still
- * pooled when it returns: neither prune that follows a publish takes the
- * obj just filed.
+ * for @type, an OBJ_GLOBAL fd the parent's hash has no room for.  What it
+ * returns true for is still pooled when it returns: neither prune that
+ * follows a publish takes the obj just filed.
  *
  * Marked noinline so __builtin_return_address(0) captured at entry
  * -- and threaded into add_object_validate() as caller_pc, where
@@ -379,8 +378,7 @@ bool add_object(struct object *obj, enum obj_scope scope, enum objecttype type)
 		return false;
 	}
 
-	if (add_object_grow_capacity(obj, scope, type, head, is_fd, fd))
-		return false;
+	add_object_grow_capacity(scope, head);
 
 	return add_object_publish(obj, scope, type, head, is_fd, fd);
 }

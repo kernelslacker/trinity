@@ -43,10 +43,7 @@ bool objpool_storage_plausible(const void *p, unsigned long size) __must_check;
  * See the definition site for the full contract on the allocate-copy-
  * defer-free shape and the OBJ_GLOBAL / OBJ_LOCAL rationale.
  *
- * Returns true if the grow failed (release_obj already called --
- * add_object() must return immediately); false if either no grow
- * was needed or the grow succeeded and the publish phase should run.
+ * Nothing here can fail: the pool's ceiling holds the capacity far below
+ * the point where its doubling would wrap.
  */
-bool add_object_grow_capacity(struct object *obj, enum obj_scope scope,
-			      enum objecttype type, struct objhead *head,
-			      bool is_fd, int fd);
+void add_object_grow_capacity(enum obj_scope scope, struct objhead *head);

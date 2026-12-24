@@ -1,4 +1,3 @@
-#include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -22,8 +21,7 @@
 
 /*
  * Grow head->array if the next slot is past current capacity.  head
- * is resolved once in add_object() and threaded through; same for
- * the hoisted is_fd / fd pair used by the leak-close error path.
+ * is resolved once in add_object() and threaded through.
  *
  * Both scopes grow the same way: allocate a fresh container, memcpy
  * the live slots over, publish head->array + array_capacity, then
@@ -42,17 +40,11 @@
  * does not imply single-reader.  This is single-process re-entrancy,
  * not cross-thread.
  *
- * The capacity is guarded at UINT_MAX / 2.  On overflow: close any
- * leaked fd, release_obj() the inbound obj, and tell the caller to
- * bail.
- *
- * Returns true if the grow failed (release_obj already called --
- * add_object() must return immediately); false if either no grow
- * was needed or the grow succeeded and the publish phase should run.
+ * Nothing here can fail: the capacity doubles from 16, and the pool's
+ * ceiling, OBJ_GLOBAL_MAX or the local prune, holds it far below the
+ * point where the doubling would wrap.
  */
-bool add_object_grow_capacity(struct object *obj, enum obj_scope scope,
-			      enum objecttype type, struct objhead *head,
-			      bool is_fd, int fd)
+void add_object_grow_capacity(enum obj_scope scope, struct objhead *head)
 {
 	struct object **newarray, **oldarray;
 	unsigned int n, cap, newcap;
@@ -83,16 +75,7 @@ bool add_object_grow_capacity(struct object *obj, enum obj_scope scope,
 		alloc_track_refresh(oldarray);
 
 	if (n < cap)
-		return false;
-
-	if (cap > UINT_MAX / 2) {
-		outputerr("add_object: cap overflow type=%u num_entries=%u capacity=%u\n",
-			  type, n, cap);
-		if (is_fd && fd >= 0)
-			close(fd);
-		release_obj(obj, scope, type);
-		return true;
-	}
+		return;
 
 	newcap = cap ? cap * 2 : 16;
 	newbytes = (unsigned long)newcap * sizeof(struct object *);
@@ -125,6 +108,4 @@ bool add_object_grow_capacity(struct object *obj, enum obj_scope scope,
 	 */
 	if (oldarray != NULL && !objpool_local_arena_owns(oldarray, oldbytes))
 		deferred_free_enqueue(oldarray);
-
-	return false;
 }
