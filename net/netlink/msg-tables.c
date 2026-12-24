@@ -30,6 +30,7 @@
 #include "kernel/netlink.h"
 #include "kernel/nexthop.h"
 #include "kernel/rtnetlink.h"
+#include "kernel/xfrm.h"
 
 /*
  * The rtnetlink types the kernel registers a handler for.  The ones it only
@@ -78,6 +79,7 @@ const unsigned short xfrm_types[] = {
 	XFRM_MSG_NEWSADINFO, XFRM_MSG_NEWSPDINFO,
 	XFRM_MSG_MAPPING, XFRM_MSG_REPORT,
 	XFRM_MSG_SETDEFAULT, XFRM_MSG_GETDEFAULT,
+	XFRM_MSG_MIGRATE_STATE,
 };
 const size_t xfrm_types_n = ARRAY_SIZE(xfrm_types);
 

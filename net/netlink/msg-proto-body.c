@@ -24,6 +24,7 @@
 #include <linux/xdp_diag.h>
 #include <linux/smc_diag.h>
 #include "kernel/socket.h"
+#include "kernel/xfrm.h"
 #include "msg-internal.h"
 #include "netlink-genl-families.h"
 #include "netlink-nfnl-subsystems.h"
@@ -222,6 +223,9 @@ size_t gen_xfrm_body(unsigned char *body, unsigned short nlmsg_type,
 		 * xfrm_user_migrate entries are XFRMA_MIGRATE attributes. */
 		body_len = sizeof(struct xfrm_userpolicy_id);
 		break;
+	case XFRM_MSG_MIGRATE_STATE:
+		body_len = sizeof(struct trinity_xfrm_user_migrate_state);
+		break;
 	case XFRM_MSG_GETSADINFO:
 	case XFRM_MSG_GETSPDINFO:
 	case XFRM_MSG_NEWSADINFO:
@@ -250,6 +254,23 @@ size_t gen_xfrm_body(unsigned char *body, unsigned short nlmsg_type,
 	if (body_len > 0) {
 		generate_rand_bytes(body, body_len);
 		xfrm_pin_family(body, body_len, nlmsg_type);
+	}
+	/* xfrm_do_migrate_state() refuses an SPI of 0, a nonzero reserved
+	 * word and an unknown flag before it looks the SA up by the id's
+	 * family, so seven headers in eight keep to those, with the new
+	 * family and the new selector's the id's. */
+	if (nlmsg_type == XFRM_MSG_MIGRATE_STATE && !ONE_IN(8)) {
+		struct trinity_xfrm_user_migrate_state um;
+
+		memcpy(&um, body, sizeof(um));
+		if (um.id.spi == 0)
+			um.id.spi = 1;
+		um.reserved = 0;
+		um.flags &= TRINITY_XFRM_MIGRATE_STATE_FLAGS;
+		um.id.family = RAND_BOOL() ? AF_INET : AF_INET6;
+		um.new_family = um.id.family;
+		um.new_sel.family = um.id.family;
+		memcpy(body, &um, sizeof(um));
 	}
 	memset(body + body_len, 0, padded - body_len);
 	return padded;

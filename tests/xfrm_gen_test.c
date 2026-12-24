@@ -69,6 +69,8 @@ static long xfrm_hdrlen(unsigned short type)
 	case XFRM_MSG_NEWAE:
 	case XFRM_MSG_GETAE:		return sizeof(struct xfrm_aevent_id);
 	case XFRM_MSG_MIGRATE:		return sizeof(struct xfrm_userpolicy_id);
+	case XFRM_MSG_MIGRATE_STATE:
+		return sizeof(struct trinity_xfrm_user_migrate_state);
 	case XFRM_MSG_GETSADINFO:
 	case XFRM_MSG_NEWSPDINFO:
 	case XFRM_MSG_GETSPDINFO:	return sizeof(uint32_t);
@@ -85,8 +87,9 @@ static long xfrm_hdrlen(unsigned short type)
  * helpers it calls: verify_newsa_info(), xfrm_state_construct() and
  * xfrm_update_ae_params() for an SA add, xfrm_user_state_lookup() for an SA
  * lookup, xfrm_policy_construct() and copy_from_user_policy_type() for a
- * policy, copy_from_user_migrate() for MIGRATE.  NEWSPDINFO's are in the
- * xfrma_spd_policy namespace.  An attribute outside its type's set is one no
+ * policy, copy_from_user_migrate() for MIGRATE, and for MIGRATE_STATE the
+ * seven attributes xfrm_reject_unused_attr() lets it carry.  NEWSPDINFO's
+ * are in the xfrma_spd_policy namespace.  An attribute outside its type's set is one no
  * handler looks at, or one xfrm_reject_unused_attr() refuses: SA_DIR and
  * SA_PCPU outside the few types that read them.
  */
@@ -141,6 +144,12 @@ static uint64_t xfrm_reads(unsigned short type)
 					       A(XFRMA_OFFLOAD_DEV);
 	case XFRM_MSG_NEWSPDINFO:	return A(XFRMA_SPD_IPV4_HTHRESH) |
 					       A(XFRMA_SPD_IPV6_HTHRESH);
+	case XFRM_MSG_MIGRATE_STATE:	return A(XFRMA_MARK) | A(XFRMA_ENCAP) |
+					       A(XFRMA_OFFLOAD_DEV) |
+					       A(XFRMA_SET_MARK) |
+					       A(XFRMA_SET_MARK_MASK) |
+					       A(XFRMA_MTIMER_THRESH) |
+					       A(XFRMA_NAT_KEEPALIVE_INTERVAL);
 	default:			return 0;
 	}
 }
@@ -417,6 +426,7 @@ struct tallies {
 	unsigned int whole[NR_TYPES];	/* its header, then whole attributes */
 	unsigned int read[NR_TYPES];	/* ... each one its doit reads */
 	unsigned int migrate, migrate_inet;	/* MIGRATE, its selector inet */
+	unsigned int mstate, mstate_taken;	/* MIGRATE_STATE, its header taken */
 	struct attr_lens lens;
 };
 
@@ -453,6 +463,18 @@ static void run_rounds(struct tallies *t)
 			t->read[i] += attrs_read(nlh, hdrlen,
 						 xfrm_reads(nlh->nlmsg_type));
 			tally_attr_lens(&t->lens, nlh, hdrlen);
+		}
+		if (nlh->nlmsg_type == XFRM_MSG_MIGRATE_STATE &&
+		    nlh->nlmsg_len >= NLMSG_LENGTH(sizeof(struct trinity_xfrm_user_migrate_state))) {
+			const struct trinity_xfrm_user_migrate_state *um =
+				NLMSG_DATA(nlh);
+
+			t->mstate++;
+			t->mstate_taken += um->id.spi != 0 && um->reserved == 0 &&
+				!(um->flags & ~TRINITY_XFRM_MIGRATE_STATE_FLAGS) &&
+				(um->id.family == AF_INET ||
+				 um->id.family == AF_INET6) &&
+				um->new_family == um->id.family;
 		}
 		if (nlh->nlmsg_type == XFRM_MSG_MIGRATE &&
 		    nlh->nlmsg_len >= NLMSG_LENGTH(sizeof(struct xfrm_userpolicy_id))) {
@@ -552,6 +574,19 @@ static void expect_migrate(const struct tallies *t)
 			"xfrm: a MIGRATE request's selector is not for an inet family");
 }
 
+/*
+ * xfrm_do_migrate_state() refuses an SPI of 0, a nonzero reserved word and
+ * a flag past CLEAR_OFFLOAD and UPDATE_H2H_SEL, then looks the SA up by the
+ * id's family; the builder keeps all of that, and the new family the id's,
+ * but for the one header in eight it leaves random.
+ */
+static void expect_migrate_state(const struct tallies *t)
+{
+	expect_fraction(t->mstate_taken, t->mstate, 0.84, 0.95,
+			"XFRM_MSG_MIGRATE_STATE",
+			"xfrm: a MIGRATE_STATE header is not one xfrm_do_migrate_state() takes seven times in eight");
+}
+
 void xfrm_gen_self_check(void);
 void xfrm_gen_self_check(void)
 {
@@ -562,4 +597,5 @@ void xfrm_gen_self_check(void)
 	expect_attrs_read(&t);
 	expect_attr_lens(&t.lens);
 	expect_migrate(&t);
+	expect_migrate_state(&t);
 }

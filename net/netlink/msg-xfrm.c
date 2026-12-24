@@ -245,6 +245,13 @@ static const struct nla_attr_spec xfrm_migrate_attrs[] = {
 	MIGRATE(true), KMADDRESS, POLICY_TYPE, ENCAP, IF_ID, OFFLOAD_DEV,
 };
 
+/* MIGRATE_STATE: the seven attributes xfrm_reject_unused_attr() lets it
+ * carry, each of which xfrm_do_migrate_state() reads. */
+static const struct nla_attr_spec xfrm_migrate_state_attrs[] = {
+	MARK, ENCAP, OFFLOAD_DEV, SET_MARK, SET_MARK_MASK, MTIMER_THRESH,
+	NAT_KEEPALIVE,
+};
+
 /* NEWSPDINFO parses against xfrma_spd_policy, whose two request
  * attributes are a struct xfrmu_spdhthresh each. */
 static const struct nla_attr_spec xfrm_spdinfo_attrs[] = {
@@ -283,6 +290,7 @@ static const struct xfrm_op xfrm_ops[] = {
 	OP(XFRM_MSG_NEWAE,		xfrm_newae_attrs),
 	OP(XFRM_MSG_FLUSHPOLICY,	xfrm_flushpolicy_attrs),
 	OP(XFRM_MSG_MIGRATE,		xfrm_migrate_attrs),
+	OP(XFRM_MSG_MIGRATE_STATE,	xfrm_migrate_state_attrs),
 	OP(XFRM_MSG_NEWSPDINFO,		xfrm_spdinfo_attrs),
 	NO_ATTRS(XFRM_MSG_FLUSHSA),
 	NO_ATTRS(XFRM_MSG_GETSADINFO),
