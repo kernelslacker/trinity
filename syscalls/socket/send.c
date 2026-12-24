@@ -185,9 +185,8 @@ struct syscallentry syscall_sendto = {
  * tracking that release_obj / generic_free_arg handle separately
  * from the iov array itself.
  *
- * Sized 32 bytes, landing in the 32-byte glibc malloc chunk bucket,
- * still clear of the 16-byte free-list bucket that holds
- * alloc_iovec(1).
+ * Sized 40 bytes, which glibc malloc serves from a 48-byte chunk,
+ * clear of the 32-byte chunks that hold alloc_iovec(1)'s 16 bytes.
  */
 #define SENDMSG_POST_STATE_MAGIC	0x53454E44505354UL	/* "SENDPST" */
 struct sendmsg_post_state {
