@@ -130,8 +130,8 @@ void run_fd_provider_replenish(unsigned int per_provider_budget)
 	/*
 	 * Coarse rate-limit gate.  run_fd_provider_child_ops() itself is
 	 * only entered every 128 child-loop iterations from periodic_work,
-	 * so this halves the effective replenish cadence again to ~1 tick
-	 * in 512 child ops.  Replenish issues create syscalls (epoll_create1,
+	 * so this quarters the effective replenish cadence again, to ~1
+	 * tick in 512 child ops.  Replenish issues create syscalls (epoll_create1,
 	 * eventfd, fanotify_init, ...) that compete with the fuzz budget --
 	 * without the gate, the child-tick add-rate would dominate small
 	 * -N runs and skew per-syscall coverage share.  Mask 3 fires ~1
