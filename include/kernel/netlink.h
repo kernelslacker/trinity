@@ -33,10 +33,6 @@
 #ifndef NETLINK_SMC
 #define NETLINK_SMC 22
 #endif
-#ifndef NETLINK_RX_RING
-#define NETLINK_RX_RING 6
-#define NETLINK_TX_RING 7
-#endif
 #ifndef NETLINK_LISTEN_ALL_NSID
 #define NETLINK_LISTEN_ALL_NSID 8
 #endif

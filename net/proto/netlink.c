@@ -34,9 +34,12 @@ static void netlink_gen_sockaddr(__unused__ struct socket_triplet *triplet, stru
 	*addrlen = sizeof(struct sockaddr_nl);
 }
 
+/* NETLINK_LIST_MEMBERSHIPS is getsockopt-only, but sanitise_getsockopt() takes
+ * its level and name from this builder, so it stays; NETLINK_GET_STRICT_CHK is
+ * a set option despite its name. */
 static const unsigned int netlink_opts[] = {
 	NETLINK_ADD_MEMBERSHIP, NETLINK_DROP_MEMBERSHIP, NETLINK_PKTINFO, NETLINK_BROADCAST_ERROR,
-	NETLINK_NO_ENOBUFS, NETLINK_RX_RING, NETLINK_TX_RING, NETLINK_LISTEN_ALL_NSID,
+	NETLINK_NO_ENOBUFS, NETLINK_LISTEN_ALL_NSID,
 	NETLINK_LIST_MEMBERSHIPS, NETLINK_CAP_ACK, NETLINK_EXT_ACK, NETLINK_GET_STRICT_CHK,
 };
 
@@ -57,10 +60,6 @@ static void netlink_setsockopt(struct sockopt *so, __unused__ struct socket_trip
 		 * protocol's, which __netlink_kernel_create() makes 32 at
 		 * the least. */
 		*optval32 = ONE_IN(8) ? rnd_u32() : 1 + rnd_modulo_u32(32);
-		break;
-	case NETLINK_RX_RING:
-	case NETLINK_TX_RING:
-		so->optlen = sizeof(struct nl_mmap_req);
 		break;
 	default:
 		/* A flag, on for any value but 0. */
