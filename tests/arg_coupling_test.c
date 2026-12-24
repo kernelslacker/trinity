@@ -2172,6 +2172,40 @@ static void munmap_whole_hugetlb_vma(struct syscallentry *entry)
 	entry->post(mrec);
 }
 
+/* A hugetlb VMA splits only on a huge page boundary (hugetlb_vm_op_split()),
+ * so most of the ranges munmap builds over a hugetlb entry, four huge pages
+ * long, start and end on one, short of the whole mapping, and pass the
+ * final-slot rule; a few stay page-granular, for the refusal. */
+static void munmap_hugetlb_ranges_aligned(struct syscallentry *entry)
+{
+	const unsigned long huge = MB(2), len = 4 * huge;
+	unsigned int i, aligned = 0, granular = 0;
+
+	for (i = 0; i < MM_DRAWS; i++) {
+		struct syscallrecord *mrec = mm_call(entry);
+		unsigned long off;
+
+		pool_obj.map.size = pool_obj.map.tracked_size = len;
+		pool_obj.map.huge_size = huge;
+		entry->sanitise(mrec);
+		off = mrec->a1 - POOL_MAP;
+		if (mrec->a2 < len && off % huge == 0 && mrec->a2 % huge == 0)
+			aligned++;
+		else if (mrec->a2 > page_size && mrec->a2 % huge != 0)
+			granular++;
+		if (validate_arg_coupling(mrec, mrec->entry) != 0)
+			BUG("munmap: a range built over a hugetlb entry was refused");
+		mrec->retval = (unsigned long) -1L;
+		entry->post(mrec);
+	}
+	pool_obj.map.huge_size = 0;
+	if (aligned * 5 < MM_DRAWS || granular == 0) {
+		fprintf(stderr, "munmap: %u huge-aligned ranges, %u page-granular, of %u\n",
+			aligned, granular, MM_DRAWS);
+		BUG("munmap: ranges over a hugetlb entry are not mostly on its huge page boundaries");
+	}
+}
+
 /* munmap's final range stays inside the mapping its sanitiser picked. */
 static void munmap_range_held_to_mapping(void)
 {
@@ -2192,6 +2226,7 @@ static void munmap_range_held_to_mapping(void)
 	munmap_retires_what_it_holed(&munmap_entry);
 	munmap_retires_hugetlb_vma(&munmap_entry);
 	munmap_whole_hugetlb_vma(&munmap_entry);
+	munmap_hugetlb_ranges_aligned(&munmap_entry);
 	retire_tags_what_may_hold_anything();
 	munmap_needs_its_snapshot(&munmap_entry);
 	munmap_compat_slots_truncated(&munmap_entry);

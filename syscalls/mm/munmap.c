@@ -112,20 +112,39 @@ static void sanitise_munmap(struct syscallrecord *rec)
 				      map->huge_size);
 	} else if (RAND_BOOL()) {
 		/* unmap a range of the mapping. */
+		unsigned long huge = map_vma_len(1, map->huge_size);
 		unsigned long nr_pages;
 		unsigned long offset, offsetpagenr;
 		unsigned long len;
 
-		nr_pages = map->size / page_size;
-		if (nr_pages == 0)
-			nr_pages = 1;
-		offsetpagenr = rnd_modulo_u32(nr_pages);
-		offset = offsetpagenr * page_size;
-		rec->a1 = (unsigned long) map->ptr + offset;
+		/*
+		 * A hugetlb VMA splits only on a huge page boundary
+		 * (hugetlb_vm_op_split()), so three ranges in four over a
+		 * hugetlb entry start and end on one; the rest stay
+		 * page-granular, for the refusal.  map_vma_len(1, ...) is the
+		 * huge page size, or a page for an ordinary entry.
+		 */
+		if (huge > page_size && !ONE_IN(4)) {
+			unsigned long nr_huge = map_vma_len(map->size, huge) / huge;
+			unsigned long first;
 
-		len = (rnd_modulo_u32((nr_pages - offsetpagenr))) + 1;
-		len *= page_size;
-		rec->a2 = len;
+			if (nr_huge == 0)
+				nr_huge = 1;
+			first = rnd_modulo_u64(nr_huge);
+			rec->a1 = (unsigned long) map->ptr + first * huge;
+			rec->a2 = (1 + rnd_modulo_u64(nr_huge - first)) * huge;
+		} else {
+			nr_pages = map->size / page_size;
+			if (nr_pages == 0)
+				nr_pages = 1;
+			offsetpagenr = rnd_modulo_u32(nr_pages);
+			offset = offsetpagenr * page_size;
+			rec->a1 = (unsigned long) map->ptr + offset;
+
+			len = (rnd_modulo_u32((nr_pages - offsetpagenr))) + 1;
+			len *= page_size;
+			rec->a2 = len;
+		}
 	} else {
 		/* Unmap one page from the selected mapping. */
 
