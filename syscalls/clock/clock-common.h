@@ -13,7 +13,9 @@
 /*
  * Local copies of the kernel's POSIX CPU clock encoding from
  * include/linux/posix-timers.h.  Not in UAPI but the encoding has been
- * stable since the syscalls landed.
+ * stable since the syscalls landed.  The kernel shifts a negative value,
+ * which its -fwrapv build defines and ours does not, so the shift is done
+ * in unsigned and the same bits are read back as a clockid_t.
  */
 #ifndef CLOCKFD
 #define CLOCKFD				3
@@ -22,11 +24,11 @@
 #define CPUCLOCK_VIRT			1
 #define CPUCLOCK_SCHED			2
 #define MAKE_PROCESS_CPUCLOCK(pid, clk)	\
-	((~(clockid_t)(pid) << 3) | (clockid_t)(clk))
+	((clockid_t)(~(unsigned int)(pid) << 3) | (clockid_t)(clk))
 #define MAKE_THREAD_CPUCLOCK(tid, clk)	\
 	MAKE_PROCESS_CPUCLOCK((tid), (clk) | CPUCLOCK_PERTHREAD_MASK)
 #define FD_TO_CLOCKID(fd)		\
-	((~(clockid_t)(fd) << 3) | CLOCKFD)
+	((clockid_t)(~(unsigned int)(fd) << 3) | CLOCKFD)
 #endif
 
 /*
