@@ -5,7 +5,8 @@
  * sanitiser built, never the address the generator drew, whose bytes the
  * kernel would take as a wait of any length; an op the kernel reads an
  * absolute time for gets that clock's now plus the clamp.  FUTEX_WAIT
- * never carries FUTEX_CLOCK_REALTIME, which do_futex() refuses on it.  A
+ * never carries FUTEX_CLOCK_REALTIME, which do_futex() refuses on it, and
+ * FUTEX_WAIT_BITSET and FUTEX_LOCK_PI2 sometimes do.  A
  * FUTEX_WAKE_OP's op word is laid out as FUTEX_OP() lays it, and a
  * FUTEX_CMP_REQUEUE_PI mostly wakes the one waiter futex_requeue() allows.
  * A compat call reads the
@@ -342,7 +343,7 @@ void futex_self_check(void)
 	};
 	static struct childdata compat;
 	struct syscallrecord rec, *crec = &compat.syscall;
-	unsigned int i, realtime_bitsets = 0;
+	unsigned int i, realtime_bitsets = 0, realtime_pi2[2] = { 0, 0 };
 	bool armed = false;
 
 	/* The lock and mapping pools stay empty, as does the shared word
@@ -373,6 +374,23 @@ void futex_self_check(void)
 	}
 	if (realtime_bitsets == 0)
 		BUG("futex: no FUTEX_WAIT_BITSET took FUTEX_CLOCK_REALTIME");
+	/* LOCK_PI2 takes it too, shared and private alike.  A PI op's
+	 * sanitiser may set a nice value, which goes to the stand-in. */
+	nice_armed = true;
+	for (i = 0; i < RUNS; i++) {
+		bool private;
+
+		memset(&rec, 0, sizeof(rec));
+		rec.a2 = i & 1 ? FUTEX_LOCK_PI2_PRIVATE : FUTEX_LOCK_PI2;
+		syscall_futex.sanitise(&rec);
+		private = (rec.a2 & FUTEX_PRIVATE_FLAG) != 0;
+		realtime_pi2[private] += (rec.a2 & FUTEX_CLOCK_REALTIME) != 0;
+		syscall_futex.cleanup(&rec);
+	}
+	nice_armed = false;
+	nice_sets = nice_resets = 0;
+	if (realtime_pi2[0] == 0 || realtime_pi2[1] == 0)
+		BUG("futex: no FUTEX_LOCK_PI2 took FUTEX_CLOCK_REALTIME");
 
 	/* A WAKE the sanitiser built and a rewrite turned into a timed wait,
 	 * by the command whatever modifiers it carries, is clamped all the
