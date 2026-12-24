@@ -170,9 +170,8 @@ static bool fd_event_payload_valid(const struct fd_event *ev)
 	case FD_EVENT_CLOSE:
 		return ev->fd1 >= 0;
 	case FD_EVENT_CLOSE_RANGE:
-		/* Bounds and ordering.  The drain clamps the upper end of
-		 * the walk separately to bound CPU; this is the structural
-		 * check before any walk happens. */
+		/* Bounds and ordering: a scribbled range is dropped as
+		 * corrupt rather than counted. */
 		return ev->fd1 >= 0 && ev->fd2 >= ev->fd1;
 	default:
 		return false;
@@ -184,13 +183,13 @@ static void apply_slot(const void *p, void *ctx __unused__)
 	/*
 	 * spsc_ring_drain() hands us a pointer INTO the shared ring
 	 * slot.  The producing child has unfettered write access to
-	 * its own ring (see header comment above on the threat model),
-	 * so any second read of a field is a TOCTOU window: the child
-	 * can flip e.g. fd2 between fd_event_payload_valid()'s bound
-	 * check and add_socket()'s use of it as an index into
-	 * net_protocols[].  Snapshot the slot once into a parent-local
-	 * struct here and operate exclusively on the local copy below;
-	 * the shared slot is touched exactly once, on this line.
+	 * its own ring (see header comment above on the threat model)
+	 * and can rewrite the slot at any time, so a second read of a
+	 * field could see a value other than the one that was checked.
+	 * Snapshot the slot once into a parent-local struct here and
+	 * use only the copy below: the validity check, the switch and
+	 * the corrupt-event log line all see one event.  The shared
+	 * slot is touched exactly once, on this line.
 	 */
 	struct fd_event ev = *(const struct fd_event *)p;
 	bool corrupt = false;
