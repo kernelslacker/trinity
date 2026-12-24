@@ -16,6 +16,7 @@
 #include "cmp_hints.h"
 #include "cmp_hints-internal.h"
 #include "debug.h"		/* BUG */
+#include "fake_parent.h"
 #include "kcov.h"
 #include "syscall.h"
 #include "tables.h"		/* syscalls, max_nr_syscalls */
@@ -100,7 +101,7 @@ static void run_collect(bool do32)
 
 	kcov_shm = calloc(1, sizeof(*kcov_shm));
 	cmp_hints_shm = calloc(1, sizeof(*cmp_hints_shm));
-	child = calloc(1, sizeof(*child));
+	child = fake_childdata_calloc();
 	if (kcov_shm == NULL || cmp_hints_shm == NULL || child == NULL)
 		BUG("cmp collect: calloc failed");
 
@@ -196,7 +197,7 @@ static unsigned int field_pins(bool do32bit, unsigned int nr,
 
 	kcov_shm = calloc(1, sizeof(*kcov_shm));
 	cmp_hints_shm = calloc(1, sizeof(*cmp_hints_shm));
-	child = calloc(1, sizeof(*child));
+	child = fake_childdata_calloc();
 	if (kcov_shm == NULL || cmp_hints_shm == NULL || child == NULL)
 		BUG("cmp collect: calloc failed");
 

@@ -15,6 +15,15 @@
 
 #define FAKE_NR_CHILDREN	16
 
+/*
+ * A zeroed struct childdata for a test that makes its own.  The type is
+ * aligned to a cache line, which calloc() does not give, so the compiler
+ * is free to assume what a calloc()ed one breaks; the arena the fuzzer
+ * takes them from is page aligned.  NULL on failure, as calloc() does.
+ */
+struct childdata;
+struct childdata *fake_childdata_calloc(void);
+
 struct fake_slot_log {
 	unsigned int cleaned;		/* clean_childdata() */
 	unsigned int ring_reset;	/* fd_event_ring_init() */

@@ -16,6 +16,7 @@
 #include "arch.h"		/* biarch, ARCH_IS_BIARCH */
 #include "child.h"		/* struct childdata, KCOV_MODE_PC */
 #include "debug.h"		/* BUG */
+#include "fake_parent.h"
 #include "kcov.h"		/* kcov_shm, KCOV_SAT_CAP_CALLS, KCOV_TRACE_SIZE */
 #include "minicorpus.h"
 #include "params.h"		/* kcov_trace_size */
@@ -453,7 +454,7 @@ static void load_zeroes_stale_slots(const char *path)
 static void rq_saves_count_by_abi(void)
 {
 	unsigned long (*rq)[2] = shm->stats.pc_edge_source.rq_saves;
-	struct childdata *child = calloc(1, sizeof(*child));
+	struct childdata *child = fake_childdata_calloc();
 	struct syscallrecord rec;
 
 	if (child == NULL)
@@ -631,7 +632,7 @@ static bool deep_warm(struct childdata *child, int abi, unsigned long pcs)
 static void deep_warm_judges_by_abi(void)
 {
 	struct picker_bandit_stats *pb = &shm->stats.picker_bandit;
-	struct childdata *child = calloc(1, sizeof(*child));
+	struct childdata *child = fake_childdata_calloc();
 	int hyp = __atomic_load_n(&shm->plateau_current_hypothesis,
 				  __ATOMIC_RELAXED);
 
@@ -705,7 +706,7 @@ static bool warm_counted(struct childdata *child, struct syscallentry *entry,
 static void deep_warm_counts_what_replay_could_take(void)
 {
 	struct picker_bandit_stats *pb = &shm->stats.picker_bandit;
-	struct childdata *child = calloc(1, sizeof(*child));
+	struct childdata *child = fake_childdata_calloc();
 	struct kcov_pc_result deep = { .local_distinct_pcs = 50 };
 	struct kcov_pc_result trunc = { .trace_size = kcov_trace_size };
 	struct syscallentry sanitised = range_range;

@@ -12,6 +12,7 @@
 
 #include "child.h"
 #include "debug.h"		/* BUG */
+#include "fake_parent.h"
 #include "minicorpus.h"
 #include "syscall.h"		/* struct arg_param, ARG_RANGE */
 
@@ -97,7 +98,7 @@ void field_mutate_self_check(void)
 {
 	struct minicorpus_shared *saved_shm = minicorpus_shm;
 	struct childdata *saved_child = fake_this_child;
-	struct childdata *child = calloc(1, sizeof(*child));
+	struct childdata *child = fake_childdata_calloc();
 
 	minicorpus_shm = calloc(1, sizeof(*minicorpus_shm));
 	if (minicorpus_shm == NULL || child == NULL)

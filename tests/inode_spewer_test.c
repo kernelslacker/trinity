@@ -21,6 +21,7 @@
 #include "child.h"		/* struct childdata */
 #include "child-api.h"		/* inode_spewer, inode_spewer_reap */
 #include "debug.h"		/* BUG */
+#include "fake_parent.h"
 #include "pids.h"		/* cached_pid */
 #include "tmpdir.h"
 #include "uid.h"		/* orig_uid, nobody_uid */
@@ -72,7 +73,7 @@ static void spewer_leaves_planted(const char *plant_dir, bool link,
 	if (pid < 0)
 		BUG("inode spewer: fork failed");
 	if (pid == 0) {
-		struct childdata *child = calloc(1, sizeof(*child));
+		struct childdata *child = fake_childdata_calloc();
 		char name[32];
 		int dfd, i, kept = 0;
 

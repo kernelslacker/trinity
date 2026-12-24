@@ -83,7 +83,7 @@ static void edge_accounting_takes_compat_row(void)
 	struct frontier_cooldown_stats cool_saved = *cool;
 	unsigned long window = shm->bandit_window_count;
 	static unsigned long trace[1];
-	struct childdata *child = calloc(1, sizeof(*child));
+	struct childdata *child = fake_childdata_calloc();
 	struct syscallrecord *rec;
 
 	if (child == NULL)

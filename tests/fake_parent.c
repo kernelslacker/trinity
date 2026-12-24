@@ -9,10 +9,12 @@
 
 #include <errno.h>
 #include <signal.h>
+#include <stdalign.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -99,6 +101,16 @@ static struct fd_event_ring rings[FAKE_NR_CHILDREN];
 static struct stats_ring stats_rings[FAKE_NR_CHILDREN];
 static struct fd_event_ring *canary_fd_slots[FAKE_NR_CHILDREN];
 static struct stats_ring *canary_stats_slots[FAKE_NR_CHILDREN];
+
+struct childdata *fake_childdata_calloc(void)
+{
+	struct childdata *child = aligned_alloc(alignof(struct childdata),
+						sizeof(*child));
+
+	if (child != NULL)
+		memset(child, 0, sizeof(*child));
+	return child;
+}
 
 void fake_parent_reset(void)
 {

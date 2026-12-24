@@ -24,6 +24,7 @@
 
 #include "child.h"		/* struct childdata */
 #include "debug.h"		/* BUG */
+#include "fake_parent.h"
 #include "shm.h"
 #include "syscall.h"		/* struct syscallrecord */
 
@@ -163,7 +164,7 @@ static void reregistered_pointer_takes_the_new_tag(void)
 void post_state_self_check(void);
 void post_state_self_check(void)
 {
-	child = calloc(1, sizeof(*child));
+	child = fake_childdata_calloc();
 	if (child == NULL)
 		BUG("post_state: no childdata");
 	fake_this_child = child;

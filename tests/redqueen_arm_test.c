@@ -16,6 +16,7 @@
 #include "child.h"
 #include "child-api.h"			/* child_syscall_ring_push */
 #include "debug.h"			/* BUG */
+#include "fake_parent.h"
 #include "kcov.h"
 #include "minicorpus.h"			/* minicorpus_mut_attrib_* */
 #include "random_syscall/strategy-accounting-internal.h"	/* maybe_rotate_strategy */
@@ -186,7 +187,7 @@ void redqueen_arm_self_check(void)
 	struct childdata *child;
 
 	kcov_shm = calloc(1, sizeof(*kcov_shm));
-	child = calloc(1, sizeof(*child));
+	child = fake_childdata_calloc();
 	if (kcov_shm == NULL || child == NULL)
 		BUG("redqueen arm: calloc failed");
 	child->fail_nth_fd = -1;

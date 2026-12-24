@@ -17,6 +17,7 @@
 #include "child.h"
 #include "child-api.h"		/* divergence_sentinel_tick */
 #include "debug.h"		/* BUG */
+#include "fake_parent.h"
 #include "pre_crash_ring.h"
 #include "shm.h"
 #include "syscall.h"		/* struct syscallrecord */
@@ -69,7 +70,7 @@ void sentinel_self_check(void);
 void sentinel_self_check(void)
 {
 	struct divergence_sentinel_stats *stats = &shm->stats.divergence_sentinel;
-	struct childdata *child = calloc(1, sizeof(*child));
+	struct childdata *child = fake_childdata_calloc();
 
 	if (child == NULL)
 		BUG("sentinel: calloc failed");

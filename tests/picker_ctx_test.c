@@ -12,6 +12,7 @@
 
 #include "child.h"
 #include "debug.h"		/* BUG */
+#include "fake_parent.h"
 #include "kcov.h"
 #include "picker-context.h"
 #include "shm.h"
@@ -27,7 +28,7 @@ void picker_ctx_self_check(void)
 	struct childdata *child;
 	unsigned int i;
 
-	child = calloc(1, sizeof(*child));
+	child = fake_childdata_calloc();
 	kcov_shm = calloc(1, sizeof(*kcov_shm));
 	if (child == NULL || kcov_shm == NULL)
 		BUG("picker ctx: calloc failed");

@@ -16,6 +16,7 @@
 #include "child.h"
 #include "cmp_hints.h"
 #include "debug.h"		/* BUG */
+#include "fake_parent.h"
 #include "minicorpus.h"	/* minicorpus_maybe_snapshot */
 #include "random_syscall/strategy-accounting-internal.h"
 #include "shm.h"
@@ -72,7 +73,7 @@ void random_rescue_self_check(void)
 	struct childdata *child;
 
 	cmp_hints_shm = calloc(1, sizeof(*cmp_hints_shm));
-	child = calloc(1, sizeof(*child));
+	child = fake_childdata_calloc();
 	if (cmp_hints_shm == NULL || child == NULL)
 		BUG("random rescue: calloc failed");
 	memset(&rec, 0, sizeof(rec));

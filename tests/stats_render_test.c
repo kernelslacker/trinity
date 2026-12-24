@@ -902,7 +902,7 @@ static void scenario_covjump(void)
 	const unsigned long window = KCOV_COVJUMP_WINDOW_CALLS;
 	const unsigned long jump = KCOV_COVJUMP_DELTA_THRESHOLD;
 	unsigned long *edges, *saves;
-	struct childdata *child = calloc(1, sizeof(*child));
+	struct childdata *child = fake_childdata_calloc();
 	struct chain_corpus_ring *chain = calloc(1, sizeof(*chain));
 	unsigned int i;
 

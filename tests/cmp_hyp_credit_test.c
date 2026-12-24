@@ -17,6 +17,7 @@
 #include "cmp_hints.h"
 #include "cmp_hints-internal.h"
 #include "debug.h"		/* BUG */
+#include "fake_parent.h"
 #include "kcov.h"
 #include "utils-macros.h"	/* ARRAY_SIZE */
 
@@ -343,7 +344,7 @@ void cmp_hyp_credit_self_check(void)
 
 	kcov_shm = calloc(1, sizeof(*kcov_shm));
 	cmp_hints_shm = calloc(1, sizeof(*cmp_hints_shm));
-	child = calloc(1, sizeof(*child));
+	child = fake_childdata_calloc();
 	if (kcov_shm == NULL || cmp_hints_shm == NULL || child == NULL)
 		BUG("cmp hyp credit: calloc failed");
 	fake_this_child = child;

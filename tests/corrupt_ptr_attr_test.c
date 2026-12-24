@@ -255,7 +255,7 @@ static void deferred_free_refusals_sharded(void)
 void corrupt_ptr_attr_self_check(void);
 void corrupt_ptr_attr_self_check(void)
 {
-	child = calloc(1, sizeof(*child));
+	child = fake_childdata_calloc();
 	if (child == NULL)
 		BUG("corrupt-ptr: no childdata to charge");
 	fake_this_child = child;

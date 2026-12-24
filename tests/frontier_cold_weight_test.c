@@ -17,6 +17,7 @@
 #include "child.h"
 #include "cmp-frontier.h"	/* CMP_FRONTIER_SIGNAL_SCALE */
 #include "debug.h"		/* BUG */
+#include "fake_parent.h"
 #include "kcov.h"
 #include "picker-context.h"	/* PICKER_CTX_INIT */
 #include "random-syscall-internal.h"
@@ -72,7 +73,7 @@ void frontier_cold_weight_self_check(void)
 	struct childdata *blend_child;
 
 	kcov_shm = calloc(1, sizeof(*kcov_shm));
-	blend_child = calloc(1, sizeof(*blend_child));
+	blend_child = fake_childdata_calloc();
 	if (kcov_shm == NULL || blend_child == NULL)
 		BUG("frontier cold weight: calloc failed");
 
