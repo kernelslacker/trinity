@@ -2,8 +2,9 @@
  * Self-check for the handlers a child takes fault signals with:
  * child_fault_handler() and writer_trap_handler()
  * (health/signals-fault-handler.c) and the guards around a walk of a
- * mapping in mm/fault-read.c and mm/fault-write.c.  Each case forks a
- * task, delivers one signal to it for real, and reads the verdict off
+ * mapping in mm/fault-read.c and mm/fault-write.c, and for the order in
+ * which the parent's main_fault_handler() writes its log.  Each case forks
+ * a task, delivers one signal to it for real, and reads the verdict off
  * its exit status and stderr.
  */
 
@@ -14,6 +15,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -510,6 +512,75 @@ static void write_walk_leaves_cached_prot(void)
 	munmap(region, len);
 }
 
+void main_fault_handler(int sig, siginfo_t *info, void *ctx);
+
+/* The parent has no beacon and nothing watching it, so an unwinder that
+ * faults again or hangs ends its log there.  Its siginfo line, the cheapest
+ * and most reliable one, goes first, ahead of the backtrace; the case holds
+ * a real fault to that. */
+static void parent_handler_writes_siginfo_first(void)
+{
+	const char *siginfo_line, *backtrace_line;
+	struct sigaction sa;
+	char log[8192];
+	size_t used = 0;
+	int err[2], status;
+	ssize_t n;
+	pid_t pid;
+
+	if (pipe(err) != 0)
+		BUG("main fault: pipe failed");
+	pid = fork();
+	if (pid < 0)
+		BUG("main fault: fork failed");
+	if (pid == 0) {
+		struct rlimit no_core = { 0, 0 };
+
+		setrlimit(RLIMIT_CORE, &no_core);
+		dup2(err[1], STDERR_FILENO);
+		task_init(SIGSEGV);
+		memset(&sa, 0, sizeof(sa));
+		sigemptyset(&sa.sa_mask);
+		sa.sa_flags = SA_SIGINFO;
+		sa.sa_sigaction = main_fault_handler;
+		sigaction(SIGSEGV, &sa, NULL);
+		raise(SIGSEGV);
+		_exit(SURVIVED);
+	}
+	close(err[1]);
+	alarm(10);
+	while (used < sizeof(log) - 1 &&
+	       (n = read(err[0], log + used, sizeof(log) - 1 - used)) != 0) {
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0)
+			break;
+		used += n;
+	}
+	log[used] = '\0';
+	if (waitpid_eintr(pid, &status, 0) != pid)
+		BUG("main fault: waitpid failed");
+	alarm(0);
+	close(err[0]);
+
+	if (!WIFSIGNALED(status) || WTERMSIG(status) != SIGSEGV) {
+		fprintf(stderr, "task status %#x\n", status);
+		BUG("main fault: the task did not die of the signal it took");
+	}
+	siginfo_line = strstr(log, "trinity main: fatal signal: SIGSEGV");
+	if (siginfo_line == NULL) {
+		fprintf(stderr, "log: %s\n", log);
+		BUG("main fault: no siginfo line");
+	}
+	/* Built without USE_BACKTRACE, or under ASAN, there is no backtrace
+	 * to put after it. */
+	backtrace_line = strstr(log, "trinity main backtrace-raw");
+	if (backtrace_line != NULL && backtrace_line < siginfo_line) {
+		fprintf(stderr, "log: %s\n", log);
+		BUG("main fault: the backtrace came before the siginfo line");
+	}
+}
+
 void child_fault_self_check(void);
 void child_fault_self_check(void)
 {
@@ -527,4 +598,5 @@ void child_fault_self_check(void)
 	}
 	walk_check();
 	write_walk_leaves_cached_prot();
+	parent_handler_writes_siginfo_first();
 }

@@ -661,15 +661,20 @@ __attribute__((no_sanitize("address")))
 void main_fault_handler(int sig, siginfo_t *info, __unused__ void *ctx)
 {
 	if (fault_signal_is_real(sig, info, mypid())) {
-		/* Real fault or self-sent (e.g. glibc abort) — dump a
-		 * backtrace and siginfo to stderr first so we have a handle
-		 * on the crash even when no coredump lands (ulimit -c 0 or a
-		 * restrictive core_pattern), then die properly. */
+		/* Real fault or self-sent (e.g. glibc abort) — dump siginfo
+		 * and a backtrace to stderr first so we have a handle on the
+		 * crash even when no coredump lands (ulimit -c 0 or a
+		 * restrictive core_pattern), then die properly.  The siginfo
+		 * line goes first: the child handler stamps a beacon before it
+		 * and brackets the unwinder with phase sentinels, and the
+		 * parent has neither, so an unwinder that faults again or
+		 * hangs must not take the cheapest and most reliable line in
+		 * the log with it. */
+		write_siginfo_safely(sig, info, "trinity main");
 #if defined(USE_BACKTRACE) && !defined(__SANITIZE_ADDRESS__)
 		/* RAW PCs only; see write_backtrace_raw_pcs(). */
 		write_backtrace_raw_pcs("trinity main");
 #endif
-		write_siginfo_safely(sig, info, "trinity main");
 		restore_default_disposition(sig);
 		raise(sig);
 	}

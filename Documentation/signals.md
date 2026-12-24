@@ -490,7 +490,10 @@ SIGBUS, SIGILL, SIGFPE, SIGTRAP and SIGSYS.  It restores the default
 action and re-raises, and the run dies, only when `fault_signal_is_real()`
 (include/signals.h) calls the signal a real fault or a crash of the
 parent's own making.  Everything else is a child's fuzzing and is
-ignored.
+ignored.  A real fault writes its siginfo line to stderr before the
+backtrace: the parent has no fault beacon and no phase sentinels around
+the unwinder, so an unwinder that faults again or hangs must not take
+the siginfo line with it.
 
 - `SI_KERNEL` is real.  It is what a terminal's ctrl-\ sends for SIGQUIT
   (`kill_pgrp(..., 1)` in n_tty) and what `force_sig()` stamps on a
