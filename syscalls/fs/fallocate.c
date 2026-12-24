@@ -4,6 +4,7 @@
  * fallocate() returns zero on success, and -1 on failure.
  */
 #include <stdint.h>
+#include <sys/stat.h>
 #include "deferred-free.h"
 #include "fd.h"
 #include "files.h"
@@ -140,6 +141,26 @@ static unsigned long fallocate_draw(struct syscallrecord *rec,
 		len &= ~(int64_t)(FALLOCATE_BLOCK_ALIGN - 1);
 		if (len == 0)
 			len = FALLOCATE_BLOCK_ALIGN;
+	}
+
+	/*
+	 * COLLAPSE_RANGE also refuses a range that reaches i_size
+	 * (ext4_collapse_range(), xfs_falloc_collapse_range()), which a len
+	 * of up to 64 MiB on a pool file of a few KiB to a few MiB nearly
+	 * always does.  Three draws in four on a regular file take a
+	 * block-aligned len that stops short of the end, when one fits.
+	 */
+	if ((mode & FALLOC_FL_COLLAPSE_RANGE) && !ONE_IN(4)) {
+		struct stat st;
+
+		if (fstat((int) rec->a1, &st) == 0 && S_ISREG(st.st_mode) &&
+		    st.st_size > offset + (int64_t) FALLOCATE_BLOCK_ALIGN) {
+			uint64_t blocks = (uint64_t) (st.st_size - 1 - offset) /
+					  FALLOCATE_BLOCK_ALIGN;
+
+			len = (int64_t) ((1 + rnd_modulo_u64(blocks)) *
+					 FALLOCATE_BLOCK_ALIGN);
+		}
 	}
 
 	/* Prevent offset+len from overflowing loff_t */

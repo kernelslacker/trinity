@@ -4,10 +4,13 @@
  * (fds/files.c): against a regular file most land block-aligned inside
  * it, where the call has bytes to move or extents to shift, and against
  * anything else anywhere in the first GiB; copy_file_range sometimes
- * passes no offset, for the file position to stand in.
+ * passes no offset, for the file position to stand in.  A fallocate
+ * COLLAPSE_RANGE mostly stops short of the file's end, which the kernel
+ * requires of it.
  */
 
 #include <fcntl.h>
+#include <linux/falloc.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -162,6 +165,33 @@ static void offsets_drawn(int empty, int devnull)
 	}
 }
 
+/* COLLAPSE_RANGE refuses a range that reaches i_size (ext4, xfs): most
+ * collapses of the file end, block-aligned, inside it, and none drawn to
+ * fit it, no longer than the file, runs to its end. */
+static void collapses_stop_short(void)
+{
+	unsigned int i, short_of_end = 0, to_end = 0, all = 0;
+
+	fake_pagecache_fd = file_fd;
+
+	for (i = 0; i < DRAWS; i++) {
+		struct syscallrecord *r = drawn(&syscall_fallocate);
+		int64_t off = (int64_t) r->a3, len = (int64_t) r->a4;
+
+		if ((int) r->a1 != file_fd || !(r->a2 & FALLOC_FL_COLLAPSE_RANGE))
+			continue;
+		short_of_end += len > 0 && len % 4096 == 0 && off >= 0 &&
+				off + len < FILE_BYTES;
+		to_end += len <= FILE_BYTES && off + len >= FILE_BYTES;
+		all++;
+	}
+	if (all < 50 || short_of_end * 5 < all * 2 || to_end != 0) {
+		fprintf(stderr, "file offset: %u of %u collapses short of the end, %u to it\n",
+			short_of_end, all, to_end);
+		BUG("file offset: a collapse mostly reached the end of the file");
+	}
+}
+
 void file_offset_self_check(void);
 void file_offset_self_check(void)
 {
@@ -181,6 +211,7 @@ void file_offset_self_check(void)
 
 	offsets_drawn(empty, devnull);
 	offsets_land_in_file();
+	collapses_stop_short();
 	close(devnull);
 	close(empty);
 	close(file_fd);
