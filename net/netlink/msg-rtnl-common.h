@@ -18,6 +18,13 @@
 #include <linux/types.h>
 
 /*
+ * A nexthop's id is 1 to NH_IDS and a group's the next NH_IDS, and a
+ * group's members are nexthops, so a group names what earlier adds made,
+ * as an NDA_NH_ID does.
+ */
+#define NH_IDS		8
+
+/*
  * Generate random IPv4 address, biased toward useful values.
  */
 __u32 rand_ipv4(void);

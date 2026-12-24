@@ -642,11 +642,6 @@ size_t gen_rta_nexthop_payload(unsigned char *p, size_t avail,
 	}
 }
 
-/*
- * A nexthop's id is 1 to NH_IDS and a group's the next NH_IDS, and a
- * group's members are nexthops, so a group names what earlier adds made.
- */
-#define NH_IDS		8
 #define NH_GROUP_MAX	3
 
 /* Append @len bytes of @data as an attribute of @type at buf+*off, in a

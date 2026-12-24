@@ -63,6 +63,7 @@
 #include "kernel/if_addr.h"	/* struct ifaddrmsg, IFA_TARGET_NETNSID */
 #include "kernel/if_link.h"	/* the IFLA_* limits and IFLA_PACING_OFFLOAD */
 #include "kernel/in.h"		/* IPPROTO_L2TP */
+#include "kernel/neighbour.h"	/* NTF_EXT_EXT_VALIDATED */
 #include "kernel/nexthop.h"	/* NHA_DST_PORT */
 #include "kernel/rtnetlink.h"	/* RTA_FLOWLABEL */
 #include "kernel/tc_mirred.h"	/* TCA_MIRRED_BLOCKID */
@@ -646,6 +647,119 @@ static void expect_getneigh_attrs(const struct getneigh_attrs *t)
 	expect_fraction(t->dumps_taken, t->dumps, 0.30, 0.42,
 			"RTM_GETNEIGH dumps",
 			"rtnl: a GETNEIGH dump rarely carries only the NDA_IFINDEX and NDA_MASTER the strict dump takes");
+}
+
+/* ---------- The NDA_* scalars ------------------------------------------ */
+
+struct nda_scalars {
+	unsigned int flags_ext, flags_ext_taken;	/* in NTF_EXT_MASK */
+	unsigned int masks, masks_taken;	/* the bulk masks, u16 and u8 */
+	unsigned int nh_ids, nh_ids_taken;	/* 1 to 16 */
+	unsigned int indexes, indexes_taken;	/* IFINDEX and MASTER, 1 to 63 */
+	unsigned int vnis, vnis_taken;		/* VNI and SRC_VNI, 24 bits */
+	unsigned int vlans, vlans_taken;	/* 1 to 4094 */
+};
+
+/* A scalar's u32, or UINT32_MAX when the attribute is not four bytes. */
+static uint32_t nda_u32(const struct nlattr *nla)
+{
+	uint32_t v;
+
+	if (nla->nla_len != NLA_HDRLEN + sizeof(v))
+		return UINT32_MAX;
+	memcpy(&v, (const unsigned char *) nla + NLA_HDRLEN, sizeof(v));
+	return v;
+}
+
+static void tally_nda_scalars(struct nda_scalars *t, const struct nlmsghdr *nlh)
+{
+	const unsigned char *p = (const unsigned char *) nlh +
+				 NLMSG_SPACE(sizeof(struct ndmsg));
+	size_t len;
+	const struct nlattr *nla;
+	uint16_t vid;
+	uint32_t v;
+
+	if (nlh->nlmsg_len < NLMSG_SPACE(sizeof(struct ndmsg)))
+		return;
+	len = nlh->nlmsg_len - NLMSG_SPACE(sizeof(struct ndmsg));
+	while ((nla = fit_attr(p, len)) != NULL) {
+		size_t total = NLA_ALIGN(nla->nla_len);
+
+		v = nda_u32(nla);
+		switch ((nla->nla_type & NLA_F_NESTED) ? 0 :
+			nla->nla_type & NLA_TYPE_MASK) {
+		case NDA_FLAGS_EXT:
+			t->flags_ext++;
+			t->flags_ext_taken += v != UINT32_MAX &&
+				!(v & ~(NTF_EXT_MANAGED | NTF_EXT_EXT_VALIDATED));
+			break;
+		case NDA_NDM_STATE_MASK:
+			t->masks++;
+			t->masks_taken += nla->nla_len == NLA_HDRLEN + 2;
+			break;
+		case NDA_NDM_FLAGS_MASK:
+			t->masks++;
+			t->masks_taken += nla->nla_len == NLA_HDRLEN + 1;
+			break;
+		case NDA_NH_ID:
+			t->nh_ids++;
+			t->nh_ids_taken += v >= 1 && v <= 16;
+			break;
+		case NDA_IFINDEX:
+		case NDA_MASTER:
+			t->indexes++;
+			t->indexes_taken += v >= 1 && v <= 63;
+			break;
+		case NDA_VNI:
+		case NDA_SRC_VNI:
+			t->vnis++;
+			t->vnis_taken += v < 1U << 24;
+			break;
+		case NDA_VLAN:
+			t->vlans++;
+			if (nla->nla_len != NLA_HDRLEN + sizeof(vid))
+				break;
+			memcpy(&vid, p + NLA_HDRLEN, sizeof(vid));
+			t->vlans_taken += vid >= 1 && vid <= 4094;
+			break;
+		}
+		if (total >= len)
+			break;
+		p += total;
+		len -= total;
+	}
+}
+
+/*
+ * nda_policy (net/core/neighbour.c) holds NDA_FLAGS_EXT to NTF_EXT_MASK,
+ * NTF_EXT_MANAGED and NTF_EXT_EXT_VALIDATED, and refuses neigh_add()'s
+ * message for another bit; the bridge's bulk delete takes
+ * NDA_NDM_STATE_MASK as a u16 and NDA_NDM_FLAGS_MASK as a u8, and
+ * fdb_vid_parse() and the bulk policy a vid of 1 to 4094.  A device is a
+ * small index, a vxlan VNI 24 bits, and a nexthop id one the nexthop shape
+ * makes, 1 to 16.  The builder keeps NDA_FLAGS_EXT inside the mask seven
+ * times in eight and the rest to their ranges always, but where an
+ * attribute is cut short at the end of the buffer.
+ */
+static void expect_nda_scalars(const struct nda_scalars *t)
+{
+	expect_fraction(t->flags_ext_taken, t->flags_ext, 0.84, 0.91,
+			"NDA_FLAGS_EXT",
+			"rtnl: NDA_FLAGS_EXT is not inside NTF_EXT_MASK seven times in eight");
+	expect_fraction(t->masks_taken, t->masks, 0.99, 1.0,
+			"NDA_NDM_STATE_MASK and NDA_NDM_FLAGS_MASK",
+			"rtnl: the fdb flush masks are not a u16 and a u8");
+	expect_fraction(t->nh_ids_taken, t->nh_ids, 0.99, 1.0, "NDA_NH_ID",
+			"rtnl: an NDA_NH_ID is not a nexthop id the nexthop shape makes");
+	expect_fraction(t->indexes_taken, t->indexes, 0.99, 1.0,
+			"NDA_IFINDEX and NDA_MASTER",
+			"rtnl: an NDA_IFINDEX or NDA_MASTER is not a small device index");
+	expect_fraction(t->vnis_taken, t->vnis, 0.99, 1.0,
+			"NDA_VNI and NDA_SRC_VNI",
+			"rtnl: an NDA_VNI or NDA_SRC_VNI does not fit a vxlan VNI's 24 bits");
+	expect_fraction(t->vlans_taken, t->vlans, 0.99, 1.0, "NDA_VLAN",
+			"rtnl: an NDA_VLAN is not a vid of 1 to 4094");
 }
 
 /* ---------- The nhmsg of RTM_*NEXTHOP and RTM_GETNEXTHOPBUCKET ---------- */
@@ -5694,6 +5808,7 @@ struct tallies {
 	struct addr_header getaddr, newdeladdr;
 	struct neigh_header getneigh, newdelneigh;
 	struct getneigh_attrs getneigh_attrs;
+	struct nda_scalars nda_scalars;
 	struct nexthop_header newnexthop, nexthop;
 	struct nexthop_flags nexthop_flags;
 	struct nexthop_attrs nexthop_attrs[NH_OPS];
@@ -5761,10 +5876,12 @@ static void run_rounds(struct tallies *t)
 		case RTM_GETNEIGH:
 			tally_neigh_header(&t->getneigh, nlh);
 			tally_getneigh_attrs(&t->getneigh_attrs, nlh);
+			tally_nda_scalars(&t->nda_scalars, nlh);
 			break;
 		case RTM_NEWNEIGH:
 		case RTM_DELNEIGH:
 			tally_neigh_header(&t->newdelneigh, nlh);
+			tally_nda_scalars(&t->nda_scalars, nlh);
 			break;
 		case RTM_GETRULE:
 			tally_rule_header(&t->getrule, nlh, true);
@@ -5910,6 +6027,7 @@ void rtnl_gen_self_check(void)
 	expect_addr_header(&t.getaddr, &t.newdeladdr);
 	expect_neigh_header(&t.getneigh, &t.newdelneigh);
 	expect_getneigh_attrs(&t.getneigh_attrs);
+	expect_nda_scalars(&t.nda_scalars);
 	expect_nexthop_header(&t.newnexthop, &t.nexthop);
 	expect_nexthop_flags(&t.nexthop_flags);
 	expect_nexthop_attrs(t.nexthop_attrs);

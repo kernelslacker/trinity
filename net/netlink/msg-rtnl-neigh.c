@@ -10,7 +10,7 @@
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
 #include <linux/if_bridge.h>
-#include <linux/neighbour.h>
+#include "kernel/neighbour.h"
 #include "netlink-attrs.h"
 #include "msg-internal.h"
 #include "msg-rtnl-common.h"
@@ -84,10 +84,22 @@ size_t gen_rta_neigh_payload(unsigned char *p, size_t avail,
 	case NDA_VNI:
 	case NDA_NH_ID:
 	case NDA_FLAGS_EXT:
-	case NDA_NDM_STATE_MASK:
-	case NDA_NDM_FLAGS_MASK:
 		if (avail >= 4) {
 			__u32 val = rand32();
+
+			/* Devices are small indexes, as the mdb entry's, a
+			 * vxlan VNI 24 bits, and a nexthop id one the nexthop
+			 * shape gives a nexthop or a group.  nda_policy holds
+			 * NDA_FLAGS_EXT to NTF_EXT_MASK, refusing the message
+			 * for another bit, but one time in eight. */
+			if (nla_type == NDA_IFINDEX || nla_type == NDA_MASTER)
+				val = 1 + rnd_modulo_u32(63);
+			else if (nla_type == NDA_VNI || nla_type == NDA_SRC_VNI)
+				val = rnd_modulo_u32(1U << 24);
+			else if (nla_type == NDA_NH_ID)
+				val = 1 + rnd_modulo_u32(2 * NH_IDS);
+			else if (nla_type == NDA_FLAGS_EXT && !ONE_IN(8))
+				val &= NTF_EXT_MANAGED | NTF_EXT_EXT_VALIDATED;
 			memcpy(p, &val, 4);
 			return 4;
 		}
@@ -95,14 +107,21 @@ size_t gen_rta_neigh_payload(unsigned char *p, size_t avail,
 
 	case NDA_VLAN:
 	case NDA_PORT:
+	case NDA_NDM_STATE_MASK:
 		if (avail >= 2) {
 			unsigned short val = rand16();
+
+			/* fdb_vid_parse() and br_fdb_del_bulk_policy take a
+			 * vid of 1 to 4094. */
+			if (nla_type == NDA_VLAN)
+				val = 1 + rnd_modulo_u32(4094);
 			memcpy(p, &val, 2);
 			return 2;
 		}
 		return 0;
 
 	case NDA_PROTOCOL:
+	case NDA_NDM_FLAGS_MASK:
 		if (avail >= 1) {
 			*p = rnd_modulo_u32(256);
 			return 1;
