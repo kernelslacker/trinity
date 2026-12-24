@@ -228,10 +228,94 @@ static size_t policy_len(unsigned short type, unsigned int attr)
 	}
 }
 
+/*
+ * The algorithms net/xfrm/xfrm_algo.c lists for each ALG attribute, by
+ * the name attach_one_algo() and its kin look up, with the ICV width in
+ * bits each takes: the most attach_auth_trunc() allows an AUTH_TRUNC's
+ * alg_trunc_len, and the lengths xfrm_aead_get_byname() matches an AEAD's
+ * alg_icv_len against.
+ */
+static const struct alg_desc {
+	unsigned int attr;
+	const char *name;
+	unsigned int icv_bits[3];
+} algs[] = {
+	{ XFRMA_ALG_AUTH, "digest_null", { 0 } },
+	{ XFRMA_ALG_AUTH, "hmac(md5)", { 128 } },
+	{ XFRMA_ALG_AUTH, "hmac(sha1)", { 160 } },
+	{ XFRMA_ALG_AUTH, "hmac(sha256)", { 256 } },
+	{ XFRMA_ALG_AUTH, "hmac(sha384)", { 384 } },
+	{ XFRMA_ALG_AUTH, "hmac(sha512)", { 512 } },
+	{ XFRMA_ALG_AUTH, "xcbc(aes)", { 128 } },
+	{ XFRMA_ALG_AUTH, "cmac(aes)", { 128 } },
+	{ XFRMA_ALG_AUTH, "hmac(sm3)", { 256 } },
+	{ XFRMA_ALG_CRYPT, "ecb(cipher_null)", { 0 } },
+	{ XFRMA_ALG_CRYPT, "cbc(des)", { 0 } },
+	{ XFRMA_ALG_CRYPT, "cbc(des3_ede)", { 0 } },
+	{ XFRMA_ALG_CRYPT, "cbc(cast5)", { 0 } },
+	{ XFRMA_ALG_CRYPT, "cbc(blowfish)", { 0 } },
+	{ XFRMA_ALG_CRYPT, "cbc(aes)", { 0 } },
+	{ XFRMA_ALG_CRYPT, "cbc(serpent)", { 0 } },
+	{ XFRMA_ALG_CRYPT, "cbc(camellia)", { 0 } },
+	{ XFRMA_ALG_CRYPT, "cbc(twofish)", { 0 } },
+	{ XFRMA_ALG_CRYPT, "rfc3686(ctr(aes))", { 0 } },
+	{ XFRMA_ALG_CRYPT, "cbc(sm4)", { 0 } },
+	{ XFRMA_ALG_COMP, "deflate", { 0 } },
+	{ XFRMA_ALG_COMP, "lzs", { 0 } },
+	{ XFRMA_ALG_COMP, "lzjh", { 0 } },
+	{ XFRMA_ALG_AEAD, "rfc4106(gcm(aes))", { 64, 96, 128 } },
+	{ XFRMA_ALG_AEAD, "rfc4309(ccm(aes))", { 64, 96, 128 } },
+	{ XFRMA_ALG_AEAD, "rfc4543(gcm(aes))", { 128 } },
+	{ XFRMA_ALG_AEAD, "rfc7539esp(chacha20,poly1305)", { 128 } },
+};
+
+/*
+ * Whether an ALG attribute's payload is one the kernel takes: a name its
+ * list holds, NUL-terminated inside alg_name, a payload as long as the
+ * struct and the alg_key_len bits of key after it (xfrm_alg_len() and its
+ * kin), and for AUTH_TRUNC a truncation within the algorithm's ICV, for
+ * AEAD an ICV length it is listed with.
+ */
+static bool alg_taken(unsigned int attr, const unsigned char *p,
+		      size_t payload)
+{
+	const unsigned int list = attr == XFRMA_ALG_AUTH_TRUNC ?
+				  XFRMA_ALG_AUTH : attr;
+	size_t hdr = attr == XFRMA_ALG_AUTH_TRUNC ? sizeof(struct xfrm_algo_auth) :
+		     attr == XFRMA_ALG_AEAD ? sizeof(struct xfrm_algo_aead) :
+		     sizeof(struct xfrm_algo);
+	struct xfrm_algo_auth alg;
+	unsigned int i, j;
+
+	if (payload < hdr)
+		return false;
+	memset(&alg, 0, sizeof(alg));
+	memcpy(&alg, p, hdr);
+	if (memchr(alg.alg_name, '\0', sizeof(alg.alg_name)) == NULL ||
+	    payload < hdr + (alg.alg_key_len + 7) / 8)
+		return false;
+	for (i = 0; i < sizeof(algs) / sizeof(algs[0]); i++) {
+		if (algs[i].attr != list || strcmp(algs[i].name, alg.alg_name))
+			continue;
+		if (attr == XFRMA_ALG_AUTH_TRUNC)
+			return alg.alg_trunc_len <= algs[i].icv_bits[0] &&
+			       alg.alg_trunc_len / 8 <= 64;
+		if (attr != XFRMA_ALG_AEAD)
+			return true;
+		for (j = 0; j < 3; j++)
+			if (algs[i].icv_bits[j] &&
+			    alg.alg_trunc_len == algs[i].icv_bits[j])
+				return true;
+		return false;
+	}
+	return false;
+}
+
 struct attr_lens {
 	unsigned int attrs[64], taken[64];	/* by id: at the policy's length */
 	unsigned int dirs, dirs_taken;		/* SA_DIR, IN or OUT */
 	unsigned int arrays, arrays_whole;	/* TMPL and MIGRATE, 1-6 whole */
+	unsigned int algs, algs_taken;		/* the ALG structs */
 };
 
 /*
@@ -266,6 +350,14 @@ static void tally_attr_lens(struct attr_lens *t, const struct nlmsghdr *nlh,
 			t->dirs++;
 			t->dirs_taken += p[NLA_HDRLEN] == XFRM_SA_DIR_IN ||
 					 p[NLA_HDRLEN] == XFRM_SA_DIR_OUT;
+		}
+		if (nlh->nlmsg_type != XFRM_MSG_NEWSPDINFO &&
+		    (attr == XFRMA_ALG_AUTH || attr == XFRMA_ALG_CRYPT ||
+		     attr == XFRMA_ALG_COMP || attr == XFRMA_ALG_AUTH_TRUNC ||
+		     attr == XFRMA_ALG_AEAD)) {
+			t->algs++;
+			t->algs_taken += alg_taken(attr, p + NLA_HDRLEN,
+						   payload);
 		}
 		if (nlh->nlmsg_type != XFRM_MSG_NEWSPDINFO &&
 		    (attr == XFRMA_TMPL || attr == XFRMA_MIGRATE)) {
@@ -422,7 +514,9 @@ static void expect_attrs_read(const struct tallies *t)
  * random bytes, which are still as long as one element.  SA_DIR, an
  * NLA_POLICY_RANGE past the policy's strict_start_type, is IN or OUT but
  * the one draw in eight left random.  TMPL and MIGRATE are whole arrays
- * seven times in eight.
+ * seven times in eight, and so is each ALG struct one the kernel takes:
+ * an algorithm its list names, with the key its alg_key_len counts after
+ * it and a truncation or ICV length the algorithm allows.
  */
 static void expect_attr_lens(const struct attr_lens *t)
 {
@@ -442,6 +536,8 @@ static void expect_attr_lens(const struct attr_lens *t)
 	expect_fraction(t->arrays_whole, t->arrays, 0.84, 0.95,
 			"XFRMA_TMPL and XFRMA_MIGRATE",
 			"xfrm: a TMPL or MIGRATE is not a whole array of its structs seven times in eight");
+	expect_fraction(t->algs_taken, t->algs, 0.84, 0.95, "the ALG structs",
+			"xfrm: an ALG struct is not one the kernel takes seven times in eight");
 }
 
 /*

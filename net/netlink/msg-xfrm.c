@@ -13,6 +13,7 @@
 #include <linux/netlink.h>
 #include <linux/xfrm.h>
 #include <stddef.h>
+#include <string.h>
 
 #include "kernel/xfrm.h"	/* the newer XFRMA_* ids, XFRM_MAX_DEPTH */
 #include "msg-internal.h"
@@ -38,6 +39,102 @@ static size_t build_xfrm_array(unsigned char *p, size_t avail,
 	return n * spec->min_len;
 }
 
+/*
+ * The algorithms net/xfrm/xfrm_algo.c lists for each ALG attribute, under
+ * the names attach_one_algo() and its kin look up (an unknown one costs a
+ * crypto probe and -ENOSYS), each with a key size its transform's setkey
+ * takes and, for an AUTH_TRUNC or an AEAD, a truncation or ICV length in
+ * bits: within the hash's ICV for attach_auth_trunc(), one the algorithm
+ * is listed with for xfrm_aead_get_byname().
+ */
+struct xfrm_alg_name {
+	const char *name;
+	unsigned char key_bytes;
+	unsigned short icv_bits;
+};
+
+static const struct xfrm_alg_name xfrm_auth_algs[] = {
+	{ "digest_null", 0, 0 },	{ "hmac(md5)", 16, 96 },
+	{ "hmac(sha1)", 20, 96 },	{ "hmac(sha256)", 32, 128 },
+	{ "hmac(sha384)", 48, 192 },	{ "hmac(sha512)", 64, 256 },
+	{ "xcbc(aes)", 16, 96 },	{ "cmac(aes)", 16, 96 },
+	{ "hmac(sm3)", 32, 256 },
+};
+
+static const struct xfrm_alg_name xfrm_crypt_algs[] = {
+	{ "ecb(cipher_null)", 0, 0 },	{ "cbc(des)", 8, 0 },
+	{ "cbc(des3_ede)", 24, 0 },	{ "cbc(cast5)", 16, 0 },
+	{ "cbc(blowfish)", 16, 0 },	{ "cbc(aes)", 16, 0 },
+	{ "cbc(serpent)", 32, 0 },	{ "cbc(camellia)", 32, 0 },
+	{ "cbc(twofish)", 32, 0 },	{ "rfc3686(ctr(aes))", 20, 0 },
+	{ "cbc(sm4)", 16, 0 },
+};
+
+static const struct xfrm_alg_name xfrm_comp_algs[] = {
+	{ "deflate", 0, 0 },	{ "lzs", 0, 0 },	{ "lzjh", 0, 0 },
+};
+
+/* The key carries the salt or nonce the RFC transform takes after it. */
+static const struct xfrm_alg_name xfrm_aead_algs[] = {
+	{ "rfc4106(gcm(aes))", 20, 128 },
+	{ "rfc4309(ccm(aes))", 19, 128 },
+	{ "rfc4543(gcm(aes))", 20, 128 },
+	{ "rfc7539esp(chacha20,poly1305)", 36, 128 },
+};
+
+_Static_assert(offsetof(struct xfrm_algo_aead, alg_icv_len) ==
+	       offsetof(struct xfrm_algo_auth, alg_trunc_len),
+	       "build_xfrm_alg() writes an AEAD's ICV length as a truncation");
+
+/*
+ * An ALG attribute: struct xfrm_algo, or the xfrm_algo_auth or
+ * xfrm_algo_aead whose size min_len is, naming an algorithm of the
+ * attribute's list, then the key whose length in bits alg_key_len gives,
+ * which verify_one_alg() and its kin hold the attribute's length to.  One
+ * key in eight is any length up to 64 bytes, still counted right, for the
+ * transforms' setkey to refuse.
+ */
+static size_t build_xfrm_alg(unsigned char *p, size_t avail,
+			     const struct nla_attr_spec *spec)
+{
+	const struct xfrm_alg_name *names, *alg;
+	struct xfrm_algo_auth hdr;
+	size_t n, key;
+
+	switch (spec->type) {
+	case XFRMA_ALG_CRYPT:
+		names = xfrm_crypt_algs;
+		n = ARRAY_SIZE(xfrm_crypt_algs);
+		break;
+	case XFRMA_ALG_COMP:
+		names = xfrm_comp_algs;
+		n = ARRAY_SIZE(xfrm_comp_algs);
+		break;
+	case XFRMA_ALG_AEAD:
+		names = xfrm_aead_algs;
+		n = ARRAY_SIZE(xfrm_aead_algs);
+		break;
+	default:
+		names = xfrm_auth_algs;
+		n = ARRAY_SIZE(xfrm_auth_algs);
+		break;
+	}
+	alg = &names[rnd_modulo_u32(n)];
+	key = ONE_IN(8) ? rnd_modulo_u32(65) : alg->key_bytes;
+	if (spec->min_len + key > avail)
+		return 0;
+
+	/* xfrm_algo_aead's alg_icv_len sits where xfrm_algo_auth's
+	 * alg_trunc_len does, and xfrm_algo stops short of both. */
+	memset(&hdr, 0, sizeof(hdr));
+	strncpy(hdr.alg_name, alg->name, sizeof(hdr.alg_name) - 1);
+	hdr.alg_key_len = key * 8;
+	hdr.alg_trunc_len = alg->icv_bits;
+	memcpy(p, &hdr, spec->min_len);
+	generate_rand_bytes(p + spec->min_len, key);
+	return spec->min_len + key;
+}
+
 /* A struct the policy holds to its size, which is all a doit reads. */
 #define STRUCT(attr, type) \
 	{ attr, NLA_KIND_BINARY, sizeof(type), sizeof(type) }
@@ -47,7 +144,8 @@ static size_t build_xfrm_array(unsigned char *p, size_t avail,
 
 /* An algorithm struct and a key of up to 64 bytes after it. */
 #define ALG(attr, type) \
-	{ attr, NLA_KIND_BINARY, sizeof(type) + 64, sizeof(type) }
+	{ attr, NLA_KIND_BUILT, sizeof(type) + 64, sizeof(type), \
+	  .build = build_xfrm_alg }
 
 #define ALG_AUTH	ALG(XFRMA_ALG_AUTH, struct xfrm_algo)
 #define ALG_AUTH_TRUNC	ALG(XFRMA_ALG_AUTH_TRUNC, struct xfrm_algo_auth)
