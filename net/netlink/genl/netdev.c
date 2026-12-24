@@ -21,10 +21,11 @@
  * bytes, in the range 1 to U32_MAX.  The handlers answer -EINVAL to a queue
  * nest without its id and type, a lease without its ifindex and queue, and
  * a page pool stats request without the pool's id, so those are marked
- * required.
+ * required.  A queue id has to name one of the device's queues, and the
+ * devices a lane child sees have a few, so it is below 8.
  */
 static const struct nla_attr_spec netdev_queue_id_attrs[] = {
-	{ NETDEV_A_QUEUE_ID,		NLA_KIND_U32,    4, .required = true },
+	{ NETDEV_A_QUEUE_ID,		NLA_KIND_U32_RANGE, 7, 0, .required = true },
 	{ NETDEV_A_QUEUE_TYPE,		NLA_KIND_U32_RANGE, 1, 0,
 	  .required = true },
 };
@@ -32,11 +33,11 @@ static const struct nla_attr_spec netdev_queue_id_attrs[] = {
 static const struct nla_attr_spec netdev_page_pool_info_attrs[] = {
 	{ NETDEV_A_PAGE_POOL_ID,	NLA_KIND_UINT_RANGE, UINT32_MAX, 1,
 	  .required = true },
-	{ NETDEV_A_PAGE_POOL_IFINDEX,	NLA_KIND_U32_RANGE, INT32_MAX, 1 },
+	{ NETDEV_A_PAGE_POOL_IFINDEX,	NLA_KIND_U32_RANGE, 16, 1 },
 };
 
 static const struct nla_attr_spec netdev_lease_attrs[] = {
-	{ NETDEV_A_LEASE_IFINDEX,	NLA_KIND_U32_RANGE, UINT32_MAX, 1,
+	{ NETDEV_A_LEASE_IFINDEX,	NLA_KIND_U32_RANGE, 16, 1,
 	  .required = true },
 	{ NETDEV_A_LEASE_QUEUE,		NLA_KIND_NESTED, 0, 0,
 	  netdev_queue_id_attrs, ARRAY_SIZE(netdev_queue_id_attrs),
@@ -50,18 +51,22 @@ static const struct nla_attr_spec netdev_lease_attrs[] = {
  * meets only the ids of its cmd's: a dump of QUEUE_GET has no QUEUE_ID and
  * a NAPI_GET doit no IFINDEX.  What the replies carry, the counters, the
  * XDP features and the ids of a queue's NAPI, is not in a request policy.
- * The bounded u32s draw inside their bounds, an ifindex from 1 and a queue
- * type of 0 or 1 among them, and the NETNS_ID s32 from 0.  QSTATS_SCOPE,
- * an NLA_UINT mask of the queue scope bit, and RX_PAGE_SIZE, whose floor
- * is the kernel's PAGE_SIZE, 4096 on the 4 KiB-page kernels this table
- * targets, draw inside theirs; RX_PAGE_SIZE's handler check, that the
- * size is a power of two, is not modelled.  QUEUE_GET's doit,
- * QUEUE_CREATE, NAPI_SET and the two binds answer -EINVAL without the
- * attributes they look up, which are marked required; the single-attribute
- * tables need no mark.
+ * The bounded u32s draw inside their bounds, a queue type of 0 or 1 among
+ * them, and the NETNS_ID s32 from 0.  The policies take any ifindex from 1,
+ * but the lookups answer one that names no device -ENODEV, and a lane
+ * child's netns numbers its devices from lo's 1, so an ifindex is drawn
+ * from 1 to 16; a dmabuf's fd is a pooled dmabuf, which dma_buf_get()
+ * takes.  QSTATS_SCOPE, an NLA_UINT mask of the queue scope bit, and
+ * RX_PAGE_SIZE, whose floor is the kernel's PAGE_SIZE, 4096 on the 4
+ * KiB-page kernels this table targets, draw inside theirs; RX_PAGE_SIZE's
+ * handler check, that the size is a power of two, is not modelled.
+ * QUEUE_GET's doit, QUEUE_CREATE, NAPI_SET and the two binds answer -EINVAL
+ * without the attributes they look up, which are marked required; the
+ * single-attribute tables need no mark.  NAPI_ID stays a plain u32: NAPI
+ * ids start past NR_CPUS, which the kernel's config sets.
  */
 static const struct nla_attr_spec netdev_dev_get_attrs[] = {
-	{ NETDEV_A_DEV_IFINDEX,		NLA_KIND_U32_RANGE, UINT32_MAX, 1 },
+	{ NETDEV_A_DEV_IFINDEX,		NLA_KIND_U32_RANGE, 16, 1 },
 };
 
 static const struct nla_attr_spec netdev_page_pool_get_attrs[] = {
@@ -69,7 +74,7 @@ static const struct nla_attr_spec netdev_page_pool_get_attrs[] = {
 };
 
 static const struct nla_attr_spec netdev_page_pool_get_dump_attrs[] = {
-	{ NETDEV_A_PAGE_POOL_IFINDEX,	NLA_KIND_U32_RANGE, INT32_MAX, 1 },
+	{ NETDEV_A_PAGE_POOL_IFINDEX,	NLA_KIND_U32_RANGE, 16, 1 },
 };
 
 static const struct nla_attr_spec netdev_page_pool_stats_get_attrs[] = {
@@ -78,19 +83,19 @@ static const struct nla_attr_spec netdev_page_pool_stats_get_attrs[] = {
 };
 
 static const struct nla_attr_spec netdev_queue_get_attrs[] = {
-	{ NETDEV_A_QUEUE_ID,		NLA_KIND_U32,    4, .required = true },
-	{ NETDEV_A_QUEUE_IFINDEX,	NLA_KIND_U32_RANGE, UINT32_MAX, 1,
+	{ NETDEV_A_QUEUE_ID,		NLA_KIND_U32_RANGE, 7, 0, .required = true },
+	{ NETDEV_A_QUEUE_IFINDEX,	NLA_KIND_U32_RANGE, 16, 1,
 	  .required = true },
 	{ NETDEV_A_QUEUE_TYPE,		NLA_KIND_U32_RANGE, 1, 0,
 	  .required = true },
 };
 
 static const struct nla_attr_spec netdev_queue_get_dump_attrs[] = {
-	{ NETDEV_A_QUEUE_IFINDEX,	NLA_KIND_U32_RANGE, UINT32_MAX, 1 },
+	{ NETDEV_A_QUEUE_IFINDEX,	NLA_KIND_U32_RANGE, 16, 1 },
 };
 
 static const struct nla_attr_spec netdev_queue_create_attrs[] = {
-	{ NETDEV_A_QUEUE_IFINDEX,	NLA_KIND_U32_RANGE, UINT32_MAX, 1,
+	{ NETDEV_A_QUEUE_IFINDEX,	NLA_KIND_U32_RANGE, 16, 1,
 	  .required = true },
 	{ NETDEV_A_QUEUE_TYPE,		NLA_KIND_U32_RANGE, 1, 0,
 	  .required = true },
@@ -104,7 +109,7 @@ static const struct nla_attr_spec netdev_napi_get_attrs[] = {
 };
 
 static const struct nla_attr_spec netdev_napi_get_dump_attrs[] = {
-	{ NETDEV_A_NAPI_IFINDEX,	NLA_KIND_U32_RANGE, UINT32_MAX, 1 },
+	{ NETDEV_A_NAPI_IFINDEX,	NLA_KIND_U32_RANGE, 16, 1 },
 };
 
 /* The two timeouts are NLA_UINT, 4 or 8 bytes. */
@@ -119,24 +124,24 @@ static const struct nla_attr_spec netdev_napi_set_attrs[] = {
 /* QSTATS_GET is a dumpit alone.  SCOPE is an NLA_UINT mask of the one
  * scope bit, queue scope. */
 static const struct nla_attr_spec netdev_qstats_get_attrs[] = {
-	{ NETDEV_A_QSTATS_IFINDEX,	NLA_KIND_U32_RANGE, UINT32_MAX, 1 },
+	{ NETDEV_A_QSTATS_IFINDEX,	NLA_KIND_U32_RANGE, 16, 1 },
 	{ NETDEV_A_QSTATS_SCOPE,	NLA_KIND_UINT_MASK, 0x1 },
 };
 
 static const struct nla_attr_spec netdev_bind_rx_attrs[] = {
-	{ NETDEV_A_DMABUF_IFINDEX,	NLA_KIND_U32_RANGE, UINT32_MAX, 1,
+	{ NETDEV_A_DMABUF_IFINDEX,	NLA_KIND_U32_RANGE, 16, 1,
 	  .required = true },
 	{ NETDEV_A_DMABUF_QUEUES,	NLA_KIND_NESTED, 0, 0,
 	  netdev_queue_id_attrs, ARRAY_SIZE(netdev_queue_id_attrs),
 	  .required = true },
-	{ NETDEV_A_DMABUF_FD,		NLA_KIND_U32,    4, .required = true },
+	{ NETDEV_A_DMABUF_FD,		NLA_KIND_DMABUF_FD, 0, 0, .required = true },
 	{ NETDEV_A_DMABUF_RX_PAGE_SIZE,	NLA_KIND_U32_RANGE, UINT32_MAX, 4096 },
 };
 
 static const struct nla_attr_spec netdev_bind_tx_attrs[] = {
-	{ NETDEV_A_DMABUF_IFINDEX,	NLA_KIND_U32_RANGE, UINT32_MAX, 1,
+	{ NETDEV_A_DMABUF_IFINDEX,	NLA_KIND_U32_RANGE, 16, 1,
 	  .required = true },
-	{ NETDEV_A_DMABUF_FD,		NLA_KIND_U32,    4, .required = true },
+	{ NETDEV_A_DMABUF_FD,		NLA_KIND_DMABUF_FD, 0, 0, .required = true },
 };
 
 /* The dumpit of DEV_GET has no policy, which the genl core gives a

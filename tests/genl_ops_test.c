@@ -40,10 +40,12 @@
 #include "utils.h"		/* ARRAY_SIZE */
 
 extern int fake_socket_fd;	/* fake_fds.c: the socket picker's answer */
+extern int fake_dmabuf_fd;	/* fake_fds.c: the dmabuf picker's answer */
 
-/* The socket the picker hands an NLA_KIND_SOCKET_FD draw while the checks
- * run. */
+/* The socket the picker hands an NLA_KIND_SOCKET_FD draw, and the dmabuf
+ * an NLA_KIND_DMABUF_FD draw, while the checks run. */
 #define FAKE_SOCKET_FD	77
+#define FAKE_DMABUF_FD	78
 
 extern struct genl_family_grammar fam_taskstats;
 extern struct genl_family_grammar fam_nlbl_calipso;
@@ -424,9 +426,11 @@ enum slot_kind { SK_BYTES, SK_SINT, SK_STRING, SK_NEST, SK_ARRAY };
  * socket to, :: or ::1, and SB_SOCK the fd of a socket of one of the
  * shapes in socks, which fake_fds.c's picker hands out as FAKE_SOCKET_FD,
  * so it is otherwise a range of that one number.  SB_WORDS is a string a
- * handler looks up among the names in words. */
+ * handler looks up among the names in words, and SB_DMABUF the fd of a
+ * dmabuf, which the picker hands out as FAKE_DMABUF_FD, a range of that
+ * one number too. */
 enum slot_bound { SB_NONE, SB_MASK, SB_RANGE, SB_ONEOF, SB_IN6, SB_SOCK,
-		  SB_WORDS };
+		  SB_WORDS, SB_DMABUF };
 
 struct slot {
 	unsigned short id;
@@ -514,6 +518,11 @@ struct slot {
 	{ id, SK_BYTES, 4, 8, .bound = SB_RANGE, .lo = from, .hi = to, ##__VA_ARGS__ }
 #define S_UINT_MASK(id, bits, ...) \
 	{ id, SK_BYTES, 4, 8, .bound = SB_MASK, .hi = bits, ##__VA_ARGS__ }
+/* A dmabuf fd a handler hands to dma_buf_get(), whose policy types it a
+ * plain NLA_U32. */
+#define S_DMABUF_FD(id, ...) \
+	{ id, SK_BYTES, 4, 4, .bound = SB_DMABUF, .lo = FAKE_DMABUF_FD, \
+	  .hi = FAKE_DMABUF_FD, ##__VA_ARGS__ }
 /* A name a handler looks up among a few, whose policy types it a string
  * of up to hi bytes. */
 #define S_STR_ONEOF(id, hi, list, ...) \
@@ -1049,53 +1058,57 @@ extern struct genl_family_grammar fam_netdev;
  * net/core/netdev-genl.c and page_pool_user.c answer -EINVAL without
  * what they look up: a queue's id, type and ifindex, a lease's ifindex and
  * queue, a dmabuf's ifindex, fd and queues, a NAPI id, a page pool id.
+ * The policies take any ifindex from 1, but one has to name a device, and
+ * a lane child's netns numbers them from lo's 1, so the handler's bound
+ * is 1 to 16; a queue id has to name one of the device's few queues, below
+ * 8, and the fd a dmabuf.
  */
 static struct slot netdev_queue_id[] = {
-	S_U32(NETDEV_A_QUEUE_ID, .required = true),
+	S_U32_RANGE(NETDEV_A_QUEUE_ID, 0, 7, .required = true),
 	S_U32_RANGE(NETDEV_A_QUEUE_TYPE, 0, 1, .required = true),
 };
 static struct slot netdev_page_pool_info[] = {
 	S_UINT_RANGE(NETDEV_A_PAGE_POOL_ID, 1, UINT32_MAX, .required = true),
-	S_U32_RANGE(NETDEV_A_PAGE_POOL_IFINDEX, 1, INT32_MAX),
+	S_U32_RANGE(NETDEV_A_PAGE_POOL_IFINDEX, 1, 16),
 };
 static struct slot netdev_lease[] = {
-	S_U32_RANGE(NETDEV_A_LEASE_IFINDEX, 1, UINT32_MAX, .required = true),
+	S_U32_RANGE(NETDEV_A_LEASE_IFINDEX, 1, 16, .required = true),
 	S_NEST(NETDEV_A_LEASE_QUEUE, netdev_queue_id, .required = true),
 	S_U32_RANGE(NETDEV_A_LEASE_NETNS_ID, 0, INT32_MAX),
 };
 static struct slot netdev_dev_get[] = {
-	S_U32_RANGE(NETDEV_A_DEV_IFINDEX, 1, UINT32_MAX),
+	S_U32_RANGE(NETDEV_A_DEV_IFINDEX, 1, 16),
 };
 static struct slot netdev_page_pool_get_do[] = {
 	S_UINT_RANGE(NETDEV_A_PAGE_POOL_ID, 1, UINT32_MAX),
 };
 static struct slot netdev_page_pool_get_dump[] = {
-	S_U32_RANGE(NETDEV_A_PAGE_POOL_IFINDEX, 1, INT32_MAX),
+	S_U32_RANGE(NETDEV_A_PAGE_POOL_IFINDEX, 1, 16),
 };
 static struct slot netdev_page_pool_stats_get[] = {
 	S_NEST(NETDEV_A_PAGE_POOL_STATS_INFO, netdev_page_pool_info),
 };
 static struct slot netdev_queue_get_do[] = {
-	S_U32_RANGE(NETDEV_A_QUEUE_IFINDEX, 1, UINT32_MAX, .required = true),
+	S_U32_RANGE(NETDEV_A_QUEUE_IFINDEX, 1, 16, .required = true),
 	S_U32_RANGE(NETDEV_A_QUEUE_TYPE, 0, 1, .required = true),
-	S_U32(NETDEV_A_QUEUE_ID, .required = true),
+	S_U32_RANGE(NETDEV_A_QUEUE_ID, 0, 7, .required = true),
 };
 static struct slot netdev_queue_get_dump[] = {
-	S_U32_RANGE(NETDEV_A_QUEUE_IFINDEX, 1, UINT32_MAX),
+	S_U32_RANGE(NETDEV_A_QUEUE_IFINDEX, 1, 16),
 };
 static struct slot netdev_napi_get_do[] = {
 	S_U32(NETDEV_A_NAPI_ID),
 };
 static struct slot netdev_napi_get_dump[] = {
-	S_U32_RANGE(NETDEV_A_NAPI_IFINDEX, 1, UINT32_MAX),
+	S_U32_RANGE(NETDEV_A_NAPI_IFINDEX, 1, 16),
 };
 static struct slot netdev_qstats_get[] = {
-	S_U32_RANGE(NETDEV_A_QSTATS_IFINDEX, 1, UINT32_MAX),
+	S_U32_RANGE(NETDEV_A_QSTATS_IFINDEX, 1, 16),
 	S_UINT_MASK(NETDEV_A_QSTATS_SCOPE, 0x1),
 };
 static struct slot netdev_bind_rx[] = {
-	S_U32_RANGE(NETDEV_A_DMABUF_IFINDEX, 1, UINT32_MAX, .required = true),
-	S_U32(NETDEV_A_DMABUF_FD, .required = true),
+	S_U32_RANGE(NETDEV_A_DMABUF_IFINDEX, 1, 16, .required = true),
+	S_DMABUF_FD(NETDEV_A_DMABUF_FD, .required = true),
 	S_NEST(NETDEV_A_DMABUF_QUEUES, netdev_queue_id, .required = true),
 	S_U32_RANGE(NETDEV_A_DMABUF_RX_PAGE_SIZE, 4096, UINT32_MAX),
 };
@@ -1107,11 +1120,11 @@ static struct slot netdev_napi_set[] = {
 	S_U32_RANGE(NETDEV_A_NAPI_THREADED, 0, 2),
 };
 static struct slot netdev_bind_tx[] = {
-	S_U32_RANGE(NETDEV_A_DMABUF_IFINDEX, 1, UINT32_MAX, .required = true),
-	S_U32(NETDEV_A_DMABUF_FD, .required = true),
+	S_U32_RANGE(NETDEV_A_DMABUF_IFINDEX, 1, 16, .required = true),
+	S_DMABUF_FD(NETDEV_A_DMABUF_FD, .required = true),
 };
 static struct slot netdev_queue_create[] = {
-	S_U32_RANGE(NETDEV_A_QUEUE_IFINDEX, 1, UINT32_MAX, .required = true),
+	S_U32_RANGE(NETDEV_A_QUEUE_IFINDEX, 1, 16, .required = true),
 	S_U32_RANGE(NETDEV_A_QUEUE_TYPE, 0, 1, .required = true),
 	S_NEST(NETDEV_A_QUEUE_LEASE, netdev_lease, .required = true),
 };
@@ -3865,8 +3878,9 @@ static void check_bounded_draws(const struct nla_attr_spec *table, size_t n_tabl
  * host order; a byte's range, one of them pinned to one number; an
  * NLA_UINT's range and two of its masks, at 4 or 8 bytes; a u32 oneof and
  * a u16 oneof of three values, in host order, a byte's, and a big-endian
- * u32's; an IPv6 address of up to 16 bytes; a socket fd; a word list; an
- * array of two elements at most; and a nest of two children at most.
+ * u32's; an IPv6 address of up to 16 bytes; a socket fd; a word list; a
+ * dmabuf fd; an array of two elements at most; and a nest of two children
+ * at most.
  */
 static void check_bounded_tables(void)
 {
@@ -3910,6 +3924,7 @@ static void check_bounded_tables(void)
 		  .n_socks = ARRAY_SIZE(socks) },
 		{ 22, NLA_KIND_STRING_ONEOF, 0, 0, .words = words,
 		  .n_words = ARRAY_SIZE(words) },
+		{ 23, NLA_KIND_DMABUF_FD },
 	};
 	static struct slot leaf_mirror[] = { S_U32(1) };
 	static struct slot mirror[] = {
@@ -3935,6 +3950,7 @@ static void check_bounded_tables(void)
 		S_IN6_LOCAL(20),
 		S_SOCKET_FD(21, socks),
 		S_STR_ONEOF(22, 15, words),
+		S_DMABUF_FD(23),
 	};
 
 	check_bounded_draws(specs, ARRAY_SIZE(specs), mirror, ARRAY_SIZE(mirror),
@@ -4002,8 +4018,8 @@ static void check_sockaddr_kind(void)
  * width, with the bound's ends, a oneof kind at the slot's width and byte
  * order, a byte, u16, u32 or big-endian u32, with the same values, the
  * IPv6 address kind at the slot's lengths, the socket kind with the same
- * shapes, the word list kind with the same words, or a nest or array
- * capped where its handler caps it.  A byte's
+ * shapes, the dmabuf kind, the word list kind with the same words, or a
+ * nest or array capped where its handler caps it.  A byte's
  * range is NLA_KIND_U8_RANGE, a u16's NLA_KIND_U16_RANGE, a u32's
  * NLA_KIND_U32_MASK or NLA_KIND_U32_RANGE, and an NLA_UINT's, at 4 or
  * 8 bytes, NLA_KIND_UINT_MASK or NLA_KIND_UINT_RANGE.
@@ -4022,6 +4038,8 @@ static bool spec_declares_bound(const struct nla_attr_spec *spec,
 	if (slot->bound == SB_IN6)
 		return spec->kind == NLA_KIND_IN6_LOCAL &&
 		       spec->min_len == slot->min && spec->max_len == slot->max;
+	if (slot->bound == SB_DMABUF)
+		return spec->kind == NLA_KIND_DMABUF_FD;
 	if (slot->bound == SB_WORDS) {
 		unsigned int i, j;
 
@@ -4152,6 +4170,7 @@ static void expect_specs_declared(const struct nla_attr_spec *specs, size_t n_sp
 			  spec->kind == NLA_KIND_BE32_ONEOF ||
 			  spec->kind == NLA_KIND_IN6_LOCAL ||
 			  spec->kind == NLA_KIND_SOCKET_FD ||
+			  spec->kind == NLA_KIND_DMABUF_FD ||
 			  spec->kind == NLA_KIND_U16_RANGE ||
 			  spec->kind == NLA_KIND_U8_RANGE ||
 			  spec->kind == NLA_KIND_UINT_MASK ||
@@ -4806,6 +4825,7 @@ void genl_ops_self_check(void);
 void genl_ops_self_check(void)
 {
 	fake_socket_fd = FAKE_SOCKET_FD;
+	fake_dmabuf_fd = FAKE_DMABUF_FD;
 	build_reply(&canned);
 	resolve_retries_until_done();
 
@@ -4830,4 +4850,5 @@ void genl_ops_self_check(void)
 	check_policy_values();
 	close(peer_fd);
 	fake_socket_fd = -1;
+	fake_dmabuf_fd = -1;
 }

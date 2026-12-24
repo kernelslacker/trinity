@@ -12,6 +12,7 @@
 #include <string.h>
 #include <linux/netlink.h>
 #include <linux/genetlink.h>
+#include "dmabuf.h"
 #include "msg-internal.h"
 #include "net.h"
 #include "netlink-genl-families.h"
@@ -58,6 +59,7 @@ static size_t spec_payload_len(const struct nla_attr_spec *spec)
 	case NLA_KIND_U32_RANGE:
 	case NLA_KIND_U32_ONEOF:
 	case NLA_KIND_SOCKET_FD:
+	case NLA_KIND_DMABUF_FD:
 		return 4;
 	case NLA_KIND_FLAG:	return 0;
 	case NLA_KIND_STRING_WORD:
@@ -244,7 +246,8 @@ static void spec_fill_sockaddr(unsigned char *p, size_t len)
  * lowercase ASCII (the typical shape of names like NFTA_TABLE_NAME or
  * IFLA_INFO_KIND), a WORD its word and a word list one of its words, the
  * bounded scalars a value their policy or handler accepts, a socket fd one
- * of the sockets it names, and everything else gets random bytes.
+ * of the sockets it names, a dmabuf fd a pooled dmabuf, and everything
+ * else gets random bytes.
  */
 static void spec_fill_payload(unsigned char *p, size_t len,
 			      const struct nla_attr_spec *spec)
@@ -307,12 +310,15 @@ static void spec_fill_payload(unsigned char *p, size_t len,
 		else
 			generate_rand_bytes(p, len);
 		break;
-	case NLA_KIND_SOCKET_FD: {
+	case NLA_KIND_SOCKET_FD:
+	case NLA_KIND_DMABUF_FD: {
 		int fd = -1;
 
 		/* A payload a full buffer cut short stays random bytes. */
 		if (len == sizeof(fd) && !ONE_IN(8))
-			fd = get_rand_socket_fd_of_triplet(spec->socks,
+			fd = spec->kind == NLA_KIND_DMABUF_FD ?
+			     get_rand_dmabuf_fd() :
+			     get_rand_socket_fd_of_triplet(spec->socks,
 							   spec->n_socks);
 		if (fd >= 0)
 			memcpy(p, &fd, sizeof(fd));

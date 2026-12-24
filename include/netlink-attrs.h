@@ -140,6 +140,11 @@ enum nla_kind {
 	 * min_len to max_len, for the parser's reject arms.  An attribute with
 	 * no room for what the callback builds is left out. */
 	NLA_KIND_BUILT,
+	/* A u32 naming a dmabuf, for an attribute the kernel hands to
+	 * dma_buf_get(): the fd of a pooled dmabuf (get_rand_dmabuf_fd()),
+	 * seven draws in eight.  The eighth, and a draw from an empty pool,
+	 * is random bytes. */
+	NLA_KIND_DMABUF_FD,
 };
 
 struct nla_attr_spec {
