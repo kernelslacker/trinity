@@ -757,7 +757,7 @@ struct ioring_register_payload ioring_reg_rsrc_update_payload(unsigned int opcod
  * nr_args = 0, as io_query() insists: the chain ends at the first zero
  * next_entry, not at a count.  io_query walks a user-pointer linked list:
  * each hdr has next_entry (next user ptr or 0), query_data (per-op
- * union payload ptr), query_op (selector 0..2), size (payload bytes),
+ * union payload ptr), query_op (selector 0..3), size (payload bytes),
  * result (kernel write-back).  Allocate 1-3 hdrs contiguously and
  * chain via next_entry pointers to neighboring slots; per-hdr
  * query_data points to a separate small writable buffer sized

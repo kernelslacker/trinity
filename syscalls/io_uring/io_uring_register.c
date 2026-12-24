@@ -64,7 +64,7 @@ static unsigned long io_uring_register_opcodes[] = {
 };
 
 /*
- * Stratified opcode picker.  Uniform sampling across the 38-entry
+ * Stratified opcode picker.  Uniform sampling across the
  * io_uring_register_opcodes[] table under-exercises the rarer kernel
  * paths because the list mixes a small set of common multi-purpose
  * opcodes (BUFFERS/FILES/EVENTFD/PROBE/PERSONALITY/IOWQ_MAX_WORKERS)
