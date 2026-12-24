@@ -92,7 +92,7 @@ static void refused_userns_ends_only_the_variant(void)
 		vsock_transport_churn(&child);
 	if (userns_calls == 0)
 		BUG("vsock_transport_churn: the fresh-netns variant never ran");
-	if (shm->vsock_transport_churn_ns_unsupported)
+	if (shm->vsock_transport_churn_unsupported)
 		BUG("vsock_transport_churn: a refused user namespace latched the op for the fleet");
 	if (shm->stats.childop.latch_reason[CHILD_OP_VSOCK_TRANSPORT_CHURN] !=
 	    CHILDOP_LATCH_NONE)
@@ -152,7 +152,7 @@ static void eagain_run_ends_the_variant(void)
 		BUG("vsock_transport_churn: a run of -EAGAIN ended the variant before it completed");
 	if (userns_calls > FAIL_RUN)
 		BUG("vsock_transport_churn: the variant ran on after a run of -EAGAIN");
-	if (shm->vsock_transport_churn_ns_unsupported)
+	if (shm->vsock_transport_churn_unsupported)
 		BUG("vsock_transport_churn: a run of -EAGAIN latched the op for the fleet");
 	if (shm->stats.vsock_transport_churn.setup_failed - failed < 7 * RUNS)
 		BUG("vsock_transport_churn: the plain iteration did not take the variant's place");
@@ -199,13 +199,13 @@ static void own_filter_latches_nothing(void)
 	for (i = 0; i < ARRAY_SIZE(refusals); i++) {
 		socket_errno = refusals[i].socket_errno;
 		for (own = 0; own < 2; own++) {
-			shm->vsock_transport_churn_ns_unsupported = false;
+			shm->vsock_transport_churn_unsupported = false;
 			seccomp_own_filter = own;
 			for (run = 0; run < 8; run++)
 				vsock_transport_churn(&child);
-			if (own && shm->vsock_transport_churn_ns_unsupported)
+			if (own && shm->vsock_transport_churn_unsupported)
 				BUG(refusals[i].own);
-			if (!own && !shm->vsock_transport_churn_ns_unsupported)
+			if (!own && !shm->vsock_transport_churn_unsupported)
 				BUG(refusals[i].plain);
 		}
 	}
@@ -227,7 +227,7 @@ void vsock_transport_churn_self_check(void)
 	own_filter_latches_nothing();
 
 	fake_vsock_socket = NULL;
-	shm->vsock_transport_churn_ns_unsupported = false;
+	shm->vsock_transport_churn_unsupported = false;
 }
 
 #else

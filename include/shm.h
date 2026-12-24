@@ -349,7 +349,7 @@ struct shm_s {
 	 * subsequent invocation would re-attempt the same unsupported
 	 * AF_VSOCK setup.  See Documentation/shm-state.md (Per-childop
 	 * feature-absent latches). */
-	bool vsock_transport_churn_ns_unsupported;
+	bool vsock_transport_churn_unsupported;
 
 	/*
 	 * Multi-strategy syscall picker + UCB1 bandit -- fleet-wide state

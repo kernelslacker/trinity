@@ -334,7 +334,7 @@ RELAXED atomic load/store from multiple grandchildren is safe -- the
 only transition is `false -> true` and the write is idempotent.  No
 auto-clear; an absent kernel `CONFIG` does not appear mid-run.
 
-### `vsock_transport_churn_ns_unsupported`
+### `vsock_transport_churn_unsupported`
 
 Gate for `vsock_transport_churn`
 (`childops/net/vsock-transport-churn.c`).  Set when `socket(AF_VSOCK)`

@@ -40,7 +40,7 @@
  * as setup_failed (the #else branch below). */
 #if __has_include(<linux/vm_sockets.h>)
 
-/* Latch lives in shm (shm->vsock_transport_churn_ns_unsupported).  Its
+/* Latch lives in shm (shm->vsock_transport_churn_unsupported).  Its
  * one write site is vsock_transport_iter_setup() (AF_VSOCK socket() /
  * bind() rejection), called from both the parent-side iter_one path AND
  * the userns_run_in_ns() grandchild's iter_one_in_fresh_netns path.
@@ -48,15 +48,15 @@
  * grandchild on _exit() and every subsequent invocation would
  * re-attempt the same unsupported AF_VSOCK setup.  RELAXED atomic
  * load/store is safe: only false -> true, idempotent write. */
-static bool ns_unsupported_vsock_transport_churn(void)
+static bool vsock_transport_churn_is_unsupported(void)
 {
-	return __atomic_load_n(&shm->vsock_transport_churn_ns_unsupported,
+	return __atomic_load_n(&shm->vsock_transport_churn_unsupported,
 			       __ATOMIC_RELAXED);
 }
 
-static void mark_ns_unsupported_vsock_transport_churn(void)
+static void mark_vsock_transport_churn_unsupported(void)
 {
-	__atomic_store_n(&shm->vsock_transport_churn_ns_unsupported, true,
+	__atomic_store_n(&shm->vsock_transport_churn_unsupported, true,
 			 __ATOMIC_RELAXED);
 }
 
@@ -127,7 +127,7 @@ static void apply_timeouts(int s, unsigned long *direct_calls)
  * caller should goto out for cleanup.  EAFNOSUPPORT / EPERM /
  * ENOPROTOOPT / ENOENT on socket() and EADDRNOTAVAIL / EAFNOSUPPORT /
  * EPERM on bind() additionally latch
- * ns_unsupported_vsock_transport_churn so subsequent invocations
+ * vsock_transport_churn_is_unsupported so subsequent invocations
  * short-circuit to a runs+setup_failed bump, unless the child has a
  * seccomp filter of its own, which may have refused the call with any
  * of them: that is left to a sibling without one, as deactivate_enosys()
@@ -160,7 +160,7 @@ static int vsock_transport_iter_setup(struct childdata *child,
 		if (!seccomp_own_filter &&
 		    (errno == EAFNOSUPPORT || errno == EPERM ||
 		     errno == ENOPROTOOPT || errno == ENOENT)) {
-			mark_ns_unsupported_vsock_transport_churn();
+			mark_vsock_transport_churn_unsupported();
 			if (valid_op)
 				__atomic_store_n(&shm->stats.childop.latch_reason[op],
 						 CHILDOP_LATCH_UNSUPPORTED,
@@ -184,7 +184,7 @@ static int vsock_transport_iter_setup(struct childdata *child,
 		if (!seccomp_own_filter &&
 		    (errno == EADDRNOTAVAIL || errno == EAFNOSUPPORT ||
 		     errno == EPERM)) {
-			mark_ns_unsupported_vsock_transport_churn();
+			mark_vsock_transport_churn_unsupported();
 			if (valid_op)
 				__atomic_store_n(&shm->stats.childop.latch_reason[op],
 						 CHILDOP_LATCH_UNSUPPORTED,
@@ -773,7 +773,7 @@ bool vsock_transport_churn(struct childdata *child)
 	__atomic_add_fetch(&shm->stats.vsock_transport_churn.runs,
 			   1, __ATOMIC_RELAXED);
 
-	if (ns_unsupported_vsock_transport_churn()) {
+	if (vsock_transport_churn_is_unsupported()) {
 		__atomic_add_fetch(&shm->stats.vsock_transport_churn.setup_failed,
 				   1, __ATOMIC_RELAXED);
 		return true;
@@ -809,7 +809,7 @@ bool vsock_transport_churn(struct childdata *child)
 		else
 			iter_one(child, &t_outer, &direct_calls);
 
-		if (ns_unsupported_vsock_transport_churn())
+		if (vsock_transport_churn_is_unsupported())
 			break;
 
 		if (ONE_IN(VS_SEQ_EOM_GATE))
