@@ -541,6 +541,77 @@ static void drm_creators_build_what_the_driver_takes(void)
 }
 
 /*
+ * The syncobj requests that take an array of handles.  drm_syncobj_array_find()
+ * answers -EINVAL to a count past its limit, -EFAULT to an array that is not
+ * memory and -ENOENT to a handle the file lacks, and the reset and the signal
+ * answer -EINVAL to a zero count and a non-zero pad.  The wait takes only
+ * WAIT_ALL, WAIT_FOR_SUBMIT and WAIT_DEADLINE, against an absolute timeout, so
+ * the epoch is a poll that never sleeps.
+ */
+static void drm_syncobj_arrays_name_handles_a_file_has(void)
+{
+	const struct ioctl_group *grp = fake_ioctl_group("drm");
+	unsigned int i, h, flags_seen = 0, counts[5] = { 0 }, handles[DRM_HANDLES_MAX + 1] = { 0 };
+
+	if (grp == NULL)
+		BUG("ioctl args: the drm group is not linked");
+
+	for (i = 0; i < ROUNDS; i++) {
+		const struct drm_syncobj_array *a;
+		const struct drm_syncobj_wait *w;
+		unsigned long reqs[3] = { DRM_IOCTL_SYNCOBJ_RESET,
+					  DRM_IOCTL_SYNCOBJ_SIGNAL,
+					  DRM_IOCTL_SYNCOBJ_WAIT };
+		unsigned int r;
+
+		for (r = 0; r < ARRAY_SIZE(reqs); r++) {
+			uint64_t ptr;
+			uint32_t count, pad;
+			const uint32_t *list;
+
+			if (reqs[r] == DRM_IOCTL_SYNCOBJ_WAIT) {
+				w = (const struct drm_syncobj_wait *)
+					drm_creator_arg(grp, reqs[r]);
+				ptr = w->handles;
+				count = w->count_handles;
+				pad = w->pad;
+				if (w->timeout_nsec != 0 ||
+				    (w->flags & ~(DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL |
+						  DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT |
+						  DRM_SYNCOBJ_WAIT_FLAGS_WAIT_DEADLINE)) != 0)
+					BUG("ioctl args: SYNCOBJ_WAIT carries a flag the driver refuses or a timeout that sleeps");
+				flags_seen |= 1U << w->flags;
+			} else {
+				a = (const struct drm_syncobj_array *)
+					drm_creator_arg(grp, reqs[r]);
+				ptr = a->handles;
+				count = a->count_handles;
+				pad = a->pad;
+			}
+			if (pad != 0 || count < 1 || count > 4 ||
+			    !range_in_writable_pool(ptr, count * sizeof(*list)))
+				BUG("ioctl args: a syncobj array is not a few handles in memory");
+			list = (const uint32_t *) (uintptr_t) ptr;
+			for (h = 0; h < count; h++) {
+				if (list[h] < 1 || list[h] > DRM_HANDLES_MAX)
+					BUG("ioctl args: a syncobj array names a handle no create makes");
+				handles[list[h]]++;
+			}
+			counts[count]++;
+		}
+	}
+	for (i = 1; i <= 4; i++)
+		if (counts[i] == 0)
+			BUG("ioctl args: the syncobj arrays do not cover one to four handles");
+	for (i = 1; i <= DRM_HANDLES_MAX; i++)
+		if (handles[i] == 0)
+			BUG("ioctl args: the syncobj arrays do not cover the handles a file has");
+	/* The eight subsets of the flags at bits 0, 1 and 3, as bit numbers. */
+	if (flags_seen != 0xf0f)
+		BUG("ioctl args: SYNCOBJ_WAIT does not draw every subset of its flags");
+}
+
+/*
  * drm_ioctl() answers -EINVAL to the DRI1 ioctls, which drm_ioctls[] has had
  * no entry for since Linux 6.8: a core table that lists none of the maps,
  * contexts, buffers, locks, AGP and scatter-gather requests or
@@ -2244,6 +2315,7 @@ void ioctl_args_self_check(void)
 	drm_gamma_and_blob_getters_give_room();
 	drm_version_gets_room_for_its_strings();
 	drm_creators_build_what_the_driver_takes();
+	drm_syncobj_arrays_name_handles_a_file_has();
 	drm_lists_no_ioctl_the_core_table_dropped();
 #endif
 	ext_lists_no_cmd_that_rewrites_the_fs();

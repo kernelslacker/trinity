@@ -908,6 +908,66 @@ static void drm_sanitise_syncobj_create(struct syscallrecord *rec)
 }
 #endif
 
+#if defined(DRM_IOCTL_SYNCOBJ_RESET) || defined(DRM_IOCTL_SYNCOBJ_SIGNAL) || \
+    defined(DRM_IOCTL_SYNCOBJ_WAIT)
+/*
+ * The requests that take an array of syncobj handles: drm_syncobj_array_find()
+ * answers -ENOENT unless the file has every one, and a reset and a signal
+ * answer -EINVAL to a zero count.  A few handles of the 32 a file has, in
+ * memory, are ones its creates made about half the time.
+ */
+static __u64 drm_syncobj_handles(__u32 *count)
+{
+	const unsigned int n = 1 + rnd_modulo_u32(4);
+	__u32 *handles = get_writable_address(n * sizeof(*handles));
+	unsigned int i;
+
+	if (handles == NULL)
+		return 0;
+	for (i = 0; i < n; i++)
+		handles[i] = 1 + rnd_modulo_u32(DRM_FUZZ_HANDLES);
+	*count = n;
+	return (unsigned long) handles;
+}
+#endif
+
+#if defined(DRM_IOCTL_SYNCOBJ_RESET) || defined(DRM_IOCTL_SYNCOBJ_SIGNAL)
+static void drm_sanitise_syncobj_array(struct syscallrecord *rec)
+{
+	struct drm_syncobj_array *p = get_writable_struct(sizeof(*p));
+
+	if (!p)
+		return;
+	memset(p, 0, sizeof(*p));
+	p->handles = drm_syncobj_handles(&p->count_handles);
+	rec->a3 = (unsigned long) p;
+}
+#endif
+
+#ifdef DRM_IOCTL_SYNCOBJ_WAIT
+/*
+ * drm_syncobj_wait_ioctl() takes only WAIT_ALL, WAIT_FOR_SUBMIT and
+ * WAIT_DEADLINE, against an absolute CLOCK_MONOTONIC timeout; 0 is long past,
+ * so the wait polls and never sleeps, as does the deadline hint.
+ */
+static void drm_sanitise_syncobj_wait(struct syscallrecord *rec)
+{
+	struct drm_syncobj_wait *p = get_writable_struct(sizeof(*p));
+
+	if (!p)
+		return;
+	memset(p, 0, sizeof(*p));
+	p->handles = drm_syncobj_handles(&p->count_handles);
+	if (RAND_BOOL())
+		p->flags |= DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL;
+	if (RAND_BOOL())
+		p->flags |= DRM_SYNCOBJ_WAIT_FLAGS_WAIT_FOR_SUBMIT;
+	if (RAND_BOOL())
+		p->flags |= DRM_SYNCOBJ_WAIT_FLAGS_WAIT_DEADLINE;
+	rec->a3 = (unsigned long) p;
+}
+#endif
+
 #ifdef DRM_IOCTL_SYNCOBJ_DESTROY
 /* drm_syncobj_destroy_ioctl() answers -EINVAL to a non-zero pad. */
 static void drm_sanitise_syncobj_destroy(struct syscallrecord *rec)
@@ -1034,6 +1094,23 @@ static void drm_sanitise(const struct ioctl_group *grp, struct syscallrecord *re
 #ifdef DRM_IOCTL_SYNCOBJ_DESTROY
 	case DRM_IOCTL_SYNCOBJ_DESTROY:
 		drm_sanitise_syncobj_destroy(rec);
+		break;
+#endif
+
+#ifdef DRM_IOCTL_SYNCOBJ_RESET
+	case DRM_IOCTL_SYNCOBJ_RESET:
+#endif
+#ifdef DRM_IOCTL_SYNCOBJ_SIGNAL
+	case DRM_IOCTL_SYNCOBJ_SIGNAL:
+#endif
+#if defined(DRM_IOCTL_SYNCOBJ_RESET) || defined(DRM_IOCTL_SYNCOBJ_SIGNAL)
+		drm_sanitise_syncobj_array(rec);
+		break;
+#endif
+
+#ifdef DRM_IOCTL_SYNCOBJ_WAIT
+	case DRM_IOCTL_SYNCOBJ_WAIT:
+		drm_sanitise_syncobj_wait(rec);
 		break;
 #endif
 
