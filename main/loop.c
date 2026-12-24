@@ -259,7 +259,6 @@ void check_run_limits(const struct timespec *run_start,
 static bool check_main_loop_stops(const struct timespec *epoch_start)
 {
 	enum exit_reasons reason;
-	unsigned int i;
 
 	taint_check();
 
@@ -300,18 +299,11 @@ static bool check_main_loop_stops(const struct timespec *epoch_start)
 		panic(EXIT_NO_SYSCALLS_ENABLED);
 	}
 
-	/* Bound this the same way kill_all_kids() bounds its copy: a child
-	 * wedged in D-state can hold a lock for as long as the kernel keeps
-	 * it, and reap_dead_kids() cannot take it away.  Unbounded, the
-	 * parent's whole tick disappears into this loop.  After 10 rounds,
-	 * bust the table lock and carry on. */
-	for (i = 0; check_all_locks() == true && i < 10; i++) {
-		reap_dead_kids();
-		if (__atomic_load_n(&shm->exit_reason, __ATOMIC_ACQUIRE) == EXIT_REACHED_COUNT)
-			kill_all_kids();
-	}
-	if (check_all_locks() == true)
-		force_bust_lock(&shm->syscalltable_lock);
+	/* Release a lock a dead child still holds.  One sweep repairs every
+	 * lock it finds, and a holder that is alive, one wedged in D-state
+	 * included, is left alone, so there is nothing to wait for or
+	 * retry. */
+	check_all_locks();
 
 	check_run_limits(&run_began, epoch_start);
 

@@ -198,8 +198,8 @@ repeatedly calls `main_loop()`; none of this fuzzes anything itself.
 - `child/child-altop-pick.c` — `init_altop_dispatch()`/`assign_dedicated_alt_op()` for
   dedicated-alt-op child slots.
 - `rand/seed.c` — `reseed()` on every replacement spawn after startup and on epoch reset.
-- `utils/locks.c` — `check_all_locks()`/`force_bust_lock()` for lock recovery
-  after a child dies holding the syscall dispatch lock.
+- `utils/locks.c` — `check_all_locks()` for lock recovery after a child dies
+  holding the syscall dispatch lock.
 - `dispatch/pids.c` / `pid_is_valid`/`pid_alive`/`kill_pid` — pid-liveness and
   signal-delivery primitives used throughout reap/spawn.
 - `health/kmsg-monitor.c` — `kmsg_monitor_note_reaped()` notified when

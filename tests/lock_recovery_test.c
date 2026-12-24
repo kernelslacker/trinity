@@ -28,6 +28,7 @@
 #include "exit.h"		/* EXIT_LOCKING_CATASTROPHE */
 #include "fake_parent.h"	/* fake_parent_reset */
 #include "locks.h"
+#include "main-internal.h"	/* kill_all_kids */
 #include "minicorpus.h"		/* minicorpus_shm */
 #include "pidstat-probe.h"
 #include "pids.h"		/* cached_pid, mainpid */
@@ -164,7 +165,8 @@ static void check_recovered(const lock_t *lk, const lock_t *held,
 
 /* check_all_locks() releases a gone holder's lock wherever it sweeps -- the
  * syscall table and bug locks, the chain corpus ring's -- and says it
- * repaired one. */
+ * repaired one.  One sweep frees every such lock at once, so no caller
+ * needs to repeat it. */
 static void sweep_recovers(void)
 {
 	struct chain_corpus_ring *ring = calloc(1, sizeof(*ring));
@@ -190,8 +192,43 @@ static void sweep_recovers(void)
 			memset(locks[i], 0, sizeof(*locks[i]));
 		}
 	}
+
+	for (i = 0; i < ARRAY_SIZE(locks); i++)
+		hold(locks[i], HOLDER_REAPED);
+	if (!check_all_locks())
+		BUG("lock recovery: check_all_locks() did not report the locks it released");
+	for (i = 0; i < ARRAY_SIZE(locks); i++) {
+		if (locks[i]->state != 0)
+			BUG("lock recovery: one sweep left a gone holder's lock held");
+	}
+	if (check_all_locks())
+		BUG("lock recovery: a sweep found another lock to release after a full one");
+
 	chain_corpus_shm = NULL;
 	free(ring);
+}
+
+/* The shutdown kill ends with a sweep of its own, which frees the lock a
+ * child that died holding it left, though a child of the fleet is still
+ * up and the pid map not empty. */
+static void shutdown_kill_sweeps(void)
+{
+	lock_t *table = &shm->syscalltable_lock;
+	pid_t task;
+	lock_t held;
+
+	fake_parent_reset();
+	task = fake_hold_task(0);
+	pids[REAPED_SLOT] = task;
+	hold(table, HOLDER_REAPED);
+	held = *table;
+
+	kill_all_kids();
+
+	check_recovered(table, &held, HOLDER_REAPED, "kill_all_kids()");
+	if (kill(task, SIGKILL) != 0 || waitpid_eintr(task, NULL, 0) != task)
+		BUG("lock recovery: cannot end the held task");
+	fake_parent_reset();
 }
 
 static void force_bust_recovers(void)
@@ -547,6 +584,7 @@ void lock_recovery_self_check(void)
 	trylock_then_unlock();
 	scribbled_words();
 	sweep_recovers();
+	shutdown_kill_sweeps();
 	force_bust_recovers();
 	spins_recover();
 	child_spin_leaves_an_ending_run();

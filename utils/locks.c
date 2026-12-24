@@ -400,9 +400,9 @@ void unlock(lock_t *lk)
 }
 
 /*
- * Cross-pid orphan release. Parent calls this on a lock held by a dead
- * child after check_all_locks() has already exhausted its 10-iteration
- * reap loop.
+ * Cross-pid orphan release, for a word check_lock() cannot judge by its
+ * holder: one with scribbled reserved bits, or held by a pid of 0 or
+ * below.
  *
  * Note: cached_pid is stamped at init time and COW-inherited across fork()
  * without being refreshed, so it is NOT process-unique in a grandchild.
