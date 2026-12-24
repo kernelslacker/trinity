@@ -1389,6 +1389,24 @@ static void check_taint_entry_race_stamp(void)
 	pre_crash_ring_reset(&child.pre_crash);
 }
 
+/*
+ * A customer sits in the slot of its id and carries the name the stamp, the
+ * banner and --race-customer use for that id: race_customer_name() is the
+ * one spelling, and the descriptor's own copy has to be it.
+ */
+static void check_customer_names(void)
+{
+	unsigned int i;
+
+	GC_CHECK(nr_race_customers == NR_RACE_CUSTOMERS - 1);
+	for (i = 0; i < nr_race_customers; i++) {
+		const struct race_customer_ops *ops = race_customers[i];
+
+		GC_CHECK(ops->id == (enum race_customer_id)(i + 1));
+		GC_CHECK(strcmp(ops->name, race_customer_name(ops->id)) == 0);
+	}
+}
+
 void grandchild_self_check(void);
 void grandchild_self_check(void)
 {
@@ -1428,6 +1446,7 @@ void grandchild_self_check(void)
 	check_prologues();
 	check_prologue_failed();
 	check_spent_budget();
+	check_customer_names();
 	check_race_stamp();
 	check_clamped_report();
 	check_round_ends();

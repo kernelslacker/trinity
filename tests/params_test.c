@@ -730,6 +730,17 @@ static void check_line_shape(void)
 	PARAMS_CHECK(refuses(ARGS("--race-customer=io-uring"),
 			     "unknown customer 'io-uring'"));
 
+	/* Every customer by the name the stamp, the banner and the run id
+	 * print for it, which race_customer_name() is the one spelling of. */
+	for (i = 0; i < NR_RACE_CUSTOMERS; i++) {
+		char opt[64];
+
+		snprintf(opt, sizeof(opt), "--race-customer=%s",
+			 race_customer_name((enum race_customer_id) i));
+		PARAMS_CHECK(parses(ARGS(opt)) &&
+			     out->race_customer == (enum race_customer_id) i);
+	}
+
 	/* It took --ra from --random: getopt_long refuses the shared
 	 * abbreviation, and one more letter either way still works. */
 	PARAMS_CHECK(refuses(ARGS("--ra=5"), "ambiguous"));
