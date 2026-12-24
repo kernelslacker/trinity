@@ -208,11 +208,6 @@ struct shm_s {
 	unsigned int syscalls32_succeeded;
 	unsigned int syscalls32_attempted;
 #endif
-	/* io_uring ring with valid mappings, shared across children.
-	 * Init write uses RELEASE; child reads use ACQUIRE (lockless).
-	 * Destructor nulls this. */
-	struct io_uringobj *mapped_ring;
-
 	/* Contended child<>child locks — own cache line. */
 	lock_t syscalltable_lock __attribute__((aligned(64)));
 	lock_t buglock;

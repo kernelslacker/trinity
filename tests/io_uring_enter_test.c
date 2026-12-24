@@ -266,6 +266,38 @@ static void check_published(void)
 }
 
 /*
+ * A ring leaves the published slot only when it is the published one that
+ * goes: the others the provider makes, and the rings a child makes for
+ * itself, are destroyed under it.
+ */
+static void check_destroy_keeps_the_published_ring(void)
+{
+	const struct io_uringobj *pub;
+	unsigned int i, published;
+
+	make_rings();
+	pub = get_io_uring_ring();
+	if (pub == NULL)
+		BUG("io_uring_enter: no ring was published");
+	published = nr_objs;
+	for (i = 0; i < nr_objs; i++) {
+		if (&objs[i].io_uringobj == pub) {
+			published = i;
+			continue;
+		}
+		head.destroy(&objs[i]);
+		if (get_io_uring_ring() != pub)
+			BUG("io_uring_enter: destroying another ring unpublished the published one");
+	}
+	if (published == nr_objs)
+		BUG("io_uring_enter: the published ring is not one the provider made");
+	head.destroy(&objs[published]);
+	if (get_io_uring_ring() != NULL)
+		BUG("io_uring_enter: a destroyed ring stayed published");
+	nr_objs = 0;
+}
+
+/*
  * With no ring published, as on a kernel that makes only the rings the
  * children cannot share, the pool still hands out those rings' fds: a
  * call submits nothing on one, whether the count is the one ARG_RANGE
@@ -576,6 +608,7 @@ void io_uring_enter_self_check(void)
 
 	check_split_cq();
 	check_published();
+	check_destroy_keeps_the_published_ring();
 	check_no_sqpoll();
 	check_no_ring();
 	make_rings();

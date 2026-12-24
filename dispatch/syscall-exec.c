@@ -109,8 +109,7 @@ static long syscall32(unsigned int call,
 
 	/* Only a call that found the flag clear sets it: storing the same
 	 * value again would still take its line exclusive on every compat
-	 * call in every child, and children load mapped_ring from that line
-	 * on the io_uring path. */
+	 * call in every child. */
 	if (!succeeded)
 		__atomic_store_n(&shm->syscalls32_succeeded, true, __ATOMIC_RELAXED);
 

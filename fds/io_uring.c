@@ -94,18 +94,23 @@ static const struct {
 #define SQE_MEM_BYTES	(64 * 1024)
 static void *sqe_mem;
 
-/* Child-side read of mapped_ring: ACQUIRE pairs with the parent-side RELEASE
- * store in open_io_uring_fd_config().  No lock needed — mapped_ring is a
- * single pointer published once at init and not freed while rings are live. */
+/*
+ * The ring the children submit to, or NULL.  Set once by the parent before
+ * fork, in open_io_uring_fd_config(), and kept here rather than in shm: fork
+ * hands every child the same pointer, and a word in shared memory is one
+ * stray write from sending every child's io_uring calls through a wild
+ * pointer.  Each process clears its own copy when it destroys the ring.
+ */
+static struct io_uringobj *mapped_ring;
+
 struct io_uringobj *get_io_uring_ring(void)
 {
-	return __atomic_load_n(&shm->mapped_ring, __ATOMIC_ACQUIRE);
+	return mapped_ring;
 }
 
 static void io_uring_destructor(struct object *obj)
 {
 	struct io_uringobj *ring = &obj->io_uringobj;
-	struct io_uringobj *expected = ring;
 
 	if (ring->sqes) {
 		untrack_shared_region((unsigned long)ring->sqes, ring->sqes_sz);
@@ -117,15 +122,12 @@ static void io_uring_destructor(struct object *obj)
 		munmap(ring->sq_ring, ring->sq_ring_sz);
 	}
 
-	/* Lockless clear: pairs with the ACQUIRE load in get_io_uring_ring()
-	 * and the RELEASE store in open_io_uring_fd_config().  The destructor
-	 * is reachable from child context via pool_typed_fd() destroying the
-	 * oldest OBJ_LOCAL OBJ_FD_IO_URING entry (post_io_uring_setup adds
-	 * those, and the destructor is inherited from the OBJ_GLOBAL provider).
-	 * Taking shm->objlock from a child would risk deadlocking the parent
-	 * if the child was killed mid-lock — same class as e4e32ff0. */
-	__atomic_compare_exchange_n(&shm->mapped_ring, &expected, NULL,
-				    false, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+	/* Only the published ring unpublishes: the destructor is reachable
+	 * from child context via pool_typed_fd() destroying the oldest
+	 * OBJ_LOCAL OBJ_FD_IO_URING entry (post_io_uring_setup adds those, and
+	 * the destructor is inherited from the OBJ_GLOBAL provider). */
+	if (mapped_ring == ring)
+		mapped_ring = NULL;
 
 	close(ring->fd);
 }
@@ -244,11 +246,10 @@ static int open_io_uring_fd_config(unsigned int entries, unsigned int flags,
 	 * register.c); an IOPOLL one takes polled O_DIRECT I/O alone.  Of
 	 * those that qualify the last made wins, the CQSIZE ring with the
 	 * deepest CQ.  The parent registers no personality on it: an SQE
-	 * naming one would run with the parent's creds.  RELEASE pairs with
-	 * the child-side ACQUIRE in get_io_uring_ring().
+	 * naming one would run with the parent's creds.
 	 */
 	if (publish)
-		__atomic_store_n(&shm->mapped_ring, ring, __ATOMIC_RELEASE);
+		mapped_ring = ring;
 
 	return true;
 #else
