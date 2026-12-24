@@ -297,8 +297,10 @@ int main(int argc, char **argv)
 	/* Stamp mainpid so shared_str_heap_init()'s parent-only guard
 	 * (getpid() == mainpid) is satisfied when the test binary
 	 * exercises alloc_shared_str().  Production trinity stamps this
-	 * from main() before any fork; the test binary never forks so
-	 * the current pid is trivially the mainpid for the whole run. */
+	 * from main() before any fork.  It is stamped here before any
+	 * suite runs, so the test process is the parent for the whole run,
+	 * and the child a suite forks fails getpid() == mainpid as a
+	 * production child does. */
 	mainpid = getpid();
 
 	/* The deferred-free fixtures expect every lock and unlock to be a
