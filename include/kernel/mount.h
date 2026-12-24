@@ -50,6 +50,8 @@
 #ifndef LSMT_ROOT
 #define LSMT_ROOT		0xffffffffffffffff
 #endif
+/* Each group of masks arrived in a later release than the one before
+ * it, so a header can hold the first groups and not the rest. */
 #ifndef STATMOUNT_SB_BASIC
 #define STATMOUNT_SB_BASIC		0x00000001U
 #define STATMOUNT_MNT_BASIC		0x00000002U
@@ -57,10 +59,16 @@
 #define STATMOUNT_MNT_ROOT		0x00000008U
 #define STATMOUNT_MNT_POINT		0x00000010U
 #define STATMOUNT_FS_TYPE		0x00000020U
+#endif
+#ifndef STATMOUNT_MNT_NS_ID
 #define STATMOUNT_MNT_NS_ID		0x00000040U
 #define STATMOUNT_MNT_OPTS		0x00000080U
+#endif
+#ifndef STATMOUNT_FS_SUBTYPE
 #define STATMOUNT_FS_SUBTYPE		0x00000100U
 #define STATMOUNT_SB_SOURCE		0x00000200U
+#endif
+#ifndef STATMOUNT_OPT_ARRAY
 #define STATMOUNT_OPT_ARRAY		0x00000400U
 #define STATMOUNT_OPT_SEC_ARRAY		0x00000800U
 #endif
