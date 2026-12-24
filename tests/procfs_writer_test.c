@@ -12,7 +12,9 @@
  * nothing is written.  Each case runs in a child, as the table is built once
  * per process.  /sys/class holds a link to each device's directory, and the
  * walk goes into those links and no others.  No file that sets something
- * for a whole cgroup subtree is admitted, wherever in cgroupfs it lies.
+ * for a whole cgroup subtree is admitted, wherever in cgroupfs it lies.  A
+ * node or device that goes away while a case runs, as on a /sys other
+ * processes change, is not held against the walk.
  */
 
 #include <dirent.h>
@@ -120,19 +122,21 @@ static void root_run_keeps_the_families(void)
 		BUG("procfs_writer: the sysctls did not get into a full table");
 }
 
-/* Whether a child dropped to nobody, with no groups and no capabilities,
- * could write the node at @path by its mode bits. */
-static bool nobody_may_write(const char *path)
+/* Whether the node at @path is one a root run admitted wrongly: a child
+ * dropped to nobody, with no groups and no capabilities, could not write it
+ * by its mode bits.  A node that has gone since the walk, as on a /sys other
+ * processes change, was not admitted wrongly. */
+static bool admitted_but_not_writable(const char *path)
 {
 	struct stat st;
 
 	if (stat(path, &st) != 0)
-		return false;
+		return errno != ENOENT;
 	if (st.st_uid == nobody_uid)
-		return st.st_mode & S_IWUSR;
+		return !(st.st_mode & S_IWUSR);
 	if (st.st_gid == nobody_gid)
-		return st.st_mode & S_IWGRP;
-	return st.st_mode & S_IWOTH;
+		return !(st.st_mode & S_IWGRP);
+	return !(st.st_mode & S_IWOTH);
 }
 
 /* Who nobody is for root_run_admits_what_nobody_may_write(), which runs in
@@ -156,6 +160,10 @@ static void root_run_admits_what_nobody_may_write(void)
 	policy = ACCESS_ROOT;
 	procfs_writer_init();
 
+	/* A node the walk admitted and that has gone by the time it is judged,
+	 * as on a /sys other processes change, is none it admitted wrongly. */
+	__wrap_access(SYSCLASS "gone0/uevent", W_OK);
+
 	if (!was_probed(PER_TASK "comm"))
 		BUG("procfs_writer: a root run left out the per-task files");
 	if (probed_under(NET_SYSCTL) == 0)
@@ -165,7 +173,7 @@ static void root_run_admits_what_nobody_may_write(void)
 	for (i = 0; i < nr_probed; i++) {
 		if (under(probed[i], PER_TASK) || under(probed[i], NET_SYSCTL))
 			continue;
-		if (!nobody_may_write(probed[i])) {
+		if (admitted_but_not_writable(probed[i])) {
 			fprintf(stderr, "procfs_writer: %s\n", probed[i]);
 			BUG("procfs_writer: a root run admitted a node nobody can write");
 		}
@@ -273,14 +281,26 @@ static const char *out_of_bounds(const char *path)
  * from another. */
 static void class_devices_are_walked_once(void)
 {
-	unsigned int nr_devices, nr_uevents = 0, i;
-	char **devices, **uevents;
+	unsigned int nr_devices, nr_after, nr_uevents = 0, i;
+	char **devices, **after, **uevents;
 
 	nr_devices = host_class_devices(&devices);
 	if (nr_devices == 0) {
 		fprintf(stderr, "(no class devices, skipping) ");
 		return;
 	}
+
+	/* A device the host loses while the walk runs, as a /sys other
+	 * processes change does, is in this listing and not in the second one
+	 * below.  This one stands for such a device, and is none the walk
+	 * can reach. */
+	devices = realloc(devices, (nr_devices + 1) * sizeof(*devices));
+	if (devices == NULL)
+		BUG("procfs_writer: out of memory");
+	devices[nr_devices] = strdup(SYSCLASS "gone0/uevent");
+	if (devices[nr_devices] == NULL)
+		BUG("procfs_writer: out of memory");
+	nr_devices++;
 
 	policy = ACCESS_PER_TASK_ONLY;
 	procfs_writer_init();
@@ -308,10 +328,20 @@ static void class_devices_are_walked_once(void)
 	for (i = 1; i < nr_uevents; i++)
 		if (strcmp(uevents[i - 1], uevents[i]) == 0)
 			BUG("procfs_writer: a class device was walked twice");
-	for (i = 0; i < nr_devices; i++)
+
+	/* Only a device the host had before the walk and has after it is
+	 * required of the walk: one that came or went in between may or may
+	 * not have been there when the walk passed. */
+	nr_after = host_class_devices(&after);
+	qsort(after, nr_after, sizeof(*after), compare_paths);
+	for (i = 0; i < nr_devices; i++) {
+		if (bsearch(&devices[i], after, nr_after, sizeof(*after),
+			    compare_paths) == NULL)
+			continue;
 		if (bsearch(&devices[i], uevents, nr_uevents, sizeof(*uevents),
 			    compare_paths) == NULL)
 			BUG("procfs_writer: a class device was not walked");
+	}
 }
 
 /* The files by which a cgroup's owner sets something for its whole
