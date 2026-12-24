@@ -216,6 +216,24 @@ update this section to match `ls scripts/check-static/*.sh`.)
   carry a fixture and a negative control.  Regression fixture: the pre-fix pre-image of
   `dump_stats_json_netfilter_and_xfrm()` (872757fb803b ("stats/json: fix missing comma before ip6mr_churn in network section")^) is replayed
   inline as a known-bad input and must produce exactly one hit.
+- `manpage-options`: `trinity.1` lists the options `--help` lists, as
+  `--help` words them.  `option_descs[]` and `shortonly_descs[]` in
+  `main/params/help.c` are the source of truth; the page's block between
+  its BEGIN and END GENERATED OPTIONS lines is those tables rendered as
+  roff, the long options sorted by name and then the short-only ones, and
+  any difference -- a new option, a reworded description, a removed one
+  -- fails the gate.  Regenerate with `--regen`, which rewrites the block
+  and nothing else.  A row with no description has its help printed by a
+  function at run time, so the page documents it by hand and its
+  `--name` has to appear outside the block; a description holding a C
+  escape is refused rather than guessed at.  The row grammar is
+  `scripts/check-static/option_descs.py`, shared with
+  `params-value-lists`.  Self-tests both directions on a synthetic table
+  and page: an option added, reworded, removed or given a short form, a
+  hand-documented option missing or only prefix-matched, a block edited by
+  hand, missing, doubled and misordered markers, a line that would start
+  a roff request, wrapping that must not split a hyphenated word, and
+  `--regen` leaving the rest of the page alone.
 - `netlink-string-floor`: every `NLA_KIND_STRING` and
   `NLA_KIND_STRING_CPULIST` spec row under `net/netlink/` has a `min_len`
   of at least 1.  `spec_payload_len()` adds no floor of its own, and the
@@ -293,11 +311,11 @@ update this section to match `ls scripts/check-static/*.sh`.)
   preambles, bullets written `* x` or `- **x**`, single-value
   `--option=x` examples, help strings that mix `/` and `|`, or the
   parser's own error strings.  The `option_descs[]` row grammar is
-  `scripts/check-static/option_descs.py`.  Self-tests both directions on
-  synthetic parser, help and doc text, including the `!= 0` guard form,
-  an unbalanced brace in a string and in a char literal, a slash pair
-  that is not a value list, a help row with no option name, and a
-  tracked-versus-untracked file listing.
+  `scripts/check-static/option_descs.py`, shared with `manpage-options`.
+  Self-tests both directions on synthetic parser, help and doc text,
+  including the `!= 0` guard form, an unbalanced brace in a string and
+  in a char literal, a slash pair that is not a value list, a help row
+  with no option name, and a tracked-versus-untracked file listing.
 - `parse-bug-line-selftest`: runs `scripts/parse-bug-line.sh` over a log
   that holds both shapes a BUG takes there and pins the canonical line of
   each.  The process's own `__BUG()` writes the text, the version and

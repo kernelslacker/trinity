@@ -1,4 +1,4 @@
-.TH TRINITY 1 Trinity trinity\-1.5
+.TH TRINITY 1 "" Trinity
 .nh
 .SH NAME
 Trinity -  Linux system call fuzzer
@@ -56,194 +56,289 @@ cleaning up any garbage named files; just rm -rf tmp afterwards)
 
 
 .SH OPTIONS
+Long options are listed alphabetically, followed by the options that have
+only a short form.  What each mode option does, and its trade-offs, is
+written up under Documentation/ in the source tree.
 
 .TP
-\fI \-\-arch \-a\fP
-Selects syscalls for the specified architecture (32 or 64). Both by default.
-
+\fB\-\-enable\-fds\fR \fIlist\fR, \fB\-\-disable\-fds\fR \fIlist\fR
+Fuzz only the named file descriptor providers, or all but the named ones.
+The list is comma separated, the two options cannot be combined, and
+\fB\-\-help\fR prints the provider names.
+.\" BEGIN GENERATED OPTIONS: scripts/check-static/manpage-options.sh --regen
 .TP
-\fI \-\-children \-C \fP
-Specify number of child processes
-
+\fB\-\-alt\-op\-children\fR
+reserve N children for dedicated alt ops (default: max(2, \-\-children/8))
 .TP
-\fI \-\-debug \-D\fP
-Enable debug
-
+\fB\-\-arch\fR, \fB\-a\fR
+selects syscalls for the specified architecture (32 or 64). Both by default.
 .TP
-\fI\-\-exclude \-x\fP
-Don't call a specific syscall, named as for \-c, with the same optional @32 or
-@64.
-
+\fB\-\-arg\-len\-semantics\fR
+object\-size\-relative ARG_LEN draw mode: off/on (default off)
 .TP
-\fI\-\-enable\-fds or \-\-disable\-fds\fp
-Options are: sockets, pipes, perf, epoll, eventfd, pseudo, timerfd,
-testfile, memfd and drm
-
+\fB\-\-bandit\-reward\-edge\-count\fR
+blended edge\-count reward for UCB1: off/shadow\-only/combined (default off)
 .TP
-\fI\-\-group \-g\fP
+\fB\-\-blob\-ab\-mode\fR
+within\-run A/B alternating HAVOC vs CMPDICT per fill (default off)
+.TP
+\fB\-\-blob\-mutator\fR
+content\-authoring for ARG_BUF_SIZED args: off/fill/havoc/cmpdict (default
+off)
+.TP
+\fB\-\-canary\-seed\fR
+override the canary picker's first\-pass order (comma\-separated childop
+names)
+.TP
+\fB\-\-canary\-slots\fR
+reserve N front slots from \-\-alt\-op\-children for the dormant\-op canary
+queue
+.TP
+\fB\-\-canary\-window\fR
+invocations of an edge\-judged canary op per window (default 10000, range
+1k..1M)
+.TP
+\fB\-\-chain\-resource\-typing\fR
+bias chain gen: fd producer/consumer pairing (off/shadow/live; default off)
+.TP
+\fB\-\-childop\-cmp\-consume\fR
+shadow consume\-side resolver at childop field sites: off/on (default off)
+.TP
+\fB\-\-childop\-cmp\-harvest\fR
+per\-childop KCOV_TRACE_CMP bracket on CMP children: off/on (default off)
+.TP
+\fB\-\-childop\-kcov\-attribution\fR
+per\-childop KCOV attribution: off/dual/on (default dual)
+.TP
+\fB\-\-childop\-kcov\-sample\fR
+1\-of\-N outer\-bracket sampler (default 4, N=1 brackets every dispatch)
+.TP
+\fB\-\-children\fR, \fB\-C\fR
+specify number of child processes
+.TP
+\fB\-\-clowntown\fR
+enable clowntown mode
+.TP
+\fB\-\-cmp\-frontier\fR
+CMP\-weighted alternate picker arm: off/shadow\-only/combined (default off)
+.TP
+\fB\-\-cmp\-shared\-tier\fR
+fleet\-wide shared cmp_ip tier rollout: off/shadow/combined (default off)
+.TP
+\fB\-\-cmsg\-richness\fR
+extended sendmsg/sendmmsg control\-message generator: off/on (default off)
+.TP
+\fB\-\-context\-pool\fR
+regular_suppressed context\-axis observer: off/shadow\-only (default off)
+.TP
+\fB\-\-corpus\-save\-errno\-grad\-live\fR
+enable the errno\-gradient corpus save trigger (default off)
+.TP
+\fB\-\-cost\-pool\-selector\fR
+cost\-pool one\-shot selector: off/shadow\-only (default off)
+.TP
+\fB\-\-cred\-throttle\fR
+throttle credential syscalls under high EPERM+EINVAL (default off)
+.TP
+\fB\-\-dangerous\fR, \fB\-d\fR
+enable dangerous mode
+.TP
+\fB\-\-debug\fR, \fB\-D\fR
+enable debug
+.TP
+\fB\-\-domain\fR, \fB\-P\fR
+specify specific network domain for sockets
+.TP
+\fB\-\-dry\-run\fR
+run arg\-gen + sanitise but skip the syscall (safe ASAN/repro mode)
+.TP
+\fB\-\-epoch\-iterations\fR
+syscalls per epoch before restarting (must be > 0; omit to disable)
+.TP
+\fB\-\-epoch\-timeout\fR
+seconds per epoch before restarting (must be > 0; omit to disable)
+.TP
+\fB\-\-exclude\fR, \fB\-x\fR
+exclude syscall(s): name or comma\-list, each optionally @32 or @64
+.TP
+\fB\-\-expensive\-adaptive\fR
+adaptive accept\-rate for EXPENSIVE gate: off/shadow\-only/combined (default
+off)
+.TP
+\fB\-\-explorer\-children\fR
+reserve N STRATEGY_RANDOM explorer children (default (max_children \-
+alt_op_children)/4 for bandit)
+.TP
+\fB\-\-fork\-pressure\-drain\fR
+suppress pid\-heavy ops under fork() failure (default off)
+.TP
+\fB\-\-frontier\-barren\-demote\fR
+floored\-barren sub\-floor demote: off/shadow\-only (default off)
+.TP
+\fB\-\-frontier\-group\-antilock\fR
+group\-bias anti\-lock\-in damper: off/shadow\-only (default off)
+.TP
+\fB\-\-frontier\-live\-cooldown\-mode\fR
+LIVE cooldown discriminator: off/shadow\-only (default off)
+.TP
+\fB\-\-frontier\-noise\-sample\fR
+per\-syscall clean\-vs\-noisy sampler; N>0 samples every Nth bracket (default
+0)
+.TP
+\fB\-\-frontier\-saturation\-cooldown\fR
+saturation\-cooldown predicate: off/shadow\-only (default off)
+.TP
+\fB\-\-group\fR, \fB\-g\fR
 only run syscalls from a certain group
-(vfs, vm, net, ipc, process, signal, io_uring, bpf, sched, time)
-
+(vfs,vm,net,ipc,process,signal,io_uring,bpf,sched,time,xattr)
 .TP
-\fI\-\-ioctls \-I\fP
-List all ioctls.
-
+\fB\-\-group\-bias\fR
+bias syscall selection toward the same group as the previous call
 .TP
-\fI\-\-kernel_taint \-T\fP
-Controls which kernel taint flags should be considered.
-
+\fB\-\-guard\-shared\fR
+PROT_NONE\-guard shared mmap regions (needs GUARD_SHARED=1): off/pools/all
 .TP
-\fI\-\-list \-L\fP
-List all syscalls known on this architecture.
-
+\fB\-\-help\fR, \fB\-h\fR
+show this help
 .TP
-\fI\-\-domain \-P\fP
-Specify specific network domain for sockets.
-
+\fB\-\-hermetic\fR
+run with no persisted fuzzing state (implies every \-\-no\-*\-warm\-start)
 .TP
-\fI\-\-no_domain \-E\fP
-Specify network domains to be excluded from testing.
-
+\fB\-\-ioctls\fR, \fB\-I\fR
+list all ioctls
 .TP
-\fI\-\-random \-r# \fP
-Pick N syscalls at random and just fuzz those
-
+\fB\-\-kcov\-trace\-size\fR
+per\-child KCOV PC\-trace buffer size in ulongs (default 262144, pow2)
 .TP
-\fI\-\-syslog \-S\fP
-Log important info to syslog. Useful if syslog is remote.
-
+\fB\-\-kcov\-transition\-coverage\fR
+shadow transition\-coverage map: shadow (default) or off
 .TP
-\fI\-\-verbose \-v\fP
-Increase output verbosity. Default output is minimal. Use -v for
-operational detail, -vv for full debug output.
-
+\fB\-\-kcov\-transition\-reward\fR
+transition\-edge reward: combined (default) / shadow\-only / off
 .TP
-\fI\-\-victims \-V\fP
-Path to victim files.
-
+\fB\-\-kernel_taint\fR, \fB\-T\fR
+controls which kernel taint flags should be considered (see README)
 .TP
-\fI\-c# @\fP
-Target specific syscall, takes syscall name as parameter and optionally 32 or
-64 as bit\-width, after an @ (read@32). Default is both.
-
+\fB\-\-list\fR, \fB\-L\fR
+list all syscalls known on this architecture
 .TP
-\fI\-N#\fP
-Do # syscalls then exit.
-
+\fB\-\-max\-runtime\fR
+maximum runtime before exit (suffix s/m/h/d; overrides \-\-epoch\-timeout)
 .TP
-\fI\-p\fP
-Pause after syscall.
-
+\fB\-\-memory\-high\fR
+children/memory.high threshold: max, N%, or N[KMG] (default 50%)
 .TP
-\fB\-s#\fP
-use # as random seed.
-
+\fB\-\-memory\-max\fR
+total trinity memory budget: max, N%, or N[KMG] (default 60%)
 .TP
-\fI\-\-dry-run\fP
-parse args and exit without fuzzing
-
+\fB\-\-memory\-swap\-max\fR
+children/memory.swap.max cap: max, N%, or N[KMG] (default 20%)
 .TP
-\fI\-\-max-runtime\fP
-maximum runtime before exit, with optional suffix s/m/h/d (e.g., 30s, 10m,
-2h, 1d). Overrides --epoch-timeout.
-
+\fB\-\-no\-canary\-queue\fR
+disable the dormant\-childop canary queue entirely
 .TP
-\fI\-\-memory-max\fP
-total trinity memory budget. Split into children/memory.max=<this>-parent_high
-and a small parent reservation parent_high=min(200M,this/16) so worker OOM
-doesn't take the parent. Accepts "max", N% of MemTotal, or N[KMG] bytes.
-Default: 60%.
-
+\fB\-\-no\-cgroup\fR
+skip self\-cgroup creation entirely (no in\-binary memory containment)
 .TP
-\fI\-\-memory-high\fP
-children/memory.high back-pressure threshold (workers cgroup). Accepts
-"max", N% of MemTotal, or N[KMG] bytes. Default: 50%.
-
+\fB\-\-no\-chain\-warm\-start\fR
+skip loading/saving the persisted sequence chain corpus (see \-\-hermetic)
 .TP
-\fI\-\-memory-swap-max\fP
-children/memory.swap.max cap (workers cgroup). Accepts "max", N% of
-MemTotal, or N[KMG] bytes. Default: 20%.
-
+\fB\-\-no\-cmp\-hints\-warm\-start\fR
+skip loading/saving the persisted kcov CMP\-hint pool (see \-\-hermetic)
 .TP
-\fI\-\-no-cgroup\fP
-skip self-cgroup creation entirely (no in-binary memory containment)
-
+\fB\-\-no\-deferred\-free\-batch\fR
+bracket every deferred\-free metadata mutation with its own mprotect pair
+(slow; debugging)
 .TP
-\fI\-\-strategy\fP
-arm-selection POLICY for the multi-strategy rotation (NOT a specific arm):
-bandit/ucb1 (default) or round-robin/rr. The set of arms is fixed
-(heuristic, random, coverage-frontier); this flag picks how the rotation
-chooses between them.
-
+\fB\-\-no\-kcov\-warm\-start\fR
+skip loading/saving the persisted kcov edge bitmap (see \-\-hermetic)
 .TP
-\fI\-\-explorer-children\fP
-reserve N children to always run STRATEGY_RANDOM as a strategy-independent
-explorer pool (default: (max_children - alt_op_children)/4 under
---strategy=bandit, 0 otherwise; max: (max_children - alt_op_children)/2).
-Works in any picker mode; non-bandit modes get no explorer pool unless
-this is set.
-
+\fB\-\-no\-minicorpus\-warm\-start\fR
+skip loading/saving the persisted minicorpus (see \-\-hermetic)
 .TP
-\fI\-\-alt-op-children\fP
-reserve N children to run dedicated alt ops (inode_spewer, xattr_thrash,
-...) round-robin instead of mixing them at 1% in every child (default:
-max(2, --children/8))
-
+\fB\-\-no\-startup\-isolation\fR
+skip parent\-side unshare(CLONE_NEWNET|CLONE_NEWNS) in root fuzzer
 .TP
-\fI\-\-canary-slots\fP
-reserve N slots from the front of --alt-op-children to run the dormant-op
-canary queue (default: min(alt-op-children, 2) when unset). Clamped to
-min(N, alt_op_children); N=0 disables the queue identically to
---no-canary-queue.
-
+\fB\-\-no\-warm\-start\fR
+back\-compat alias for \-\-no\-minicorpus\-warm\-start (prefer \-\-hermetic)
 .TP
-\fI\-\-canary-window\fP
-invocations of the active canary op per window (default 10000, range
-1000..1000000). Counted against the per-op invocation counter, not the
-fleet-wide op count, so window size is independent of -C and
---canary-slots. Lower windows are too noisy to promote on; higher windows
-let a useless op squat a slot for too long.
-
+\fB\-\-no_domain\fR, \fB\-E\fR
+specify network domains to be excluded from testing
 .TP
-\fI\-\-canary-seed\fP
-comma-separated list of childop names to override the canary picker's
-first-pass order (default: a fresh random order of the eligible ops each
-run). Names match alt_op_name (e.g. 'xattr_thrash,vsock_transport_churn').
-Unknown names abort startup.
-
+\fB\-\-print\-disabled\-syscalls\fR
+print syscalls disabled via AVOID_SYSCALL or NEED_ALARM and exit
 .TP
-\fI\-\-no-canary-queue\fP
-disable the dormant-childop canary queue entirely; the dormant gate is
-consulted as a static compile-time vector and no canary slots are reserved.
-
+\fB\-\-quiet\fR, \fB\-q\fR
+suppress the per\-second progress line (other output unchanged)
 .TP
-\fI\-\-no-warm-start\fP
-skip loading and saving the persisted minicorpus
-
+\fB\-\-race\-customer\fR
+force the race_grandchild customer:
+random/mm/userfaultfd/seccomp/epoll/futex/lifecycle (default random; \-\-ra no
+longer abbreviates \-\-random, \-\-ran and \-\-rac do)
 .TP
-\fI\-\-warm-start-path\fP
-override the on-disk minicorpus path (default:
-$XDG_CACHE_HOME/trinity/corpus/<arch>)
-
+\fB\-\-random\fR, \fB\-r\fR
+pick N syscalls at random and just fuzz those
 .TP
-\fI\-\-no-kcov-warm-start\fP
-skip loading and saving the persisted kcov edge bitmap
-
+\fB\-\-reach\-band\fR
+reach\-banded silent\-regime weight: off/shadow\-only/combined (default off)
 .TP
-\fI\-\-no-cmp-hints-warm-start\fP
-skip loading and saving the persisted kcov CMP-hint pool
-
+\fB\-\-redqueen\-pending\-pick\fR
+retained for compatibility; no\-op (accepts 'random' or 'first')
 .TP
-\fI\-\-stats\fP
-show errno distribution per syscall before exiting
-
+\fB\-\-self\-corrupt\-canary\fR
+checksum critical child self\-state per dispatch (default off; heavyweight)
 .TP
-\fI\-\-stats-json\fP
-emit dump_stats output as a single JSON object on stdout (machine-readable)
-
+\fB\-\-show\-unannotated\fR
+show unannotated syscalls
 .TP
-\fI\-\-stats-log-file\fP
+\fB\-\-stats\fR
+per\-syscall errno stats on exit; write stats\-timeseries\-<ep>.jsonl per
+window
+.TP
+\fB\-\-stats\-json\fR
+emit dump_stats output as a single JSON object on stdout (machine\-readable)
+.TP
+\fB\-\-stats\-log\-file\fR
 path to append periodic stats dumps to (in addition to stdout)
+.TP
+\fB\-\-strategy\fR
+arm\-selection policy: bandit/ucb1 (default) or round\-robin/rr
+.TP
+\fB\-\-syslog\fR, \fB\-S\fR
+log important info to syslog (useful if syslog is remote)
+.TP
+\fB\-\-sysrq\-on\-lockup\fR
+on fleet wedge (>= max(3, running/2) stuck), fire SysRq w+l once and drain
+kmsg (default off)
+.TP
+\fB\-\-verbose\fR, \fB\-v\fR
+increase output verbosity. Repeat for more detail (\-vv)
+.TP
+\fB\-\-victims\fR, \fB\-V\fR
+path to victim files (may be repeated)
+.TP
+\fB\-\-warm\-start\-path\fR
+override the on\-disk minicorpus path (default:
+$XDG_CACHE_HOME/trinity/corpus/<arch>)
+.TP
+\fB\-\-writer\-pin\-stride\fR
+sweep every Nth post\-syscall validate phase (default 1)
+.TP
+\fB\-\-writer\-pin\-sweep\fR
+sweep minicorpus rings for stomped wp_canary per post\-syscall (default off)
+.TP
+\fB\-\-writer\-watch\fR
+arm HW WRITE breakpoint on the given hex address per\-child (default off)
+.TP
+\fB\-N\fR
+do N syscalls then exit
+.TP
+\fB\-c\fR
+target specific syscall(s): name or comma\-list, each optionally @32 or @64
+.TP
+\fB\-s\fR
+use N as random seed
+.\" END GENERATED OPTIONS
 
 
 .SH EXAMPLES

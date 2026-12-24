@@ -3,6 +3,8 @@
  * shortonly_descs[] are the single source of truth for the --help text;
  * longopts[] in options.c is the getopt_long() metadata that mirrors them,
  * so adding an option means touching both tables plus a parser helper.
+ * trinity.1's option list is generated from these tables: rerun
+ * scripts/check-static/manpage-options.sh --regen after editing one.
  * Per-option rationale and mode contracts live in Documentation/.
  */
 
