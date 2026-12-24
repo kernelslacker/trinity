@@ -20,6 +20,14 @@
 #include "trinity.h"
 
 /*
+ * Rows of each attribution dump that reach the log: handlers, and the PCs
+ * under each, and callers.  The PCs sit in rings the children can write, so
+ * a scribbled value that lands in .text adds a row, and each PC costs the
+ * parent a fork and an exec of addr2line in its main loop.
+ */
+#define CORRUPT_PTR_DUMP_TOP	10
+
+/*
  * Walk the per-syscall range_overlaps_shared() reject buckets and emit the
  * top 10 worst offenders.  Names the syscalls whose arg generators are most
  * often producing pointers into trinity's own shared regions, so they can
@@ -195,9 +203,9 @@ static void corrupt_ptr_pc_dump_for(const struct corrupt_ptr_pc_entry *snap,
 				    unsigned int n_entries,
 				    unsigned int nr, bool do32bit)
 {
-	unsigned int i;
+	unsigned int i, shown = 0;
 
-	for (i = 0; i < n_entries; i++) {
+	for (i = 0; i < n_entries && shown < CORRUPT_PTR_DUMP_TOP; i++) {
 		char pcbuf[128];
 		char srcbuf[256];
 		const char *src;
@@ -231,6 +239,7 @@ static void corrupt_ptr_pc_dump_for(const struct corrupt_ptr_pc_entry *snap,
 			stats_log_write("    %-32s %lu\n",
 					pc_to_string(snap[i].pc, pcbuf, sizeof(pcbuf)),
 					snap[i].count);
+		shown++;
 	}
 }
 
@@ -322,7 +331,7 @@ void corrupt_ptr_attr_dump(void)
 {
 	struct corrupt_ptr_attr_entry *snap;
 	struct corrupt_ptr_pc_entry *pc_snap;
-	unsigned int snap_cap, pc_cap, n, n_pc, i;
+	unsigned int snap_cap, pc_cap, n, n_pc, rows, i;
 
 	/*
 	 * Sized for the worst case where every child's shard is full of
@@ -355,8 +364,9 @@ void corrupt_ptr_attr_dump(void)
 	if (n_pc > 0)
 		qsort(pc_snap, n_pc, sizeof(pc_snap[0]), corrupt_ptr_pc_cmp);
 
-	stats_log_write("post_handler_corrupt_ptr attribution (top %u handlers):\n", n);
-	for (i = 0; i < n; i++) {
+	rows = n < CORRUPT_PTR_DUMP_TOP ? n : CORRUPT_PTR_DUMP_TOP;
+	stats_log_write("post_handler_corrupt_ptr attribution (top %u handlers):\n", rows);
+	for (i = 0; i < rows; i++) {
 		const char *name;
 		const char *width;
 
@@ -436,7 +446,7 @@ static unsigned int merge_deferred_free_reject_pc_shards(struct deferred_free_re
 void deferred_free_reject_pc_dump(void)
 {
 	struct deferred_free_reject_pc_entry *snap;
-	unsigned int snap_cap, n, i;
+	unsigned int snap_cap, n, rows, shown = 0, i;
 
 	snap_cap = max_children * CORRUPT_PTR_PC_SLOTS;
 	snap = calloc(snap_cap, sizeof(*snap));
@@ -451,8 +461,9 @@ void deferred_free_reject_pc_dump(void)
 
 	qsort(snap, n, sizeof(snap[0]), deferred_free_reject_pc_cmp);
 
-	stats_log_write("deferred_free_reject attribution (top %u callers):\n", n);
-	for (i = 0; i < n; i++) {
+	rows = n < CORRUPT_PTR_DUMP_TOP ? n : CORRUPT_PTR_DUMP_TOP;
+	stats_log_write("deferred_free_reject attribution (top %u callers):\n", rows);
+	for (i = 0; i < n && shown < CORRUPT_PTR_DUMP_TOP; i++) {
 		char pcbuf[128];
 		char srcbuf[256];
 		const char *src;
@@ -485,6 +496,7 @@ void deferred_free_reject_pc_dump(void)
 			stats_log_write("  %-32s %lu\n",
 					pc_to_string(snap[i].pc, pcbuf, sizeof(pcbuf)),
 					snap[i].count);
+		shown++;
 	}
 
 	free(snap);

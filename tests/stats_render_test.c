@@ -1023,6 +1023,78 @@ static void scenario_breadcrumb_site_tag(void)
 		      want_breadcrumbs, capture, '\n');
 }
 
+/* ---------- corrupt_ptr attribution caps ------------------------------ */
+
+/*
+ * The attribution dumps run in the parent's main loop out of rings the
+ * children can write, and each PC costs a fork and an exec of addr2line, so
+ * they stop at ten handlers and ten PCs under each, and at ten callers.  A
+ * ring of twenty handlers, the four loudest with fifteen PCs each, and one of
+ * thirty callers are dumped; PATH holds no addr2line, so each resolution
+ * fails at once.
+ */
+static void expect_rows(const char *what, const char *dump,
+			unsigned int want_handlers, unsigned int want_pcs)
+{
+	unsigned int handlers = 0, pcs = 0;
+	const char *line;
+
+	for (line = dump; *line != '\0'; line = strchr(line, '\n') ?
+						strchr(line, '\n') + 1 :
+						line + strlen(line)) {
+		if (strncmp(line, "    ", 4) == 0)
+			pcs++;
+		else if (strncmp(line, "  ", 2) == 0)
+			handlers++;
+	}
+	if (handlers != want_handlers || pcs != want_pcs) {
+		fprintf(stderr, "stats render: %s: %u rows and %u PCs, wanted %u and %u\n",
+			what, handlers, pcs, want_handlers, want_pcs);
+		golden_failures++;
+	}
+}
+
+static void scenario_corrupt_ptr_dump_caps(void)
+{
+	struct childdata *kid;
+	unsigned int h, p;
+
+	scenario_setup();
+	setenv("PATH", "/nonexistent", 1);
+	kid = children[0];
+	for (h = 0; h < 20; h++) {
+		kid->local_corrupt_ptr_attr[h].nr = h;
+		kid->local_corrupt_ptr_attr[h].count = 1000 - 10 * h;
+	}
+	for (h = 0; h < 4; h++) {
+		for (p = 0; p < 15; p++) {
+			struct corrupt_ptr_pc_entry *e =
+				&kid->local_corrupt_ptr_pc[h * 15 + p];
+
+			e->nr = h;
+			e->pc = (char *) scenario_corrupt_ptr_dump_caps + 1 + h * 15 + p;
+			e->count = 100 - p;
+		}
+	}
+	for (p = 0; p < 30; p++) {
+		kid->local_deferred_free_reject_pc[p].pc =
+			(char *) scenario_corrupt_ptr_dump_caps + 100 + p;
+		kid->local_deferred_free_reject_pc[p].count = 50 - p;
+	}
+
+	capture_len = 0;
+	capture[0] = '\0';
+	corrupt_ptr_attr_dump();
+	capture_drain_output();
+	expect_rows("the per-handler dump", capture, 10, 40);
+
+	capture_len = 0;
+	capture[0] = '\0';
+	deferred_free_reject_pc_dump();
+	capture_drain_output();
+	expect_rows("the deferred-free caller dump", capture, 10, 0);
+}
+
 /* ---------- Driver --------------------------------------------------- */
 
 static unsigned int scenarios_failed;
@@ -1065,6 +1137,7 @@ void stats_render_self_check(void)
 	run_scenario(scenario_json_core);
 	run_scenario(scenario_covjump);
 	run_scenario(scenario_breadcrumb_site_tag);
+	run_scenario(scenario_corrupt_ptr_dump_caps);
 
 	/* Every scenario runs, so one pass prints each golden to bless. */
 	if (scenarios_failed != 0)

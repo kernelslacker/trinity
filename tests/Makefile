@@ -802,7 +802,8 @@ FAKE_SRCS	:= \
 # siblings the dump fans out to and the descriptor tables the JSON walks,
 # the end-of-run KCOV block's re-exec and shared-tier rows with the
 # stat_row() they print through, the periodic top-syscalls block, and the
-# VMA-count dump with the sampler the children publish its numbers with.
+# VMA-count dump with the sampler the children publish its numbers with, and
+# the corrupt_ptr attribution dumps, whose row caps it counts.
 # They join PARENT_SRCS, so they get the same section-per-function
 # treatment and --gc-sections; stats_render_test.c fakes the log sink and
 # the few helpers the siblings reach.
@@ -812,6 +813,7 @@ PARENT_SRCS	+= $(wildcard $(TOP)/stats/kcov/cmp/*.c) \
 		   $(TOP)/stats/periodic/top-syscalls.c \
 		   $(TOP)/stats/periodic/vma.c \
 		   $(TOP)/stats/common.c \
+		   $(TOP)/stats/corrupt_ptr.c \
 		   $(TOP)/stats/json/common.c \
 		   $(TOP)/stats/json/core.c \
 		   $(TOP)/stats/category.c \
