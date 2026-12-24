@@ -386,9 +386,20 @@ update this section to match `ls scripts/check-static/*.sh`.)
   `shm->field` access is a torn write that breaks the publish ordering.
 - `signal-handler-async-unsafe`: forbid async-signal-UNSAFE libc calls
   (`snprintf`, `malloc`, `fopen`, `syslog`, ...) inside known signal
-  handlers, discovered from the `sa_handler`/`sa_sigaction` assignments in
-  `health/signals-policy.c` and checked in `health/signals-policy.c`,
-  `signals-fault-handler.c`, `signals-async-safe.c` and `signals-precrash.c`.
+  handlers, discovered from the `sa_handler`/`sa_sigaction` assignments
+  anywhere in the production tree, the monitors', walkers' and race ops'
+  own installs as well as `health/signals-policy.c`'s, and checked in the
+  files that define them.  `tests/` is not read, nor is
+  `lib/grandchild-containment.c`, which assigns a handler parameter that
+  only holds `SIG_DFL` or `SIG_IGN`.  A handler that calls a helper is not
+  followed into it.
+- `signal-handler-async-unsafe-selftest`: runs `signal-handler-async-unsafe`
+  on a scratch tree and pins which handlers it reads: one installed and
+  defined outside the policy file, one defined in another file than the
+  one that installs it with a designated initializer, and the policy
+  file's own fail it for an unsafe call; a prototype, a test's handler and
+  an unsafe function that shares a name with the containment helper's
+  parameter do not.
 - `srcs-glob-coverage`: every directory holding a `.c` file must be one
   the Makefile builds, through a `$(wildcard <dir>/*.c)` in `SRCS` or the
   arch syscall directories `SYSCALLS_ARCH` names; `tests/` builds from its

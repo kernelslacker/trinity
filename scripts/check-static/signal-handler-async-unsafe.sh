@@ -13,14 +13,19 @@
 # child_fault_handler was recently caught calling snprintf() at two
 # sites; the fix (route via sigsafe_* helpers + a single write()) just
 # landed.  This check stops that class of regression by greping the
-# body of each known signal handler in health/signals-*.c for an unsafe-libc
-# denylist and failing the build if anything matches.
+# body of each known signal handler for an unsafe-libc denylist and failing
+# the build if anything matches.
 #
 # Handler discovery: scrape sa_sigaction=<fn> and sa_handler=<fn>
-# assignments in health/signals-policy.c.  Body extraction: find "void <fn>(" and
-# brace-count from the first '{' to the matching '}'.  Hits are
-# filtered through the same comment-line filter no-libc-rand.sh uses
-# (leading /*, *, //) to suppress false positives in doc comments.
+# assignments across the production tree: the policy file's, and the
+# monitors', walkers' and race ops' own installs.  tests/ is not read, nor
+# is lib/grandchild-containment.c, which assigns the handler parameter of
+# gc_set_disposition(), only ever SIG_DFL or SIG_IGN.  Body extraction:
+# find "void <fn>(" in the files that define it and brace-count from the
+# first '{' to the matching '}'; a prototype is not a body.  A handler that
+# delegates to a helper is not followed into it.  Hits are filtered through
+# the same comment-line filter no-libc-rand.sh uses (leading /*, *, //) to
+# suppress false positives in doc comments.
 #
 # Allowlist is by construction -- the denylist deliberately omits the
 # async-signal-safe primitives the existing handlers rely on:
@@ -36,13 +41,16 @@
 
 set -u
 
+# shellcheck source=lib.sh
+source "$(dirname "$0")/lib.sh"
+
 NAME="signal-handler-async-unsafe"
 ROOT="${REPO_ROOT:-$(pwd)}"
-# Handler assignments live in the policy file; bodies are split across
-# the four signals-*.c files.  Discovery uses the policy file only;
-# body extraction searches all signals-*.c translation units.
+# The policy file installs most of the handlers; if none is found there,
+# discovery has broken.
 POLICY_FILE="health/signals-policy.c"
-BODY_FILES="health/signals-policy.c health/signals-fault-handler.c health/signals-async-safe.c health/signals-precrash.c"
+# Assigns its handler parameter, which holds SIG_DFL or SIG_IGN.
+PARAMETER_FILE="lib/grandchild-containment.c"
 
 # Async-signal-UNSAFE libc functions.  Token list mirrors no-libc-rand.sh:
 # match the name on a word boundary followed by '(' so unrelated symbols
@@ -58,20 +66,29 @@ if [ ! -f "$POLICY_FILE" ]; then
 	exit 1
 fi
 
+srcs="$(list_c_sources)" ||
+	{ echo "FAIL: $NAME: cannot list the source files"; exit 1; }
+# The production .c files.
+srcs="$(printf '%s\n' "$srcs" | grep -E '\.c$' | grep -vE '^tests/')"
+
+if ! grep -qE 'sa_(sigaction|handler)[[:space:]]*=' "$POLICY_FILE"; then
+	echo "FAIL: $NAME: no signal handlers discovered in $POLICY_FILE"
+	exit 1
+fi
+
 # Discover handler names: every function name assigned to either
-# sa_sigaction or sa_handler in health/signals-policy.c.  SIG_DFL / SIG_IGN are
-# kernel sentinels, not functions, and are filtered out.
+# sa_sigaction or sa_handler.  SIG_DFL / SIG_IGN are kernel sentinels, not
+# functions, and are filtered out.  A name nothing defines, a variable the
+# handler was saved in, finds no body below and costs nothing.
 handlers="$(
-	{
-		grep -hE 'sa_sigaction[[:space:]]*=' "$POLICY_FILE" \
-			| sed -E 's/.*sa_sigaction[[:space:]]*=[[:space:]]*([A-Za-z_][A-Za-z0-9_]*).*/\1/'
-		grep -hE 'sa_handler[[:space:]]*=' "$POLICY_FILE" \
-			| sed -E 's/.*sa_handler[[:space:]]*=[[:space:]]*([A-Za-z_][A-Za-z0-9_]*).*/\1/'
-	} | sort -u | grep -vE '^(SIG_DFL|SIG_IGN)$'
+	printf '%s\n' "$srcs" | grep -vxF "$PARAMETER_FILE" \
+		| xargs -d '\n' grep -hE 'sa_(sigaction|handler)[[:space:]]*=' \
+		| sed -nE 's/.*sa_(sigaction|handler)[[:space:]]*=[[:space:]]*([A-Za-z_][A-Za-z0-9_]*).*/\2/p' \
+		| sort -u | grep -vE '^(SIG_DFL|SIG_IGN)$'
 )"
 
 if [ -z "$handlers" ]; then
-	echo "FAIL: $NAME: no signal handlers discovered in $POLICY_FILE"
+	echo "FAIL: $NAME: no signal handlers discovered in the production tree"
 	exit 1
 fi
 
@@ -81,9 +98,14 @@ trap 'rm -f "$hits_tmp"' EXIT
 # For each handler, emit "file|line|fn|content" for every line in the
 # function body.  Body extraction: regex-match "void <fn>(" (handles
 # multi-line signatures where attributes sit on the prior line), then
-# brace-count from the first '{' to the matching '}'.  Pipe-delimited
+# brace-count from the first '{' to the matching '}'.  A ';' before the
+# first '{' makes it a prototype, which has no body to read.  Pipe-delimited
 # so a ':' inside source content does not corrupt downstream splitting.
 for fn in $handlers; do
+	files="$(printf '%s\n' "$srcs" \
+		| xargs -d '\n' grep -lE "(^|[[:space:]])void[[:space:]]+${fn}[[:space:]]*\\(")"
+	[ -n "$files" ] || continue
+	# shellcheck disable=SC2086
 	awk -v fn="$fn" '
 		!found && $0 ~ ("(^|[[:space:]])void[[:space:]]+" fn "[[:space:]]*\\(") {
 			found = 1; started = 0; depth = 0
@@ -93,6 +115,10 @@ for fn in $handlers; do
 			n = length(line)
 			for (i = 1; i <= n; i++) {
 				c = substr(line, i, 1)
+				if (c == ";" && !started) {
+					found = 0
+					next
+				}
 				if (c == "{") {
 					if (!started) { started = 1; depth = 1 }
 					else depth++
@@ -109,7 +135,7 @@ for fn in $handlers; do
 			}
 			if (started) print FILENAME "|" NR "|" fn "|" $0
 		}
-	' $BODY_FILES
+	' $files
 done | grep -E "$DENYLIST" | \
 while IFS='|' read -r path lineno fnname content; do
 	# Trim leading whitespace.
