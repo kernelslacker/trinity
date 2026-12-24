@@ -9,17 +9,21 @@
  * in the overflow tail past it.
  */
 
+#include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "arch.h"		/* page_size, PAGE_MASK */
 #include "debug.h"		/* BUG */
 #include "rnd.h"
 #include "shm.h"		/* shm->stats.diag */
@@ -619,6 +623,251 @@ static void no_slot_left_is_fatal(void)
 	}
 }
 
+/*
+ * unmap_tracked_shared_regions(), the registry walk a race grandchild's
+ * containment makes, over real mappings in a child of its own, with the real
+ * image table and heap snapshot behind it: this binary stubs the vma and
+ * image registrations, so only a plain and a holed page were ever judged.
+ * Every range is proved before the first unmap, so a refusal, EINVAL with
+ * nothing counted, leaves every mapping where it was; each refusal below
+ * tracks a page of its own first, which must still be there.
+ */
+void __real_track_shared_region_vma(unsigned long addr, unsigned long size,
+				    unsigned long unmap_len);
+void __real_track_shared_region_image(unsigned long addr, unsigned long size);
+void __real_heap_bounds_init(void);
+
+/* A page of this binary's own data, which no region of a run may claim. */
+static char image_page[1];
+
+static unsigned long map_pages(unsigned int pages)
+{
+	void *p = mmap(NULL, pages * (size_t)page_size, PROT_READ | PROT_WRITE,
+		       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+	if (p == MAP_FAILED)
+		BUG("unmap tracked: no mapping to track");
+	return (unsigned long)p;
+}
+
+static bool is_mapped(unsigned long addr)
+{
+	unsigned char vec;
+
+	return mincore((void *)addr, page_size, &vec) == 0;
+}
+
+/* The page size of the host, which a mapping and the walk both keep to. */
+static void host_page_size(void)
+{
+	page_size = (unsigned int)sysconf(_SC_PAGESIZE);
+}
+
+static void expect_refusal(unsigned long keep_addr, unsigned long keep_len,
+			   unsigned long other, const char *what)
+{
+	unsigned int unmapped = 99;
+
+	if (unmap_tracked_shared_regions(keep_addr, keep_len, &unmapped) !=
+	    EINVAL) {
+		fprintf(stderr, "unmap tracked: %s was not refused\n", what);
+		BUG("unmap tracked: a range was not refused");
+	}
+	if (unmapped != 0 || (other != 0 && !is_mapped(other))) {
+		fprintf(stderr, "unmap tracked: refusing %s unmapped something\n",
+			what);
+		BUG("unmap tracked: a refusal unmapped something");
+	}
+}
+
+/* Plain pages go; a page a syscall holed, a tagged image page and a stale
+ * range do not stay, and a region unmapped past its size, as a hugetlb
+ * mapping is, goes whole. */
+static void unmap_what_is_tracked(void)
+{
+	unsigned long plain, holed, gone, wide, huge;
+	unsigned int unmapped = 99;
+
+	host_page_size();
+	register_loaded_image_segments();
+	plain = map_pages(1);
+	holed = map_pages(1);
+	gone = map_pages(1);
+	wide = map_pages(2);
+	huge = map_pages(512);
+	if (munmap((void *)gone, page_size) != 0)
+		BUG("unmap tracked: cannot unmap a page to leave it stale");
+	__real_track_shared_region(plain, page_size);
+	__real_track_shared_region(holed, page_size);
+	mark_shared_region_holed(holed, page_size);
+	__real_track_shared_region(gone, page_size);
+	__real_track_shared_region_vma(wide, page_size, 2 * page_size);
+	__real_track_shared_region_vma(huge, page_size,
+				       512 * (unsigned long)page_size);
+	__real_track_shared_region_image((unsigned long)image_page & PAGE_MASK,
+					 page_size);
+
+	if (unmap_tracked_shared_regions(0, 0, &unmapped) != 0)
+		BUG("unmap tracked: refused what it should unmap");
+	if (unmapped != 4)
+		BUG("unmap tracked: did not count the plain, stale and widened regions");
+	if (is_mapped(plain) || is_mapped(wide) || is_mapped(wide + page_size) ||
+	    is_mapped(huge) || is_mapped(huge + 511 * (unsigned long)page_size))
+		BUG("unmap tracked: left a tracked region mapped");
+	if (!is_mapped(holed))
+		BUG("unmap tracked: unmapped a region a syscall had holed");
+}
+
+/* A range touching the kept page, which the report page is, is refused
+ * after the regions before it were proved and before any was unmapped;
+ * with nothing kept both go. */
+static void unmap_refuses_the_kept_page(void)
+{
+	unsigned long other, kept;
+	unsigned int unmapped = 99;
+
+	host_page_size();
+	other = map_pages(1);
+	kept = map_pages(1);
+	__real_track_shared_region(other, page_size);
+	__real_track_shared_region(kept, page_size);
+
+	expect_refusal(kept, page_size, other, "a region over the kept page");
+	if (!is_mapped(kept))
+		BUG("unmap tracked: a refusal unmapped the kept page");
+	if (unmap_tracked_shared_regions(0, 0, &unmapped) != 0 ||
+	    unmapped != 2 || is_mapped(other) || is_mapped(kept))
+		BUG("unmap tracked: nothing kept, it did not unmap both");
+}
+
+/* A range on the current stack's band: the frames a customer will use, and
+ * the argv and environment above them. */
+static void unmap_refuses_the_stack(void)
+{
+	unsigned long other, here = (unsigned long)&other;
+
+	host_page_size();
+	other = map_pages(1);
+	__real_track_shared_region(other, page_size);
+	__real_track_shared_region(here & PAGE_MASK, page_size);
+
+	expect_refusal(0, 0, other, "a region on the stack");
+}
+
+/* A range on the libc heap the snapshot holds. */
+static void unmap_refuses_the_heap(void)
+{
+	unsigned long other, heap;
+	void *p;
+
+	host_page_size();
+	__real_heap_bounds_init();
+	p = malloc(64);
+	heap = (unsigned long)p & PAGE_MASK;
+	if (p == NULL || !range_overlaps_heap_snapshot(heap, page_size)) {
+		printf("(no heap in the snapshot, skipping the heap's refusal) ");
+		return;
+	}
+	other = map_pages(1);
+	__real_track_shared_region(other, page_size);
+	__real_track_shared_region(heap, page_size);
+
+	expect_refusal(0, 0, other, "a region on the heap");
+}
+
+/*
+ * A registry entry that cannot be right, which the table in BSS can hold
+ * after a wild write: an extent under its size, 8 GiB or more past it, or
+ * past it by less than a page, at an address nothing is mapped at; one that
+ * wraps the address space, runs past the user VA ceiling, starts under the
+ * first 64 KiB or is over 16 GiB; a range over the image though no segment
+ * is tagged for it; and an image tag no segment holds, in the low pages, at
+ * the top of the address space or past the ceiling.
+ */
+enum bad_range {
+	UNMAP_LEN_UNDER_SIZE, UNMAP_LEN_8G_PAST, UNMAP_LEN_UNALIGNED,
+	WRAPS_ADDRESS_SPACE, PAST_CEILING, UNDER_64K, OVER_16G,
+	PLAIN_OVER_IMAGE, IMAGE_TAG_ON_ANON, IMAGE_TAG_LOW, IMAGE_TAG_WRAPS,
+	IMAGE_TAG_PAST_CEILING, NR_BAD_RANGES,
+};
+static unsigned int bad_range;
+
+static const char *const bad_range_name[NR_BAD_RANGES] = {
+	"an unmap_len under the size", "an unmap_len 8 GiB past it",
+	"an unmap_len that is not a page multiple", "a range that wraps",
+	"a range past the VA ceiling", "a range under 64 KiB",
+	"a range over 16 GiB", "a plain range over the image",
+	"an image tag on an anonymous page", "an image tag in the low pages",
+	"an image tag that wraps", "an image tag past the VA ceiling",
+};
+
+static void unmap_refuses_a_bad_range(void)
+{
+	unsigned long other, addr, size, scribble = 0;
+	bool image = false;
+
+	host_page_size();
+	register_loaded_image_segments();
+	other = map_pages(1);
+	addr = map_pages(1);
+	size = page_size;
+	switch ((enum bad_range)bad_range) {
+	case UNMAP_LEN_UNDER_SIZE:	addr = 1UL << 44; scribble = size - 1;
+					break;
+	case UNMAP_LEN_8G_PAST:		addr = 1UL << 44; scribble = size + (8UL << 30);
+					break;
+	case UNMAP_LEN_UNALIGNED:	addr = 1UL << 44; scribble = size + 1;
+					break;
+	case WRAPS_ADDRESS_SPACE:	addr = ~0UL & PAGE_MASK; break;
+	case PAST_CEILING:		addr = user_va_ceiling; break;
+	case UNDER_64K:			addr = 0x8000; break;
+	case OVER_16G:			addr = 1UL << 44; size = 17UL << 30; break;
+	case PLAIN_OVER_IMAGE:		addr = (unsigned long)image_page & PAGE_MASK;
+					break;
+	case IMAGE_TAG_ON_ANON:		image = true; break;
+	case IMAGE_TAG_LOW:		image = true; addr = 0x8000; break;
+	case IMAGE_TAG_WRAPS:		image = true; addr = ~0UL & PAGE_MASK;
+					size = 2 * page_size; break;
+	case IMAGE_TAG_PAST_CEILING:	image = true; addr = user_va_ceiling;
+					break;
+	case NR_BAD_RANGES:		BUG("unmap tracked: no such bad range");
+	}
+	__real_track_shared_region(other, page_size);
+	if (image)
+		__real_track_shared_region_image(addr, size);
+	else
+		__real_track_shared_region(addr, size);
+	if (scribble != 0)
+		shared_regions[nr_shared_regions - 1].unmap_len = scribble;
+
+	expect_refusal(0, 0, other, bad_range_name[bad_range]);
+}
+
+/* No page size, no walk. */
+static void unmap_needs_a_page_size(void)
+{
+	unsigned int unmapped = 99;
+
+	page_size = 0;
+	if (unmap_tracked_shared_regions(0, 0, &unmapped) != EINVAL ||
+	    unmapped != 0)
+		BUG("unmap tracked: ran with no page size");
+}
+
+static void unmap_tracked_regions(void)
+{
+	static const char failure[] =
+		"unmap tracked: a case on the real trackers failed, see above";
+
+	in_a_child(unmap_what_is_tracked, failure);
+	in_a_child(unmap_refuses_the_kept_page, failure);
+	in_a_child(unmap_refuses_the_stack, failure);
+	in_a_child(unmap_refuses_the_heap, failure);
+	for (bad_range = 0; bad_range < NR_BAD_RANGES; bad_range++)
+		in_a_child(unmap_refuses_a_bad_range, failure);
+	in_a_child(unmap_needs_a_page_size, failure);
+}
+
 void shared_region_self_check(void);
 void shared_region_self_check(void)
 {
@@ -640,6 +889,8 @@ void shared_region_self_check(void)
 
 	if (nr_shared_regions != 0)
 		BUG("shared regions: the tracker kept a region past its untrack");
+
+	unmap_tracked_regions();
 
 	if (TAIL_REACHABLE)
 		in_a_child(tail_regions_found,
