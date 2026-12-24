@@ -756,13 +756,14 @@ bool reset_epoch_state(void)
 	/*
 	 * Strategy-rotation window-start snapshots.  maybe_rotate_strategy()
 	 * in random_syscall/strategy-rotate.c computes the window interval as
-	 *   (shm_published->fleet_op_count - shm->syscalls_at_last_switch)
-	 * with unsigned subtraction.  fleet_op_count is reset above; if we
+	 *   sat_sub_ul(shm_published->fleet_op_count,
+	 *              shm->syscalls_at_last_switch)
+	 * which saturates at zero.  fleet_op_count is reset above; if we
 	 * leave syscalls_at_last_switch holding the previous epoch's final
-	 * value, the next maybe_rotate_strategy() call sees (0 - large),
-	 * underflows to a huge unsigned, and trips the STRATEGY_WINDOW
-	 * threshold immediately -- a bogus forced rotation on the first
-	 * syscall of the new epoch.  The per-strategy delta series
+	 * value, the interval stays zero until the new epoch has run as many
+	 * ops as the last one did, so the first rotation of the new epoch
+	 * stalls that long instead of waiting one STRATEGY_WINDOW.  The
+	 * per-strategy delta series
 	 * (pc_edge_calls/_count, bandit_cmp_new_constants) are cumulative
 	 * and intentionally NOT reset.
 	 *
