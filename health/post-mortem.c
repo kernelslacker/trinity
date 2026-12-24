@@ -103,7 +103,7 @@ static void __cold dump_syscall_slot(FILE *fp, const struct chronicle_slot *slot
  * underneath us -- specifically, the oldest slot at j == 0 is exactly
  * one publish away from being clobbered when the writer wraps.  Use
  * head itself as the seq guard: snapshot the slot into a local, then
- * re-load head with acquire and drop the entry if the writer has
+ * fence and re-load head and drop the entry if the writer has
  * reached (and may be mid-write of) the same physical position.  This
  * matches the child_syscall_ring_push() side, which advances head
  * exactly once per slot write -- so head doubles as a per-slot
@@ -133,6 +133,15 @@ static unsigned int drain_child_ring(unsigned int idx,
 		snap = *slot;
 
 		/*
+		 * An acquire load of head orders what follows it, not the
+		 * loads of the copy before it, which aarch64 may satisfy after
+		 * it: a head that looks unchanged would then vouch for a slot
+		 * read after the overwrite.  The fence keeps the copy ahead of
+		 * the re-check, as a seqlock reader's read barrier does.
+		 */
+		__atomic_thread_fence(__ATOMIC_ACQUIRE);
+
+		/*
 		 * Re-check head.  The writer overwrites the physical slot at
 		 * (abs_idx & (N-1)) once head reaches abs_idx + N, publishing
 		 * the new abs_idx + N value at head = abs_idx + N + 1.  If the
@@ -142,7 +151,7 @@ static unsigned int drain_child_ring(unsigned int idx,
 		 * it; we'd rather lose a stale chronicle line than emit one
 		 * stitched from two different syscalls.
 		 */
-		head_after = __atomic_load_n(&ring->head, __ATOMIC_ACQUIRE);
+		head_after = __atomic_load_n(&ring->head, __ATOMIC_RELAXED);
 		if (head_after - abs_idx >= CHILD_SYSCALL_RING_SIZE)
 			continue;
 
