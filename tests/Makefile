@@ -1297,6 +1297,12 @@ FAKE_SRCS	+= vduse_args_test.c
 PARENT_SRCS	+= $(TOP)/ioctls/snd-pcm.c
 FAKE_SRCS	+= snd_pcm_test.c
 
+# ioctls/snd-seq.c brings the sequencer sanitiser, whose client numbers
+# snd_seq_test.c holds to the kernel's client table, and ioctls/snd-timer.c
+# the fill_snd_timer_id() its queue timer calls.
+PARENT_SRCS	+= $(TOP)/ioctls/snd-seq.c $(TOP)/ioctls/snd-timer.c
+FAKE_SRCS	+= snd_seq_test.c
+
 # syscalls/sched/sched_setattr.c brings syscall_sched_setattr, whose
 # utilization clamps sched_setattr_test.c holds to what uclamp_validate()
 # takes.

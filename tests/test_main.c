@@ -153,6 +153,7 @@ void iommufd_args_self_check(void);
 void vhost_args_self_check(void);
 void vduse_args_self_check(void);
 void snd_pcm_self_check(void);
+void snd_seq_self_check(void);
 void sockets_probe_self_check(void);
 void writer_watch_self_check(void);
 void sentinel_self_check(void);
@@ -992,6 +993,11 @@ int main(int argc, char **argv)
 	printf("  snd_pcm_self_check ... ");
 	fflush(stdout);
 	snd_pcm_self_check();
+	printf("OK\n");
+
+	printf("  snd_seq_self_check ... ");
+	fflush(stdout);
+	snd_seq_self_check();
 	printf("OK\n");
 
 	printf("  sockets_probe_self_check ... ");

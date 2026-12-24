@@ -45,9 +45,23 @@ IOCTL_SIZE_ASSERT(SNDRV_SEQ_IOCTL_GET_CLIENT_UMP_INFO, struct snd_seq_client_ump
 IOCTL_SIZE_ASSERT(SNDRV_SEQ_IOCTL_SET_CLIENT_UMP_INFO, struct snd_seq_client_ump_info);
 #endif
 
+/*
+ * A client number as snd_seq_client_use_ptr() takes them, from a table of 192:
+ * 0 is the system client and 1 to 127 the kernel's own, cards among them.  A
+ * client that opened /dev/snd/seq, which is what each child holding a
+ * sequencer fd is, gets a slot from 128, so the clients the other children
+ * made are 128 to 191.
+ */
+static unsigned int snd_seq_client_number(void)
+{
+	if (RAND_BOOL())
+		return rnd_modulo_u32(128);
+	return 128 + rnd_modulo_u32(64);
+}
+
 static void fill_snd_seq_addr(struct snd_seq_addr *addr)
 {
-	addr->client = rnd_modulo_u32(128);
+	addr->client = snd_seq_client_number();
 	addr->port = rnd_modulo_u32(256);
 }
 
@@ -65,7 +79,7 @@ static void sanitise_snd_seq_running_mode(struct syscallrecord *rec)
 	struct snd_seq_running_info *info = get_writable_struct(sizeof(*info));
 	if (info) {
 		memset(info, 0, sizeof(*info));
-		info->client = rnd_modulo_u32(128);
+		info->client = snd_seq_client_number();
 		rec->a3 = (unsigned long) info;
 	}
 }
@@ -75,7 +89,7 @@ static void sanitise_snd_seq_client_info(struct syscallrecord *rec)
 	struct snd_seq_client_info *ci = get_writable_struct(sizeof(*ci));
 	if (ci) {
 		memset(ci, 0, sizeof(*ci));
-		ci->client = RAND_BOOL() ? -1 : (int)(rnd_modulo_u32(128));
+		ci->client = RAND_BOOL() ? -1 : (int)(snd_seq_client_number());
 		rec->a3 = (unsigned long) ci;
 	}
 }
@@ -112,7 +126,7 @@ static void sanitise_snd_seq_queue_info(struct syscallrecord *rec)
 	if (qi) {
 		memset(qi, 0, sizeof(*qi));
 		qi->queue = rnd_modulo_u32(8);
-		qi->owner = rnd_modulo_u32(128);
+		qi->owner = snd_seq_client_number();
 		rec->a3 = (unsigned long) qi;
 	}
 }
@@ -158,7 +172,7 @@ static void sanitise_snd_seq_queue_client(struct syscallrecord *rec)
 	if (qc) {
 		memset(qc, 0, sizeof(*qc));
 		qc->queue = rnd_modulo_u32(8);
-		qc->client = rnd_modulo_u32(128);
+		qc->client = snd_seq_client_number();
 		qc->used = RAND_BOOL();
 		rec->a3 = (unsigned long) qc;
 	}
@@ -169,7 +183,7 @@ static void sanitise_snd_seq_client_pool(struct syscallrecord *rec)
 	struct snd_seq_client_pool *cp = get_writable_struct(sizeof(*cp));
 	if (cp) {
 		memset(cp, 0, sizeof(*cp));
-		cp->client = rnd_modulo_u32(128);
+		cp->client = snd_seq_client_number();
 		cp->output_pool = rnd_modulo_u32(1024) + 64;
 		cp->input_pool = rnd_modulo_u32(512) + 32;
 		cp->output_room = rnd_modulo_u32(64) + 1;
@@ -205,7 +219,7 @@ static void sanitise_snd_seq_client_ump_info(struct syscallrecord *rec)
 	struct snd_seq_client_ump_info *ui = get_writable_struct(sizeof(*ui));
 	if (ui) {
 		memset(ui, 0, sizeof(*ui));
-		ui->client = RAND_BOOL() ? -1 : (int)(rnd_modulo_u32(128));
+		ui->client = RAND_BOOL() ? -1 : (int)(snd_seq_client_number());
 		ui->type = rnd_u32() & 1;	/* ENDPOINT or BLOCK */
 		rec->a3 = (unsigned long) ui;
 	}
