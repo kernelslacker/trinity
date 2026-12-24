@@ -6,7 +6,8 @@
  * adapter reach the HDMI bus, and neither kernel handler checks a
  * capability.  The kernel's answers come through the ioctl() stand-in.  A
  * group drawn without regard to the fd builds no request, for a real chip
- * or adapter could be the fd it lands on.
+ * or adapter could be the fd it lands on, and the cmds of cec that reach the
+ * bus carry no arg at all then.
  */
 
 #include <errno.h>
@@ -108,16 +109,26 @@ static void run(const char *group, bool (*test)(int fd),
 		BUG("ioctl claim: --dangerous still questioned the chip");
 }
 
+/* The cmds of cec that put something on the bus or change what the adapter
+ * is: the arg generated for S_PHYS_ADDR is a well-formed address more often
+ * than not, and for S_LOG_ADDRS a zero count now and then. */
+static const unsigned long cec_bus_cmds[] = {
+	CEC_ADAP_S_PHYS_ADDR, CEC_ADAP_S_LOG_ADDRS, CEC_TRANSMIT,
+};
+
 /*
  * Every cmd of the group builds a request when the group claimed the fd,
  * and leaves the arg pick_random_ioctl() made when it did not: the call
  * then lands on whatever device the fd is, which may be a real chip or
- * adapter the claim test above turned away.
+ * adapter the claim test above turned away.  The @nr_bare cmds in @bare
+ * have no arg at all: the one generated would be taken.
  */
-static void sanitiser_builds_nothing_unclaimed(const char *name)
+static void sanitiser_builds_nothing_unclaimed(const char *name,
+					       const unsigned long *bare,
+					       size_t nr_bare)
 {
 	const struct ioctl_group *grp = fake_ioctl_group(name);
-	size_t i;
+	size_t i, j;
 
 	if (grp == NULL || grp->ioctls_cnt == 0)
 		BUG("ioctl claim: the group is not linked, or lists nothing");
@@ -138,9 +149,13 @@ static void sanitiser_builds_nothing_unclaimed(const char *name)
 		memset(&rec, 0, sizeof(rec));
 		ioctl_fd_claimed = false;
 		grp->sanitise(grp, &rec);
-		if (rec.a3 != FAKE_IOCTL_JUNK_ARG) {
+		for (j = 0; j < nr_bare; j++) {
+			if (bare[j] == grp->ioctls[i].request)
+				break;
+		}
+		if (rec.a3 != (j < nr_bare ? 0 : FAKE_IOCTL_JUNK_ARG)) {
 			fprintf(stderr, "%s: %s\n", name, grp->ioctls[i].name);
-			BUG("ioctl claim: a request was built for an fd the group did not claim");
+			BUG("ioctl claim: a request was built for an fd the group did not claim, or a cmd that reaches the bus kept its arg");
 		}
 	}
 	ioctl_fd_claimed = true;
@@ -183,6 +198,8 @@ void ioctl_hw_claim_self_check(void)
 
 	if (get_writable_struct(1) == NULL)
 		writable_pool_init();
-	sanitiser_builds_nothing_unclaimed("gpio");
-	sanitiser_builds_nothing_unclaimed("cec");
+	sanitiser_builds_nothing_unclaimed("gpio", NULL, 0);
+	sanitiser_builds_nothing_unclaimed("cec", cec_bus_cmds,
+					   sizeof(cec_bus_cmds) /
+					   sizeof(cec_bus_cmds[0]));
 }

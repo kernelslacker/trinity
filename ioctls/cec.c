@@ -327,10 +327,30 @@ static void cec_sanitise(const struct ioctl_group *grp,
 	 * Drawn without regard to the fd, S_PHYS_ADDR, S_LOG_ADDRS and
 	 * TRANSMIT would reach the bus of whatever adapter the call holds,
 	 * and a real one is never the group's to drive: fd_test() took
-	 * only virtual ones.  The arg stays as generated.
+	 * only virtual ones.  The arg stays as generated, but for those
+	 * three, which get none: the generated one is a well-formed
+	 * physical address more often than not
+	 * (cec_validate_phys_addr()), and a zero num_log_addrs, one
+	 * S_LOG_ADDRS in 256, unconfigures the adapter.
 	 */
-	if (!ioctl_fd_claimed)
+	if (!ioctl_fd_claimed) {
+		switch (rec->a2) {
+#ifdef CEC_ADAP_S_PHYS_ADDR
+		case CEC_ADAP_S_PHYS_ADDR:
+#endif
+#ifdef CEC_ADAP_S_LOG_ADDRS
+		case CEC_ADAP_S_LOG_ADDRS:
+#endif
+#ifdef CEC_TRANSMIT
+		case CEC_TRANSMIT:
+#endif
+			rec->a3 = 0;
+			break;
+		default:
+			break;
+		}
 		return;
+	}
 
 	switch (rec->a2) {
 #ifdef CEC_ADAP_G_CAPS
