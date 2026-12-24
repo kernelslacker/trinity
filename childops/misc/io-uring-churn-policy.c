@@ -554,6 +554,81 @@ unsigned int iou_ledger_live(const struct iou_ledger *ledger)
 	return live;
 }
 
+/*
+ * Opcodes whose requests write no user memory once submitted: they
+ * touch none, or only read it, a buffer to write or send, a path, or
+ * a timespec, sockaddr, epoll_event or xattr value the prep copies
+ * in.  Every other opcode may: a read or recv into its buffer, the
+ * results of STATX, GETXATTR, ACCEPT, EPOLL_WAIT, WAITID and PIPE,
+ * the indices an allocating FILES_UPDATE hands back, MADVISE on the
+ * pages, a URING_CMD's answer, and any opcode added since.
+ */
+static bool iou_op_writes_user_memory(unsigned int opcode)
+{
+	switch (opcode) {
+	case IORING_OP_NOP:
+	case IORING_OP_NOP128:
+	case IORING_OP_POLL_ADD:
+	case IORING_OP_POLL_REMOVE:
+	case IORING_OP_TIMEOUT:
+	case IORING_OP_TIMEOUT_REMOVE:
+	case IORING_OP_LINK_TIMEOUT:
+	case IORING_OP_ASYNC_CANCEL:
+	case IORING_OP_WRITE:
+	case IORING_OP_WRITEV:
+	case IORING_OP_WRITE_FIXED:
+	case IORING_OP_WRITEV_FIXED:
+	case IORING_OP_SEND:
+	case IORING_OP_SENDMSG:
+	case IORING_OP_SEND_ZC:
+	case IORING_OP_SENDMSG_ZC:
+	case IORING_OP_SOCKET:
+	case IORING_OP_CONNECT:
+	case IORING_OP_BIND:
+	case IORING_OP_LISTEN:
+	case IORING_OP_SHUTDOWN:
+	case IORING_OP_OPENAT:
+	case IORING_OP_OPENAT2:
+	case IORING_OP_CLOSE:
+	case IORING_OP_UNLINKAT:
+	case IORING_OP_RENAMEAT:
+	case IORING_OP_MKDIRAT:
+	case IORING_OP_SYMLINKAT:
+	case IORING_OP_LINKAT:
+	case IORING_OP_SETXATTR:
+	case IORING_OP_FSETXATTR:
+	case IORING_OP_FSYNC:
+	case IORING_OP_SYNC_FILE_RANGE:
+	case IORING_OP_FALLOCATE:
+	case IORING_OP_FADVISE:
+	case IORING_OP_FTRUNCATE:
+	case IORING_OP_SPLICE:
+	case IORING_OP_TEE:
+	case IORING_OP_EPOLL_CTL:
+	case IORING_OP_FUTEX_WAIT:
+	case IORING_OP_FUTEX_WAKE:
+	case IORING_OP_FUTEX_WAITV:
+	case IORING_OP_MSG_RING:
+	case IORING_OP_PROVIDE_BUFFERS:
+	case IORING_OP_REMOVE_BUFFERS:
+	case IORING_OP_FIXED_FD_INSTALL:
+		return false;
+	default:
+		return true;
+	}
+}
+
+bool iou_ledger_writer_live(const struct iou_ledger *ledger)
+{
+	unsigned int i;
+
+	for (i = 0; i < ledger->nr; i++)
+		if (ledger->slots[i].live &&
+		    iou_op_writes_user_memory(ledger->slots[i].opcode))
+			return true;
+	return false;
+}
+
 bool iou_buf_provide(struct iou_buf_group *group, unsigned int bid)
 {
 	if (group->dead || bid >= IOU_MAX_BIDS || group->in_kernel[bid] ||

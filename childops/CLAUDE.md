@@ -57,4 +57,5 @@ glob line per directory, and a new op needs a `childop.def` row.
   45 ms invocation deadline (plus 5 ms to reap a killed helper), 8
   batches and 128 SQEs with the teardown's reserve held back. Private
   rings and sacrificial objects only; an fd epoch still live at close
-  recycles the child by a FAIL return.
+  recycles the child by a FAIL return, and so does a request still
+  live that may write user memory, which leaves its regions mapped.

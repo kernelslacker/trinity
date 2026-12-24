@@ -229,6 +229,10 @@ enum iou_cqe_verdict iou_ledger_cqe(struct iou_ledger *ledger,
 				    uint32_t cqe_flags);
 unsigned int iou_ledger_live(const struct iou_ledger *ledger);
 
+/* Whether a request still live may yet write user memory, which it
+ * can do after the rings' close: see iou_teardown(). */
+bool iou_ledger_writer_live(const struct iou_ledger *ledger);
+
 /* Provided buffers of one group: in the kernel, or out with us on a
  * CQE.  A buffer is replenished only on its returning CQE. */
 struct iou_buf_group {

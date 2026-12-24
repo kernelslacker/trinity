@@ -375,13 +375,19 @@ static bool teardown_arm(struct iou_ctx *ctx)
 }
 
 /* Both rings close before anything is released, registered fds and
- * mmaps first: each holds a reference deferring the release whose
- * io_ring_ctx_wait_inflight() licenses freeing the arena, and it
- * heeds fatal signals only, so nothing here frees on a timeout. */
+ * mmaps first: each holds a reference deferring the release.  From
+ * 7.4 the release waits for the requests in flight
+ * (io_ring_ctx_wait_inflight()), heeding fatal signals only, so
+ * nothing here frees on a timeout; before 7.4 it only queues the exit
+ * work, and io-wq can run a request on after close() returns.  Which
+ * of the two waited is not known here, so a request still live that
+ * may write user memory keeps the arena, regbuf and advice regions
+ * mapped, and the child exits rather than map anything over them. */
 void iou_teardown(struct iou_ctx *ctx)
 {
 	static const char *names[] = { "f", "o2", "s", "h", "r", "direct" };
 	unsigned int i, ring_nr, unreaped = 0;
+	bool keep_regions;
 	char name[128];
 
 	ctx->teardown = true;
@@ -398,10 +404,14 @@ void iou_teardown(struct iou_ctx *ctx)
 	IOU_BUMP(closers_unresolved, ctx->ledger.closers);
 	/* Sync cancel cannot reach drain-list or running io-wq work, so
 	 * an epoch still live here may install into the ring's own
-	 * freed number during io_ring_ctx_wait_inflight(), or close a
-	 * dup nobody can then account for.  The rings still die first;
-	 * the child then exits rather than carry the fd. */
+	 * freed number while the release waits for it (from 7.4) or
+	 * after close() returns (before), or close a dup nobody can then
+	 * account for.  The rings still die first; the child then exits
+	 * rather than carry the fd. */
 	if (ctx->ledger.installers || ctx->ledger.closers)
+		ctx->recycle_child = true;
+	keep_regions = iou_ledger_writer_live(&ctx->ledger);
+	if (keep_regions)
 		ctx->recycle_child = true;
 	for (i = 0; i < ctx->nr_rings; i++) {
 		unreaped += iou_cq_unreaped(&ctx->rings[i]);
@@ -465,6 +475,8 @@ void iou_teardown(struct iou_ctx *ctx)
 	for (i = 0; i < ctx->nr_fds; i++)
 		if (ctx->fds[i] >= 0)
 			close(ctx->fds[i]);
+	if (keep_regions)
+		return;
 	munmap(ctx->arena, ctx->arena_sz);
 	munmap(ctx->regbuf, ctx->regbuf_sz);
 	munmap(ctx->advice, ctx->advice_sz);

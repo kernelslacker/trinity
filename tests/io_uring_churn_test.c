@@ -1,12 +1,14 @@
 /*
  * Self-check for io_uring_churn's policy and transport on fabricated
  * rings: shapes, reachability and budgets, mixed strides at a wrap,
- * the fd epochs, and a head and CQEs this test moves itself.  No ring
- * is made here and no io_uring syscall is issued.
+ * the fd epochs, the requests that keep the regions mapped at teardown,
+ * and a head and CQEs this test moves itself.  No ring is made here and
+ * no io_uring syscall is issued.
  */
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -226,6 +228,50 @@ static void check_epochs(void)
 	if (iou_ledger_cqe(&ledger, zc, IOU_COOKIE_NOTIF, 0) !=
 	    IOU_CQE_UNKNOWN)
 		BUG("io_uring_churn: a notification for a NOP reads true");
+}
+
+/* A request still live after the last reconcile may run after the
+ * rings' close, so one that may write user memory keeps the arena and
+ * the other regions mapped; the POLL, TIMEOUT and NOP the parking
+ * teardown arms leave by design do not, nor LINKED's WRITE, which only
+ * reads its buffer, nor an aux slot, nor a writer that completed.  An
+ * opcode the policy does not know may write. */
+static void check_late_writers(void)
+{
+	static const unsigned int writers[] = {
+		IORING_OP_READ, IORING_OP_READ_FIXED, IORING_OP_RECVMSG,
+		IORING_OP_STATX, IORING_OP_MADVISE, IORING_OP_WAITID,
+		IORING_OP_FILES_UPDATE, IORING_OP_URING_CMD, 0xfe,
+	};
+	struct iou_ledger ledger;
+	unsigned int i;
+	int slot;
+
+	iou_ledger_init(&ledger);
+	if (iou_ledger_add(&ledger, IORING_OP_POLL_ADD, IOU_FD_NONE, false,
+			   false) < 0 ||
+	    iou_ledger_add(&ledger, IORING_OP_TIMEOUT, IOU_FD_NONE, false,
+			   false) < 0 ||
+	    iou_ledger_add(&ledger, IORING_OP_NOP, IOU_FD_NONE, false,
+			   false) < 0 ||
+	    iou_ledger_add(&ledger, IORING_OP_WRITE, IOU_FD_NONE, false,
+			   false) < 0 ||
+	    iou_ledger_add_aux(&ledger) < 0)
+		BUG("io_uring_churn: the ledger refused a parked request");
+	if (iou_ledger_writer_live(&ledger))
+		BUG("io_uring_churn: a parked request that writes no user memory kept the regions");
+	for (i = 0; i < sizeof(writers) / sizeof(writers[0]); i++) {
+		slot = iou_ledger_add(&ledger, writers[i], IOU_FD_NONE, false,
+				      false);
+		if (slot < 0 || !iou_ledger_writer_live(&ledger)) {
+			fprintf(stderr, "io_uring_churn: opcode %u\n",
+				writers[i]);
+			BUG("io_uring_churn: a live request that may write user memory let the regions go");
+		}
+		if (iou_ledger_cqe(&ledger, slot, IOU_COOKIE_REQ, 0) !=
+		    IOU_CQE_OK_FINAL || iou_ledger_writer_live(&ledger))
+			BUG("io_uring_churn: a writer that completed kept the regions");
+	}
 }
 
 static void check_buffers(void)
@@ -641,6 +687,7 @@ void io_uring_churn_self_check(void)
 	check_strides();
 	check_cookies();
 	check_epochs();
+	check_late_writers();
 	check_buffers();
 	check_reachability();
 	check_mixed_room();
