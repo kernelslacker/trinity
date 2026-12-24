@@ -6,8 +6,9 @@ and "the code is internally consistent."  The checks are cheap (the whole
 battery takes well under a minute), and none of them runs the fuzzer or
 the unit-test binary: the slowest compile probe code, and the uapi value
 checks run the probes they build, programs that print constants.  `make
-check` runs the battery and then the unit-test binary in its three
-flavours (`make test-bin`, `test-asan` and `test-ndebug`).
+check` runs the battery and then the unit-test binary in its four
+flavours (`make test-bin`, `test-asan`, `test-ndebug` and `test-ubsan`,
+which is skipped with a note where configure found no libubsan).
 
 Trinity's fuzzer binary cannot safely run on developer hosts; it only
 runs on an isolated fuzz machine.  Architectural invariants that would

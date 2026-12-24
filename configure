@@ -1317,6 +1317,24 @@ else
 fi
 
 #############################################################################################
+# Optional: the UBSan flavour of the test binary (`make test-ubsan`).  libubsan
+# is a package of its own on some distributions, and without it a program built
+# with -fsanitize=undefined does not link, so the flavour is offered only where
+# one does.
+echo -n "[*] Checking if -fsanitize=undefined links (test-ubsan).. "
+rm -f "$TMP" || exit 1
+
+echo 'int main(void) { return 0; }' >"$TMP.c"
+
+${CC} ${CFLAGS} -fsanitize=undefined "$TMP.c" -o "$TMP" &>"$TMP.log"
+if [ ! -x "$TMP" ]; then
+	echo $RED "[NO]" $COL_RESET
+else
+	echo $GREEN "[YES]" $COL_RESET
+	echo "#define HAVE_UBSAN 1" >> $CONFIGH
+fi
+
+#############################################################################################
 
 if cmp -s "$CONFIGH" "$CONFIGH_OUT" && [ ! "$0" -nt "$CONFIGH_OUT" ]; then
 	rm -f "$CONFIGH"

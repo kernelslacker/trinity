@@ -139,16 +139,23 @@ check-config:
 # `make test-ndebug` -- rebuild under -DNDEBUG + run.  Exercises the
 #                       release-build code paths (assert() compiled
 #                       out); every suite must pass green.
+# `make test-ubsan`  -- rebuild under -fsanitize=undefined, which stops at
+#                       the first signed overflow, oversized shift, null or
+#                       misaligned access or bad index the tests reach
+#                       instead of recovering past it.  It needs libubsan,
+#                       which configure probes for; where the link fails
+#                       the target says so and does nothing.
 #
-# All three targets shell out to tests/Makefile, which keys its object
+# All four targets shell out to tests/Makefile, which keys its object
 # directory and output binary by flavor (build/+test-bin for normal,
 # build-asan/+test-bin-asan for ASAN, build-ndebug/+test-bin-ndebug for
-# NDEBUG) so alternating targets never link incompatible .o files.
+# NDEBUG, build-ubsan/+test-bin-ubsan for UBSAN) so alternating targets
+# never link incompatible .o files.
 # Its default goal also runs the binary once it is built, so the recipes
 # below do not.
 # New PURE modules migrate onto the test-bin cargo by adding one line
 # to tests/Makefile REAL_SRCS, not by wiring anything here.
-.PHONY: test-bin test-asan test-ndebug
+.PHONY: test-bin test-asan test-ndebug test-ubsan
 
 test-bin: check-config
 	@$(MAKE) --no-print-directory -C tests
@@ -159,6 +166,13 @@ test-asan: check-config
 test-ndebug: check-config
 	@$(MAKE) --no-print-directory -C tests NDEBUG=1
 
+test-ubsan: check-config
+	@if grep -q '^#define HAVE_UBSAN 1' $(CONFIG_H); then \
+		$(MAKE) --no-print-directory -C tests UBSAN=1; \
+	else \
+		echo "test-ubsan: skipped, configure found no libubsan to link"; \
+	fi
+
 # `make check` -- the static battery, then the test binary in each flavour,
 # one after another, so a failure's output is not interleaved with
 # another's.  check-static itself runs no test binary.
@@ -167,6 +181,7 @@ check: check-static
 	@$(MAKE) --no-print-directory test-bin
 	@$(MAKE) --no-print-directory test-asan
 	@$(MAKE) --no-print-directory test-ndebug
+	@$(MAKE) --no-print-directory test-ubsan
 
 
 MACHINE		:= $(shell $(CC) -dumpmachine)

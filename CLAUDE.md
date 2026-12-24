@@ -58,7 +58,7 @@ every translation unit lives under one of the directories below.
 | [stats/](stats/CLAUDE.md) | Telemetry aggregation and operator-facing reporting |
 | [lib/](lib/CLAUDE.md) | Generic reusable primitives, no shared state |
 | [utils/](utils/CLAUDE.md) | General-purpose runtime support |
-| `tests/` | Unit-test binary (`make test-bin` / `test-asan` / `test-ndebug`, or `make check` for check-static and all three): PURE modules linked against fake shm and RNG providers, no fuzzer process |
+| `tests/` | Unit-test binary (`make test-bin` / `test-asan` / `test-ndebug` / `test-ubsan`, or `make check` for check-static and all four; `test-ubsan` needs libubsan and says so when configure found none): PURE modules linked against fake shm and RNG providers, no fuzzer process |
 
 ## Notes for editors
 

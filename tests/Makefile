@@ -4,6 +4,7 @@
 #   make -C tests             # build and run the test binary (debug)
 #   make -C tests ASAN=1      # rebuild and run under -fsanitize=address
 #   make -C tests NDEBUG=1    # rebuild and run with -DNDEBUG (all fixtures pass)
+#   make -C tests UBSAN=1     # rebuild and run under -fsanitize=undefined
 #   make -C tests clean       # remove build artefacts
 #
 # The test binary links a small set of PURE modules from the main
@@ -24,7 +25,8 @@
 #   normal -> build/          + test-bin
 #   ASAN   -> build-asan/     + test-bin-asan
 #   NDEBUG -> build-ndebug/   + test-bin-ndebug
-# All three flavors can coexist -- switching flavors never relinks stale
+#   UBSAN  -> build-ubsan/    + test-bin-ubsan
+# All four flavors can coexist -- switching flavors never relinks stale
 # objects from another flavor into a binary that lacks its runtime, so
 # no clean is required between flavor switches.  This Makefile also
 # never stomps the main tree's object cache.
@@ -383,6 +385,14 @@ LDFLAGS		+= -Wl,--wrap=sched_getaffinity -Wl,--wrap=sched_setaffinity
 # debug_assert_sealed().
 # The NDEBUG binary lands in build-ndebug/ so it never contaminates
 # a subsequent debug or ASAN build.
+#
+# UBSAN target: `make -C tests UBSAN=1` compiles with -fsanitize=undefined
+# and -fno-sanitize-recover=all, so the first undefined behaviour the
+# tests reach stops the run with a report, where the default would print
+# it and carry on.  It links libubsan, which the top-level test-ubsan
+# target checks configure found.  _FORTIFY_SOURCE is off because with it
+# the instrumented build turns pread() into __pread_chk(), which the
+# --wrap=pread seams below never see.
 ifeq ($(ASAN),1)
 BUILDDIR	:= build-asan
 TEST_BIN	:= test-bin-asan
@@ -392,6 +402,11 @@ else ifeq ($(NDEBUG),1)
 BUILDDIR	:= build-ndebug
 TEST_BIN	:= test-bin-ndebug
 CFLAGS		+= -DNDEBUG
+else ifeq ($(UBSAN),1)
+BUILDDIR	:= build-ubsan
+TEST_BIN	:= test-bin-ubsan
+CFLAGS		+= -U_FORTIFY_SOURCE -fsanitize=undefined -fno-sanitize-recover=all
+LDFLAGS		+= -fsanitize=undefined
 else
 BUILDDIR	:= build
 TEST_BIN	:= test-bin
@@ -2294,7 +2309,7 @@ NETLINK_OBJS	:= $(patsubst $(TOP)/%.c,$(BUILDDIR)/real/%.o,$(NETLINK_SRCS))
 FAKE_OBJS	:= $(patsubst %.c,$(BUILDDIR)/%.o,$(FAKE_SRCS))
 TEST_OBJS	:= $(REAL_OBJS) $(PARENT_OBJS) $(CMP_OBJS) $(MINICORPUS_OBJS) $(CHAIN_OBJS) $(KCOV_PERSIST_OBJS) $(NETLINK_OBJS) $(FAKE_OBJS)
 
-.PHONY: all test test-asan test-ndebug clean objs
+.PHONY: all test test-asan test-ndebug test-ubsan clean objs
 
 all: $(TEST_BIN)
 	./$(TEST_BIN)
@@ -2307,6 +2322,9 @@ test-asan:
 
 test-ndebug:
 	$(MAKE) NDEBUG=1
+
+test-ubsan:
+	$(MAKE) UBSAN=1
 
 # Compile every object, link nothing and run nothing.  The top-level
 # `make uapi-check` builds them this way, with its own BUILDDIR,
@@ -2343,6 +2361,6 @@ $(BUILDDIR)/%.o: %.c | check-config
 -include $(TEST_OBJS:.o=.d)
 
 # test-bin-* covers a binary linked under another name (make
-# TEST_BIN=test-bin-<tag>) as well as the asan and ndebug flavors'.
+# TEST_BIN=test-bin-<tag>) as well as the asan, ndebug and ubsan flavors'.
 clean:
-	@rm -rf build build-asan build-ndebug test-bin test-bin-*
+	@rm -rf build build-asan build-ndebug build-ubsan test-bin test-bin-*
