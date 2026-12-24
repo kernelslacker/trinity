@@ -9,6 +9,10 @@ int get_rand_testfile_fd(void);
  * path to one from; trinity_tmpdir_abs() if the pool never ran. */
 const char *testfile_dir_abs(void);
 
+/* Forget that directory, so testfile_dir_abs() names trinity_tmpdir_abs()
+ * again.  For the tests that run init in a directory of their own. */
+void testfile_dir_reset(void);
+
 /*
  * Soft-invalidate every OBJ_MMAP_TESTFILE entry backed by an fd that
  * fds/testfiles.c opened against trinity-testfile<index>.  Called from

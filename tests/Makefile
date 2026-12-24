@@ -823,8 +823,6 @@ FAKE_SRCS	+= canary_path_test.c
 # childops/fs/xattr-thrash.c brings the xattr_thrash childop, which
 # xattr_thrash_test.c runs against the testfile names of a tmp/ of its own,
 # with the direct-syscall score taken by the stand-in of canary_path_test.c.
-# It runs before the testfile pool's own test, which leaves the pool's
-# directory set.
 PARENT_SRCS	+= $(TOP)/childops/fs/xattr-thrash.c
 FAKE_SRCS	+= xattr_thrash_test.c
 

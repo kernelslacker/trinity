@@ -29,6 +29,8 @@
 #include "maps.h"
 #include "objects.h"
 #include "pathnames.h"		/* get_testfile_path_indexed */
+#include "testfile.h"		/* testfile_dir_abs, testfile_dir_reset */
+#include "tmpdir.h"		/* trinity_tmpdir_abs */
 #include "uid.h"		/* orig_uid, nobody_uid, nobody_gid */
 #include "utils-macros.h"	/* ARRAY_SIZE */
 #include "utils-mem.h"		/* free_shared_str */
@@ -393,6 +395,13 @@ void testfile_pool_self_check(void)
 	check_planted_name(init);
 	check_unsized_name(init);
 	check_given_back_object(init);
+
+	/* Init left the directory it ran in named, which is gone by now. */
+	if (strcmp(testfile_dir_abs(), trinity_tmpdir_abs()) == 0)
+		BUG("testfile pool: init left no directory named");
+	testfile_dir_reset();
+	if (strcmp(testfile_dir_abs(), trinity_tmpdir_abs()) != 0)
+		BUG("testfile pool: a reset left the pool's directory named");
 
 	if (fchdir(cwd) != 0)
 		BUG("testfile pool: cannot return to the starting directory");

@@ -36,6 +36,13 @@ const char *testfile_dir_abs(void)
 	return testfile_dir[0] ? testfile_dir : trinity_tmpdir_abs();
 }
 
+/* The pool's directory forgotten, as before init ran, for a test that made
+ * and removed the directory init ran in and must not leave it named. */
+void testfile_dir_reset(void)
+{
+	testfile_dir[0] = '\0';
+}
+
 static void testfile_destructor(struct object *obj)
 {
 	close(obj->testfileobj.fd);

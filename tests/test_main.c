@@ -941,11 +941,6 @@ int main(int argc, char **argv)
 	canary_path_self_check();
 	printf("OK\n");
 
-	printf("  xattr_thrash_self_check ... ");
-	fflush(stdout);
-	xattr_thrash_self_check();
-	printf("OK\n");
-
 	printf("  pagemap_wp_scan_self_check ... ");
 	fflush(stdout);
 	pagemap_wp_scan_self_check();
@@ -954,6 +949,11 @@ int main(int argc, char **argv)
 	printf("  testfile_pool_self_check ... ");
 	fflush(stdout);
 	testfile_pool_self_check();
+	printf("OK\n");
+
+	printf("  xattr_thrash_self_check ... ");
+	fflush(stdout);
+	xattr_thrash_self_check();
 	printf("OK\n");
 
 	printf("  planted_name_self_check ... ");
