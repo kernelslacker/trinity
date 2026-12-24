@@ -310,8 +310,10 @@ cleanup() {
     if [[ "${lockdep_state:-unknown}" != "unknown" ]] && [[ -e /proc/lockdep_stats ]]; then
         if [[ "${_fi_lockdep_stats_readable:-0}" == "1" ]] || [[ -r /proc/lockdep_stats ]]; then
             _lds_end=$(awk '/^ debug_locks:/ {print $2}' /proc/lockdep_stats 2>/dev/null || echo "")
-            if [[ "${_lds_end}" == "0" ]]; then
-                echo "WARNING: lockdep self-disabled during this run (debug_locks ${lockdep_state} -> dead) — lock-order coverage stopped at the first splat (see dmesg.log); everything after that point was uncovered." >&2
+            # Only a lockdep that was alive at start went blind during the
+            # run; one already dead, or unreadable, at start did not.
+            if [[ "${_lds_end}" == "0" ]] && [[ "${lockdep_state}" == "alive" ]]; then
+                echo "WARNING: lockdep self-disabled during this run (debug_locks alive -> dead) — lock-order coverage stopped at the first splat (see dmesg.log); everything after that point was uncovered." >&2
             fi
         else
             echo "WARNING: lockdep liveness UNKNOWN at cleanup — /proc/lockdep_stats is 0400 root-only (was ${lockdep_state} at start); run setup-fault-injectors.sh to relax readability" >&2
