@@ -56,3 +56,5 @@ unsigned int rand32(void);
 u64 rand64(void);
 unsigned long rand_single_bit(unsigned char size);
 unsigned long set_rand_bitmask(unsigned int num, const unsigned long *values);
+unsigned long set_rand_bitmask_picks(unsigned int num, const unsigned long *values,
+				     unsigned int picks);

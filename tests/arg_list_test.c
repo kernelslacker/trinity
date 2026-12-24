@@ -10,6 +10,8 @@
 #include <stdbool.h>
 #include <string.h>
 
+#include <stdio.h>
+
 #include "args-internal.h"	/* handle_arg_list, the cmp-hint gate */
 #include "cmp_hints.h"
 #include "debug.h"		/* BUG */
@@ -72,6 +74,19 @@ static unsigned long some_values(unsigned int num, const unsigned long *values)
 	return values[rnd_modulo_u32(num)];
 }
 
+/* The vocabulary each draw was offered, and how many draws were offered
+ * less than the whole list. */
+static unsigned int offered_short;
+
+static unsigned long whole_list(unsigned int num, const unsigned long *values)
+{
+	if (num != 8)
+		offered_short++;
+	return values[rnd_modulo_u32(num)];
+}
+
+extern unsigned int fake_rand_bitmask_picks;	/* genl_ops_test.c */
+
 #define DRAWS	4096
 
 void arg_list_self_check(void);
@@ -79,9 +94,10 @@ void arg_list_self_check(void)
 {
 	static unsigned long one[] = { 0x40 };
 	static unsigned long three[] = { 0x1, 0x2, 0x4 };
+	static unsigned long eight[] = { 0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40, 0x80 };
 	static struct syscallentry entry;
 	struct syscallrecord rec;
-	unsigned int clear = 0, i;
+	unsigned int clear = 0, capped = 0, i;
 
 	memset(&rec, 0, sizeof(rec));
 	fake_rand_bitmask_hook = some_values;
@@ -103,6 +119,22 @@ void arg_list_self_check(void)
 	for (i = 0; i < DRAWS; i++) {
 		if (handle_arg_list(&entry, &rec, 1) == 0)
 			BUG("arg list: a list of three came back empty");
+	}
+
+	/* The sparse half caps how many flags a mask ORs, at three, and
+	 * still draws them from the whole list. */
+	entry.arg_params[0].list.num = 8;
+	entry.arg_params[0].list.values = eight;
+	fake_rand_bitmask_hook = whole_list;
+	for (i = 0; i < DRAWS; i++) {
+		fake_rand_bitmask_picks = 0;
+		handle_arg_list(&entry, &rec, 1);
+		capped += fake_rand_bitmask_picks == 3;
+	}
+	if (offered_short != 0 || capped < DRAWS / 4 || capped > DRAWS * 3 / 4) {
+		fprintf(stderr, "arg list: %u of %u draws offered part of the list, %u capped\n",
+			offered_short, DRAWS, capped);
+		BUG("arg list: a sparse mask was not drawn from the whole list about half the time");
 	}
 	fake_rand_bitmask_hook = NULL;
 }

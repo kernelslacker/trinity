@@ -9,10 +9,13 @@
 #include "types.h"
 
 /*
- * OR a random number of bits into a mask.
- * Used by ARG_LIST generation, and get_o_flags()
+ * OR between one and @picks of the @num @values into a mask, each pick
+ * drawn from all of them: a cap on how many flags a mask carries that
+ * leaves every flag of the list in reach.
  */
-unsigned long set_rand_bitmask(unsigned int num, const unsigned long *values)
+unsigned long set_rand_bitmask_picks(unsigned int num,
+				     const unsigned long *values,
+				     unsigned int picks)
 {
 	unsigned long i;
 	unsigned long mask = 0;
@@ -21,7 +24,7 @@ unsigned long set_rand_bitmask(unsigned int num, const unsigned long *values)
 	if (num == 0)
 		return 0;
 
-	bits = rnd_modulo_u32(num + 1);
+	bits = rnd_modulo_u32(picks + 1);
 	/* Always set at least one bit. Returning a zero mask means
 	 * many flag-style ioctls (e.g. UFFDIO_REGISTER) get rejected
 	 * with EINVAL, wasting a syscall. */
@@ -32,6 +35,15 @@ unsigned long set_rand_bitmask(unsigned int num, const unsigned long *values)
 		mask |= values[rnd_modulo_u32(num)];
 
 	return mask;
+}
+
+/*
+ * OR a random number of bits into a mask, up to as many picks as there
+ * are values.  Used by ARG_LIST generation, and get_o_flags()
+ */
+unsigned long set_rand_bitmask(unsigned int num, const unsigned long *values)
+{
+	return set_rand_bitmask_picks(num, values, num);
 }
 
 /*

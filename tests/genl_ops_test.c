@@ -212,6 +212,18 @@ unsigned long set_rand_bitmask(unsigned int num, const unsigned long *values)
 	return mask;
 }
 
+/* The capped draw handle_arg_list()'s sparse half makes: the stand-in
+ * above, keeping the cap it was asked for. */
+unsigned int fake_rand_bitmask_picks;
+
+unsigned long set_rand_bitmask_picks(unsigned int num,
+				     const unsigned long *values,
+				     unsigned int picks)
+{
+	fake_rand_bitmask_picks = picks;
+	return set_rand_bitmask(num, values);
+}
+
 unsigned int gen_cpu_list_string(char *buf, unsigned int buflen)
 {
 	return snprintf(buf, buflen, "0-3");

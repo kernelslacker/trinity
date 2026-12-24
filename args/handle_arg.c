@@ -277,10 +277,12 @@ unsigned long handle_arg_list(struct syscallentry *entry,
 	if (num == 1 && RAND_BOOL())
 		return 0;
 
+	/* Half the masks are sparse, three flags at most, each still drawn
+	 * from the whole list: the list's order is historical, not ranked. */
 	if (RAND_BOOL())
-		num = min(num, 3U);
-
-	mask = set_rand_bitmask(num, values);
+		mask = set_rand_bitmask_picks(num, values, 3);
+	else
+		mask = set_rand_bitmask(num, values);
 	return mask;
 }
 
