@@ -2146,8 +2146,25 @@ static struct cmd_policy tipc_cmds[] = {
  * the uapi headers here lack and nothing sends.  A doit's pre_doit answers
  * -EINVAL without both names, PORT_GET's without the port's index, and the
  * handlers of SB_GET, PARAM_GET and REGION_GET without the SB index, the
- * param's name and the region's.
+ * param's name and the region's.  The lookups find a port, a shared buffer,
+ * a param or a region an instance registered: ports and shared buffers are
+ * numbered from 0, a few of them, the params are the generic ones of
+ * net/devlink/param.c and netdevsim's two, and the regions netdevsim's and
+ * those of the common NIC drivers.
  */
+static const char *const devlink_params[] = {
+	"internal_error_reset", "max_macs", "enable_sriov",
+	"region_snapshot_enable", "ignore_ari", "msix_vec_per_pf_max",
+	"msix_vec_per_pf_min", "fw_load_policy", "reset_dev_on_drv_probe",
+	"enable_roce", "enable_remote_dev_reset", "enable_eth", "enable_rdma",
+	"enable_vnet", "enable_iwarp", "io_eq_size", "event_eq_size",
+	"enable_phc", "clock_id", "total_vfs", "num_doorbells",
+	"max_mac_per_vf", "max_sfs", "test1", "test2",
+};
+static const char *const devlink_regions[] = {
+	"dummy", "nvm-flash", "shadow-ram", "device-caps", "cr-space",
+	"fw-health",
+};
 static struct slot devlink_get[] = {
 	S_STR(DEVLINK_ATTR_BUS_NAME, 0, .required = true),
 	S_STR(DEVLINK_ATTR_DEV_NAME, 0, .required = true),
@@ -2159,38 +2176,38 @@ static struct slot devlink_dump[] = {
 static struct slot devlink_port_get[] = {
 	S_STR(DEVLINK_ATTR_BUS_NAME, 0, .required = true),
 	S_STR(DEVLINK_ATTR_DEV_NAME, 0, .required = true),
-	S_U32(DEVLINK_ATTR_PORT_INDEX, .required = true),
+	S_U32_RANGE(DEVLINK_ATTR_PORT_INDEX, 0, 15, .required = true),
 };
 static struct slot devlink_sb_get[] = {
 	S_STR(DEVLINK_ATTR_BUS_NAME, 0, .required = true),
 	S_STR(DEVLINK_ATTR_DEV_NAME, 0, .required = true),
-	S_U32(DEVLINK_ATTR_SB_INDEX, .required = true),
+	S_U32_RANGE(DEVLINK_ATTR_SB_INDEX, 0, 3, .required = true),
 };
 static struct slot devlink_param_get[] = {
 	S_STR(DEVLINK_ATTR_BUS_NAME, 0, .required = true),
 	S_STR(DEVLINK_ATTR_DEV_NAME, 0, .required = true),
-	S_STR(DEVLINK_ATTR_PARAM_NAME, 0, .required = true),
+	S_STR_ONEOF(DEVLINK_ATTR_PARAM_NAME, 0, devlink_params, .required = true),
 };
 static struct slot devlink_region_get[] = {
 	S_STR(DEVLINK_ATTR_BUS_NAME, 0, .required = true),
 	S_STR(DEVLINK_ATTR_DEV_NAME, 0, .required = true),
-	S_U32(DEVLINK_ATTR_PORT_INDEX),
-	S_STR(DEVLINK_ATTR_REGION_NAME, 0, .required = true),
+	S_U32_RANGE(DEVLINK_ATTR_PORT_INDEX, 0, 15),
+	S_STR_ONEOF(DEVLINK_ATTR_REGION_NAME, 0, devlink_regions, .required = true),
 };
 /* NOTIFY_FILTER_SET's doit validates strictly and needs none of its
  * attributes, the filter it builds going on the socket. */
 static struct slot devlink_notify_filter_set[] = {
 	S_STR(DEVLINK_ATTR_BUS_NAME, 0),
 	S_STR(DEVLINK_ATTR_DEV_NAME, 0),
-	S_U32(DEVLINK_ATTR_PORT_INDEX),
+	S_U32_RANGE(DEVLINK_ATTR_PORT_INDEX, 0, 15),
 };
 /* REGION_READ has only a dumpit, which validates liberally and answers
  * -EINVAL without the names or the region's. */
 static struct slot devlink_region_read[] = {
 	S_STR(DEVLINK_ATTR_BUS_NAME, 0, .required = true),
 	S_STR(DEVLINK_ATTR_DEV_NAME, 0, .required = true),
-	S_U32(DEVLINK_ATTR_PORT_INDEX),
-	S_STR(DEVLINK_ATTR_REGION_NAME, 0, .required = true),
+	S_U32_RANGE(DEVLINK_ATTR_PORT_INDEX, 0, 15),
+	S_STR_ONEOF(DEVLINK_ATTR_REGION_NAME, 0, devlink_regions, .required = true),
 	S_U32(DEVLINK_ATTR_REGION_SNAPSHOT_ID),
 	S_FLAG(DEVLINK_ATTR_REGION_DIRECT),
 	S_U64(DEVLINK_ATTR_REGION_CHUNK_ADDR),
@@ -2201,7 +2218,7 @@ static struct slot devlink_region_read[] = {
 static struct slot devlink_port_new[] = {
 	S_STR(DEVLINK_ATTR_BUS_NAME, 0, .required = true),
 	S_STR(DEVLINK_ATTR_DEV_NAME, 0, .required = true),
-	S_U32(DEVLINK_ATTR_PORT_INDEX),
+	S_U32_RANGE(DEVLINK_ATTR_PORT_INDEX, 0, 15),
 	S_U16_RANGE(DEVLINK_ATTR_PORT_FLAVOUR, 0, 7, .required = true),
 	S_U16(DEVLINK_ATTR_PORT_PCI_PF_NUMBER, .required = true),
 	S_U32(DEVLINK_ATTR_PORT_PCI_SF_NUMBER),

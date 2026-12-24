@@ -44,6 +44,31 @@ static const char *const devlink_dev_names[] = {
 	"0", "1", "2", "3", "netdevsim0", "netdevsim1",
 };
 
+/*
+ * The lookups behind the names find a port (devlink_port_get_from_attrs()),
+ * a shared buffer (devlink_sb_get_from_attrs()), a param or a region that
+ * the instance registered, and answer any other -ENODEV, -EINVAL or
+ * -EOPNOTSUPP.  Ports and shared buffers are numbered from 0, netdevsim's
+ * ports among them, so the indexes are small; the params are the generic
+ * ones of devlink_param_generic[] (net/devlink/param.c) and netdevsim's two
+ * driver params, and the regions netdevsim's and those that the ice,
+ * ixgbe and mlx4 drivers create.
+ */
+static const char *const devlink_param_names[] = {
+	"internal_error_reset", "max_macs", "enable_sriov",
+	"region_snapshot_enable", "ignore_ari", "msix_vec_per_pf_max",
+	"msix_vec_per_pf_min", "fw_load_policy", "reset_dev_on_drv_probe",
+	"enable_roce", "enable_remote_dev_reset", "enable_eth", "enable_rdma",
+	"enable_vnet", "enable_iwarp", "io_eq_size", "event_eq_size",
+	"enable_phc", "clock_id", "total_vfs", "num_doorbells",
+	"max_mac_per_vf", "max_sfs", "test1", "test2",
+};
+
+static const char *const devlink_region_names[] = {
+	"dummy", "nvm-flash", "shadow-ram", "device-caps", "cr-space",
+	"fw-health",
+};
+
 #define DEVLINK_NAME_SPECS(...) \
 	{ DEVLINK_ATTR_BUS_NAME,	NLA_KIND_STRING_ONEOF, 0, 0, \
 	  .words = devlink_bus_names, \
@@ -62,30 +87,34 @@ static const struct nla_attr_spec devlink_dump_attrs[] = {
 
 static const struct nla_attr_spec devlink_port_get_attrs[] = {
 	DEVLINK_NAME_SPECS(.required = true),
-	{ DEVLINK_ATTR_PORT_INDEX,	NLA_KIND_U32,    4, .required = true },
+	{ DEVLINK_ATTR_PORT_INDEX,	NLA_KIND_U32_RANGE, 15, 0, .required = true },
 };
 
 static const struct nla_attr_spec devlink_sb_get_attrs[] = {
 	DEVLINK_NAME_SPECS(.required = true),
-	{ DEVLINK_ATTR_SB_INDEX,	NLA_KIND_U32,    4, .required = true },
+	{ DEVLINK_ATTR_SB_INDEX,	NLA_KIND_U32_RANGE, 3, 0, .required = true },
 };
 
 static const struct nla_attr_spec devlink_param_get_attrs[] = {
 	DEVLINK_NAME_SPECS(.required = true),
-	{ DEVLINK_ATTR_PARAM_NAME,	NLA_KIND_STRING, 32, 1, .required = true },
+	{ DEVLINK_ATTR_PARAM_NAME,	NLA_KIND_STRING_ONEOF, 0, 0,
+	  .words = devlink_param_names,
+	  .n_words = ARRAY_SIZE(devlink_param_names), .required = true },
 };
 
 static const struct nla_attr_spec devlink_region_get_attrs[] = {
 	DEVLINK_NAME_SPECS(.required = true),
-	{ DEVLINK_ATTR_PORT_INDEX,	NLA_KIND_U32,    4 },
-	{ DEVLINK_ATTR_REGION_NAME,	NLA_KIND_STRING, 32, 1, .required = true },
+	{ DEVLINK_ATTR_PORT_INDEX,	NLA_KIND_U32_RANGE, 15, 0 },
+	{ DEVLINK_ATTR_REGION_NAME,	NLA_KIND_STRING_ONEOF, 0, 0,
+	  .words = devlink_region_names,
+	  .n_words = ARRAY_SIZE(devlink_region_names), .required = true },
 };
 
 /* NOTIFY_FILTER_SET validates strictly and needs no instance: the filter
  * it builds from whichever of these it gets replaces the socket's. */
 static const struct nla_attr_spec devlink_notify_filter_set_attrs[] = {
 	DEVLINK_NAME_SPECS(),
-	{ DEVLINK_ATTR_PORT_INDEX,	NLA_KIND_U32,    4 },
+	{ DEVLINK_ATTR_PORT_INDEX,	NLA_KIND_U32_RANGE, 15, 0 },
 };
 
 /* REGION_READ reads a snapshot, or the region itself under DIRECT, from
@@ -94,9 +123,10 @@ static const struct nla_attr_spec devlink_notify_filter_set_attrs[] = {
  * DIRECT, which a mark cannot say. */
 static const struct nla_attr_spec devlink_region_read_attrs[] = {
 	DEVLINK_NAME_SPECS(.required = true),
-	{ DEVLINK_ATTR_PORT_INDEX,		NLA_KIND_U32,    4 },
-	{ DEVLINK_ATTR_REGION_NAME,		NLA_KIND_STRING, 32, 1,
-	  .required = true },
+	{ DEVLINK_ATTR_PORT_INDEX,		NLA_KIND_U32_RANGE, 15, 0 },
+	{ DEVLINK_ATTR_REGION_NAME,		NLA_KIND_STRING_ONEOF, 0, 0,
+	  .words = devlink_region_names,
+	  .n_words = ARRAY_SIZE(devlink_region_names), .required = true },
 	{ DEVLINK_ATTR_REGION_SNAPSHOT_ID,	NLA_KIND_U32,    4 },
 	{ DEVLINK_ATTR_REGION_DIRECT,		NLA_KIND_FLAG,   0 },
 	{ DEVLINK_ATTR_REGION_CHUNK_ADDR,	NLA_KIND_U64,    8 },
@@ -109,7 +139,7 @@ static const struct nla_attr_spec devlink_region_read_attrs[] = {
  * takes PORT_GET's table, its pre_doit needing the port's index too. */
 static const struct nla_attr_spec devlink_port_new_attrs[] = {
 	DEVLINK_NAME_SPECS(.required = true),
-	{ DEVLINK_ATTR_PORT_INDEX,		NLA_KIND_U32,    4 },
+	{ DEVLINK_ATTR_PORT_INDEX,		NLA_KIND_U32_RANGE, 15, 0 },
 	{ DEVLINK_ATTR_PORT_FLAVOUR,		NLA_KIND_U16_RANGE,
 	  DEVLINK_PORT_FLAVOUR_PCI_SF, 0, .required = true },
 	{ DEVLINK_ATTR_PORT_PCI_PF_NUMBER,	NLA_KIND_U16,    2,
