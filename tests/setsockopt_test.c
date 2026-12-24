@@ -9,6 +9,7 @@
  */
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <string.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -17,6 +18,7 @@
 #include "debug.h"		/* BUG */
 #include "deferred-free.h"	/* deferred_free_flush */
 #include "net.h"		/* struct socketinfo, struct sockopt */
+#include "rnd.h"		/* rnd_state */
 #include "syscall.h"		/* struct syscallrecord */
 #include "syscalls/syscalls.h"	/* syscall_setsockopt */
 
@@ -25,6 +27,19 @@ extern bool fake_zmalloc_tracks;	/* fake_stubs.c */
 
 #define SETSOCKOPT_ROUNDS	2000
 #define FILTER_ROUNDS		30000
+
+/*
+ * The alloc tracker holds 4096 allocations and overwrites the oldest when it
+ * is full.  A pointer the deferred-free ring or its arena still holds when
+ * that many have been tracked after it is one the drain can no longer prove
+ * it owns, so it stays allocated, which production counts as benign and
+ * LeakSanitizer does not.  A draw that frees a plain page under the name
+ * SO_ATTACH_FILTER enqueues it without building a filter, and a loop that
+ * flushes only once a filter was built can go that long without: the stream
+ * below is one that did.  So the filter loop flushes every so often as well.
+ */
+#define FLUSH_EVERY		256
+#define PINNED_STATE		0xbf675a41b36c5948ULL
 
 /* The filter bpf_gen_filter() last made, its instructions, and whether
  * each has been handed to free() since. */
@@ -72,6 +87,8 @@ static void filters_freed_whole(struct socket_triplet *triplet)
 		last_filter = NULL;
 		__real_do_setsockopt(&so, triplet);
 		__real_release_sockopt_optval(&so);
+		if (i % FLUSH_EVERY == FLUSH_EVERY - 1)
+			deferred_free_flush();
 		if (last_filter == NULL)
 			continue;
 		built++;
@@ -124,6 +141,20 @@ static void draw_options(const struct socket_triplet *triplet,
 	fake_random_fd_empty = false;
 }
 
+/* Draws from the stream a leak was seen on, then gives the suite's back.
+ * The leak shows to LeakSanitizer at exit, so only test-asan fails on it. */
+static void pinned_stream_frees_everything(struct socket_triplet *tcp)
+{
+	unsigned int unfilled, not_socket_level;
+	uint64_t state = rnd_state;
+
+	rnd_state = PINNED_STATE;
+	draw_options(tcp, &unfilled, &not_socket_level);
+	filters_freed_whole(NULL);
+	filters_freed_whole(tcp);
+	rnd_state = state;
+}
+
 void setsockopt_self_check(void);
 void setsockopt_self_check(void)
 {
@@ -139,6 +170,8 @@ void setsockopt_self_check(void)
 		.family = 0x7fff0000, .type = SOCK_STREAM,
 	};
 	unsigned int unfilled, not_socket_level;
+
+	pinned_stream_frees_everything(&tcp);
 
 	draw_options(&tcp, &unfilled, &not_socket_level);
 	if (unfilled == 0 || unfilled > SETSOCKOPT_ROUNDS / 8)
