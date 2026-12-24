@@ -475,7 +475,9 @@ static size_t gen_sockdiag_by_family(unsigned char *body, size_t buflen,
  * - SOCK_DIAG_BY_FAMILY (20): the request of the family's own handler, as
  *   gen_sockdiag_by_family() builds it.
  * - SOCK_DESTROY (21): inet_diag_req_v2 with socket identification.
- * - Legacy types (< 20): inet_diag_req_v2.
+ * - TCPDIAG_GETSOCK (18): the legacy struct inet_diag_req.
+ * - The other legacy types, which sock_diag_rcv_msg() answers -EINVAL:
+ *   inet_diag_req_v2.
  * *caps gets GENL_CMD_CAP_DUMP for a request whose handler has nothing but
  * a dump, so the flags carry the dump bits, and stays 0 otherwise.
  */
@@ -486,6 +488,24 @@ size_t gen_sockdiag_body(unsigned char *body, unsigned short nlmsg_type,
 	switch (nlmsg_type) {
 	case SOCK_DIAG_BY_FAMILY:
 		return gen_sockdiag_by_family(body, buflen, caps);
+	case TCPDIAG_GETSOCK: {
+		/* inet_diag_rcv_msg_compat() wants the 60-byte struct whole
+		 * and serves TCP from it; its single-socket lookup reads the
+		 * family, and a dump matches as gen_inet_diag_req()'s does. */
+		struct inet_diag_req req;
+
+		if (sizeof(req) > buflen)
+			return 0;
+		generate_rand_bytes((unsigned char *) &req, sizeof(req));
+		req.idiag_family = RAND_BOOL() ? AF_INET : AF_INET6;
+		if (!ONE_IN(8)) {
+			req.idiag_states = ~0U;
+			req.id.idiag_sport = 0;
+			req.id.idiag_dport = 0;
+		}
+		memcpy(body, &req, sizeof(req));
+		return sizeof(req);
+	}
 	default: {
 		/*
 		 * SOCK_DESTROY and legacy inet_diag types use

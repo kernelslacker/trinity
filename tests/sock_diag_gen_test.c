@@ -333,9 +333,44 @@ static void expect_by_family(const struct by_family *t)
 			"sock_diag: a netlink request names a protocol with no table");
 }
 
+struct legacy {
+	unsigned int msgs;
+	unsigned int whole;	/* an inet_diag_req whole, attributes after */
+	unsigned int inet;	/* ... for AF_INET or AF_INET6 */
+};
+
+static void tally_legacy(struct legacy *t, const struct nlmsghdr *nlh)
+{
+	const struct inet_diag_req *req = NLMSG_DATA(nlh);
+
+	t->msgs++;
+	if (!attrs_follow(nlh, sizeof(*req)))
+		return;
+	t->whole++;
+	t->inet += req->idiag_family == AF_INET ||
+		   req->idiag_family == AF_INET6;
+}
+
+/*
+ * sock_diag_rcv_msg() hands TCPDIAG_GETSOCK, the one legacy type it still
+ * serves, to inet_diag_rcv_msg_compat(), which wants the old 60-byte struct
+ * inet_diag_req whole and parses the attributes after it.  Its single-socket
+ * lookup reads idiag_family, which the builder sets to AF_INET or AF_INET6.
+ */
+static void expect_legacy(const struct legacy *t)
+{
+	const char *what = "TCPDIAG_GETSOCK";
+
+	expect_fraction(t->whole, t->msgs, 0.99, 1.0, what,
+			"sock_diag: a TCPDIAG_GETSOCK request does not carry a struct inet_diag_req whole");
+	expect_fraction(t->inet, t->whole, 0.99, 1.0, what,
+			"sock_diag: a TCPDIAG_GETSOCK request is not for an inet family");
+}
+
 struct tallies {
 	struct req_protocol destroy_protocol;
 	struct by_family by_family;
+	struct legacy legacy;
 };
 
 static void run_rounds(struct tallies *t)
@@ -363,6 +398,8 @@ static void run_rounds(struct tallies *t)
 					   sizeof(struct inet_diag_req_v2));
 		else if (nlh->nlmsg_type == SOCK_DIAG_BY_FAMILY)
 			tally_by_family(&t->by_family, nlh);
+		else if (nlh->nlmsg_type == TCPDIAG_GETSOCK)
+			tally_legacy(&t->legacy, nlh);
 next:
 		free(buf);
 	}
@@ -376,4 +413,5 @@ void sock_diag_gen_self_check(void)
 	run_rounds(&t);
 	expect_req_protocol(&t.destroy_protocol);
 	expect_by_family(&t.by_family);
+	expect_legacy(&t.legacy);
 }
