@@ -168,9 +168,11 @@ static const char * const loop_names[NR_ENABLE_LOOPS] = {
 };
 
 /* Exit statuses for a loop that returned: with the coverage it could not
- * enable turned off, or still on. */
-#define DEMOTED	1
-#define KEPT	2
+ * enable turned off, or still on; the remote loop's, with the child kept
+ * but no longer remote capable. */
+#define DEMOTED		1
+#define KEPT		2
+#define REMOTE_DROPPED	4
 
 /* Runs one enable loop in a child, as the loop may exit it. */
 static int enable_in_child(enum enable_loop loop, int first_errno)
@@ -205,7 +207,8 @@ static int enable_in_child(enum enable_loop loop, int first_errno)
 			kc.remote_capable = true;
 			kc.remote_mode = true;
 			kcov_enable_remote(&kc, 0, 0, false);
-			_exit(kc.active ? KEPT : DEMOTED);
+			_exit(!kc.active ? DEMOTED :
+			      kc.remote_capable ? KEPT : REMOTE_DROPPED);
 		case NR_ENABLE_LOOPS:
 			break;
 		}
@@ -252,7 +255,8 @@ static void refused_rebuild_exits(void)
 }
 
 /* The same losses with no enable holding the task: each loop rebuilds
- * the fd and keeps its coverage. */
+ * the fd and keeps its coverage, the remote loop its remote enables too,
+ * since the failure was the lost fd's and the fresh one can take them. */
 static void lost_fd_rebuilds(void)
 {
 	unsigned int loop, i;
@@ -268,8 +272,42 @@ static void lost_fd_rebuilds(void)
 				loop_names[loop], strerror(lost_fd_errnos[i]));
 			if (status == FOREIGN_FD_CLOSED)
 				BUG("kcov enable: the rebuild was handed a number another file holds");
+			if (status == REMOTE_DROPPED)
+				BUG("kcov enable: a remote enable a lost fd failed cost the child its remote enables");
 			BUG("kcov enable: a lost fd was not rebuilt");
 		}
+	}
+}
+
+/* The child's own fd refuses a remote enable and takes a local one. */
+static int remote_refused(int fd, unsigned long request, void *arg)
+{
+	(void) arg;
+	if (fd != FAKE_KCOV_FD)
+		BUG("kcov enable: an ioctl on an unknown fd");
+	if (request == KCOV_ENABLE)
+		return 0;
+	if (request != KCOV_REMOTE_ENABLE)
+		BUG("kcov enable: an unscripted ioctl");
+	errno = own_fd_errno;
+	return -1;
+}
+
+/* A remote enable the kernel refuses on the child's own fd, which the
+ * local fallback then enables as it is, says the kernel will not trace
+ * this child remotely: it runs PC-only from there. */
+static void refused_remote_demotes(void)
+{
+	static const int refusals[] = { EINVAL, EBUSY, EPERM };
+	unsigned int i;
+
+	fake_ioctl_hook = remote_refused;
+	for (i = 0; i < ARRAY_SIZE(refusals); i++) {
+		if (enable_in_child(LOOP_REMOTE, refusals[i]) == REMOTE_DROPPED)
+			continue;
+		fprintf(stderr, "\n    kcov enable: remote enable, %s",
+			strerror(refusals[i]));
+		BUG("kcov enable: a remote enable the kernel refused left the child remote capable");
 	}
 }
 
@@ -286,6 +324,7 @@ void kcov_enable_self_check(void)
 	bracket_books_local_after_remote();
 	refused_rebuild_exits();
 	lost_fd_rebuilds();
+	refused_remote_demotes();
 
 	fake_ioctl_hook = NULL;
 	free(kcov_shm);

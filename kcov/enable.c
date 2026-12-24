@@ -315,7 +315,6 @@ void kcov_enable_remote(struct kcov_child *kc, unsigned int child_id,
 		kcov_diag_record(
 			&kcov_shm->pc_diag.remote_enable_errno,
 			&kcov_shm->pc_diag.remote_enable_count, errno);
-		kc->remote_capable = false;
 		remote_failed = true;
 		break;
 	}
@@ -346,14 +345,11 @@ void kcov_enable_remote(struct kcov_child *kc, unsigned int child_id,
 			&kcov_shm->pc_diag.pc_enable_count, errno);
 		/* Same recover-or-die logic as kcov_enable_trace, EBUSY on
 		 * a rebuilt fd included: an EBADF on this branch means the
-		 * close-race chain killed the PC fd between the initial
-		 * remote enable and this fallback.  The remote-enable arm
-		 * above does not trigger recovery -- its failure flips
-		 * remote_capable=false and demotes the child to PC-only,
-		 * and the PC-only retries (which land here when EBADF
-		 * strikes them too) own the fd-rebuild budget.  ENOTTY and
-		 * EINVAL rebuild too, from a dropped number, as in
-		 * kcov_enable_trace(). */
+		 * close-race chain killed the PC fd, which failed the remote
+		 * enable above the same way.  The remote-enable arm does not
+		 * trigger recovery; these PC retries own the fd-rebuild
+		 * budget.  ENOTTY and EINVAL rebuild too, from a dropped
+		 * number, as in kcov_enable_trace(). */
 		if (errno == EBADF || errno == ENOTTY || errno == EINVAL) {
 			if (errno == EBADF)
 				kcov_latch_first_ebadf(kc, this_child());
@@ -376,6 +372,12 @@ void kcov_enable_remote(struct kcov_child *kc, unsigned int child_id,
 			_exit(KCOV_RECOVERY_EXHAUSTED_EXIT_CODE);
 		return;
 	}
+	/* A remote enable that failed on a fd the fallback had to rebuild
+	 * says nothing of the kernel, and the fresh fd can take the next
+	 * one.  One refused on a fd the fallback enabled as it stood is the
+	 * kernel's refusal: the child runs PC-only from here. */
+	if (!recovered)
+		kc->remote_capable = false;
 	__atomic_fetch_add(&kcov_shm->pc_diag.remote_fallback_to_pc,
 			   1, __ATOMIC_RELAXED);
 	if (nr < MAX_NR_SYSCALL)
