@@ -1076,6 +1076,70 @@ static void check_race_stamp(void)
 	GC_CHECK(race_stamp_snprintf(buf, sizeof(buf), NULL) == 0);
 }
 
+/*
+ * A report page a kernel bug, or a tracee that inherited it, scribbled
+ * every field of.  The parent believes only what the clamps leave: every
+ * count within the quotas, the times within the run's budget, the thread
+ * and round counts within what a run can make, the proved rounds within
+ * the rounds, the setup errno and stage within their ranges, and the flags
+ * as flags.
+ */
+static enum race_body_result body_scribble(struct race_ctx *ctx)
+{
+	struct grandchild_report *r = ctx->report;
+	unsigned int i;
+
+	for (i = 0; i < RC_NR_COUNTERS; i++)
+		r->counters[i] = UINT64_MAX;
+	r->containment_ns = UINT64_MAX;
+	r->customer_ns = UINT64_MAX;
+	r->causal_before_bursts = UINT64_MAX;
+	r->direct_calls = UINT64_MAX;
+	r->regions_unmapped = UINT64_MAX;
+	r->threads = UINT32_MAX;
+	r->rounds = 1000;
+	r->rounds_proved = UINT32_MAX;
+	r->ready = 0xdeadbeef;
+	r->bursts_started = 0xdeadbeef;
+	r->affinity_failed = 0xdeadbeef;
+	r->setup_errno = INT32_MIN;
+	r->setup_stage = UINT32_MAX;
+	r->budget_ms = UINT32_MAX - 1;
+	r->unreapable_tracees = UINT32_MAX;
+	return RACE_BODY_OK;
+}
+TEST_OPS(ops_scribble, body_scribble);
+
+static void check_clamped_report(void)
+{
+	struct grandchild_result result;
+	uint64_t ns_max = (2000 + 500 + 1000) * 1000000ULL;
+	unsigned int i;
+
+	GC_CHECK(run_body(&ops_scribble, NULL, 2000, &result) ==
+		 GRANDCHILD_CLEAN);
+	for (i = 0; i < RC_NR_COUNTERS; i++)
+		GC_CHECK(result.report.counters[i] == GC_COUNTER_MAX);
+	GC_CHECK(result.report.containment_ns == ns_max);
+	GC_CHECK(result.report.customer_ns == ns_max);
+	GC_CHECK(result.report.causal_before_bursts == GC_CAUSAL_BEFORE_MAX);
+	GC_CHECK(result.report.direct_calls == GC_DIRECT_MAX);
+	GC_CHECK(result.report.regions_unmapped == MAX_SHARED_ALLOCS + 256);
+	GC_CHECK(result.report.threads == 512);
+	GC_CHECK(result.report.rounds == 512);
+	GC_CHECK(result.report.rounds_proved == 512);
+	GC_CHECK(result.report.ready == true);
+	GC_CHECK(result.report.bursts_started == true);
+	GC_CHECK(result.report.affinity_failed == true);
+	GC_CHECK(result.report.setup_errno == 0);
+	GC_CHECK(result.report.setup_stage == GC_STAGE_NONE);
+	GC_CHECK(result.report.budget_ms == 2000);
+	GC_CHECK(result.report.unreapable_tracees == 2);
+	/* The run debited the two tracees it reported, which no later case
+	 * should start with. */
+	shm->race_unreapable_debit = 0;
+}
+
 void grandchild_self_check(void);
 void grandchild_self_check(void)
 {
@@ -1116,5 +1180,6 @@ void grandchild_self_check(void)
 	check_prologue_failed();
 	check_spent_budget();
 	check_race_stamp();
+	check_clamped_report();
 	fake_parent_reset();
 }
