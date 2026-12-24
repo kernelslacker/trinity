@@ -159,8 +159,10 @@ static int open_socket(unsigned int domain, unsigned int type, unsigned int prot
 	int fd;
 
 	fd = socket(domain, type, protocol);
-	if (fd == -1)
+	if (fd == -1) {
+		note_pf_socket_failure(domain, errno);
 		return fd;
+	}
 
 	/* add_socket() owns the fd on failure: on obj allocation failure
 	 * it close()s the fd before returning NULL, and on the non-mainpid

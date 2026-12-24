@@ -33,6 +33,7 @@
 #include "kcov.h"
 #include "maps.h"
 #include "minicorpus.h"
+#include "net.h"
 #include "objects.h"
 #include "params.h"
 #include "pids.h"
@@ -248,6 +249,14 @@ static void maybe_enter_userns_admin_lane(int childno)
 		return;
 	}
 	child_userns_lane_active = true;
+
+	/*
+	 * The families the parent could not open for want of CAP_NET_RAW or
+	 * CAP_NET_ADMIN, latched off in the no_domains[] it handed down, open
+	 * in the netns this child now owns: clear this child's entry for each
+	 * that does.
+	 */
+	reprobe_eperm_pf_families(net_protocols);
 }
 
 /*

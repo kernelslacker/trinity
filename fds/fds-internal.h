@@ -82,3 +82,12 @@ int create_seccomp_notif_fd(void);
  * ahead of the pool build.
  */
 void probe_unsupported_pf_families(void);
+
+/*
+ * How a socket() of @family failed while the pool was built
+ * (open_socket() tells it): a family latched into no_domains[] with every
+ * failure EPERM wanted a capability the parent lacked, and
+ * reprobe_eperm_pf_families() (include/net.h) tries it again in a lane
+ * child.  Writes nothing but this file's own record, so @err survives it.
+ */
+void note_pf_socket_failure(unsigned int family, int err);

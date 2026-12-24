@@ -3,9 +3,12 @@
  * entry in any of its tables wants it, and a lane child maps its uid to 0
  * in a user namespace of its own, which check_uid() has to take for what
  * it is, not for a root escalation, and brings lo up in the network
- * namespace it unshares with it, and in any it unshares later.
+ * namespace it unshares with it, and in any it unshares later.  It also
+ * opens again there the socket families the parent's pool build could not
+ * for want of a capability, and no other.
  */
 
+#include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sched.h>
@@ -18,11 +21,15 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <linux/if_ether.h>
 
 #include "arch.h"		/* biarch */
 #include "debug.h"		/* BUG */
 #include "exit.h"		/* EXIT_UID_CHANGED */
+#include "fds/fds-internal.h"	/* note_pf_socket_failure */
 #include "isolation.h"		/* setup_private_net */
+#include "net.h"		/* reprobe_eperm_pf_families, struct protoptr */
+#include "params.h"		/* no_domains */
 #include "syscall.h"
 #include "syscalls/syscalls.h"	/* syscall_unshare */
 #include "tables.h"		/* userns_lane_requested */
@@ -31,6 +38,8 @@
 
 extern bool fake_lane_active;	/* lane_socket_test.c */
 extern int (*fake_netlink_socket)(int type, int protocol);	/* fake_net.c */
+extern int (*fake_any_socket)(int domain, int type, int protocol);	/* fake_net.c */
+extern unsigned int open_fd_count(void);	/* xattr_thrash_test.c */
 
 int __real_socket(int domain, int type, int protocol);
 
@@ -210,6 +219,164 @@ static int reunshare_loopback_status(unsigned long retval)
 	return WEXITSTATUS(status);
 }
 
+/* How the re-probe helper exits when a family ended as it should not. */
+#define RP_REENABLED_NOT	21	/* opens in the lane, stayed latched */
+#define RP_PACKET_WRONG		22	/* latched or not against what opens */
+#define RP_KEY_WRONG		23
+#define RP_INITIAL_NS_OPENED	24	/* capable() in init_user_ns, yet clear */
+#define RP_OTHER_FAILURE_OPENED	25	/* failed another way as well */
+#define RP_NOT_RECORDED_OPENED	26	/* no failure recorded: --no_domain */
+#define RP_FD_LEFT_OPEN		27	/* a probe socket not closed */
+#define RP_UNLATCHED_PROBED	28	/* a family that is open was tried */
+
+/*
+ * A create that tests capable() in the initial namespace, as
+ * pn_socket_create() does, answers a lane child EPERM as it does the
+ * parent.  Everything else opens or not as the kernel says.
+ */
+static unsigned int appletalk_probes;
+
+static int lane_socket(int domain, int type, int protocol)
+{
+	if (domain == PF_APPLETALK)
+		appletalk_probes++;
+	if (domain == PF_PHONET || domain == PF_APPLETALK) {
+		errno = EPERM;
+		return -1;
+	}
+	return __real_socket(domain, type, protocol);
+}
+
+/* Whether a socket of the triplet opens here. */
+static bool opens(const struct socket_triplet *t)
+{
+	int fd = __real_socket((int) t->family, (int) t->type, (int) t->protocol);
+
+	if (fd < 0)
+		return false;
+	close(fd);
+	return true;
+}
+
+/*
+ * The families the parent's pool build latched, as the lane child finds them
+ * once it has its user and network namespaces: each with the triplets of
+ * its own, the failures open_socket() recorded, and the child's own
+ * no_domains[].  reprobe_eperm_pf_families() clears the entry of exactly the
+ * ones that were refused for a capability alone and open here.  Returns the
+ * helper's exit status.
+ */
+static int reprobe_status(void)
+{
+	static struct socket_triplet inet = { PF_INET, SOCK_STREAM, 0 };
+	static struct socket_triplet inet6 = { PF_INET6, SOCK_STREAM, 0 };
+	static struct socket_triplet unix_s = { PF_UNIX, SOCK_STREAM, 0 };
+	static struct socket_triplet phonet = { PF_PHONET, SOCK_DGRAM, 0 };
+	static struct socket_triplet packet = {
+		PF_PACKET, SOCK_RAW, 0
+	};
+	static struct socket_triplet key = { PF_KEY, SOCK_RAW, 2 };
+	static struct socket_triplet appletalk = { PF_APPLETALK, SOCK_DGRAM, 0 };
+	static struct netproto inet_p = { .valid_triplets = &inet,
+					  .nr_triplets = 1 };
+	static struct netproto inet6_p = { .valid_triplets = &inet6,
+					   .nr_triplets = 1 };
+	static struct netproto unix_p = { .valid_triplets = &unix_s,
+					  .nr_triplets = 1 };
+	static struct netproto phonet_p = { .valid_triplets = &phonet,
+					    .nr_triplets = 1 };
+	static struct netproto packet_p = { .valid_triplets = &packet,
+					    .nr_triplets = 1 };
+	static struct netproto key_p = { .valid_triplets = &key,
+					 .nr_triplets = 1 };
+	static struct netproto appletalk_p = { .valid_triplets = &appletalk,
+					       .nr_triplets = 1 };
+	static struct protoptr table[TRINITY_PF_MAX];
+	unsigned int fds;
+	bool packet_opens, key_opens;
+	pid_t pid = fork();
+	int status;
+
+	if (pid < 0)
+		BUG("userns lane: fork failed");
+	if (pid == 0) {
+		uid_t uid = geteuid();
+		char map[32];
+		int fd, len;
+
+		/* Don't outlive the test binary if the check aborts. */
+		prctl(PR_SET_PDEATHSIG, SIGKILL);
+		if (unshare(CLONE_NEWUSER | CLONE_NEWNET) != 0)
+			_exit(NO_USERNS);
+		len = snprintf(map, sizeof(map), "0 %u 1\n", (unsigned int) uid);
+		fd = open("/proc/self/uid_map", O_WRONLY);
+		if (fd < 0 || write(fd, map, (size_t) len) != len)
+			_exit(NO_USERNS);
+		close(fd);
+
+		table[PF_INET].proto = &inet_p;
+		table[PF_INET6].proto = &inet6_p;
+		table[PF_UNIX].proto = &unix_p;
+		table[PF_PHONET].proto = &phonet_p;
+		table[PF_PACKET].proto = &packet_p;
+		table[PF_KEY].proto = &key_p;
+		table[PF_APPLETALK].proto = &appletalk_p;
+		packet.protocol = htons(ETH_P_ALL);
+		packet_opens = opens(&packet);
+		key_opens = opens(&key);
+
+		/* Latched on EPERM alone, and opens here. */
+		no_domains[PF_INET] = true;
+		note_pf_socket_failure(PF_INET, EPERM);
+		/* Latched on EPERM alone, and opens here only through the
+		 * kernel's own answer. */
+		no_domains[PF_PACKET] = true;
+		note_pf_socket_failure(PF_PACKET, EPERM);
+		no_domains[PF_KEY] = true;
+		note_pf_socket_failure(PF_KEY, EPERM);
+		/* EPERM for a capable() in the initial namespace. */
+		no_domains[PF_PHONET] = true;
+		note_pf_socket_failure(PF_PHONET, EPERM);
+		/* EPERM for one triplet, another failure for another. */
+		no_domains[PF_UNIX] = true;
+		note_pf_socket_failure(PF_UNIX, EPERM);
+		note_pf_socket_failure(PF_UNIX, EPROTONOSUPPORT);
+		/* Excluded by the user: no socket() was tried, so no failure
+		 * was recorded. */
+		no_domains[PF_INET6] = true;
+		/* Failed EPERM, but is not latched: nothing to open again. */
+		note_pf_socket_failure(PF_APPLETALK, EPERM);
+
+		fds = open_fd_count();
+		fake_any_socket = lane_socket;
+		reprobe_eperm_pf_families(table);
+		fake_any_socket = NULL;
+		if (open_fd_count() != fds)
+			_exit(RP_FD_LEFT_OPEN);
+
+		if (no_domains[PF_INET])
+			_exit(RP_REENABLED_NOT);
+		if (no_domains[PF_PACKET] == packet_opens)
+			_exit(RP_PACKET_WRONG);
+		if (no_domains[PF_KEY] == key_opens)
+			_exit(RP_KEY_WRONG);
+		if (!no_domains[PF_PHONET])
+			_exit(RP_INITIAL_NS_OPENED);
+		if (!no_domains[PF_UNIX])
+			_exit(RP_OTHER_FAILURE_OPENED);
+		if (!no_domains[PF_INET6])
+			_exit(RP_NOT_RECORDED_OPENED);
+		if (appletalk_probes != 0)
+			_exit(RP_UNLATCHED_PROBED);
+		_exit(0);
+	}
+	if (waitpid_eintr(pid, &status, 0) != pid)
+		BUG("userns lane: cannot reap the re-probe helper");
+	if (!WIFEXITED(status))
+		BUG("userns lane: the re-probe helper died");
+	return WEXITSTATUS(status);
+}
+
 /*
  * Each table as sendmsg sits in it: the entry that asks for the lane, one
  * above an entry that does not.  Activation stamps an entry's
@@ -306,4 +473,24 @@ void userns_lane_self_check(void)
 		BUG("userns lane: lo down after unshare(CLONE_NEWNET) succeeded");
 	if (reunshare_loopback_status(-1UL) != LO_UNREACHABLE)
 		BUG("userns lane: post_unshare() brought lo up after a failed call");
+
+	status = reprobe_status();
+	if (status == NO_USERNS)
+		BUG("userns lane: the re-probe helper could not enter a lane");
+	if (status == RP_REENABLED_NOT)
+		BUG("userns lane: a family latched on EPERM alone that opens in the lane stayed latched");
+	if (status == RP_PACKET_WRONG || status == RP_KEY_WRONG)
+		BUG("userns lane: PF_PACKET or PF_KEY is latched where it opens, or clear where it does not");
+	if (status == RP_INITIAL_NS_OPENED)
+		BUG("userns lane: a family whose create tests the initial namespace was cleared");
+	if (status == RP_OTHER_FAILURE_OPENED)
+		BUG("userns lane: a family that failed for another reason as well was cleared");
+	if (status == RP_NOT_RECORDED_OPENED)
+		BUG("userns lane: a family no failure was recorded for was cleared");
+	if (status == RP_FD_LEFT_OPEN)
+		BUG("userns lane: the re-probe left a socket open");
+	if (status == RP_UNLATCHED_PROBED)
+		BUG("userns lane: the re-probe tried a family that was not latched");
+	if (status != 0)
+		BUG("userns lane: the re-probe helper ended in an unknown state");
 }

@@ -56,6 +56,20 @@ extern const struct protoptr net_protocols[TRINITY_PF_MAX];
 
 struct socketinfo * get_rand_socketinfo(void) __must_check;
 struct socketinfo *lane_netlink_socketinfo(struct socketinfo *si);
+
+/*
+ * For a child that has entered the userns-admin lane: the families the
+ * parent's pool build latched into no_domains[] with every socket() of
+ * them failing EPERM, as PF_PACKET, PF_KEY and PF_XDP do for a run that
+ * is not root, may open in the netns the lane child owns, where it holds
+ * their capability.  Try the family's valid_triplets from @protocols
+ * (net_protocols, or a test's table) there, and clear the child's own
+ * no_domains[] entry for each family one of them opens.  A family whose
+ * create tests capable() in the initial namespace, as pn_socket_create()
+ * does, fails again and stays latched, as does one that failed for any
+ * other reason or that --no_domain excluded.
+ */
+void reprobe_eperm_pf_families(const struct protoptr *protocols);
 int fd_from_socketinfo(struct socketinfo *si);
 
 /*

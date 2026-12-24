@@ -5,12 +5,14 @@
  */
 
 #include <errno.h>
+#include <stdbool.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 #include "domains.h"
 #include "fds-internal.h"
+#include "net.h"
 #include "params.h"	// no_domains
 #include "shm.h"
 #include "utils.h"
@@ -68,5 +70,50 @@ void probe_unsupported_pf_families(void)
 			  "%s/%s\n",
 		       pf, get_domain_name(pf) ? get_domain_name(pf) : "?",
 		       strerror(e_stream), strerror(e_dgram));
+	}
+}
+
+/*
+ * Per family, how its socket() calls failed while the pool was built: with
+ * EPERM, or with anything else.  Filled in the parent, before the fork, so
+ * every child holds the same record.
+ */
+static bool pf_failed_eperm[TRINITY_PF_MAX];
+static bool pf_failed_other[TRINITY_PF_MAX];
+
+void note_pf_socket_failure(unsigned int family, int err)
+{
+	if (family >= TRINITY_PF_MAX)
+		return;
+	if (err == EPERM)
+		pf_failed_eperm[family] = true;
+	else
+		pf_failed_other[family] = true;
+}
+
+void reprobe_eperm_pf_families(const struct protoptr *protocols)
+{
+	unsigned int pf, j;
+
+	for (pf = 0; pf < TRINITY_PF_MAX; pf++) {
+		const struct netproto *proto = protocols[pf].proto;
+
+		if (!no_domains[pf] || !pf_failed_eperm[pf] ||
+		    pf_failed_other[pf] || proto == NULL)
+			continue;
+
+		for (j = 0; j < proto->nr_triplets; j++) {
+			const struct socket_triplet *t = &proto->valid_triplets[j];
+			int fd = socket((int) t->family, (int) t->type,
+					(int) t->protocol);
+
+			if (fd < 0)
+				continue;
+			close(fd);
+			no_domains[pf] = false;
+			output(1, "userns lane: family %u (%s) opens here\n",
+			       pf, get_domain_name(pf) ? get_domain_name(pf) : "?");
+			break;
+		}
 	}
 }

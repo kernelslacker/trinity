@@ -271,6 +271,11 @@ The scaffold adds:
    - calls `unshare(CLONE_NEWUSER | CLONE_NEWNET | CLONE_NEWNS)`.
    - writes uid_map, setgroups, gid_map for an identity map.
    - on `EPERM` from the unshare: sets the `no_userns_lane` latch and returns.
+   - once the maps are written, calls `reprobe_eperm_pf_families()` to open
+     again, in the netns the child owns, the socket families the parent's
+     pool build latched into `no_domains[]` with every `socket()` failing
+     `EPERM` (PF_PACKET, PF_KEY and PF_XDP for a run that is not root),
+     and clears the child's own entry for each that opens.
 
 3. The call site in `init_child_setup_sandbox()` is placed **after** the
    existing mnt/ipc/io/net random unshare block, the `capset(empty)` drop
