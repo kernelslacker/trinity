@@ -53,7 +53,7 @@ void init_global_objects(void)
  * destroy entries.  No obj storage lives in shared memory.
  *
  * Per-type array allocation is sized to the parent's current
- * num_entries rather than the pre-fork GLOBAL_OBJ_MAX_CAPACITY ceiling
+ * num_entries rather than the pre-fork OBJ_GLOBAL_MAX ceiling
  * so an empty pool costs zero heap bytes here and a small pool costs
  * exactly num_entries pointers, keeping the per-child memory cost
  * proportional to the live working set.

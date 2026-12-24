@@ -76,8 +76,8 @@ bool parse_size_arg(const char *arg, uint64_t mem_total,
 	 * into ULLONG_MAX-adjacent values that look like enormous byte
 	 * counts; '+' is equally surprising in a size context.  Reject
 	 * both signs up front, matching parse_unsigned()'s contract in
-	 * params.c.  strtoull() skips whitespace before the sign, so look
-	 * past that too.
+	 * main/params/parse.c.  strtoull() skips whitespace before the
+	 * sign, so look past that too.
 	 */
 	while (isspace((unsigned char)*sign))
 		sign++;

@@ -7,9 +7,9 @@
 
 /*
  * Size-bucketed lock-free freelist over a caller-owned linear slab.
- * The primitives here are used by utils/shared_mem.c's shared string
- * heap; they are factored into their own TU so a bounds-check test
- * can drive them against a fake heap without linking the whole shm
+ * The primitives here are used by utils/shared_str_heap.c's shared
+ * string heap; they are factored into their own TU so a bounds-check
+ * test can drive them against a fake heap without linking the whole shm
  * subsystem.
  *
  * Head-word packing (arch-portable -- no assumption about pointer

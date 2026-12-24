@@ -45,16 +45,6 @@ static bool is_fd_type(enum objecttype type)
 }
 
 /*
- * Global object array backing storage.  Allocated via __zmalloc (plain
- * malloc), so the buffer lives in the parent's PRIVATE heap and is
- * fork-COW'd into every child rather than shared MAP_SHARED.  Children
- * do not read the parent's view directly post-fork: get_objhead()
- * routes them to their own snapshot (clone_global_objects_to_child())
- * and returns NULL when the snapshot is missing, so the COW divergence
- * between the parent's live head->array and the child's frozen view
- * never reaches an indexed read.
- */
-/*
  * Up-front input validation for add_object().  Three rejections,
  * all cheaper than the slot-resolution / grow / publish work that
  * follows -- if any of them fires we release the obj back to the

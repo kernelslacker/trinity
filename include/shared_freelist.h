@@ -40,8 +40,9 @@
 
 /*
  * Number of size-classed buckets.  The state encoding below reserves
- * two ranges of NUM_BUCKETS bytes each in the low 5 bits of a uint8_t;
- * a future refactor past 120 buckets would collide LIVE with FREE.
+ * two ranges of NUM_BUCKETS values each in a uint8_t; past 127 buckets
+ * the LIVE range no longer fits the byte, which the _Static_assert in
+ * utils/shared_str_heap.c holds to 2 * NUM_BUCKETS <= 254.
  */
 #define SHARED_FREELIST_NUM_BUCKETS	8
 

@@ -105,7 +105,7 @@ struct objhead * get_objhead(enum obj_scope scope, enum objecttype type)
 		 * Children resolve against their fork-time snapshot of the
 		 * parent's pre-fork pool (allocated by
 		 * clone_global_objects_to_child).  The parent's writer view
-		 * lives in parent_global_objects[] in this file.
+		 * lives in parent_global_objects[] in objects/global.c.
 		 *
 		 * Children NEVER fall back to the parent view: a child reader
 		 * indexing the parent's live head->array escapes the snapshot

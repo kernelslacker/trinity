@@ -142,7 +142,7 @@ static int get_rand_inotify_fd(void)
  *
  * child_fd_ring_push() reaches gen_arg_fd's 70% live-fd path directly.
  * add_object(OBJ_GLOBAL) from child context is a no-op by design (see
- * the mainpid guard in objects/registry.c), so this is the only
+ * the mainpid guard in objects/registry-lifecycle.c), so this is the only
  * post-fork publish channel available without changing the
  * pool-ownership model.  Reuse the CLOEXEC-marked subset of the
  * init_inotify_fds() flag set -- these fds may end up passed to

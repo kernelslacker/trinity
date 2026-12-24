@@ -62,7 +62,7 @@ struct fd_provider {
 	 * The hook is invited to open at most @budget new fds and publish
 	 * them into a place the child's own arg-generation can reach.  A
 	 * post-fork add_object(OBJ_GLOBAL) is a no-op by the mainpid guard
-	 * in objects/registry.c, so implementations push new fds into
+	 * in objects/registry-lifecycle.c, so implementations push new fds into
 	 * this_child()->live_fds via child_fd_ring_push(), which feeds the
 	 * 70% live-fd branch of gen_arg_fd() directly.
 	 *

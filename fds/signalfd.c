@@ -103,7 +103,7 @@ static int get_rand_signalfd_fd(void)
  * Same tradeoff the epoll hook documents: init_signalfd_fds() stores
  * fds inside objects (obj->signalfdobj.fd) that get_rand_signalfd_fd()
  * reads for ARG_FD_SIGNALFD, but a post-fork add_object(OBJ_GLOBAL) is
- * a no-op by the mainpid guard in objects/registry.c.  child_fd_ring_
+ * a no-op by the mainpid guard in objects/registry-lifecycle.c.  child_fd_ring_
  * push() therefore feeds the generic ARG_FD live-fd path in gen_arg_fd()
  * rather than the typed ARG_FD_SIGNALFD pool -- reachability from the
  * generic side is the win.
