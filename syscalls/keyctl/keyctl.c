@@ -169,10 +169,11 @@ static bool per_uid_keyring_name(const char *name)
  * userns-admin lane's included; or the session keyring while it is the
  * login's.  Chain substitution of a GET_KEYRING_ID or GET_PERSISTENT
  * result, and a RedQueen pin of a serial key_lookup() compared on its walk
- * of the serial tree, put one in a slot after the sanitiser.  The kernel
- * is asked at vet time, outside the KCOV window, by bare syscall() for the
- * reason join_own_session_keyring() gives.  A key the child may not view
- * is none of these, which their owner may.
+ * of the serial tree, put one in a slot after the sanitiser, and SEARCH
+ * takes one from the pool.  The kernel is asked at vet time or by the
+ * post handler, outside the KCOV window either way, by bare syscall() for
+ * the reason join_own_session_keyring() gives.  A key the child may not
+ * view is none of these, which their owner may.
  */
 static bool serial_is_shared_keyring(int32_t id)
 {
@@ -726,18 +727,22 @@ static void sanitise_keyctl(struct syscallrecord *rec)
  * init went through (join_own_session_keyring()), else the parent's and
  * every sibling's, or the login's that started the run, and the user,
  * user-session and requestor keyrings are shared as well, all of them
- * reachable again through their KEY_SPEC_* ids.  KEY_SPEC_BPF_KEYRING,
- * KEY_SPEC_DM_VERITY_KEYRING and KEY_SPEC_FS_VERITY_KEYRING name the
- * kernel's own .bpf, .dm-verity and .fs-verity keyrings, which nothing
- * re-creates, so a key SEARCH finds in one is not pooled either.  Nor
- * is GET_PERSISTENT's keyring: the user's persistent keyring, shared by
- * every process of the uid (a krb5 KEYRING:persistent cache lives
+ * reachable again through their KEY_SPEC_* ids.  Nor is a key SEARCH
+ * finds in any keyring processes outside the run hold, by KEY_SPEC_* id
+ * or by serial (keyring_is_shared(), serial_is_shared_keyring()), the
+ * kernel's own .bpf, .dm-verity and .fs-verity keyrings among them: the
+ * key is theirs, a credential the user keeps or one nothing re-creates,
+ * and from the pool every cmd's to revoke, invalidate or re-permission,
+ * as the vet holds only a shared keyring's own id and serial off those.
+ * Nor is GET_PERSISTENT's keyring: the user's persistent keyring, shared
+ * by every process of the uid (a krb5 KEYRING:persistent cache lives
  * there), which the child possesses once the call links it into one of
  * its keyrings, and whose possessor may write and search it.
  */
 static void post_keyctl(struct syscallrecord *rec)
 {
 	long ret = (long) rec->retval;
+	unsigned long id;
 
 	if (ret <= 0 || ret > INT32_MAX)
 		return;
@@ -755,15 +760,10 @@ static void post_keyctl(struct syscallrecord *rec)
 		}
 		break;
 	case KEYCTL_SEARCH:
-		switch ((int32_t) get_arg_snapshot(rec, 2)) {
-		case KEY_SPEC_BPF_KEYRING:
-		case KEY_SPEC_DM_VERITY_KEYRING:
-		case KEY_SPEC_FS_VERITY_KEYRING:
-			break;
-		default:
+		id = get_arg_snapshot(rec, 2);
+		if (!keyring_is_shared(id) &&
+		    ((int32_t) id <= 0 || !serial_is_shared_keyring((int32_t) id)))
 			register_key_serial((int32_t) ret);
-			break;
-		}
 		break;
 	case KEYCTL_JOIN_SESSION_KEYRING:
 		register_key_serial((int32_t) ret);
@@ -853,8 +853,8 @@ struct syscallentry syscall_keyctl = {
 	 * and the handler still dispatches against the cmd the kernel
 	 * actually executed.  a2 is shadowed for the same reason: it says
 	 * which keyring GET_KEYRING_ID resolved and whether SEARCH ran under
-	 * one of the kernel's keyrings, which decide whether the result may
-	 * be pooled. */
+	 * a keyring processes outside the run hold, which decide whether the
+	 * result may be pooled. */
 	.arg_snapshot_mask = (1u << 0) | (1u << 1),
 	/* sanitise_keyctl() draws the cmd itself and never reads a1, so the
 	 * ARG_OP draw, and any CMP hint pulled into it, is always thrown

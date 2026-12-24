@@ -7,7 +7,8 @@
  * keyring a slot names for every holder of it never names one that
  * processes outside the run hold, the session keyring included until
  * join_own_session_keyring() has given the process one of its own, by
- * id or by serial, nor does a join name a per-uid keyring.  add_key's
+ * id or by serial, nor does a join name a per-uid keyring, nor does a key
+ * SEARCH finds in such a keyring join the pool.  add_key's
  * post handler arms an expiry on a key it linked into a user keyring,
  * which it reads off the ring id the kernel was handed.
  */
@@ -26,6 +27,7 @@
 #include "fake_objects.h"	/* fake_get_objhead, fake_no_objhead */
 #include "kernel/keyctl.h"	/* KEYCTL_*, KEY_SPEC_* */
 #include "objects.h"		/* struct objhead */
+#include "publish_resource.h"	/* struct resource_meta */
 #include "sanitise.h"		/* iovec_entry_base, iovec_entry_len */
 #include "syscall.h"		/* struct syscallrecord */
 #include "syscalls/syscalls.h"	/* syscall_keyctl, syscall_add_key */
@@ -340,6 +342,99 @@ static void shared_keyring_serials_refused(bool own_session)
 	fake_syscall = NULL;
 }
 
+extern struct object *(*fake_publish_resource)(enum objecttype type,
+					       unsigned long id,
+					       const struct resource_meta *meta);	/* landlock_test.c */
+
+static unsigned int serials_pooled;
+
+static struct object *count_serial(enum objecttype type, unsigned long id,
+				   const struct resource_meta *meta)
+{
+	(void) id;
+	(void) meta;
+	if (type == OBJ_KEY_SERIAL)
+		serials_pooled++;
+	return NULL;
+}
+
+/* A key SEARCH finds in a keyring processes outside the run hold is
+ * theirs, so it stays out of the pool every cmd draws from, revoking
+ * ones included: the keyring searched is judged by its KEY_SPEC_* id or
+ * by its serial, as the vet judges a destructive cmd's, the session
+ * keyring by either until the process has one of its own.  A keyring of
+ * the child's, or the user keyring in the userns-admin lane, yields a
+ * key the pool may hold. */
+static void search_hits_pooled_off_shared_keyrings(bool own_session)
+{
+	static const struct {
+		const char *name;
+		unsigned long id;
+		bool lane, pooled;
+	} cases[] = {
+		{ "thread", THREAD_RING, false, true },
+		{ "user", USER_RING, false, false },
+		{ "user session", (unsigned long) KEY_SPEC_USER_SESSION_KEYRING,
+		  false, false },
+		{ "requestor", (unsigned long) KEY_SPEC_REQUESTOR_KEYRING,
+		  false, false },
+		{ "bpf", (unsigned long) KEY_SPEC_BPF_KEYRING, false, false },
+		{ "user by serial", 0x1001, false, false },
+		{ "persistent by serial", 0x1003, false, false },
+		{ "a keyring of trinity's", 0x1004, false, true },
+		{ "lane user", USER_RING, true, true },
+		{ "lane user by serial", 0x1001, true, false },
+	};
+	const unsigned long sessions[] = {
+		(unsigned long) KEY_SPEC_SESSION_KEYRING, SESSION_SERIAL,
+	};
+	struct syscallrecord rec;
+	unsigned int i;
+
+	fake_syscall = answer_describe;
+	fake_publish_resource = count_serial;
+	for (i = 0; i < ARRAY_SIZE(cases) + ARRAY_SIZE(sessions); i++) {
+		bool session = i >= ARRAY_SIZE(cases);
+		unsigned long id = session ? sessions[i - ARRAY_SIZE(cases)] :
+					     cases[i].id;
+		bool pooled = session ? own_session : cases[i].pooled;
+
+		memset(&rec, 0, sizeof(rec));
+		rec.a1 = rec.arg_shadow[0] = KEYCTL_SEARCH;
+		rec.a2 = rec.arg_shadow[1] = id;
+		rec.arg_snapshot_mask = syscall_keyctl.arg_snapshot_mask;
+		rec.retval = 0x3001;
+		fake_lane_active = !session && cases[i].lane;
+		serials_pooled = 0;
+		syscall_keyctl.post(&rec);
+		if ((serials_pooled != 0) != pooled) {
+			fprintf(stderr, "keyctl: SEARCH(%s)\n",
+				session ? "session" : cases[i].name);
+			BUG(pooled ?
+			    "keyctl: a key SEARCH found in a keyring of the child's was not pooled" :
+			    "keyctl: a key SEARCH found in a shared keyring was pooled");
+		}
+	}
+	fake_lane_active = false;
+
+	/* The keyring searched is the one the kernel was handed, whatever a
+	 * sibling has left in the slot since. */
+	memset(&rec, 0, sizeof(rec));
+	rec.a1 = rec.arg_shadow[0] = KEYCTL_SEARCH;
+	rec.arg_shadow[1] = USER_RING;
+	rec.a2 = THREAD_RING;
+	rec.arg_snapshot_mask = syscall_keyctl.arg_snapshot_mask;
+	rec.retval = 0x3001;
+	serials_pooled = 0;
+	stomps_expected = true;
+	syscall_keyctl.post(&rec);
+	stomps_expected = false;
+	if (serials_pooled != 0)
+		BUG("keyctl: a key SEARCH found was judged by the keyring a sibling left in the slot");
+	fake_publish_resource = NULL;
+	fake_syscall = NULL;
+}
+
 extern const char *fake_name_pool_name;	/* fake_objects.c */
 extern bool fake_snapshot_str_copies;	/* arg_coupling_test.c */
 
@@ -595,9 +690,11 @@ void keyctl_self_check(void)
 	destructive_slots_skip_shared_keyrings(true, false);
 	rewrites_kept_off_shared_keyrings();
 	shared_keyring_serials_refused(false);
+	search_hits_pooled_off_shared_keyrings(false);
 	joins_skip_per_uid_keyrings();
 	add_key_expires_keys_on_user_keyrings();
 	/* Last: the process keeps the session keyring it joins. */
 	session_keyring_named_once_own();
 	shared_keyring_serials_refused(true);
+	search_hits_pooled_off_shared_keyrings(true);
 }

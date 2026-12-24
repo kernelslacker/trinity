@@ -3802,8 +3802,8 @@ static void signalfd_publishes_only_a_new_fd(void)
  * or requestor keyrings it shares, nor the kernel's own .bpf, .dm-verity
  * and .fs-verity keyrings, nor the user's persistent keyring
  * GET_PERSISTENT links in.  SEARCH pools the key it finds unless it
- * searched one of the kernel's.  The kernel reads the id as a
- * key_serial_t, so bits above the low 32 do not hide it. */
+ * searched a keyring it shares or one of the kernel's.  The kernel reads
+ * the id as a key_serial_t, so bits above the low 32 do not hide it. */
 static void keyctl_pools_only_owned_keyrings(void)
 {
 	static const struct {
@@ -3832,8 +3832,10 @@ static void keyctl_pools_only_owned_keyrings(void)
 		  (unsigned long) KEY_SPEC_FS_VERITY_KEYRING, false },
 		{ "GET_KEYRING_ID(process), high bits", KEYCTL_GET_KEYRING_ID,
 		  0x1fffffffeUL, true },
-		{ "SEARCH(session)", KEYCTL_SEARCH,
-		  (unsigned long) KEY_SPEC_SESSION_KEYRING, true },
+		{ "SEARCH(thread)", KEYCTL_SEARCH,
+		  (unsigned long) KEY_SPEC_THREAD_KEYRING, true },
+		{ "SEARCH(user)", KEYCTL_SEARCH,
+		  (unsigned long) KEY_SPEC_USER_KEYRING, false },
 		{ "SEARCH(bpf)", KEYCTL_SEARCH,
 		  (unsigned long) KEY_SPEC_BPF_KEYRING, false },
 		{ "SEARCH(bpf), high bits", KEYCTL_SEARCH,
