@@ -2,7 +2,9 @@
  * Self-check for the args the vhost sanitiser (ioctls/vhost.c) builds that
  * the drivers read from the arg's address: the feature word of
  * VHOST_SET_FEATURES and VHOST_SET_BACKEND_FEATURES, which vhost_net_ioctl()
- * and its vsock, scsi and vdpa twins copy_from_user() whole, and the .off
+ * and its vsock, scsi and vdpa twins copy_from_user() whole, the count and
+ * words of VHOST_SET_FEATURES_ARRAY, which vhost_net_ioctl() takes a word at
+ * a time and refuses unless the words past the two it has are zero, and the .off
  * and .len of the vDPA config requests, which vhost_vdpa_config_validate()
  * refuses with -EINVAL for a zero length or an offset past the config.  The
  * group's device list holds the misc name each driver registers.
@@ -100,6 +102,59 @@ static void feature_word(const struct ioctl_group *grp, unsigned long request,
 		BUG("vhost args: the feature words do not reach every accepted bit");
 }
 
+#ifdef VHOST_SET_FEATURES_ARRAY
+/* vhost_net_ioctl() keeps VIRTIO_FEATURES_U64S words and answers -EOPNOTSUPP
+ * to a word it has no bit for, or to a non-zero one past them. */
+#define FEATURE_WORDS	2
+
+/*
+ * The array's words are a subset of what the driver takes in seven calls of
+ * eight, as the single word's are, with nothing in the words past the two it
+ * keeps, and the count runs from none to past the two so the tail the kernel
+ * reads a word at a time is reached.
+ */
+static void feature_array(const struct ioctl_group *grp)
+{
+	unsigned int i, w, accepted = 0, none = 0, in_range = 0, tail = 0;
+
+	for (i = 0; i < ROUNDS; i++) {
+		unsigned long arg = vhost_arg(grp, VHOST_SET_FEATURES_ARRAY);
+		const struct vhost_features_array *fa;
+		bool ok = true;
+
+		if (arg == FAKE_IOCTL_JUNK_ARG ||
+		    !range_in_writable_pool(arg, sizeof(*fa))) {
+			fprintf(stderr, "arg %#lx\n", arg);
+			BUG("vhost args: the features array is not behind a pointer");
+		}
+		fa = (const struct vhost_features_array *) arg;
+		if (fa->count > 32 ||
+		    !range_in_writable_pool(arg, sizeof(*fa) +
+					    fa->count * sizeof(fa->features[0]))) {
+			fprintf(stderr, "count %llu\n",
+				(unsigned long long) fa->count);
+			BUG("vhost args: the features array does not hold its count");
+		}
+		for (w = 0; w < fa->count; w++) {
+			if (w == 0 && (fa->features[0] & ~FEATURE_BITS))
+				ok = false;
+			else if (w != 0 && fa->features[w] != 0)
+				ok = false;
+		}
+		accepted += ok;
+		none += fa->count == 0;
+		in_range += fa->count >= 1 && fa->count <= FEATURE_WORDS;
+		tail += fa->count > FEATURE_WORDS;
+	}
+	if (accepted < ROUNDS * 84 / 100 || accepted > ROUNDS * 91 / 100) {
+		fprintf(stderr, "%u of %d arrays accepted\n", accepted, ROUNDS);
+		BUG("vhost args: the features arrays are not seven in eight accepted ones");
+	}
+	if (none == 0 || tail == 0 || in_range < ROUNDS / 2)
+		BUG("vhost args: the features array counts do not cover none, the words the driver keeps and the tail past them");
+}
+#endif
+
 /* .off stays in the config space of a small device and .len is non-zero but
  * one call in eight. */
 static void vdpa_config(const struct ioctl_group *grp, unsigned long request)
@@ -139,6 +194,9 @@ void vhost_args_self_check(void)
 	feature_word(grp, VHOST_SET_FEATURES, FEATURE_BITS);
 #ifdef VHOST_SET_BACKEND_FEATURES
 	feature_word(grp, VHOST_SET_BACKEND_FEATURES, BACKEND_BITS);
+#endif
+#ifdef VHOST_SET_FEATURES_ARRAY
+	feature_array(grp);
 #endif
 #ifdef VHOST_VDPA_GET_CONFIG
 	vdpa_config(grp, VHOST_VDPA_GET_CONFIG);

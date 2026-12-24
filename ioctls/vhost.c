@@ -338,6 +338,12 @@ static void sanitise_vhost_set_log_base(struct syscallrecord *rec)
 	rec->a3 = (unsigned long) p;
 }
 
+/* The feature bits the drivers take in the first word, from vhost_net_ioctl(). */
+#define VHOST_FEATURE_BITS	((1ULL << VIRTIO_F_VERSION_1) | \
+				 (1ULL << VIRTIO_RING_F_EVENT_IDX) | \
+				 (1ULL << VIRTIO_RING_F_INDIRECT_DESC) | \
+				 (1ULL << VHOST_F_LOG_ALL))
+
 static void sanitise_vhost_features(struct syscallrecord *rec)
 {
 	__u64 *p;
@@ -364,10 +370,7 @@ static void sanitise_vhost_features(struct syscallrecord *rec)
 				   (1ULL << VHOST_BACKEND_F_IOTLB_BATCH));
 #endif
 	else
-		bits = rand64() & ((1ULL << VIRTIO_F_VERSION_1) |
-				   (1ULL << VIRTIO_RING_F_EVENT_IDX) |
-				   (1ULL << VIRTIO_RING_F_INDIRECT_DESC) |
-				   (1ULL << VHOST_F_LOG_ALL));
+		bits = rand64() & VHOST_FEATURE_BITS;
 
 	*p = bits;
 	rec->a3 = (unsigned long) p;
@@ -444,6 +447,7 @@ static void sanitise_vhost_vdpa_iova_range(struct syscallrecord *rec)
 #ifdef VHOST_SET_FEATURES_ARRAY
 static void sanitise_vhost_features_array(struct syscallrecord *rec)
 {
+	const bool set = rec->a2 == VHOST_SET_FEATURES_ARRAY;
 	struct vhost_features_array *fa;
 	unsigned int count, i;
 	size_t sz;
@@ -457,11 +461,24 @@ static void sanitise_vhost_features_array(struct syscallrecord *rec)
 	 * VHOST_GET_FEATURES_ARRAY shares the same layout -- the kernel
 	 * reads count in and writes the tail back, so the same buffer
 	 * shape services both directions.
+	 *
+	 * The set is taken only when each word is a subset of what
+	 * vhost_net_ioctl() offers in it, and the words past the two it
+	 * keeps are read one at a time and refused unless they are zero.
+	 * So its count is drawn mostly at those two words, with the tail
+	 * past them reached too, and its first word from the bits the
+	 * single-word set draws from, seven times in eight: the other
+	 * words stay zero, and one set in eight is fully random to keep
+	 * the -EOPNOTSUPP path live.
 	 */
-	if (RAND_BOOL())
+	if (!set)
+		count = RAND_BOOL() ? 0 : 1 + rnd_modulo_u32(32);
+	else if (ONE_IN(8))
 		count = 0;
+	else if (ONE_IN(4))
+		count = 3 + rnd_modulo_u32(30);
 	else
-		count = 1 + rnd_modulo_u32(32);
+		count = 1 + rnd_modulo_u32(2);
 
 	sz = sizeof(*fa) + count * sizeof(__u64);
 	fa = (struct vhost_features_array *) get_writable_struct(sz);
@@ -469,8 +486,13 @@ static void sanitise_vhost_features_array(struct syscallrecord *rec)
 		return;
 	memset(fa, 0, sz);
 	fa->count = count;
-	for (i = 0; i < count; i++)
-		fa->features[i] = rand64();
+	if (set && !ONE_IN(8)) {
+		if (count != 0)
+			fa->features[0] = rand64() & VHOST_FEATURE_BITS;
+	} else {
+		for (i = 0; i < count; i++)
+			fa->features[i] = rand64();
+	}
 	rec->a3 = (unsigned long) fa;
 }
 #endif
