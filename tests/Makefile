@@ -1297,6 +1297,11 @@ FAKE_SRCS	+= vduse_args_test.c
 PARENT_SRCS	+= $(TOP)/ioctls/snd-pcm.c
 FAKE_SRCS	+= snd_pcm_test.c
 
+# ioctls/binder.c brings the binder group, whose BINDER_WRITE_READ struct and
+# share of protocol words binder_args_test.c holds to what binder_ioctl() reads.
+PARENT_SRCS	+= $(TOP)/ioctls/binder.c
+FAKE_SRCS	+= binder_args_test.c
+
 # ioctls/snd-seq.c brings the sequencer sanitiser, whose client numbers
 # snd_seq_test.c holds to the kernel's client table, and ioctls/snd-timer.c
 # the fill_snd_timer_id() its queue timer calls.
