@@ -8,6 +8,7 @@
 #include "random.h"
 #include "rnd.h"
 #include "sanitise.h"
+#include "kernel/compat.h"
 
 #ifndef KEXEC_UPDATE_ELFCOREHDR
 #define KEXEC_UPDATE_ELFCOREHDR 0x00000004
@@ -59,16 +60,28 @@ static unsigned long kexec_arches[] = {
 
 static void sanitise_kexec_load(struct syscallrecord *rec)
 {
-	struct kexec_segment *segs;
+	struct kexec_segment *segs = NULL;
+	struct compat_kexec_segment *csegs = NULL;
 	unsigned int nr, i;
 	unsigned long arch;
+	size_t seg_size;
+	void *array;
 
 	/* 1-4 segments (KEXEC_SEGMENT_MAX is 16, keep it small) */
 	nr = 1 + (rnd_modulo_u32(4));
-	segs = (struct kexec_segment *) get_writable_address(nr * sizeof(*segs));
-	if (segs == NULL)
+	/* A compat call reads struct compat_kexec_segment, four u32s: native
+	 * segments would read misaligned from the second on.  The writable
+	 * draws below come from the low pool for a compat call, so its
+	 * buffers fit the 32-bit fields. */
+	seg_size = rec->do32bit ? sizeof(*csegs) : sizeof(*segs);
+	array = get_writable_address(nr * seg_size);
+	if (array == NULL)
 		return;
-	memset(segs, 0, nr * sizeof(*segs));
+	memset(array, 0, nr * seg_size);
+	if (rec->do32bit)
+		csegs = array;
+	else
+		segs = array;
 
 	for (i = 0; i < nr; i++) {
 		size_t sz = 4096 * (1 + (rnd_modulo_u32(4)));	/* 4K-16K */
@@ -79,17 +92,24 @@ static void sanitise_kexec_load(struct syscallrecord *rec)
 			return;
 		memset(buf, 0, sz);
 
-		segs[i].buf = buf;
-		segs[i].bufsz = sz;
 		/* mem/memsz: physical target — kernel validates these */
-		segs[i].mem = (const void *)(unsigned long)(0x100000 + (i * 0x10000));
-		segs[i].memsz = sz;
+		if (csegs != NULL) {
+			csegs[i].buf = (uint32_t) (unsigned long) buf;
+			csegs[i].bufsz = sz;
+			csegs[i].mem = 0x100000 + (i * 0x10000);
+			csegs[i].memsz = sz;
+		} else {
+			segs[i].buf = buf;
+			segs[i].bufsz = sz;
+			segs[i].mem = (const void *)(unsigned long)(0x100000 + (i * 0x10000));
+			segs[i].memsz = sz;
+		}
 	}
 
 	rec->a1 = 0;	/* entry point (kernel ignores for KEXEC_ON_CRASH) */
 	rec->a2 = nr;
-	rec->a3 = (unsigned long) segs;
-	avoid_shared_buffer_inout(&rec->a3, nr * sizeof(struct kexec_segment));
+	rec->a3 = (unsigned long) array;
+	avoid_shared_buffer_inout(&rec->a3, nr * seg_size);
 
 	/* Combine low flags with arch in upper 16 bits */
 	arch = kexec_arches[rnd_modulo_u32(ARRAY_SIZE(kexec_arches))];
@@ -104,11 +124,11 @@ struct syscallentry syscall_kexec_load = {
 	.name = "kexec_load",
 	.num_args = 4,
 	.argtype = { [1] = ARG_LEN, [2] = ARG_ADDRESS, [3] = ARG_LIST },
-	/* nr_segments counts struct kexec_segment, four words of a compat
-	 * call's 32 bits (struct compat_kexec_segment). */
+	/* nr_segments counts struct kexec_segment, or a compat call's
+	 * struct compat_kexec_segment. */
 	.coupled_len = { .addr_slot = 3, .len_slot = 2,
 			 .elem_size = sizeof(struct kexec_segment),
-			 .compat_elem_size = 4 * sizeof(uint32_t) },
+			 .compat_elem_size = sizeof(struct compat_kexec_segment) },
 	.argname = { [0] = "entry", [1] = "nr_segments", [2] = "segments", [3] = "flags" },
 	.arg_params[3].list = ARGLIST(kexec_load_flags),
 	.group = GROUP_PROCESS,

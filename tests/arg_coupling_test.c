@@ -20,6 +20,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <signal.h>
+#include <linux/kexec.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -53,6 +54,7 @@
 #include "maps.h"			/* proc_maps_check */
 #include "net.h"			/* generate_sockaddr */
 #include "objects.h"			/* struct object */
+#include "kernel/compat.h"	/* struct compat_kexec_segment */
 #include "pathnames.h"		/* get_testfile_path */
 #include "pids.h"			/* cached_pid */
 #include "prctl_seccomp.h"		/* free_prctl_seccomp_program */
@@ -319,6 +321,58 @@ static const struct {
 	{ &syscall_getgroups, 2, 1, 4, 4 },
 	{ &syscall_getgroups16, 2, 1, 2, 2 },
 };
+
+/*
+ * kexec_load's segments are read at the call's width: a compat call's as
+ * struct compat_kexec_segment, four u32s, so an array of native segments
+ * reads every one misaligned.  Each segment reads back as it was built,
+ * and a compat call's array sits in the low pool, where its kernel
+ * reaches it.
+ */
+static void kexec_segments_at_call_width(void)
+{
+	static struct childdata child;
+	struct syscallrecord *r = &child.syscall;
+	unsigned int round, i;
+
+	for (round = 0; round < 64; round++) {
+		bool compat = round & 1;
+
+		memset(r, 0, sizeof(*r));
+		r->do32bit = compat;
+		fake_this_child = &child;
+		syscall_kexec_load.sanitise(r);
+		fake_this_child = NULL;
+		if (r->a3 == 0 || r->a2 == 0 || r->a2 > 4)
+			BUG("kexec_load: no segment array drawn");
+		if (compat && r->a3 >= 1UL << 32)
+			BUG("kexec_load: a compat call's segments sit past its reach");
+		for (i = 0; i < r->a2; i++) {
+			unsigned long buf, bufsz, mem, memsz;
+
+			if (compat) {
+				const struct compat_kexec_segment *cs =
+					(const struct compat_kexec_segment *) r->a3;
+
+				buf = cs[i].buf;
+				bufsz = cs[i].bufsz;
+				mem = cs[i].mem;
+				memsz = cs[i].memsz;
+			} else {
+				const struct kexec_segment *ns =
+					(const struct kexec_segment *) r->a3;
+
+				buf = (unsigned long) ns[i].buf;
+				bufsz = ns[i].bufsz;
+				mem = (unsigned long) ns[i].mem;
+				memsz = ns[i].memsz;
+			}
+			if (buf == 0 || bufsz < 4096 || bufsz > 16384 ||
+			    memsz != bufsz || mem != 0x100000 + i * 0x10000UL)
+				BUG("kexec_load: a segment reads otherwise than it was built");
+		}
+	}
+}
 
 /* coupled_len is checked at startup: a buffer slot that holds no address,
  * a slot past num_args, the same slot twice or a unit of no bytes would aim
@@ -8060,6 +8114,7 @@ void arg_coupling_self_check(void)
 	mq_receive_length_fits_queue();
 	count_held_inside_buffer();
 	coupled_len_checked_at_table_init();
+	kexec_segments_at_call_width();
 	coupled_len_held_to_buffer();
 	vet_final_asked_first();
 	vet_final_from_the_dispatched_entry();

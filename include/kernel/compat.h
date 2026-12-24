@@ -3,10 +3,10 @@
 /*
  * 32-bit compat layouts the kernel reads for compat readv/writev, compat
  * recvmsg/sendmsg/recvmmsg/sendmmsg, compat pselect6, compat timer_create
- * and mq_notify, the compat fcntl locks and the time32 calls, from
- * include/net/compat.h, include/linux/compat.h, fs/select.c,
- * include/vdso/time32.h and include/linux/time32.h, which no uapi header
- * ships.  All fields are 32-bit, but for the l_start and l_len of a
+ * and mq_notify, the compat fcntl locks, compat kexec_load and the time32
+ * calls, from include/net/compat.h, include/linux/compat.h, fs/select.c,
+ * include/linux/kexec.h, include/vdso/time32.h and include/linux/time32.h,
+ * which no uapi header ships.  All fields are 32-bit, but for the l_start and l_len of a
  * compat flock64: a compat call reads the array header and every entry
  * at 32-bit width, so handing it the native 64-bit layouts misreads
  * every second field.
@@ -17,6 +17,14 @@
 struct compat_iovec {
 	__u32 iov_base;
 	__u32 iov_len;
+};
+
+/* From include/linux/kexec.h: the segment compat kexec_load reads. */
+struct compat_kexec_segment {
+	__u32 buf;
+	__u32 bufsz;
+	__u32 mem;
+	__u32 memsz;
 };
 
 struct compat_msghdr {
