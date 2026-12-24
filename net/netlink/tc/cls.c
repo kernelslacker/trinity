@@ -530,7 +530,7 @@ static bool cgroup_options(unsigned char *msg, size_t *off, size_t cap,
 
 /*
  * flow_change() (flow_policy): a new filter wants a nonzero handle and
- * TCA_FLOW_KEYS, a mask of FLOW_KEY_* bits, drawn evenly.  MAP mode, the
+ * TCA_FLOW_KEYS, a mask of FLOW_KEY_* bits (which, below).  MAP mode, the
  * default, maps exactly one key (-EINVAL past it) through MASK, XOR,
  * ADDEND, DIVISOR and RSHIFT (31 at most), each in half the filters;
  * HASH mode hashes one to four keys into DIVISOR buckets, re-seeded
@@ -547,14 +547,21 @@ static bool flow_options(unsigned char *msg, size_t *off, size_t cap,
 	};
 	bool hash = RAND_BOOL();
 	unsigned int nkeys = hash ? RAND_RANGE(1U, 4U) : 1, i;
+	unsigned int lowest;
 	__u32 keys = 0, val;
 
 	if (*handle == 0)
 		*handle = RAND_RANGE(1U, 8U);
 	if (!put_exts(msg, off, cap, TCA_FLOW_ACT, TCA_FLOW_POLICE))
 		return false;
+	/* flow_change() refuses keys 0 to 3, FLOW_KEY_SRC to PROTO_SRC, to a
+	 * socket outside the initial user namespace, as a lane child's is:
+	 * meaning to refuse FLOW_KEY_SKUID and FLOW_KEY_SKGID there, it tests
+	 * the OR of their enum values, 14 and 15, as a mask of key bits.  So
+	 * seven filters in eight leave those four out. */
+	lowest = ONE_IN(8) ? FLOW_KEY_SRC : FLOW_KEY_PROTO_DST;
 	while ((unsigned int) __builtin_popcount(keys) < nkeys)
-		keys |= 1U << rnd_modulo_u32(FLOW_KEY_MAX + 1);
+		keys |= 1U << RAND_RANGE(lowest, (unsigned int) FLOW_KEY_MAX);
 	put_nlattr(msg, off, cap, TCA_FLOW_KEYS, &keys, sizeof(keys));
 	if (hash || RAND_BOOL()) {
 		val = hash ? FLOW_MODE_HASH : FLOW_MODE_MAP;

@@ -4388,6 +4388,7 @@ struct tfilter_shape {
 	unsigned int fw_mask, fw_indev;	/* fw's carrying TCA_FW_MASK, _INDEV */
 	unsigned int route_to, route_from, route_iif;	/* route's ... */
 	unsigned int flow_hash, flow_perturb, flow_baseclass;	/* flow's ... */
+	unsigned int flow_low;		/* ... keying on SRC to PROTO_SRC */
 	unsigned int bpf_ebpf, bpf_direct;	/* bpf's on a pooled program, ... */
 	unsigned int u32_tables;	/* u32's making a hash table */
 	unsigned int flower_l4;		/* flower's matching an IP protocol */
@@ -5557,6 +5558,7 @@ static void tally_cls_options(struct tfilter_shape *t,
 	t->flow_hash += cls == CLS_FLOW && mode == FLOW_MODE_HASH;
 	t->flow_perturb += perturb;
 	t->flow_baseclass += baseclass;
+	t->flow_low += cls == CLS_FLOW && (keys & 0xf);
 	t->bpf_ebpf += fd;
 	t->bpf_direct += direct;
 	t->u32_tables += divisor;
@@ -5733,6 +5735,13 @@ static void expect_tfilter_shape(const struct tfilter_shape *t)
 	expect_fraction(t->flow_baseclass, t->kind[CLS_FLOW], 0.67, 0.83,
 			"flow filters",
 			"rtnl: a flow filter does not carry a baseclass three times in four");
+	/* flow_change() tests FLOW_KEY_SKUID | FLOW_KEY_SKGID, 0xf, against
+	 * the key bits, refusing keys 0 to 3 to a lane child; the builder
+	 * draws from all the keys one time in eight, and about half of those
+	 * draws hold one of the four. */
+	expect_fraction(t->flow_low, t->kind[CLS_FLOW], 0.005, 0.10,
+			"flow filters",
+			"rtnl: a flow filter's keys keep off FLOW_KEY_SRC to FLOW_KEY_PROTO_SRC, which flow_change() refuses a lane child, other than one time in eight");
 	expect_fraction(t->bpf_ebpf, t->kind[CLS_BPF], 0.42, 0.58,
 			"bpf filters",
 			"rtnl: a bpf filter does not run a pooled sched_cls program half the time");
