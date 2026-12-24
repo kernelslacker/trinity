@@ -16,9 +16,10 @@ struct maps_stats {
 	 * random-pool draw loop exhausts its retry budget without finding a
 	 * usable map handle.  Most commonly fires because OBJ_LOCAL OBJ_MMAP_*
 	 * pools are sparse or empty (TESTFILE in particular has no producer in
-	 * tree).  Not a corruption signal -- post-Stage-5 the OBJ_LOCAL pools
-	 * live in private heap with no concurrent destroyer, so there is no
-	 * UAF window for the retry loop to defend against. */
+	 * tree).  Not a corruption signal -- every pool is private to the
+	 * process that reads it, so the OBJ_LOCAL pools have no concurrent
+	 * destroyer and there is no UAF window for the retry loop to defend
+	 * against. */
 	unsigned long pool_draw_exhausted;
 
 	/* Per-rejection-reason sub-attributions of maps_pool_draw_exhausted.

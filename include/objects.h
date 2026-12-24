@@ -463,9 +463,9 @@ struct objhead {
  * NULL until num_entries is decremented, so a walker can legitimately
  * observe a transient NULL mid-removal in the owning process.
  *
- * The pool lives entirely in the owning process's private heap
- * post-Stage-5; head->num_entries and head->array are not reachable
- * from any other address space, so the snapshot is just a hoist
+ * Every pool is private to the process that reads it, in that process's
+ * own heap, so head->num_entries and head->array are not reachable
+ * from any other address space: the snapshot is just a hoist
  * convenience for the compiler and there are no TOCTOU windows to
  * defend against.
  *

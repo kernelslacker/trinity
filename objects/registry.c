@@ -146,8 +146,7 @@ struct objhead * get_objhead(enum obj_scope scope, enum objecttype type)
  * num_entries and array into the caller's state struct so the loop
  * body operates on a per-invocation hoist rather than re-loading
  * head fields on every iteration.  No cross-process coherence is
- * required post-Stage-5 — every pool lives in the iterating
- * process's private heap.
+ * required: every pool is private to the iterating process.
  *
  * The array_snap is additionally gated through
  * objpool_storage_plausible() over the n_snap slots the walk loads
