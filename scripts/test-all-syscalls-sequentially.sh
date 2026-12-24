@@ -84,9 +84,6 @@ do
 
 	echo > stats.log
 
-	"$TRINITY_PATH/logtar.sh"
-	mv bugs.tar.gz bugs-$TIME.tar.gz
-
 	"$TRINITY_PATH/scripts/cache-stats.py" stats ~/.cache/trinity/ -k "$KVER" > cache-stats-$TIME.log
 
 	mkdir $TIME-$syscall
