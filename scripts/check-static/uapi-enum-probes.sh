@@ -22,9 +22,12 @@
 # #define is some other symbol's, the slip a long run of copied triples
 # invites.
 #
-# A fallback under a plain "#ifndef <SYMBOL>" (or "#if !defined(<SYMBOL>)"),
-# wherever it is, shadows in the same way when a uapi header declares <SYMBOL>
-# as an enum member, and this check fails it.  The members are read out of the
+# A #define anywhere in the block of a plain "#ifndef <NAME>" (or "#if
+# !defined(<NAME>)"), the first or one of a group, after a struct or an
+# #include, wherever it is, shadows in the same way when a uapi header
+# declares the defined name as an enum member, and this check fails it.  The
+# block runs to the guard's #else or matching #endif, the conditionals inside
+# it counted.  The members are read out of the
 # headers as text: the kernel directories of the compiler's include path and,
 # with TRINITY_LINUS_SRC set, the uapi directories of that tree.  A host's own
 # headers trail the kernel's, so a fallback of a member newer than they are
@@ -41,7 +44,7 @@ ROOT="${REPO_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}"
 source "$(dirname "$0")/lib.sh"
 
 # Vacuity floors: fewer guards or enum members than this means the scan has
-# collapsed.  Far below the real counts (about 150 and 20000), so adding or
+# collapsed.  Far below the real counts (about 990 and 20000), so adding or
 # dropping a shim, or reading older headers, never trips them.
 MIN_GUARDS=50
 MIN_ENUMS=5000
@@ -105,36 +108,73 @@ sites() {
 }
 
 # scan_sites TREE: read the fallbacks of every site in TREE, one of two kinds.
-# A fallback is an "#ifndef NAME" (or "#if !defined(NAME)") with a "#define" on
-# the next line.  $work/guards gets "SYMBOL FILE:LINE DEFINED" for each one
-# under "#ifndef HAVE_SYMBOL", DEFINED being the name its #define defines, and
-# $work/shims "FILE SYMBOL LINE" for each plain one whose #define defines NAME.
+# A fallback is a "#define" in the true branch of an "#ifndef NAME" (or
+# "#if !defined(NAME)"), up to the guard's #else, #elif or matching #endif:
+# conditionals inside it are counted, and whatever else the block holds, a
+# struct, an #include, a group of defines, is stepped over.  A define belongs
+# to the innermost guard still open round it.  $work/guards gets "SYMBOL
+# FILE:LINE DEFINED" for each guard "#ifndef HAVE_SYMBOL" that has a define
+# in its block, DEFINED being SYMBOL when the block defines it and the first
+# define otherwise, and $work/shims "FILE SYMBOL LINE" for each define in the
+# block of a plain guard.
 scan_sites() {
 	local tree="$1" f
 
 	sites "$tree" | while IFS= read -r f; do
 		strip_c_comments "$tree/$f" | awk -v file="$f" '
-			/^[ \t]*#[ \t]*ifndef[ \t]+[A-Za-z_][A-Za-z0-9_]*/ ||
-			/^[ \t]*#[ \t]*if[ \t]+![ \t]*defined[ \t]*\(?[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*\)?[ \t]*$/ {
-				pending = $0
-				sub(/^[ \t]*#[ \t]*(ifndef|if[ \t]+![ \t]*defined)[ \t]*\(?[ \t]*/, "", pending)
-				sub(/[^A-Za-z0-9_].*$/, "", pending)
-				at = NR
+			function push(guard, line) {
+				sp++
+				name[sp] = guard
+				open[sp] = 1
+				at[sp] = line
+				first[sp] = ""
+				own[sp] = 0
+			}
+			function flush(i) {
+				if (name[i] ~ /^HAVE_[A-Z0-9_]+$/ && first[i] != "")
+					printf "G %s %s:%d %s\n", substr(name[i], 6), file, at[i],
+						own[i] ? substr(name[i], 6) : first[i]
+			}
+			/^[ \t]*#[ \t]*(if|ifdef|ifndef)([ \t(]|$)/ {
+				guard = ""
+				if ($0 ~ /^[ \t]*#[ \t]*ifndef[ \t]+[A-Za-z_][A-Za-z0-9_]*/ ||
+				    $0 ~ /^[ \t]*#[ \t]*if[ \t]+![ \t]*defined[ \t]*\(?[ \t]*[A-Za-z_][A-Za-z0-9_]*[ \t]*\)?[ \t]*$/) {
+					guard = $0
+					sub(/^[ \t]*#[ \t]*(ifndef|if[ \t]+![ \t]*defined)[ \t]*\(?[ \t]*/, "", guard)
+					sub(/[^A-Za-z0-9_].*$/, "", guard)
+				}
+				push(guard, NR)
 				next
 			}
-			pending != "" {
-				if ($0 ~ /^[ \t]*$/)
-					next
-				if ($0 ~ /^[ \t]*#[ \t]*define[ \t]/) {
-					def = $0
-					sub(/^[ \t]*#[ \t]*define[ \t]+/, "", def)
-					sub(/[^A-Za-z0-9_].*$/, "", def)
-					if (pending ~ /^HAVE_[A-Z0-9_]+$/)
-						printf "G %s %s:%d %s\n", substr(pending, 6), file, at, def
-					else if (def == pending)
-						printf "P %s %s %d\n", file, def, at
+			/^[ \t]*#[ \t]*(else|elif)([ \t(]|$)/ {
+				if (sp > 0)
+					open[sp] = 0
+				next
+			}
+			/^[ \t]*#[ \t]*endif/ {
+				if (sp > 0) {
+					flush(sp)
+					sp--
 				}
-				pending = ""
+				next
+			}
+			/^[ \t]*#[ \t]*define[ \t]/ {
+				for (k = sp; k >= 1; k--)
+					if (name[k] != "" && open[k])
+						break
+				if (k < 1)
+					next
+				def = $0
+				sub(/^[ \t]*#[ \t]*define[ \t]+/, "", def)
+				sub(/[^A-Za-z0-9_].*$/, "", def)
+				if (name[k] ~ /^HAVE_[A-Z0-9_]+$/) {
+					if (first[k] == "")
+						first[k] = def
+					if (def == substr(name[k], 6))
+						own[k] = 1
+				} else {
+					printf "P %s %s %d\n", file, def, NR
+				}
 			}
 		'
 	done > "$work/sites"
@@ -199,7 +239,7 @@ uapi_dirs() {
 scan() {
 	enum_only "$@" > "$work/enums"
 	awk 'FILENAME == ARGV[1] { member[$1]; next }
-	     $2 in member { printf "%s:%d: plain #ifndef %s shadows an enum member of a uapi header\n", $1, $3, $2 }' \
+	     $2 in member { printf "%s:%d: #define %s under a plain #ifndef shadows an enum member of a uapi header\n", $1, $3, $2 }' \
 		"$work/enums" "$work/shims" | LC_ALL=C sort -t: -k1,1 -k2,2n > "$work/shadows"
 }
 
@@ -219,6 +259,7 @@ check_enum_member linux/fake.h ST_PAIRED ST_NO_GUARD \
 	ST_CONTINUED
 check_enum_member linux/other.h ST_SWAPPED
 check_enum_member linux/local.h ST_LOCAL_PAIRED
+check_enum_member linux/fake.h ST_STRUCT_FIRST ST_GROUPED ST_NESTED ST_ELSE
 EOF
 cat > "$work/st/src/local.c" <<'EOF'
 #ifndef HAVE_ST_LOCAL_PAIRED
@@ -252,6 +293,27 @@ cat > "$work/st/include/kernel/fake.h" <<'EOF'
 #ifndef HAVE_ST_SWAPPED
 #define ST_ELSEWHERE	4
 #endif
+#ifndef HAVE_ST_STRUCT_FIRST
+struct st_s {
+	int x;
+};
+#define ST_STRUCT_FIRST	9
+#endif
+#ifndef HAVE_ST_GROUPED
+#define ST_GROUPED	10
+#define ST_GROUPED_EXTRA	11
+#endif
+#ifndef HAVE_ST_NESTED
+#ifdef ST_NESTED_COND
+#define ST_NESTED_COND_DEF	12
+#endif
+#define ST_NESTED	13
+#endif
+#ifndef HAVE_ST_ELSE
+#define ST_ELSE	14
+#else
+#define ST_ELSE_ALT	15
+#endif
 EOF
 
 scan_sites "$work/st"
@@ -259,16 +321,19 @@ st_out="$(audit "$work/st")"
 st_want="configure: check_enum_member probes ST_NO_GUARD but nothing falls back on HAVE_ST_NO_GUARD
 include/kernel/fake.h:12: HAVE_ST_NO_PROBE has no check_enum_member probe in configure
 include/kernel/fake.h:15: #ifndef HAVE_ST_SWAPPED guards a #define of ST_ELSEWHERE
-src/local.c:4: HAVE_ST_LOCAL_NO_PROBE has no check_enum_member probe in configure"
+src/local.c:4: HAVE_ST_LOCAL_NO_PROBE has no check_enum_member probe in configure
+src/local.c:7: HAVE_ST_NOT_A_FALLBACK has no check_enum_member probe in configure
+src/local.c:7: #ifndef HAVE_ST_NOT_A_FALLBACK guards a #define of ST_LOCAL_LATER"
 if [ "$st_out" != "$(printf '%s\n' "$st_want" | sort)" ]; then
 	{
 		echo "  $NAME: self-test reported:"
 		printf '%s\n' "$st_out" | sed 's/^/    /'
 		echo "  expected exactly:"
 		printf '%s\n' "$st_want" | sed 's/^/    /'
-		echo "  (ST_PAIRED, ST_CONTINUED and ST_LOCAL_PAIRED are planted negatives, as is"
-		echo "  the guard inside a comment, the helper's own definition and comment, and a"
-		echo "  HAVE_ guard that holds no fallback of its own)"
+		echo "  (ST_PAIRED, ST_CONTINUED, ST_LOCAL_PAIRED, ST_STRUCT_FIRST, ST_GROUPED,"
+		echo "  ST_NESTED and ST_ELSE are planted negatives, as is the guard inside a"
+		echo "  comment and the helper's own definition and comment; the guard of"
+		echo "  ST_LOCAL_LATER holds a struct first and defines another symbol)"
 	} >&2
 	echo "FAIL: $NAME: self-test misclassified the planted tree"
 	exit 1
@@ -296,6 +361,14 @@ enum st_flags {
 typedef enum {
 	ST_TYPEDEF_MEMBER
 } st_t;
+enum st_more {
+	ST_ENUM_GROUPED,
+	ST_ENUM_AFTER_STRUCT,
+	ST_ENUM_AFTER_INCLUDE,
+	ST_ENUM_NESTED,
+	ST_ENUM_ELSE,
+	ST_ENUM_OUTSIDE,
+};
 EOF
 cat > "$work/st2/include/kernel/shadow.h" <<'EOF'
 #ifndef ST_ENUM_NEW
@@ -328,6 +401,32 @@ cat > "$work/st2/include/kernel/shadow.h" <<'EOF'
 #ifndef ST_GUARDS_ANOTHER
 #define ST_OTHER_DEFINE	11
 #endif
+#ifndef ST_GROUP_GUARD
+#define ST_GROUP_GUARD	12
+#define ST_ENUM_GROUPED	13
+#endif
+#ifndef ST_STRUCT_GUARD
+struct st_t {
+	int x;
+};
+#define ST_ENUM_AFTER_STRUCT	14
+#endif
+#ifndef ST_INCLUDE_GUARD
+#include <linux/fake_other.h>
+#define ST_ENUM_AFTER_INCLUDE	15
+#endif
+#ifndef ST_NEST_GUARD
+#ifdef ST_NEST_COND
+#define ST_NEST_COND_DEF	16
+#endif
+#define ST_ENUM_NESTED	17
+#endif
+#ifndef ST_ELSE_GUARD
+#define ST_ELSE_GUARD	18
+#else
+#define ST_ENUM_ELSE	19
+#endif
+#define ST_ENUM_OUTSIDE	20
 EOF
 cat > "$work/st2/src/local.c" <<'EOF'
 #ifndef ST_ENUM_LOCAL
@@ -336,11 +435,15 @@ cat > "$work/st2/src/local.c" <<'EOF'
 EOF
 scan_sites "$work/st2"
 scan "$work/st2/uapi"
-st_want="include/kernel/shadow.h:1: plain #ifndef ST_ENUM_NEW shadows an enum member of a uapi header
-include/kernel/shadow.h:4: plain #ifndef ST_ENUM_DEFINED_FORM shadows an enum member of a uapi header
-include/kernel/shadow.h:7: plain #ifndef ST_ENUM_COND shadows an enum member of a uapi header
-include/kernel/shadow.h:10: plain #ifndef ST_TYPEDEF_MEMBER shadows an enum member of a uapi header
-src/local.c:1: plain #ifndef ST_ENUM_LOCAL shadows an enum member of a uapi header"
+st_want="include/kernel/shadow.h:2: #define ST_ENUM_NEW under a plain #ifndef shadows an enum member of a uapi header
+include/kernel/shadow.h:5: #define ST_ENUM_DEFINED_FORM under a plain #ifndef shadows an enum member of a uapi header
+include/kernel/shadow.h:8: #define ST_ENUM_COND under a plain #ifndef shadows an enum member of a uapi header
+include/kernel/shadow.h:11: #define ST_TYPEDEF_MEMBER under a plain #ifndef shadows an enum member of a uapi header
+include/kernel/shadow.h:33: #define ST_ENUM_GROUPED under a plain #ifndef shadows an enum member of a uapi header
+include/kernel/shadow.h:39: #define ST_ENUM_AFTER_STRUCT under a plain #ifndef shadows an enum member of a uapi header
+include/kernel/shadow.h:43: #define ST_ENUM_AFTER_INCLUDE under a plain #ifndef shadows an enum member of a uapi header
+include/kernel/shadow.h:49: #define ST_ENUM_NESTED under a plain #ifndef shadows an enum member of a uapi header
+src/local.c:2: #define ST_ENUM_LOCAL under a plain #ifndef shadows an enum member of a uapi header"
 st_out="$(cat "$work/shadows")"
 if [ "$st_out" != "$st_want" ]; then
 	{
@@ -348,8 +451,9 @@ if [ "$st_out" != "$st_want" ]; then
 		printf '%s\n' "$st_out" | sed 's/^/    /'
 		echo "  expected exactly:"
 		printf '%s\n' "$st_want" | sed 's/^/    /'
-		echo "  (ST_ARG_TWO, ST_SELF, ST_PLAIN_MACRO, ST_IN_COMMENT_ENUM, ST_ENUM_HAVE and"
-		echo "  ST_OTHER_DEFINE are planted negatives)"
+		echo "  (ST_ARG_TWO, ST_SELF, ST_PLAIN_MACRO, ST_IN_COMMENT_ENUM, ST_ENUM_HAVE,"
+		echo "  ST_OTHER_DEFINE, ST_ENUM_ELSE and ST_ENUM_OUTSIDE are planted negatives; the"
+		echo "  grouped, struct-first, include-first and nested fallbacks are positives)"
 	} >&2
 	echo "FAIL: $NAME: self-test misclassified the planted shadows"
 	exit 1
@@ -401,5 +505,5 @@ if [ -s "$work/shadows" ]; then
 	exit 1
 fi
 
-echo "PASS: $NAME: $guards_n enum fallback(s), each paired with its configure probe; none of $enums_n uapi enum members has a plain #ifndef fallback"
+echo "PASS: $NAME: $guards_n enum fallback(s), each paired with its configure probe; none of $enums_n uapi enum members is defined under a plain #ifndef"
 exit 0

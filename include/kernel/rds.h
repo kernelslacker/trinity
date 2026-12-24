@@ -57,9 +57,11 @@ struct rds_atomic_args {
 #define RDS_GET_MR_FOR_DEST             7
 #endif
 
+#ifndef HAVE_RDS_MSG_RX_DGRAM_TRACE_MAX
+#define RDS_MSG_RX_DGRAM_TRACE_MAX	3
+#endif
 #ifndef SO_RDS_MSG_RXPATH_LATENCY
 #define SO_RDS_MSG_RXPATH_LATENCY	10
-#define RDS_MSG_RX_DGRAM_TRACE_MAX	3
 struct rds_rx_trace_so {
 	__u8 rx_traces;
 	__u8 rx_trace_pos[RDS_MSG_RX_DGRAM_TRACE_MAX];

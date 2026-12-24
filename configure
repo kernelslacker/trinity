@@ -1271,6 +1271,10 @@ check_enum_member linux/netfilter/nf_tables.h NFT_MSG_NEWSETELEM \
 check_enum_member linux/netfilter/nfnetlink_conntrack.h CTA_SECMARK \
 	CTA_SECCTX
 
+# The enum member include/kernel/rds.h falls back on, which sizes the array of
+# the rds_rx_trace_so it defines beside SO_RDS_MSG_RXPATH_LATENCY.
+check_enum_member linux/rds.h RDS_MSG_RX_DGRAM_TRACE_MAX
+
 #############################################################################################
 
 check_header linux/fsmap.h USE_FSMAP

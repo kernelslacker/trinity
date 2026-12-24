@@ -541,8 +541,12 @@ update this section to match `ls scripts/check-static/*.sh`.)
   `#ifndef HAVE_<SYMBOL>`, in `include/kernel/` or at its use site in a `.c`
   file -- is paired with a `check_enum_member` compile-test in `configure`
   that emits that name, and every symbol `configure` probes has such a
-  fallback.  A guard counts when the next line is the `#define`; one that
-  holds a typedef or a struct, as `HAVE_TERMIOS2` does, is not a fallback.
+  fallback.  A guard counts when its block, up to its `#else` or its
+  matching `#endif` with the conditionals inside counted, holds a `#define`
+  of its own, whatever stands before or beside it, a struct, an `#include`,
+  a group of defines or a nested conditional: the symbol's own define is
+  looked for among them.  One that holds only a typedef or a struct, as
+  `HAVE_TERMIOS2` does, is not a fallback.
   An enum member is not a macro, so `#ifndef` cannot tell whether the
   installed header has it and `configure` decides instead.  The two halves
   are typed by hand in two files, and a name that does not match fails
@@ -551,10 +555,11 @@ update this section to match `ls scripts/check-static/*.sh`.)
   probes for nothing.  Also fails a guard whose `#define` names another
   symbol.  Self-tests a planted tree with each mismatch, and with a comment
   that names a guard and the helper's own definition, which must not fire.
-  The converse hazard is a fallback under a plain `#ifndef <SYMBOL>` (or
-  `#if !defined(<SYMBOL>)`), wherever it is, whose symbol a uapi header
-  declares as an enum member: it shadows the member in the same way, and the
-  check fails it.  Every `.c` and `.h` file that git tracks, or holds
+  The converse hazard is a `#define` in the block of a plain `#ifndef <NAME>`
+  (or `#if !defined(<NAME>)`), the first, one of a group, or one after a
+  struct or an `#include`, wherever it is, whose name a uapi header declares
+  as an enum member: it shadows the member in the same way, and the check
+  fails it.  Every `.c` and `.h` file that git tracks, or holds
   untracked and unignored, and that has an `#ifndef` or `#if !defined` line
   is read.  The members are read out of the headers as text, from the kernel
   directories of the compiler's include path and, with `TRINITY_LINUS_SRC`
@@ -567,7 +572,10 @@ update this section to match `ls scripts/check-static/*.sh`.)
   a mirror header and a `.c` file with what a looser scan gets wrong: a macro
   argument that looks like a member, a member behind a preprocessor line, a
   name only in a comment, a member with a macro of its own, one in a
-  `typedef enum`, and the `#if !defined()` form.
+  `typedef enum`, and the `#if !defined()` form, and with what the first
+  define alone missed: a fallback second in a group, after a struct or an
+  `#include`, behind a nested conditional, and one past an `#else`, which
+  does not count.
 - `uapi-shim-values`: every integer `#define` in the tree (decimal or hex,
   with an optional U or L suffix and one pair of parentheses, or a single-bit
   shift) that a probe can resolve, against the installed uapi
