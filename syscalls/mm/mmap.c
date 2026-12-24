@@ -231,7 +231,11 @@ static int vet_final_mmap(struct syscallrecord *rec,
  * CAP_SYS_RAWIO.  So most are aimed at a page range of a mapping the child
  * made itself, an entry post_mmap() made, which owns its VMA and lies on no
  * tracked region: MAP_FIXED replaces that range, and MAP_FIXED_NOREPLACE
- * meets the -EEXIST of an occupied one.  The range starts on a boundary of
+ * meets the -EEXIST of an occupied one.  As that is all a NOREPLACE call
+ * meets there, half of those go to the boundary just past the mapping's
+ * end instead, often free, where the call maps; an occupied range there
+ * gets -EEXIST too, and no mapping of the child's is cut, so the call has
+ * no target.  The range starts on a boundary of
  * the huge page size the kernel rounds the length up to, as a MAP_FIXED
  * hugetlb mapping must (hugetlb_get_unmapped_area()), and the length is
  * cut so that the rounded range ends inside the mapping: whatever lies
@@ -285,6 +289,16 @@ static void aim_fixed_mmap(struct syscallrecord *rec, struct mmap_target *target
 	base = (unsigned long) pick->map.ptr;
 	end = base + map_vma_len(pick->map.tracked_size ? pick->map.tracked_size
 							: pick->map.size, 0);
+	if ((rec->a4 & MAP_FIXED_NOREPLACE) && RAND_BOOL()) {
+		unsigned long past = (end + align - 1) & ~(align - 1);
+		unsigned long extent = map_vma_len(rec->a2, huge);
+
+		if (past < user_va_ceiling && extent <= user_va_ceiling - past &&
+		    (!rec->do32bit || past + extent <= (1UL << 32))) {
+			rec->a1 = past;
+			return;
+		}
+	}
 	first = (base + align - 1) & ~(align - 1);
 	if (first >= end || end - first < align)
 		return;

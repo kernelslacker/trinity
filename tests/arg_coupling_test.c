@@ -6392,9 +6392,12 @@ static const unsigned long production_sizes[NR_MAPPING_SIZES] = {
  * page range of a mapping the child made itself: the range starts on a
  * boundary of the huge page size the call maps with and, rounded up to it
  * as the kernel rounds the length, ends inside the mapping, and a call that
- * replaces passes its vetting.  Some are left at 0, where the refusal is
- * still met.  The mapping is a real one, eight huge pages of the default
- * size long, which reserves nothing and which nothing touches. */
+ * replaces passes its vetting.  A MAP_FIXED_NOREPLACE call, which meets
+ * only -EEXIST inside, is sometimes aimed at the boundary just past the
+ * mapping's end instead, often free.  Some are left at 0, where the
+ * refusal is still met.  The mapping is a real one, eight huge pages of
+ * the default size long, which reserves nothing and which nothing
+ * touches. */
 static void mmap_fixed_aimed_into_own_mapping(void)
 {
 	const unsigned long huge = hugetlb_flag_size(MAP_HUGETLB);
@@ -6402,6 +6405,7 @@ static void mmap_fixed_aimed_into_own_mapping(void)
 	struct syscallentry mmap_entry = syscall_mmap;
 	unsigned long saved[NR_MAPPING_SIZES];
 	unsigned int i, fixed = 0, aimed = 0, huge_aimed = 0;
+	unsigned int noreplace_in = 0, noreplace_past = 0;
 	char *p;
 
 	p = mmap(NULL, len, PROT_NONE,
@@ -6429,6 +6433,14 @@ static void mmap_fixed_aimed_into_own_mapping(void)
 		}
 		step = map_vma_len(page_size, mmap_huge_size(flags, (int) mrec->a5));
 		extent = map_vma_len(mrec->a2, mmap_huge_size(flags, (int) mrec->a5));
+		if ((flags & MAP_FIXED_NOREPLACE) &&
+		    a1 == (((unsigned long) p + len + step - 1) & ~(step - 1))) {
+			noreplace_past++;
+			aimed++;
+			mmap_entry.cleanup(mrec);
+			continue;
+		}
+		noreplace_in += (flags & MAP_FIXED_NOREPLACE) != 0;
 		if (a1 < (unsigned long) p || (a1 & (step - 1)) != 0 ||
 		    extent > (unsigned long) p + len - a1) {
 			fprintf(stderr, "mmap: flags %#lx aimed %#lx bytes at %#lx, the mapping %p, %#lx bytes\n",
@@ -6451,6 +6463,8 @@ static void mmap_fixed_aimed_into_own_mapping(void)
 		BUG("mmap: no MAP_FIXED call was left at 0");
 	if (huge > page_size && huge_aimed == 0)
 		BUG("mmap: no huge page MAP_FIXED call was aimed");
+	if (noreplace_past == 0 || noreplace_in == 0)
+		BUG("mmap: MAP_FIXED_NOREPLACE was not aimed both into the mapping and just past its end");
 	munmap(p, len);
 	memcpy(mapping_sizes, saved, sizeof(saved));
 	fake_get_objhead = NULL;
