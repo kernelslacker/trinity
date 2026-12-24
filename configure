@@ -1239,7 +1239,7 @@ check_enum_member linux/nexthop.h NHA_GROUP_STATS
 # The enum members net/netlink/msg-tables.c falls back on.
 check_enum_member linux/netconf.h NETCONFA_FORCE_FORWARDING
 
-# The enum members net/netlink/msg-tables.c falls back on.
+# The enum members include/kernel/xfrm.h falls back on.
 check_enum_member linux/xfrm.h XFRMA_NAT_KEEPALIVE_INTERVAL XFRMA_SA_PCPU \
 	XFRMA_IPTFS_DROP_TIME XFRMA_IPTFS_REORDER_WINDOW \
 	XFRMA_IPTFS_DONT_FRAG XFRMA_IPTFS_INIT_DELAY XFRMA_IPTFS_MAX_QSIZE \

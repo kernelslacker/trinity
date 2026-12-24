@@ -17,6 +17,7 @@
 #include <linux/xfrm.h>
 
 #include "debug.h"		/* BUG */
+#include "kernel/xfrm.h"	/* the newer XFRMA_* ids */
 #include "socketinfo.h"		/* struct socket_triplet */
 
 void netlink_gen_msg(struct socket_triplet *triplet, void **buf, size_t *len);
@@ -77,6 +78,105 @@ static long xfrm_hdrlen(unsigned short type)
 	}
 }
 
+#define A(attr)	(1ULL << (attr))
+
+/*
+ * The attributes each type's doit reads, from net/xfrm/xfrm_user.c and the
+ * helpers it calls: verify_newsa_info(), xfrm_state_construct() and
+ * xfrm_update_ae_params() for an SA add, xfrm_user_state_lookup() for an SA
+ * lookup, xfrm_policy_construct() and copy_from_user_policy_type() for a
+ * policy, copy_from_user_migrate() for MIGRATE.  NEWSPDINFO's are in the
+ * xfrma_spd_policy namespace.  An attribute outside its type's set is one no
+ * handler looks at, or one xfrm_reject_unused_attr() refuses: SA_DIR and
+ * SA_PCPU outside the few types that read them.
+ */
+static uint64_t xfrm_reads(unsigned short type)
+{
+	const uint64_t sa_add = A(XFRMA_ALG_AUTH) | A(XFRMA_ALG_AUTH_TRUNC) |
+		A(XFRMA_ALG_AEAD) | A(XFRMA_ALG_CRYPT) | A(XFRMA_ALG_COMP) |
+		A(XFRMA_ENCAP) | A(XFRMA_SEC_CTX) | A(XFRMA_LTIME_VAL) |
+		A(XFRMA_REPLAY_VAL) | A(XFRMA_REPLAY_THRESH) |
+		A(XFRMA_ETIMER_THRESH) | A(XFRMA_COADDR) | A(XFRMA_MARK) |
+		A(XFRMA_TFCPAD) | A(XFRMA_REPLAY_ESN_VAL) |
+		A(XFRMA_SA_EXTRA_FLAGS) | A(XFRMA_OFFLOAD_DEV) |
+		A(XFRMA_SET_MARK) | A(XFRMA_SET_MARK_MASK) | A(XFRMA_IF_ID) |
+		A(XFRMA_MTIMER_THRESH) | A(XFRMA_SA_DIR) |
+		A(XFRMA_NAT_KEEPALIVE_INTERVAL) | A(XFRMA_SA_PCPU) |
+		A(XFRMA_IPTFS_DROP_TIME) | A(XFRMA_IPTFS_REORDER_WINDOW) |
+		A(XFRMA_IPTFS_DONT_FRAG) | A(XFRMA_IPTFS_INIT_DELAY) |
+		A(XFRMA_IPTFS_MAX_QSIZE) | A(XFRMA_IPTFS_PKT_SIZE);
+	const uint64_t policy_lookup = A(XFRMA_POLICY_TYPE) | A(XFRMA_IF_ID) |
+		A(XFRMA_MARK) | A(XFRMA_SEC_CTX);
+	const uint64_t policy_add = A(XFRMA_SEC_CTX) | A(XFRMA_TMPL) |
+		A(XFRMA_POLICY_TYPE) | A(XFRMA_MARK) | A(XFRMA_IF_ID) |
+		A(XFRMA_OFFLOAD_DEV);
+
+	switch (type) {
+	case XFRM_MSG_NEWSA:
+	case XFRM_MSG_UPDSA:		return sa_add;
+	case XFRM_MSG_DELSA:
+	case XFRM_MSG_GETSA:		return A(XFRMA_MARK) | A(XFRMA_SRCADDR);
+	case XFRM_MSG_NEWPOLICY:
+	case XFRM_MSG_UPDPOLICY:	return policy_add;
+	case XFRM_MSG_DELPOLICY:
+	case XFRM_MSG_GETPOLICY:
+	case XFRM_MSG_POLEXPIRE:	return policy_lookup;
+	case XFRM_MSG_ALLOCSPI:		return A(XFRMA_MARK) | A(XFRMA_IF_ID) |
+					       A(XFRMA_SA_DIR) | A(XFRMA_SA_PCPU);
+	case XFRM_MSG_ACQUIRE:		return policy_add | A(XFRMA_SA_PCPU);
+	case XFRM_MSG_EXPIRE:
+	case XFRM_MSG_GETAE:		return A(XFRMA_MARK);
+	case XFRM_MSG_FLUSHPOLICY:	return A(XFRMA_POLICY_TYPE);
+	case XFRM_MSG_NEWAE:		return A(XFRMA_REPLAY_VAL) |
+					       A(XFRMA_REPLAY_ESN_VAL) |
+					       A(XFRMA_LTIME_VAL) |
+					       A(XFRMA_ETIMER_THRESH) |
+					       A(XFRMA_REPLAY_THRESH) |
+					       A(XFRMA_MARK) |
+					       A(XFRMA_MTIMER_THRESH);
+	case XFRM_MSG_MIGRATE:		return A(XFRMA_MIGRATE) |
+					       A(XFRMA_KMADDRESS) |
+					       A(XFRMA_POLICY_TYPE) |
+					       A(XFRMA_ENCAP) | A(XFRMA_IF_ID) |
+					       A(XFRMA_OFFLOAD_DEV);
+	case XFRM_MSG_NEWSPDINFO:	return A(XFRMA_SPD_IPV4_HTHRESH) |
+					       A(XFRMA_SPD_IPV6_HTHRESH);
+	default:			return 0;
+	}
+}
+
+/*
+ * Whether every attribute of a message whose header is hdrlen bytes is in
+ * reads, the set its type's doit reads.
+ */
+static bool attrs_read(const struct nlmsghdr *nlh, size_t hdrlen,
+		       uint64_t reads)
+{
+	const unsigned char *p;
+	size_t len;
+
+	if (nlh->nlmsg_len < NLMSG_SPACE(hdrlen))
+		return true;
+	p = (const unsigned char *) NLMSG_DATA(nlh) + NLMSG_ALIGN(hdrlen);
+	len = nlh->nlmsg_len - NLMSG_SPACE(hdrlen);
+	while (len >= NLA_HDRLEN) {
+		const struct nlattr *nla = (const struct nlattr *) p;
+		unsigned int type = nla->nla_type & NLA_TYPE_MASK;
+		size_t total;
+
+		if (nla->nla_len < NLA_HDRLEN || nla->nla_len > len)
+			return false;
+		if (type >= 64 || !(reads & A(type)))
+			return false;
+		total = NLA_ALIGN(nla->nla_len);
+		if (total >= len)
+			break;
+		p += total;
+		len -= total;
+	}
+	return true;
+}
+
 static const char *type_name(unsigned short type)
 {
 	static char name[24];
@@ -118,6 +218,7 @@ static bool attrs_follow(const struct nlmsghdr *nlh, size_t hdrlen)
 struct tallies {
 	unsigned int msgs[NR_TYPES];
 	unsigned int whole[NR_TYPES];	/* its header, then whole attributes */
+	unsigned int read[NR_TYPES];	/* ... each one its doit reads */
 	unsigned int migrate, migrate_inet;	/* MIGRATE, its selector inet */
 };
 
@@ -149,8 +250,11 @@ static void run_rounds(struct tallies *t)
 		i = nlh->nlmsg_type - XFRM_MSG_BASE;
 		t->msgs[i]++;
 		hdrlen = xfrm_hdrlen(nlh->nlmsg_type);
-		if (hdrlen >= 0 && attrs_follow(nlh, hdrlen))
+		if (hdrlen >= 0 && attrs_follow(nlh, hdrlen)) {
 			t->whole[i]++;
+			t->read[i] += attrs_read(nlh, hdrlen,
+						 xfrm_reads(nlh->nlmsg_type));
+		}
 		if (nlh->nlmsg_type == XFRM_MSG_MIGRATE &&
 		    nlh->nlmsg_len >= NLMSG_LENGTH(sizeof(struct xfrm_userpolicy_id))) {
 			const struct xfrm_userpolicy_id *pi = NLMSG_DATA(nlh);
@@ -185,6 +289,26 @@ static void expect_headers(const struct tallies *t)
 }
 
 /*
+ * Each type with a doit draws its attributes from the ones that doit
+ * reads, and a type whose doit reads none carries none.  The odd miss is a
+ * batch whose first message's corrupted length runs over the next.
+ */
+static void expect_attrs_read(const struct tallies *t)
+{
+	unsigned int i;
+
+	for (i = 0; i < NR_TYPES; i++) {
+		unsigned short type = XFRM_MSG_BASE + i;
+
+		if (xfrm_hdrlen(type) < 0)
+			continue;
+		expect_fraction(t->read[i], t->whole[i], 0.995, 1.0,
+				type_name(type),
+				"xfrm: a request carries an attribute its doit does not read");
+	}
+}
+
+/*
  * xfrm_do_migrate() looks the policy up by the selector of the
  * xfrm_userpolicy_id it reads, whose family the builder pins to AF_INET or
  * AF_INET6 as it does a DELPOLICY's.
@@ -203,5 +327,6 @@ void xfrm_gen_self_check(void)
 
 	run_rounds(&t);
 	expect_headers(&t);
+	expect_attrs_read(&t);
 	expect_migrate(&t);
 }

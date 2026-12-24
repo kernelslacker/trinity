@@ -125,9 +125,6 @@ extern const size_t mdba_attrs_n;
 extern const unsigned short bridge_vlandb_attrs[];
 extern const size_t bridge_vlandb_attrs_n;
 
-extern const struct nla_attr_spec xfrma_specs[];
-extern const size_t xfrma_specs_n;
-
 extern const struct xfrm_family_offset xfrm_family_offsets[];
 extern const size_t xfrm_family_offsets_n;
 
@@ -154,6 +151,14 @@ extern const struct rdma_nldev_op rdma_nldev_ops[];
 extern const size_t rdma_nldev_ops_n;
 
 const struct rdma_nldev_op *rdma_nldev_lookup(unsigned short nlmsg_type);
+
+/*
+ * The attributes an xfrm request of nlmsg_type draws from, the ones its
+ * doit reads, with their count in *nr_out; an empty table for a type whose
+ * doit reads none, and NULL for one with no doit.  Defined in msg-xfrm.c.
+ */
+const struct nla_attr_spec *xfrm_type_attrs(unsigned short nlmsg_type,
+					    size_t *nr_out);
 
 /*
  * Per-rtnetlink-group attribute payload builders.  Defined in
