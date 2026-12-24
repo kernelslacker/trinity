@@ -10,10 +10,17 @@
 #include "syscall.h"
 #include "utils.h"
 
+/*
+ * Both requests that name an IOMMU backend take its extension number as the
+ * arg, not a pointer, and the drivers answer 0 to a number they do not have.
+ * The highest is VFIO_UPDATE_VADDR.
+ */
+#define VFIO_FUZZ_MAX_EXTENSION	10
+
 static const struct ioctl vfio_ioctls[] = {
 	IOCTL(VFIO_GET_API_VERSION),
-	IOCTL(VFIO_CHECK_EXTENSION),
-	IOCTL(VFIO_SET_IOMMU),
+	IOCTL_VALUE(VFIO_CHECK_EXTENSION, VFIO_FUZZ_MAX_EXTENSION),
+	IOCTL_VALUE(VFIO_SET_IOMMU, VFIO_FUZZ_MAX_EXTENSION),
 	IOCTL(VFIO_GROUP_GET_STATUS),
 	IOCTL(VFIO_GROUP_SET_CONTAINER),
 	IOCTL(VFIO_GROUP_UNSET_CONTAINER),

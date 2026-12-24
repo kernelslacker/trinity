@@ -43,6 +43,9 @@
 #include <linux/perf_event.h>
 #include <linux/rtc.h>
 #include <linux/uinput.h>
+#ifdef USE_VFIO
+#include <linux/vfio.h>
+#endif
 #include <mtd/mtd-abi.h>
 
 #include "arch.h"		/* page_size */
@@ -868,6 +871,25 @@ static void hidraw_revoke_takes_a_value(void)
 
 	requests_that_take_a_value("hidraw", cases, ARRAY_SIZE(cases));
 }
+
+#ifdef USE_VFIO
+/*
+ * vfio_container_ioctl_check_extension() switches on the arg itself, and the
+ * type1 driver answers 1 to the extension numbers it has, 1 to 10 at most
+ * (VFIO_UPDATE_VADDR the last), where it answers 0 to a pointer.
+ * vfio_ioctl_set_iommu() hands its arg to the drivers' VFIO_CHECK_EXTENSION
+ * the same way.
+ */
+static void vfio_extension_requests_take_a_value(void)
+{
+	static const struct by_value cases[] = {
+		{ VFIO_CHECK_EXTENSION, 10 },
+		{ VFIO_SET_IOMMU, 10 },
+	};
+
+	requests_that_take_a_value("vfio", cases, ARRAY_SIZE(cases));
+}
+#endif
 
 /*
  * HIDIOCGRDESC reads the length from the first word of its struct, refuses
@@ -1836,6 +1858,9 @@ void ioctl_args_self_check(void)
 	rtc_setters_take_a_value();
 	evdev_requests_take_a_value();
 	hidraw_revoke_takes_a_value();
+#ifdef USE_VFIO
+	vfio_extension_requests_take_a_value();
+#endif
 	hidraw_rdesc_gets_a_bounded_length();
 	perf_requests_take_what_the_kernel_reads();
 	userfaultfd_api_always_asks_sigbus();
