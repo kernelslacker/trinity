@@ -110,10 +110,9 @@ static void init_child_runtime_basics(struct childdata *child, int childno)
  * cohorts.  Each row stamps one boolean field at fork (rather than
  * rolling per-call) so per-window deltas of the arm counters can be
  * cleanly attributed to a population split that doesn't drift with
- * time-of-day environmental noise.  Rows whose harvest side population-
- * normalises also bump the matching arm-A / arm-B child counter on the
- * relevant shm region.  The axes are stamped independently so they can
- * cross without confounding each other's cohort comparisons.
+ * time-of-day environmental noise; the CMP dump counts the stamps of the
+ * live children for each split.  The axes are stamped independently so
+ * they can cross without confounding each other's cohort comparisons.
  */
 static void init_child_ab_stamps(struct childdata *child)
 {
@@ -156,14 +155,7 @@ static void init_child_ab_stamps(struct childdata *child)
 	 * the mode would shrink the sample without any matching reduction in
 	 * the signal we're measuring. */
 	child->cmp_hint_inject_arm_b = ONE_IN(2);
-	if (kcov_shm != NULL) {
-		if (child->cmp_hint_inject_arm_b)
-			__atomic_fetch_add(&kcov_shm->cohorts.cmp_inject_arm_b_children,
-					   1U, __ATOMIC_RELAXED);
-		else
-			__atomic_fetch_add(&kcov_shm->cohorts.cmp_inject_arm_a_children,
-					   1U, __ATOMIC_RELAXED);
-	}
+
 	/* A/B-comparison stamp for the cmp_hints substitution-pool
 	 * "uninteresting constant" drop mask.  Independent of the
 	 * redqueen_enabled stamp -- the two A/B axes need to cross so
@@ -184,66 +176,28 @@ static void init_child_ab_stamps(struct childdata *child)
 	 * runs that never enter that strategy but stamping anyway keeps
 	 * the field semantics uniform with the other A/B stamps). */
 	child->frontier_blend_arm_b = ONE_IN(2);
-	if (kcov_shm != NULL) {
-		if (child->frontier_blend_arm_b)
-			__atomic_fetch_add(&kcov_shm->cohorts.frontier_blend_arm_b_children,
-					   1U, __ATOMIC_RELAXED);
-		else
-			__atomic_fetch_add(&kcov_shm->cohorts.frontier_blend_arm_a_children,
-					   1U, __ATOMIC_RELAXED);
-	}
 
 	/* A/B-comparison stamp for the errno-plateau decay at the coverage-
 	 * frontier picker's silent-regime accept site.  Independent of the
 	 * other A/B axes so the cohort comparisons stay un-confounded; same
-	 * unconditional stamp + ONE_IN(2) cohort split + per-arm child count
-	 * shape as frontier_blend_arm_b above so the population-normalisation
-	 * pattern stays uniform across the frontier-side A/B rows. */
+	 * unconditional ONE_IN(2) stamp as frontier_blend_arm_b above. */
 	child->frontier_errno_decay_arm_b = ONE_IN(2);
-	if (kcov_shm != NULL) {
-		if (child->frontier_errno_decay_arm_b)
-			__atomic_fetch_add(&kcov_shm->cohorts.frontier_errno_decay_arm_b_children,
-					   1U, __ATOMIC_RELAXED);
-		else
-			__atomic_fetch_add(&kcov_shm->cohorts.frontier_errno_decay_arm_a_children,
-					   1U, __ATOMIC_RELAXED);
-	}
 
 	/* A/B-comparison stamp for the silent-streak decay at the coverage-
 	 * frontier picker's silent-regime accept site.  Independent of the
 	 * sibling frontier_errno_decay_arm_b above so the two decay-axis
-	 * cohort comparisons stay un-confounded; same unconditional stamp +
-	 * ONE_IN(2) cohort split + per-arm child count shape as
-	 * frontier_errno_decay_arm_b above so the population-normalisation
-	 * pattern stays uniform across the frontier-side A/B rows. */
+	 * cohort comparisons stay un-confounded; same unconditional ONE_IN(2)
+	 * stamp as frontier_errno_decay_arm_b above. */
 	child->frontier_silent_decay_arm_b = ONE_IN(2);
-	if (kcov_shm != NULL) {
-		if (child->frontier_silent_decay_arm_b)
-			__atomic_fetch_add(&kcov_shm->cohorts.frontier_silent_decay_arm_b_children,
-					   1U, __ATOMIC_RELAXED);
-		else
-			__atomic_fetch_add(&kcov_shm->cohorts.frontier_silent_decay_arm_a_children,
-					   1U, __ATOMIC_RELAXED);
-	}
 
 	/* A/B-comparison stamp for the adaptive remote-KCOV mode decision in
 	 * dispatch_step.  Independent of the other A/B axes so the cohort
-	 * comparisons stay un-confounded; same unconditional stamp +
-	 * ONE_IN(2) cohort split + per-arm child count shape as
-	 * frontier_blend_arm_b above so the population-normalisation pattern
-	 * stays uniform across the A/B rows.  The shadow disposition counters
+	 * comparisons stay un-confounded; same unconditional ONE_IN(2) stamp
+	 * as frontier_blend_arm_b above.  The shadow disposition counters
 	 * bump in lock-step from both arms, so the stamp is meaningful even
 	 * on Arm A (the would-be divergence stays observable across the
 	 * control cohort). */
 	child->remote_adaptive_arm_b = ONE_IN(2);
-	if (kcov_shm != NULL) {
-		if (child->remote_adaptive_arm_b)
-			__atomic_fetch_add(&kcov_shm->cohorts.remote_adaptive_arm_b_children,
-					   1U, __ATOMIC_RELAXED);
-		else
-			__atomic_fetch_add(&kcov_shm->cohorts.remote_adaptive_arm_a_children,
-					   1U, __ATOMIC_RELAXED);
-	}
 
 	/* A/B-comparison stamp for the prop_ring injection at handle_arg_op's
 	 * ARG_OP callsite.  Independent of redqueen_enabled / boring_filter_
@@ -254,14 +208,6 @@ static void init_child_ab_stamps(struct childdata *child)
 	 * the stamp on the mode would shrink the sample without any matching
 	 * reduction in the signal we're measuring). */
 	child->prop_ring_argop_arm_b = ONE_IN(2);
-	if (kcov_shm != NULL) {
-		if (child->prop_ring_argop_arm_b)
-			__atomic_fetch_add(&kcov_shm->cohorts.prop_ring_argop_arm_b_children,
-					   1U, __ATOMIC_RELAXED);
-		else
-			__atomic_fetch_add(&kcov_shm->cohorts.prop_ring_argop_arm_a_children,
-					   1U, __ATOMIC_RELAXED);
-	}
 
 	/* A/B-comparison stamp for the typed prop_ring consumer rows at
 	 * the gen_arg_* callsites.  Independent of all preceding A/B
@@ -272,14 +218,6 @@ static void init_child_ab_stamps(struct childdata *child)
 	 * sample without any matching reduction in the signal we're
 	 * measuring). */
 	child->prop_ring_typed_arm_b = ONE_IN(2);
-	if (kcov_shm != NULL) {
-		if (child->prop_ring_typed_arm_b)
-			__atomic_fetch_add(&kcov_shm->cohorts.prop_ring_typed_arm_b_children,
-					   1U, __ATOMIC_RELAXED);
-		else
-			__atomic_fetch_add(&kcov_shm->cohorts.prop_ring_typed_arm_a_children,
-					   1U, __ATOMIC_RELAXED);
-	}
 }
 
 /*

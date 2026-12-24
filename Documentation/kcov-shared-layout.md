@@ -256,8 +256,8 @@ Set against the edges the syscall's own traces found
 edges), this feeds the per-syscall attribution-confidence diagnostic
 block in the stats dump.
 
-SHADOW-ONLY: no live picker, accept-gate, or scoring code reads any
-of the three counters -- selection stays byte-identical to a build
+SHADOW-ONLY: no live picker, accept-gate, or scoring code reads either
+counter -- selection stays byte-identical to a build
 with `N=0`.  With `N=0` the sampler helpers short-circuit at the
 earliest gate and issue zero `edges_found` loads on the syscall hot
 path, so the default build carries zero added cost.

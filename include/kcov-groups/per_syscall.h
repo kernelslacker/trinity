@@ -92,18 +92,6 @@ unsigned long per_syscall_calls_prior[MAX_NR_SYSCALL][2];
  *                                   call, and per_syscall_edges_noisy
  *                                   / this count is the mean delta
  *                                   of one window.
- *   per_syscall_edges_clean_remote[nr]
- *                                   Subset of the per_syscall_edges
- *                                   found_new bumps that fired under
- *                                   kc->remote_mode -- the remote-
- *                                   context cross-attribution split
- *                                   (kernel copies coverage from
- *                                   remote contexts into this task's
- *                                   trace_buf, so the credited edge
- *                                   may not be causally tied to this
- *                                   syscall's own kernel work).
- *                                   (per_syscall_edges - this) is
- *                                   the local-only clean signal.
  *
  * Each is [nr][do32 ? 1 : 0]: a biarch build's two tables give one
  * number to different syscalls, and each keeps its own counts.
@@ -112,8 +100,7 @@ unsigned long per_syscall_calls_prior[MAX_NR_SYSCALL][2];
  * the sampled edges_found loads are the only new hot-path cost, so
  * the default build issues zero new loads and stays byte-identical
  * on selection to the pre-row baseline.  SHADOW-ONLY: no live
- * picker or accept-gate reads any of these three counters. */
+ * picker or accept-gate reads either counter. */
 unsigned long per_syscall_edges_noisy[MAX_NR_SYSCALL][2];
 unsigned long per_syscall_noisy_samples[MAX_NR_SYSCALL][2];
-unsigned long per_syscall_edges_clean_remote[MAX_NR_SYSCALL][2];
 };

@@ -477,10 +477,10 @@ struct frontier_cooldown_stats {
 	 * Strictly <= frontier_decay_would_skip restricted to arm-B picks.
 	 * Arm A NEVER bumps this counter (it has no live reject path) so the
 	 * value is the pure Arm-B demote count, comparable against the Arm-B
-	 * silent-pick throughput recoverable from frontier_silent_picks
-	 * normalised by frontier_silent_decay_arm_b_children / total cohort
-	 * split (kcov_shm).  Mirrors the frontier_errno_decay_live_rejects
-	 * shape below so the two live-decay deltas read side by side. */
+	 * share of the frontier_silent_picks throughput, about half, since
+	 * the arms are a ONE_IN(2) split of the children.  Mirrors the
+	 * frontier_errno_decay_live_rejects shape below so the two
+	 * live-decay deltas read side by side. */
 	unsigned long silent_decay_live_rejects;
 };
 
@@ -778,9 +778,9 @@ struct frontier_plateau_stats {
 	 *      headline live-arm behaviour delta.  Strictly <= frontier_errno_
 	 *      decay_would_skip restricted to arm-B picks.  Arm A NEVER bumps
 	 *      this counter (it has no live reject path) so the value is the
-	 *      pure Arm-B demote count, comparable against the Arm-B silent-pick
-	 *      throughput recoverable from frontier_silent_picks normalised by
-	 *      frontier_errno_decay_arm_b_children / total cohort split.
+	 *      pure Arm-B demote count, comparable against the Arm-B share of
+	 *      the frontier_silent_picks throughput, about half, since the
+	 *      arms are a ONE_IN(2) split of the children.
 	 *  frontier_errno_decay_overlap_silent
 	 *      Cumulative: one bump per pick where the errno-plateau predicate
 	 *      fires AND the existing silent-streak shadow predicate (the

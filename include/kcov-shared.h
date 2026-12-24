@@ -79,7 +79,7 @@ struct kcov_shared {
 	struct kcov_kmsg kmsg;
 	/* Wild-write / SHM-pool corruption detectors for cmp_hints. */
 	struct kcov_hints_canary hints_canary;
-	/* A/B cohort child-stamp population + per-arm fire counts. */
+	/* A/B per-arm fire counts. */
 	struct kcov_ab_cohorts cohorts;
 	/* Child-context CMP/PC diagnostic writes; child's stdout has
 	 * already been dup2'd to /dev/null by KCOV setup time. */
@@ -268,12 +268,12 @@ static inline unsigned long per_syscall_calls_abi(unsigned int nr, bool do32)
  * reorder or padding-introducing edit fails to compile instead of
  * silently shifting layout across a wide set of readers. */
 /* Absolute values:
- *   sizeof:                     26294344
+ *   sizeof:                     26277904
  *   cmp_records..:              8388680  (precedes childop_kcov)
  *   hints_flat..:               8388736  (precedes childop_kcov)
- *   per_syscall.per_syscall_edges: 8403880
- *   reexec_arms..:              26294328 */
-_Static_assert(sizeof(struct kcov_shared) == 26294344UL,
+ *   per_syscall.per_syscall_edges: 8403824
+ *   reexec_arms..:              26277888 */
+_Static_assert(sizeof(struct kcov_shared) == 26277904UL,
 	"struct kcov_shared sizeof drifted -- audit layout before updating this");
 _Static_assert(offsetof(struct kcov_shared, bucket_seen) == 0UL,
 	"kcov_shared.bucket_seen must remain the first field");
@@ -281,7 +281,7 @@ _Static_assert(offsetof(struct kcov_shared, cmp_records.cmp_records_collected) =
 	"kcov_shared.cmp_records.cmp_records_collected offset drifted");
 _Static_assert(offsetof(struct kcov_shared, hints_flat.cmp_hints_injected) == 8388736UL,
 	"kcov_shared.hints_flat.cmp_hints_injected offset drifted");
-_Static_assert(offsetof(struct kcov_shared, per_syscall.per_syscall_edges) == 8403880UL,
+_Static_assert(offsetof(struct kcov_shared, per_syscall.per_syscall_edges) == 8403824UL,
 	"kcov_shared.per_syscall.per_syscall_edges offset drifted");
-_Static_assert(offsetof(struct kcov_shared, reexec_arms.reexec_new_cmps_by_arm) == 26294328UL,
+_Static_assert(offsetof(struct kcov_shared, reexec_arms.reexec_new_cmps_by_arm) == 26277888UL,
 	"kcov_shared last-field offset drifted -- append-only tail broken");
