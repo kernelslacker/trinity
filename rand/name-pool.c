@@ -18,11 +18,13 @@ struct pool_slot {
 };
 
 /*
- * Both indices are RELAXED atomics.  write_idx is claimed with a fetch_add so
- * two concurrent writers never take the same slot; filled is the high-water
- * mark of writes that have landed, so a reader never picks past it and an
- * unfilled ring never returns a zeroed slot.  A torn read of a slot's
- * payload is acceptable: it is fuzz input by construction.
+ * Plain counters: a child's pool is its own and the child is
+ * single-threaded, and no signal handler records a name, so nothing writes
+ * a ring while another write or a read is under way.  filled is the
+ * high-water mark of writes, so a reader never picks past it and an
+ * unfilled ring never returns a zeroed slot.  A stray write can still
+ * scribble any of it, which the reader's bounds catch; a scribbled payload
+ * is fuzz input by construction.
  */
 struct kind_ring {
 	uint32_t write_idx;	/* monotonic; & (SLOTS-1) gives slot */
@@ -83,7 +85,6 @@ void name_pool_record(enum name_kind kind, const char *name, size_t len)
 	struct kind_ring *ring;
 	struct pool_slot *slot;
 	uint32_t idx;
-	uint32_t filled;
 
 	if ((unsigned int)kind >= NAME_KIND__MAX)
 		return;
@@ -100,23 +101,14 @@ void name_pool_record(enum name_kind kind, const char *name, size_t len)
 		return;
 	ring = &pool->per_kind[kind];
 
-	idx = __atomic_fetch_add(&ring->write_idx, 1, __ATOMIC_RELAXED);
+	idx = ring->write_idx++;
 	slot = &ring->slots[idx & (NAME_POOL_SLOTS_PER_KIND - 1)];
 
 	memcpy(slot->buf, name, len);
 	slot->len = (uint8_t)len;
 
-	/*
-	 * Bump filled up to the cap.  Read-modify-write under RELAXED
-	 * is safe because the value is monotonically clamped and the
-	 * reader only uses it to bound the slot pick.  A concurrent
-	 * record() that lands a worse value still leaves filled within
-	 * [old, SLOTS] and the reader still picks a valid slot.
-	 */
-	filled = __atomic_load_n(&ring->filled, __ATOMIC_RELAXED);
-	if (filled < NAME_POOL_SLOTS_PER_KIND)
-		__atomic_store_n(&ring->filled, filled + 1,
-				 __ATOMIC_RELAXED);
+	if (ring->filled < NAME_POOL_SLOTS_PER_KIND)
+		ring->filled++;
 }
 
 enum mut_op {
@@ -272,7 +264,7 @@ size_t name_pool_draw_mutated(enum name_kind kind, char *out, size_t out_cap)
 		return 0;
 	ring = &pool->per_kind[kind];
 
-	filled = __atomic_load_n(&ring->filled, __ATOMIC_RELAXED);
+	filled = ring->filled;
 	if (filled == 0)
 		return 0;
 	cap = filled < NAME_POOL_SLOTS_PER_KIND
@@ -282,11 +274,10 @@ size_t name_pool_draw_mutated(enum name_kind kind, char *out, size_t out_cap)
 	slot = &ring->slots[slot_idx];
 
 	/*
-	 * Snapshot slot under a defensive bound: a concurrent record()
-	 * may be mid-write into this slot.  Read len first, then copy
-	 * at most that many bytes -- a torn len that exceeds the buffer
-	 * is rejected.  The mutation then works on this local copy, never on
-	 * pool bytes a concurrent record() can overwrite.
+	 * Snapshot the slot under a defensive bound: read len first, then
+	 * copy at most that many bytes, so a len a stray write left past
+	 * the buffer is rejected.  The mutation then works on this local
+	 * copy, never on pool bytes.
 	 */
 	slen = slot->len;
 	if (slen == 0 || slen > NAME_POOL_MAX_NAME_LEN)
