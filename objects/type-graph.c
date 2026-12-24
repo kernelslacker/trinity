@@ -44,7 +44,8 @@ static struct {
 /* EMA scaling: each observation credits EMA_INCREMENT and the
  * one-step decay is old - old/EMA_DECAY_SHIFT.  Steady-state for a
  * counter that fires every observation is EMA_INCREMENT << EMA_DECAY_
- * SHIFT, i.e. 100 << 6 == 6400 -- fits in uint32 with headroom. */
+ * SHIFT, i.e. 100 << 6 == 6400 -- fits in uint32 with headroom, and one
+ * that fires on a fraction p of them settles at p of that. */
 #define EMA_DECAY_SHIFT		6u
 #define EMA_INCREMENT		100u
 
@@ -343,11 +344,12 @@ void type_graph_commit_outcome(bool success, bool novel)
 		return;
 	}
 
+	/* Every cell decays on every observation and only a win or a novel
+	 * find credits its increment: a cell decayed only when credited
+	 * settles at the total's level whatever its rate. */
 	ema_bump(&e->total_ema, EMA_INCREMENT);
-	if (success)
-		ema_bump(&e->success_ema, EMA_INCREMENT);
-	if (novel)
-		ema_bump(&e->novel_ema, EMA_INCREMENT);
+	ema_bump(&e->success_ema, success ? EMA_INCREMENT : 0);
+	ema_bump(&e->novel_ema, novel ? EMA_INCREMENT : 0);
 	__atomic_add_fetch(&e->observations, 1UL, __ATOMIC_RELAXED);
 	__atomic_add_fetch(&type_graph_shm->edge_updates, 1UL,
 			   __ATOMIC_RELAXED);

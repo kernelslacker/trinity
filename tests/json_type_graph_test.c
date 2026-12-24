@@ -182,6 +182,40 @@ static void check_handoffs(const struct handoff *handoffs, unsigned int nr,
 	fake_output_log[0] = '\0';
 }
 
+/*
+ * The win and novel rates of an edge are the EMAs of its wins and of its
+ * novel finds over the EMA of all its observations, so an edge that wins
+ * three handoffs in four and finds something new in one in four has to
+ * read so.  Each EMA decays on every observation and is credited only
+ * where the observation earns it: one decayed only when it was credited
+ * settles at the same level as the total whatever the rate, and reads 1000.
+ */
+static void mixed_outcomes_read_as_their_rates(void)
+{
+	unsigned int win, novel, t;
+	const char *at;
+
+	memset(type_graph_shm, 0, sizeof(*type_graph_shm));
+	for (t = 0; t < 2000; t++) {
+		unsigned long id = 5000 + t;
+
+		type_graph_observe_publish(NATIVE_NR, false, OBJ_FD_PIPE, id);
+		type_graph_observe_consume(COMPAT_NR, true, 1, id);
+		type_graph_commit_outcome(t % 4 != 3, t % 4 == 0);
+	}
+
+	fake_output_log[0] = '\0';
+	type_graph_dump_top_handoffs();
+	at = strstr(fake_output_log, "win_permille=");
+	if (at == NULL ||
+	    sscanf(at, "win_permille=%u novel_permille=%u", &win, &novel) != 2 ||
+	    win < 700 || win > 800 || novel < 200 || novel > 300) {
+		fprintf(stderr, "\n    type graph printed:\n%s\n", fake_output_log);
+		BUG("type graph: an edge that wins 3 in 4 and finds 1 in 4 new does not read as one");
+	}
+	fake_output_log[0] = '\0';
+}
+
 void json_type_graph_self_check(void);
 void json_type_graph_self_check(void)
 {
@@ -203,6 +237,7 @@ void json_type_graph_self_check(void)
 		       twin_json, twin_text, ARRAY_SIZE(twin_json));
 	check_handoffs(same_nr_handoffs, ARRAY_SIZE(same_nr_handoffs), 1000,
 		       same_nr_json, same_nr_text, ARRAY_SIZE(same_nr_json));
+	mixed_outcomes_read_as_their_rates();
 
 	/* Back to the empty tables fake_parent.c provides, and no graph. */
 	type_graph_shm = NULL;
