@@ -48,49 +48,10 @@ static void fill_field_raw(unsigned char *buf, const struct struct_field *f)
 }
 
 /*
- * FT_FLAGS: OR a random subset of the valid-bit mask into the field
- * slot.  Each bit in u.flags.mask is independently included with 50%
- * probability via a single rnd_u64() draw, so the kernel sees a
- * mask-valid value rather than the splat's random byte pattern.  Bits
- * outside the mask are never set, which keeps the call past the
- * kernel's "unknown flags" rejection on the first iteration.
- */
-static void fill_field_flags(unsigned char *buf, const struct struct_field *f)
-{
-	uint64_t val = f->u.flags.mask & rnd_u64();
-
-	switch (f->size) {
-	case 1: {
-		uint8_t v = (uint8_t) val;
-		memcpy(buf + f->offset, &v, sizeof(v));
-		break;
-	}
-	case 2: {
-		uint16_t v = (uint16_t) val;
-		memcpy(buf + f->offset, &v, sizeof(v));
-		break;
-	}
-	case 4: {
-		uint32_t v = (uint32_t) val;
-		memcpy(buf + f->offset, &v, sizeof(v));
-		break;
-	}
-	case 8: {
-		uint64_t v = val;
-		memcpy(buf + f->offset, &v, sizeof(v));
-		break;
-	}
-	default:
-		break;
-	}
-}
-
-/*
  * Write a 1/2/4/8-byte unsigned value into the field slot.  Wider
- * fields are left untouched -- the same conservative shape as
- * fill_field_flags.  Used by the FT_LEN_* and FT_PTR_* implementations
- * to plant length values and pointer values at the right width
- * without per-call-site size dispatch.
+ * fields are left untouched.  Used by the FT_FLAGS, FT_LEN_* and
+ * FT_PTR_* implementations to plant flag, length and pointer values
+ * at the right width without per-call-site size dispatch.
  */
 void write_field_uint(unsigned char *buf, const struct struct_field *f,
 			     uint64_t val)
@@ -235,7 +196,17 @@ static void fill_scalar_pass(unsigned char *buf, unsigned int size,
 		case FT_LEN_COUNT:
 			continue;	/* deferred to later passes */
 		case FT_FLAGS:
-			fill_field_flags(buf, f);
+			/*
+			 * A random subset of the valid-bit mask: each bit in
+			 * u.flags.mask is independently included with 50%
+			 * probability via a single rnd_u64() draw, so the
+			 * kernel sees a mask-valid value rather than the
+			 * splat's random byte pattern.  Bits outside the
+			 * mask are never set, which keeps the call past the
+			 * kernel's "unknown flags" rejection on the first
+			 * iteration.
+			 */
+			write_field_uint(buf, f, f->u.flags.mask & rnd_u64());
 			break;
 		case FT_EMBEDDED_STRUCT: {
 			/*

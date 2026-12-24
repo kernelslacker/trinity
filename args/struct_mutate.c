@@ -51,7 +51,7 @@ static bool field_tag_is_mutable_c2b(enum field_tag tag)
 
 /*
  * FT_FLAGS post-fill primitive: single-bit flip within the valid-bits
- * mask.  Unlike fill_field_flags()'s whole-mask 50%-each redraw, this
+ * mask.  Unlike the schema fill's whole-mask 50%-each redraw, this
  * walks exactly one bit -- the kernel sees the same value the schema
  * fill produced with one in-mask bit toggled, so a coverage win
  * attributes to that one bit instead of the eight or sixteen the

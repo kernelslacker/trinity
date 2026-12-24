@@ -109,14 +109,14 @@ void struct_field_bounds_self_check(void)
 	/*
 	 * 3. Call the real struct_fill_passes() with the wrapping field.
 	 *
-	 *    Without the bound, fill_field_flags() is reached and performs
+	 *    Without the bound, the FT_FLAGS write is reached and performs
 	 *    memcpy(buf + (UINT_MAX-4), …, 8), which addresses a location
 	 *    ~4 GiB beyond buf.  On a 64-bit kernel this maps to
 	 *    unmapped memory and raises SIGSEGV -- the test binary
 	 *    terminates non-zero (FAIL).
 	 *
 	 *    With it, the first disjunct (UINT_MAX-4 > 16) is TRUE, the
-	 *    loop takes `continue`, fill_field_flags() is never called,
+	 *    loop takes `continue`, the FT_FLAGS write never runs,
 	 *    and buf is untouched (PASS).
 	 */
 	static const struct struct_field fields[1] = {{
