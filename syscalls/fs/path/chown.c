@@ -76,7 +76,7 @@ struct syscallentry syscall_chown = {
  */
 
 struct syscallentry syscall_chown16 = {
-	.name = "chown",
+	.name = "chown16",
 	.num_args = 3,
 	.argtype = { [0] = ARG_PATHNAME, [1] = ARG_RANGE, [2] = ARG_RANGE },
 	.argname = { [0] = "filename", [1] = "user", [2] = "group" },
