@@ -7,8 +7,9 @@
  * and the packed struct compat_flock64 for the F_OFD_ cmds, whose l_start
  * and l_len sit at other offsets than the native struct's.  Also checks
  * every cmd the sanitiser has an arm for is drawn by the picker tiers, so
- * no arm is reachable only on a 2^-32 draw, and that F_DUPFD_QUERY's
- * argument is an fd.
+ * no arm is reachable only on a 2^-32 draw, that F_DUPFD_QUERY's argument
+ * is an fd, and that the delegation cmds get a struct delegation the
+ * kernel takes, with a zero return published.
  */
 
 #include <limits.h>
@@ -40,8 +41,7 @@ extern int fake_random_fd;			/* fake_stubs.c */
 
 /* Mirror of the cmds sanitise_fcntl() has an arm for: every one must be
  * drawn by the picker tiers (common or rare).  Update both when adding an
- * arm.  F_SETDELEG has no arm (default case plus the rettype publication)
- * but is a rare-tier member, so it is covered too. */
+ * arm. */
 static const unsigned long armed_cmds[] = {
 	F_GETFD, F_SETFD, F_DUPFD, F_GETFL, F_SETFL,
 	F_SETLEASE, F_GETLEASE,
@@ -62,7 +62,7 @@ static const unsigned long armed_cmds[] = {
 	F_DUPFD_QUERY, F_CREATED_QUERY,
 	F_GET_RW_HINT, F_SET_RW_HINT,
 	F_GET_FILE_RW_HINT, F_SET_FILE_RW_HINT,
-	F_SETDELEG,
+	F_GETDELEG, F_SETDELEG,
 };
 
 static struct childdata child;
@@ -178,6 +178,63 @@ static void lock_requests(bool compat)
 }
 
 /*
+ * F_GETDELEG and F_SETDELEG hand the kernel a struct delegation, built over
+ * the pool's poison: fcntl_getdeleg() and fcntl_setdeleg() (fs/locks.c)
+ * refuse one whose d_flags or __pad is not zero, d_type is a lock type,
+ * and each type turns up.  Both return 0 on success, which the sanitiser
+ * publishes.  A compat call's struct is in the low pool.
+ */
+static void delegation_requests(bool compat)
+{
+	struct syscallrecord *rec = &child.syscall;
+	unsigned int i, gets = 0, sets = 0, types = 0;
+
+	fake_this_child = &child;
+	rec->do32bit = compat;
+	memset(get_writable_address(WRITABLE_POOL_BYTES), POISON,
+	       WRITABLE_POOL_BYTES);
+
+	for (i = 0; i < ROUNDS; i++) {
+		const struct delegation *deleg;
+
+		memset(rec, 0, sizeof(*rec));
+		rec->do32bit = compat;
+		syscall_fcntl.sanitise(rec);
+		if (rec->a2 != F_GETDELEG && rec->a2 != F_SETDELEG)
+			continue;
+		deleg = (const struct delegation *) rec->a3;
+		if (deleg == NULL)
+			BUG("fcntl: a delegation cmd was given no struct delegation");
+		if (compat && (unsigned long) deleg > UINT_MAX)
+			BUG("fcntl: a compat delegation request is out of its slot's reach");
+		if (deleg->d_flags != 0 || deleg->__pad != 0)
+			BUG("fcntl: a delegation request carries flags or padding the kernel refuses");
+		switch (deleg->d_type) {
+		case F_RDLCK:
+			types |= 1;
+			break;
+		case F_WRLCK:
+			types |= 2;
+			break;
+		case F_UNLCK:
+			types |= 4;
+			break;
+		default:
+			BUG("fcntl: a delegation request's d_type is no lock type");
+		}
+		if (rec->rettype != RET_ZERO_SUCCESS)
+			BUG("fcntl: a delegation cmd's zero return was not published");
+		if (rec->a2 == F_GETDELEG)
+			gets++;
+		else
+			sets++;
+	}
+	if (gets == 0 || sets == 0 || types != 7)
+		BUG("fcntl: F_GETDELEG or F_SETDELEG, or a d_type, was never drawn");
+	fake_this_child = NULL;
+}
+
+/*
  * ROUNDS sanitised calls, recording every cmd the picker draws.  Each tier
  * member comes up about 1 in 100 (rare) or 12 in 100 (common), so 20000
  * rounds leave no tier member undrawn short of a picker bug.
@@ -265,6 +322,10 @@ void fcntl_lock_self_check(void)
 #endif
 	cmd_coverage();
 	dupfd_query_gets_an_fd();
+	delegation_requests(false);
+#ifdef ARCH_IS_BIARCH
+	delegation_requests(true);
+#endif
 
 	fake_pid_draws = false;
 	fake_random_fd = -1;

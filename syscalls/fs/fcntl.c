@@ -110,11 +110,10 @@ unsigned int random_fcntl_setfl_flags(void)
  * Stratified cmd picker.  The five common cmds are cheap file_struct
  * accessors and take 60% of the draws.  The rare tier takes 30% and holds
  * every other cmd sanitise_fcntl() treats specially, with an arm or a
- * rettype publication (F_SETDELEG has only the latter), so no arm is
- * reachable only on a 2^-32 draw of the fully random cmd that fills the
- * last 10% to exercise the kernel's input validation.  The armed-cmd
- * list in tests/fcntl_lock_test.c mirrors the two tiers: update both when
- * adding an arm.
+ * rettype publication, so no arm is reachable only on a 2^-32 draw of the
+ * fully random cmd that fills the last 10% to exercise the kernel's input
+ * validation.  The armed-cmd list in tests/fcntl_lock_test.c mirrors the
+ * two tiers: update both when adding an arm.
  */
 static const unsigned long fcntl_cmds_common[] = {
 	F_GETFD, F_SETFD, F_DUPFD, F_GETFL, F_SETFL,
@@ -139,7 +138,7 @@ static const unsigned long fcntl_cmds_rare[] = {
 	F_DUPFD_QUERY, F_CREATED_QUERY,
 	F_GET_RW_HINT, F_SET_RW_HINT,
 	F_GET_FILE_RW_HINT, F_SET_FILE_RW_HINT,
-	F_SETDELEG,
+	F_GETDELEG, F_SETDELEG,
 };
 
 static unsigned long pick_fcntl_cmd(void)
@@ -363,6 +362,24 @@ static void fcntl_rw_hint(struct syscallrecord *rec)
 	}
 }
 
+/*
+ * fcntl_getdeleg() and fcntl_setdeleg() (fs/locks.c) refuse a struct
+ * delegation whose d_flags or __pad is not zero, so the pool's leftovers
+ * are cleared first; F_GETDELEG writes d_type back.  The struct is the
+ * same at either width.
+ */
+static void fcntl_deleg(struct syscallrecord *rec)
+{
+	static const unsigned short deleg_types[] = { F_RDLCK, F_WRLCK, F_UNLCK };
+	struct delegation *deleg = get_writable_struct(sizeof(*deleg));
+
+	if (deleg == NULL)
+		return;
+	memset(deleg, 0, sizeof(*deleg));
+	deleg->d_type = RAND_ARRAY(deleg_types);
+	rec->a3 = (unsigned long) deleg;
+}
+
 static void fcntl_seals(struct syscallrecord *rec)
 {
 	static const unsigned long seal_bits[] = {
@@ -501,6 +518,12 @@ static void sanitise_fcntl(struct syscallrecord *rec)
 		fcntl_seals(rec);
 		break;
 
+	/* arg = (struct delegation *) */
+	case F_GETDELEG:
+	case F_SETDELEG:
+		fcntl_deleg(rec);
+		break;
+
 	case F_NOTIFY:
 		fcntl_notify(rec);
 		break;
@@ -536,8 +559,8 @@ static void sanitise_fcntl(struct syscallrecord *rec)
 	 * value-result F_GET ops that write their answer into the user
 	 * buffer at *arg).  Anything else -- F_SETPIPE_SZ, F_GETFD,
 	 * F_GETFL, F_GETOWN, F_GETSIG, F_GETLEASE, F_GETPIPE_SZ,
-	 * F_GET_SEALS, F_DUPFD_QUERY, F_CREATED_QUERY, F_GETDELEG -- is
-	 * left at RET_NONE so the dispatcher gates skip it; per-cmd
+	 * F_GET_SEALS, F_DUPFD_QUERY, F_CREATED_QUERY -- is left at
+	 * RET_NONE so the dispatcher gates skip it; per-cmd
 	 * post_fcntl already has bespoke value-range checks for the ops
 	 * whose return shape is well-defined enough to bound.
 	 */
@@ -576,6 +599,7 @@ static void sanitise_fcntl(struct syscallrecord *rec)
 	case F_GETOWNER_UIDS:
 	case F_GET_RW_HINT:
 	case F_GET_FILE_RW_HINT:
+	case F_GETDELEG:
 		rec->rettype = RET_ZERO_SUCCESS;
 		break;
 	default:
@@ -583,7 +607,7 @@ static void sanitise_fcntl(struct syscallrecord *rec)
 		 * returning ops: F_GETFD (cloexec bit), F_GETFL (flags),
 		 * F_GETOWN (pid, possibly negative for pgrp), F_GETSIG, F_GETLEASE,
 		 * F_GETPIPE_SZ, F_GET_SEALS, F_DUPFD_QUERY, F_CREATED_QUERY,
-		 * F_SETPIPE_SZ (new pipe size), F_GETDELEG, ... */
+		 * F_SETPIPE_SZ (new pipe size), ... */
 		break;
 	}
 }

@@ -377,6 +377,33 @@ else
 fi
 
 #############################################################################################
+# Does libc's fcntl.h define struct delegation (added in 6.19)?  linux/fcntl.h
+# cannot be included beside it, so the fallback in include/kernel/fcntl.h
+# stands in unless libc carries the struct itself.
+#
+echo -n "[*] Checking if struct delegation is defined.. "
+rm -f "$TMP" || exit 1
+
+cat >"$TMP.c" << EOF
+#include <fcntl.h>
+
+int main(void)
+{
+	struct delegation d = { .d_flags = 0 };
+	return d.d_flags;
+}
+EOF
+
+${CC} ${CFLAGS} -D_GNU_SOURCE "$TMP.c" -o "$TMP" &>"$TMP.log"
+if [ ! -x "$TMP" ]; then
+	echo $RED "[NO]" $COL_RESET
+	MISSING_DEFS=1
+else
+	echo $GREEN "[YES]" $COL_RESET
+	echo "#define HAVE_STRUCT_DELEGATION 1" >> $CONFIGH
+fi
+
+#############################################################################################
 # Does linux/bpf.h give union bpf_attr the fd_by_id_token_fd member
 # (added in 6.13)
 #

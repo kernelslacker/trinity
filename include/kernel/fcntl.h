@@ -122,6 +122,20 @@
 #endif
 
 /*
+ * The argument of F_GETDELEG and F_SETDELEG (v6.19).  <linux/fcntl.h> has
+ * it, but cannot be included beside libc's <fcntl.h>, so configure asks
+ * whether the libc header has it (HAVE_STRUCT_DELEGATION).
+ */
+#ifndef HAVE_STRUCT_DELEGATION
+#include <linux/types.h>
+struct delegation {
+	__u32	d_flags;	/* must be 0 */
+	__u16	d_type;		/* F_RDLCK, F_WRLCK, F_UNLCK */
+	__u16	__pad;		/* must be 0 */
+};
+#endif
+
+/*
  * Negative-fd sentinels.  These are not descriptors: each is a magic
  * value a specific syscall recognises and turns into a filesystem root
  * without a table lookup, so every call site that reasons about
