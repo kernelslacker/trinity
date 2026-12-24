@@ -13,6 +13,7 @@
  * oracle anomaly.  Entry point: maps_name_self_check().
  */
 
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -560,6 +561,69 @@ static void oracle_runs_before_the_dirty_walk(void)
 		BUG("map name: too few oracle/dirty overlaps to judge the order");
 }
 
+/* get_rand_mmap_flags()'s modifier draws, counted: about one draw in two
+ * takes one. */
+static unsigned int modifier_draws;
+
+static unsigned long count_modifier_draw(unsigned int num,
+					 const unsigned long *values)
+{
+	(void) num;
+	(void) values;
+	modifier_draws++;
+	return 0;
+}
+
+/*
+ * No flags draw maps a file with no ->mmap, a pipe here as most of procfs,
+ * sysfs and /dev in a run, nor one opened write-only, which every mapping
+ * needs readable: mmap_fd() gives up on either after the first refusal
+ * rather than draw a hundred times.  The draws are held to private file
+ * mappings, which an anonymous type or modifier would not be.
+ */
+static void mmap_fd_gives_up_on_a_fixed_refusal(void)
+{
+	char path[] = "/tmp/trinity-mmap-fd-test.XXXXXX";
+	unsigned long saved[ARRAY_SIZE(mmap_excl_flags)];
+	int pipefd[2], wronly, tmp;
+	int fds[2];
+	unsigned int i;
+
+	tmp = mkstemp(path);
+	if (tmp < 0 || pipe(pipefd) != 0)
+		BUG("map name: no files to refuse a mapping");
+	wronly = open(path, O_WRONLY);
+	if (wronly < 0)
+		BUG("map name: cannot reopen a file write-only");
+	fds[0] = pipefd[0];
+	fds[1] = wronly;
+	memcpy(saved, mmap_excl_flags, sizeof(saved));
+	for (i = 0; i < ARRAY_SIZE(mmap_excl_flags); i++)
+		mmap_excl_flags[i] = MAP_PRIVATE;
+	fake_rand_bitmask_hook = count_modifier_draw;
+	fake_alloc_object = fd_obj_alloc;
+	fake_add_object = keep_fd_mapped;
+	for (i = 0; i < ARRAY_SIZE(fds); i++) {
+		modifier_draws = 0;
+		fd_mapped = NULL;
+		mmap_fd(fds[i], "refused", page_size, PROT_READ, OBJ_MMAP_FILE);
+		if (fd_mapped != NULL || modifier_draws > 1) {
+			fprintf(stderr, "map name: fd %d, %u modifier draws\n",
+				fds[i], modifier_draws);
+			BUG("map name: mmap_fd() drew again for a mapping no draw can make");
+		}
+	}
+	fake_add_object = pool_add_object;
+	fake_alloc_object = pool_alloc_object;
+	fake_rand_bitmask_hook = NULL;
+	memcpy(mmap_excl_flags, saved, sizeof(saved));
+	close(wronly);
+	close(tmp);
+	close(pipefd[0]);
+	close(pipefd[1]);
+	unlink(path);
+}
+
 void maps_name_self_check(void);
 void maps_name_self_check(void)
 {
@@ -575,6 +639,7 @@ void maps_name_self_check(void)
 	destructor_leaves_a_holed_mapping_alone();
 	destructor_unmaps_a_hugetlb_vma_whole();
 	hugetlbfs_mappings_go_whole();
+	mmap_fd_gives_up_on_a_fixed_refusal();
 	destructors_leave_a_scribbled_huge_size_alone();
 	fake_get_objhead = saved_hook;
 	fake_alloc_object = NULL;

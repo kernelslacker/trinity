@@ -1,3 +1,5 @@
+#include <errno.h>
+#include <fcntl.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <sys/mman.h>
@@ -577,8 +579,18 @@ retry_mmap:
 				    fd, offset);
 	}
 	if (obj->map.ptr == MAP_FAILED) {
+		int err = errno;
+
+		/*
+		 * No flags draw maps a file with no ->mmap, as most of
+		 * procfs, sysfs and /dev are (ENODEV), nor one opened
+		 * write-only, as every mapping needs the file readable
+		 * (EACCES).  Any other refusal may be the draw's.
+		 */
 		retries++;
-		if (retries == 100) {
+		if (retries == 100 || err == ENODEV ||
+		    (err == EACCES &&
+		     (fcntl(fd, F_GETFL) & O_ACCMODE) == O_WRONLY)) {
 			free_shared_str(obj->map.name);
 			obj->map.name = NULL;
 			deferred_free_enqueue(obj);
