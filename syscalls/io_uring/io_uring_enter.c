@@ -172,11 +172,8 @@ static void sanitise_io_uring_enter(struct syscallrecord *rec)
 	struct trinity_io_uring_sqe *sqes;
 	unsigned int *sq_array;
 
-	/*
-	 * Submit nothing unless the SQEs below are built and their tail
-	 * published: the count ARG_RANGE drew would submit whatever lies
-	 * past the head of the ring a1 names, none of it built here.
-	 */
+	/* Submit nothing unless the SQEs below are built and their tail
+	 * published. */
 	rec->a2 = 0;
 
 	/*
@@ -338,16 +335,18 @@ struct syscallentry syscall_io_uring_enter = {
 	.name = "io_uring_enter",
 	.group = GROUP_IO_URING,
 	.num_args = 6,
-	.argtype = { [0] = ARG_FD_IO_URING, [1] = ARG_RANGE, [2] = ARG_RANGE, [3] = ARG_LIST, [4] = ARG_ADDRESS, [5] = ARG_LEN },
+	.argtype = { [0] = ARG_FD_IO_URING, [2] = ARG_RANGE, [3] = ARG_LIST, [4] = ARG_ADDRESS, [5] = ARG_LEN },
 	.argname = { [0] = "fd", [1] = "to_submit", [2] = "min_complete", [3] = "flags", [4] = "sig", [5] = "sigsz" },
-	.arg_params[1].range.low = 1,
-	.arg_params[1].range.hi = 128,
 	.arg_params[2].range.low = 1,
 	.arg_params[2].range.hi = 128,
 	.arg_params[3].list = ARGLIST(io_uring_enter_flags),
 	/* Not REEXEC_SANITISE_OK: advances SQ ring tail in kernel-visible shared mmap; re-exec double-advances. */
 	.flags = NEED_ALARM | KCOV_REMOTE_HEAVY,
 	.sanitise = sanitise_io_uring_enter,
+	/* to_submit (a2) is zeroed before anything reads it and written on
+	 * every path: a count the generic fill drew would submit SQEs this
+	 * sanitiser never built. */
+	.sanitiser_owned_mask = (1u << 1),
 	.vet_final = vet_final_io_uring_enter,
 	.bound_arg = 2,
 };

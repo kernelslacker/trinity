@@ -217,7 +217,7 @@ static struct syscallentry *const owner_entry[] = {
 	&syscall_personality, &syscall_mseal, &syscall_sched_getaffinity,
 	&syscall_sysfs, &syscall_sendto, &syscall_getsockname,
 	&syscall_getpeername, &syscall_recvfrom, &syscall_socketcall,
-	&syscall_accept, &syscall_accept4,
+	&syscall_accept, &syscall_accept4, &syscall_io_uring_enter,
 #ifdef X86
 	&syscall_modify_ldt,
 #endif
@@ -225,6 +225,7 @@ static struct syscallentry *const owner_entry[] = {
 static const uint8_t owner_slots[] = {
 	1u << 0, 1u << 0, 0x07, 0x0f, 0x0a, 1u << 0, 1u << 0, 1u << 0, 0x07,
 	1u << 2, 1u << 2, 0x30, 0x06, 0x06, 0x30, 0x03, 1u << 2, 1u << 2,
+	1u << 1,
 #ifdef X86
 	1u << 1,
 #endif
