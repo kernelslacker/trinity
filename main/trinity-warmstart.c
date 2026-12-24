@@ -453,15 +453,19 @@ void init_post_parse_io(void)
  * the seed publish and the monitor / show-mode dispatch.  Brings up
  * the uid pool used by fault-injection paths, chdir's into trinity's
  * tmp/ working directory (so subsequent ./last-run-seed and ./tmp/
- * paths are relative to a known location), clears a stale stop file
- * there, and carves out the per-subsystem shm regions on top of the
- * base shm reserved during process bootstrap.
+ * paths are relative to a known location), drains the scratch dirs a
+ * dead run's file-spewing childops left there, clears a stale stop file,
+ * and carves out the per-subsystem shm regions on top of the base shm
+ * reserved during process bootstrap.
  */
 void init_main_early(void)
 {
 	init_uids();
 
 	change_tmp_dir();
+
+	sweep_dead_pid_scratch_dirs(INODE_SPEWER_DIR_PREFIX);
+	sweep_dead_pid_scratch_dirs(IOU_CHURN_DIR_PREFIX);
 
 	stop_file_init();
 

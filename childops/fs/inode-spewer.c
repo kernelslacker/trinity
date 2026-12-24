@@ -63,7 +63,7 @@ static int spew_dir(void)
 		spew_dirfd = -1;
 	}
 
-	snprintf(path, sizeof(path), "%s/trinity-inodes-%d",
+	snprintf(path, sizeof(path), "%s/" INODE_SPEWER_DIR_PREFIX "%d",
 		 trinity_tmpdir_abs(), mypid());
 	if (make_scratch_dir(path) != NULL)
 		return -1;
@@ -295,7 +295,8 @@ static unsigned long do_link_dance(void)
 	} else {
 		/* The absolute path a symlink names, as long as it ever was,
 		 * so the target still outgrows an inline symlink. */
-		snprintf(target, sizeof(target), "%s/trinity-inodes-%d/%s",
+		snprintf(target, sizeof(target),
+			 "%s/" INODE_SPEWER_DIR_PREFIX "%d/%s",
 			 trinity_tmpdir_abs(), mypid(), src);
 		ret = symlinkat(target, dfd, dst);
 	}
@@ -354,7 +355,7 @@ void inode_spewer_cleanup(void)
 {
 	if (!spew_dir_created)
 		return;
-	cleanup_pid_scratch_dir("trinity-inodes-", mypid());
+	cleanup_pid_scratch_dir(INODE_SPEWER_DIR_PREFIX, mypid());
 	spew_dir_created = false;
 }
 
@@ -370,5 +371,5 @@ void inode_spewer_reap(pid_t pid)
 {
 	if (pid <= 0)
 		return;
-	cleanup_pid_scratch_dir("trinity-inodes-", pid);
+	cleanup_pid_scratch_dir(INODE_SPEWER_DIR_PREFIX, pid);
 }

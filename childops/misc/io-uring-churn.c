@@ -50,7 +50,7 @@ static bool scratch_dir(struct iou_ctx *ctx)
 	int fd;
 
 	if (snprintf(ctx->scratch, sizeof(ctx->scratch),
-		     "%s/trinity-iouring-%d", trinity_tmpdir_abs(),
+		     "%s/" IOU_CHURN_DIR_PREFIX "%d", trinity_tmpdir_abs(),
 		     mypid()) >= (int)sizeof(ctx->scratch))
 		return false;
 	if (make_scratch_dir(ctx->scratch) != NULL)

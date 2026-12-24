@@ -2,7 +2,8 @@
  * trinity's tmp/ working directory: change_tmp_dir() moves the parent
  * into it, trinity_tmpdir_abs() returns its absolute path for use after
  * a fuzzed chdir(), make_scratch_dir() creates per-pid scratch dirs in
- * it and sweep_dead_pid_dirs() removes those whose run has died.
+ * it, and sweep_dead_pid_dirs() and sweep_dead_pid_scratch_dirs() remove
+ * those whose run has died.
  */
 #include <ctype.h>
 #include <dirent.h>
@@ -199,44 +200,61 @@ static bool unlink_sockets(int parent, const char *name, pid_t pid)
 }
 
 /*
- * Remove the scratch dirs that dead runs left under trinity_tmpdir_abs().
- * Each is named @prefix plus the pid of the parent that created it,
- * optionally followed by '-' and a slot number, and that parent's atexit
- * teardown never runs after a SIGKILL or an ASAN build's _exit().  A
- * live pid -- our own, another trinity's, or one a dead run's pid was
- * recycled to -- keeps its dirs.
+ * The next entry of @dir named @prefix plus the pid of a dead run,
+ * optionally followed by '-' and a slot number, with the pid in @pid, or
+ * NULL at the end.  A live pid -- our own, another trinity's, or one a
+ * dead run's pid was recycled to -- keeps its dirs.
  */
-void sweep_dead_pid_dirs(const char *prefix)
+static struct dirent *next_dead_pid_dir(DIR *dir, const char *prefix,
+					pid_t *pid)
 {
 	size_t len = strlen(prefix);
 	struct dirent *de;
-	DIR *dir;
-
-	dir = opendir(trinity_tmpdir_abs());
-	if (dir == NULL)
-		return;
 
 	while ((de = readdir(dir)) != NULL) {
 		const char *digits = de->d_name + len;
 		char *end;
-		long pid;
+		long n;
 
 		if (strncmp(de->d_name, prefix, len) != 0 ||
 		    !isdigit((unsigned char) *digits))
 			continue;
 		errno = 0;
-		pid = strtol(digits, &end, 10);
+		n = strtol(digits, &end, 10);
 		if (errno != 0)
 			continue;
 		if (*end == '-' && isdigit((unsigned char) end[1]))
 			end += 1 + strspn(end + 1, "0123456789");
 		if (*end != '\0')
 			continue;
-		if (pid <= 0 || pid > INT_MAX)
+		if (n <= 0 || n > INT_MAX)
 			continue;
-		if (kill((pid_t) pid, 0) == 0 || errno != ESRCH)
+		if (kill((pid_t) n, 0) == 0 || errno != ESRCH)
 			continue;
 
+		*pid = (pid_t) n;
+		return de;
+	}
+	return NULL;
+}
+
+/*
+ * Remove the scratch dirs that dead runs left under trinity_tmpdir_abs().
+ * Each is named @prefix plus the pid of the parent that created it,
+ * optionally followed by '-' and a slot number, and that parent's atexit
+ * teardown never runs after a SIGKILL or an ASAN build's _exit().
+ */
+void sweep_dead_pid_dirs(const char *prefix)
+{
+	struct dirent *de;
+	pid_t pid;
+	DIR *dir;
+
+	dir = opendir(trinity_tmpdir_abs());
+	if (dir == NULL)
+		return;
+
+	while ((de = next_dead_pid_dir(dir, prefix, &pid)) != NULL) {
 		/*
 		 * rmdir() refuses a mount point with EBUSY, so ENOTEMPTY
 		 * means entries of the dir itself: drop the sockets a
@@ -244,8 +262,30 @@ void sweep_dead_pid_dirs(const char *prefix)
 		 */
 		if (unlinkat(dirfd(dir), de->d_name, AT_REMOVEDIR) != 0 &&
 		    errno == ENOTEMPTY &&
-		    unlink_sockets(dirfd(dir), de->d_name, (pid_t) pid))
+		    unlink_sockets(dirfd(dir), de->d_name, pid))
 			(void) unlinkat(dirfd(dir), de->d_name, AT_REMOVEDIR);
 	}
+	closedir(dir);
+}
+
+/*
+ * What sweep_dead_pid_dirs() leaves: the @prefix<pid> dirs of the childops
+ * that fill one with regular files, dirs and symlinks, which only the
+ * child's own exit or the parent's reap of it drains.  A slot quarantined
+ * before it was confirmed dead, or a parent that died, leaves the dir, so
+ * a start drains each dead run's the way a reap does, which takes only a
+ * dir the children's uid owns and follows no link.
+ */
+void sweep_dead_pid_scratch_dirs(const char *prefix)
+{
+	pid_t pid;
+	DIR *dir;
+
+	dir = opendir(trinity_tmpdir_abs());
+	if (dir == NULL)
+		return;
+
+	while (next_dead_pid_dir(dir, prefix, &pid) != NULL)
+		cleanup_pid_scratch_dir(prefix, pid);
 	closedir(dir);
 }

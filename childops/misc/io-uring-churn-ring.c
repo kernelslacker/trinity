@@ -52,13 +52,13 @@ void io_uring_churn_cleanup(void)
 {
 	if (!iou_scratch_created)
 		return;
-	cleanup_pid_scratch_dir("trinity-iouring-", mypid());
+	cleanup_pid_scratch_dir(IOU_CHURN_DIR_PREFIX, mypid());
 	iou_scratch_created = false;
 }
 
 void io_uring_churn_reap(pid_t pid)
 {
-	cleanup_pid_scratch_dir("trinity-iouring-", pid);
+	cleanup_pid_scratch_dir(IOU_CHURN_DIR_PREFIX, pid);
 }
 
 char *iou_slot_mem(struct iou_ctx *ctx, int slot)

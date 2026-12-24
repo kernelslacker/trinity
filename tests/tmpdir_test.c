@@ -1,7 +1,9 @@
 /*
  * Self-check for utils/tmpdir.c's scratch dirs: make_scratch_dir() adopts
  * only a dir we own, and sweep_dead_pid_dirs() removes dead pids' dirs,
- * bind's and mount's names alike (unlinking sockets), and nothing else.
+ * bind's and mount's names alike (unlinking sockets), and nothing else,
+ * and sweep_dead_pid_scratch_dirs() drains the dirs of dead runs that hold
+ * files, dirs and symlinks, of one uid and no other.
  * change_tmp_dir() points trinity_tmpdir_abs() at a private tmp/ for the
  * rest of the test run, after refusing, in a child, a tmp that is a
  * symlink to another directory.
@@ -20,6 +22,7 @@
 #include "debug.h"		/* BUG */
 #include "fake_parent.h"	/* fake_kill_probe_* */
 #include "tmpdir.h"
+#include "uid.h"		/* orig_uid, nobody_uid */
 #include "utils.h"		/* ARRAY_SIZE, waitpid_eintr */
 
 static int tmpfd;
@@ -42,6 +45,22 @@ static pid_t dead_pid(void)
 	if (waitpid_eintr(pid, NULL, 0) != pid)
 		BUG("tmpdir sweep: cannot reap the forked child");
 	return pid;
+}
+
+/* mkdir @name in tmp/ holding what a killed childop leaves: a file, an
+ * empty dir and a symlink out of tmp/, to ../victim/s0. */
+static void make_spew_dir(const char *name)
+{
+	int fd;
+
+	if (mkdirat(tmpfd, name, 0700) != 0)
+		BUG("tmpdir sweep: mkdir failed");
+	fd = openat(tmpfd, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0 || mknodat(fd, "0", S_IFREG | 0600, 0) != 0 ||
+	    mkdirat(fd, "d1", 0700) != 0 ||
+	    symlinkat("../../victim/s0", fd, "2") != 0)
+		BUG("tmpdir sweep: cannot fill a spew dir");
+	close(fd);
 }
 
 /* mkdir @name in tmp/ with socket inodes s0 .. s<nr_socks - 1> inside. */
@@ -147,6 +166,113 @@ static void symlinked_tmp_refused(void)
 		rmdir(path);
 		rmdir(base);
 	}
+}
+
+/*
+ * The scratch dirs of the childops that fill one with files, dirs and
+ * symlinks: a dead run's are drained whole, by the uid its children ran
+ * as and no other, and never through a symlink; a live pid's, our own, a
+ * name that is not the prefix and a pid are not touched.  Both prefixes
+ * are swept alike.
+ */
+static void scratch_dirs_are_drained(void)
+{
+	static const char *const prefixes[] = {
+		"trinity-inodes-", "trinity-iouring-",
+	};
+	uid_t saved_uid = orig_uid, saved_nobody_uid = nobody_uid;
+	unsigned int i;
+
+	/* A root run's children are nobody, any other run's its own uid:
+	 * here, either way, us. */
+	orig_uid = geteuid();
+	nobody_uid = geteuid();
+
+	for (i = 0; i < ARRAY_SIZE(prefixes); i++) {
+		const char *prefix = prefixes[i];
+		char gone[48], theirs[48], live[48], self[48], link[48];
+		char junk[48], gone_file[64], gone_dir[64], gone_link[64];
+		char theirs_file[64];
+
+		snprintf(gone, sizeof(gone), "%s%d", prefix, (int) dead_pid());
+		make_spew_dir(gone);
+		snprintf(gone_file, sizeof(gone_file), "%s/0", gone);
+		snprintf(gone_dir, sizeof(gone_dir), "%s/d1", gone);
+		snprintf(gone_link, sizeof(gone_link), "%s/2", gone);
+
+		snprintf(theirs, sizeof(theirs), "%s%d", prefix, (int) dead_pid());
+		make_spew_dir(theirs);
+		snprintf(theirs_file, sizeof(theirs_file), "%s/0", theirs);
+
+		/* pid 1 always exists: EPERM, when we are not root, still
+		 * means live. */
+		snprintf(live, sizeof(live), "%s1", prefix);
+		make_spew_dir(live);
+		snprintf(self, sizeof(self), "%s%d", prefix, (int) getpid());
+		make_spew_dir(self);
+
+		snprintf(link, sizeof(link), "%s%d", prefix, (int) dead_pid());
+		if (symlinkat("../victim", tmpfd, link) != 0)
+			BUG("tmpdir scratch sweep: cannot create a symlink");
+		snprintf(junk, sizeof(junk), "%s%dx", prefix, (int) dead_pid());
+		make_spew_dir(junk);
+
+		/* Another uid's dir is not ours to empty. */
+		orig_uid = geteuid() + 1;
+		nobody_uid = geteuid() + 1;
+		sweep_dead_pid_scratch_dirs(prefix);
+		orig_uid = geteuid();
+		nobody_uid = geteuid();
+		{
+			const struct expect foreign[] = {
+				{ gone_file, true,
+				  "tmpdir scratch sweep: emptied a dir our children do not own" },
+				{ theirs_file, true,
+				  "tmpdir scratch sweep: emptied a dir our children do not own" },
+			};
+
+			check(foreign, ARRAY_SIZE(foreign));
+		}
+
+		sweep_dead_pid_scratch_dirs(prefix);
+		{
+			const struct expect drained[] = {
+				{ gone, false,
+				  "tmpdir scratch sweep: kept a dead pid's spew dir" },
+				{ theirs, false,
+				  "tmpdir scratch sweep: kept a dead pid's spew dir" },
+				{ gone_file, false,
+				  "tmpdir scratch sweep: kept a file of a dead pid's dir" },
+				{ gone_dir, false,
+				  "tmpdir scratch sweep: kept a dir of a dead pid's dir" },
+				{ gone_link, false,
+				  "tmpdir scratch sweep: kept a symlink of a dead pid's dir" },
+				{ "../victim/s0", true,
+				  "tmpdir scratch sweep: followed a symlink in a spew dir" },
+				{ link, true,
+				  "tmpdir scratch sweep: removed a symlink named as a dir" },
+				{ "../victim", true,
+				  "tmpdir scratch sweep: followed a symlink named as a dir" },
+			};
+			char live_file[64], self_file[64], junk_file[64];
+			struct expect kept[3];
+
+			snprintf(live_file, sizeof(live_file), "%s/0", live);
+			snprintf(self_file, sizeof(self_file), "%s/0", self);
+			snprintf(junk_file, sizeof(junk_file), "%s/0", junk);
+			kept[0] = (struct expect){ live_file, true,
+				"tmpdir scratch sweep: touched a live pid's dir" };
+			kept[1] = (struct expect){ self_file, true,
+				"tmpdir scratch sweep: touched our own dir" };
+			kept[2] = (struct expect){ junk_file, true,
+				"tmpdir scratch sweep: matched junk after the pid" };
+			check(drained, ARRAY_SIZE(drained));
+			check(kept, ARRAY_SIZE(kept));
+		}
+	}
+
+	orig_uid = saved_uid;
+	nobody_uid = saved_nobody_uid;
 }
 
 void tmpdir_self_check(void);
@@ -301,6 +427,8 @@ void tmpdir_self_check(void)
 
 		check(mount_checks, ARRAY_SIZE(mount_checks));
 	}
+
+	scratch_dirs_are_drained();
 
 	close(tmpfd);
 	if (fchdir(cwd) != 0)

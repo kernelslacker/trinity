@@ -21,7 +21,11 @@
   stress inode and dentry allocation, directory hash growth, extent
   allocation and the unlink path, orphan inodes included.  Everything
   below the directory is made and unlinked relative to a held fd, which is
-  used only while it still names the directory it opened.
+  used only while it still names the directory it opened.  The dir is
+  drained by the child's exit and by the parent's reap of it; one a
+  quarantined slot or a dead parent left is drained at the next start by
+  `sweep_dead_pid_scratch_dirs()`, as io_uring_churn's `trinity-iouring-<pid>/`
+  is.
 - `xattr-thrash` — set/get/remove/list churn against the inodes of the
   `trinity-testfile` pool through private fds, so concurrent children
   contend on the same per-inode xattr lists and the xattr slab sees the
