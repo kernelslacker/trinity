@@ -2282,6 +2282,10 @@ FAKE_SRCS	+= execve_test.c
 # no dedicated suite and holds each to bounded output.
 FAKE_SRCS	+= netlink_fallback_test.c
 
+# sock_diag_gen_test.c holds the NETLINK_SOCK_DIAG requests to a model of
+# the handlers they reach.
+FAKE_SRCS	+= sock_diag_gen_test.c
+
 # utils/self_cgroup_delegation.c brings scope_can_delegate(), which
 # self_cgroup_delegation_test.c runs over directories holding the control
 # files it reads.  Same section-per-function treatment as the parent TUs

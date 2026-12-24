@@ -6,6 +6,7 @@
  */
 
 #include <stddef.h>
+#include <netinet/in.h>
 #include <linux/rtnetlink.h>
 #include <linux/if_addr.h>
 #include <linux/if_addrlabel.h>
@@ -531,10 +532,22 @@ const struct xfrm_family_offset xfrm_family_offsets[] = {
 };
 const size_t xfrm_family_offsets_n = ARRAY_SIZE(xfrm_family_offsets);
 
+/*
+ * The protocols inet_diag has a handler for.  inet_diag_get_protocol()
+ * takes an INET_DIAG_REQ_PROTOCOL over the header's sdiag_protocol, which
+ * as a byte cannot name MPTCP's 262, and inet_diag_parse_attrs() refuses
+ * the whole request for one that is not a u32.
+ */
+static const unsigned int inet_diag_protocols[] = {
+	IPPROTO_TCP, IPPROTO_UDP, IPPROTO_RAW, IPPROTO_SCTP, IPPROTO_MPTCP,
+};
+
 /* sock_diag (INET_DIAG_*) request attribute spec table */
 const struct nla_attr_spec inet_diag_specs[] = {
 	{ INET_DIAG_REQ_BYTECODE,        NLA_KIND_BINARY, 256 },
 	{ INET_DIAG_REQ_SK_BPF_STORAGES, NLA_KIND_NESTED, 0 },
-	{ INET_DIAG_REQ_PROTOCOL,        NLA_KIND_U8,     1 },
+	{ INET_DIAG_REQ_PROTOCOL,        NLA_KIND_U32_ONEOF, 0,
+	  .oneof = inet_diag_protocols,
+	  .n_oneof = ARRAY_SIZE(inet_diag_protocols) },
 };
 const size_t inet_diag_specs_n = ARRAY_SIZE(inet_diag_specs);
