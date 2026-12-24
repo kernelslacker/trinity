@@ -252,10 +252,13 @@ static unsigned long epoll_volatility_iter_drive(struct epoll_volatility_iter_ct
 			}
 		} else {
 			/* epoll_wait with a 1ms timeout and a small events
-			 * buffer.  Eventfds at value 0 aren't ready, so the
-			 * wait will return 0 (timeout) without delivering
-			 * events — the point is to exercise the wait-list
-			 * walk and timeout path, not to harvest events. */
+			 * buffer.  An eventfd at value 0 is writable
+			 * (eventfd_poll() reports EPOLLOUT while the count is
+			 * below ULLONG_MAX - 1) and half the masks ask for
+			 * EPOLLOUT, so the wait usually delivers events: the
+			 * ready-list walk, the re-queue of level-triggered
+			 * items and the disarming of EPOLLONESHOT ones that a
+			 * later MOD re-arms. */
 			struct epoll_event evs[4];
 
 			(void) epoll_wait(ctx->epfds[epfd_idx], evs,
