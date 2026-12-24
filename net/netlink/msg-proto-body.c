@@ -5,7 +5,9 @@
  * checks and reaches its attribute parser.
  */
 #include <sys/socket.h>
+#include <netinet/in.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 #include <linux/netlink.h>
 #include <linux/genetlink.h>
@@ -14,6 +16,14 @@
 #include <linux/audit.h>
 #include <linux/sock_diag.h>
 #include <linux/inet_diag.h>
+#include <linux/unix_diag.h>
+#include <linux/netlink_diag.h>
+#include <linux/packet_diag.h>
+#include <linux/vm_sockets_diag.h>
+#include <linux/tipc_sockets_diag.h>
+#include <linux/xdp_diag.h>
+#include <linux/smc_diag.h>
+#include "kernel/socket.h"
 #include "msg-internal.h"
 #include "netlink-genl-families.h"
 #include "netlink-nfnl-subsystems.h"
@@ -311,27 +321,171 @@ size_t gen_audit_body(unsigned char *body, unsigned short nlmsg_type,
 }
 
 /*
- * Generate body for NETLINK_SOCK_DIAG messages.
- * Two main message types:
- * - SOCK_DIAG_BY_FAMILY (20): generic sock_diag_req, then the kernel
- *   dispatches to per-family handlers based on sdiag_family.
- * - SOCK_DESTROY (21): inet_diag_req_v2 with socket identification.
- * - Legacy types (< 20): inet_diag_req_v2.
+ * An inet_diag_req_v2 for a protocol inet_diag has a handler for: the
+ * request inet_diag_handler_cmd() wants whole.  MPTCP's 262 does not fit the
+ * header's byte, so one request in five names it in an
+ * INET_DIAG_REQ_PROTOCOL straight after the header, which
+ * inet_diag_get_protocol() takes over the byte.  A dump keeps only the
+ * sockets whose state and ports the request matches, so seven in eight ask
+ * for every state with both ports 0; the rest of the id stays random for the
+ * single-socket lookups.  raw_diag reads the pad byte as the protocol of the
+ * raw socket it looks up, which is random; the others leave it 0.  Returns
+ * the length written, or 0 when it does not fit.
  */
-size_t gen_sockdiag_body(unsigned char *body,
-			 unsigned short nlmsg_type, size_t buflen)
+static size_t gen_inet_diag_req(unsigned char *body, size_t buflen)
 {
-	switch (nlmsg_type) {
-	case SOCK_DIAG_BY_FAMILY: {
-		struct sock_diag_req req;
+	static const unsigned char protocols[] = {
+		IPPROTO_TCP, IPPROTO_UDP, IPPROTO_RAW, IPPROTO_SCTP,
+	};
+	struct inet_diag_req_v2 req;
+	bool mptcp = ONE_IN(5);
+	size_t len = sizeof(req);
+
+	if (mptcp)
+		len += NLA_HDRLEN + sizeof(uint32_t);
+	if (len > buflen)
+		return 0;
+
+	generate_rand_bytes((unsigned char *) &req, sizeof(req));
+	req.sdiag_family = RAND_BOOL() ? AF_INET : AF_INET6;
+	req.sdiag_protocol = mptcp ? IPPROTO_TCP : RAND_ARRAY(protocols);
+	if (req.sdiag_protocol != IPPROTO_RAW)
+		req.pad = 0;
+	if (!ONE_IN(8)) {
+		req.idiag_states = ~0U;
+		req.id.idiag_sport = 0;
+		req.id.idiag_dport = 0;
+	}
+	memcpy(body, &req, sizeof(req));
+
+	if (mptcp) {
+		struct nlattr nla = {
+			.nla_len = NLA_HDRLEN + sizeof(uint32_t),
+			.nla_type = INET_DIAG_REQ_PROTOCOL,
+		};
+		uint32_t protocol = IPPROTO_MPTCP;
+
+		memcpy(body + sizeof(req), &nla, sizeof(nla));
+		memcpy(body + sizeof(req) + NLA_HDRLEN, &protocol,
+		       sizeof(protocol));
+	}
+	return len;
+}
+
+/*
+ * A SOCK_DIAG_BY_FAMILY request.  __sock_diag_cmd() hands it to the handler
+ * its sdiag_family names, after a request_module() for one not loaded, and
+ * answers -ENOENT for a family with none; each handler_dump() then wants its
+ * own struct whole.  So fifteen requests in sixteen name a family with a
+ * handler, inet half of them as the richest parse, and carry its request.
+ * inet and unix look one socket up when a request has neither dump bit;
+ * netlink, packet, vsock, tipc and xdp answer such a request -EOPNOTSUPP and
+ * smc does nothing, so *caps asks the flags for the dump bits there.  The
+ * sixteenth is a bare sock_diag_req with a random family and protocol, for
+ * the -ENOENT arm and the handlers' length checks.
+ */
+static size_t gen_sockdiag_by_family(unsigned char *body, size_t buflen,
+				     unsigned char *caps)
+{
+	static const unsigned char families[] = {
+		AF_UNIX, AF_NETLINK, AF_PACKET, AF_VSOCK, AF_TIPC, AF_XDP,
+		AF_SMC,
+	};
+	unsigned char family;
+	size_t len;
+
+	if (ONE_IN(16)) {
+		struct sock_diag_req req = {
+			.sdiag_family = RAND_BYTE(),
+			.sdiag_protocol = RAND_BYTE(),
+		};
 
 		if (sizeof(req) > buflen)
 			return 0;
-		req.sdiag_family = rand_family();
-		req.sdiag_protocol = rnd_modulo_u32(256);
 		memcpy(body, &req, sizeof(req));
 		return sizeof(req);
 	}
+	if (RAND_BOOL())
+		return gen_inet_diag_req(body, buflen);
+
+	family = RAND_ARRAY(families);
+	switch (family) {
+	case AF_UNIX:	len = sizeof(struct unix_diag_req); break;
+	case AF_NETLINK: len = sizeof(struct netlink_diag_req); break;
+	case AF_PACKET:	len = sizeof(struct packet_diag_req); break;
+	case AF_VSOCK:	len = sizeof(struct vsock_diag_req); break;
+	case AF_TIPC:	len = sizeof(struct tipc_sock_diag_req); break;
+	case AF_XDP:	len = sizeof(struct xdp_diag_req); break;
+	default:	len = sizeof(struct smc_diag_req); break;
+	}
+	if (len > buflen)
+		return 0;
+
+	/* Every one of these opens with the family byte; the shows, inodes
+	 * and cookies after it stay random. */
+	generate_rand_bytes(body, len);
+	body[0] = family;
+	if (family != AF_UNIX)
+		*caps = GENL_CMD_CAP_DUMP;
+
+	switch (family) {
+	case AF_UNIX: {
+		struct unix_diag_req *req = (struct unix_diag_req *) body;
+
+		if (!ONE_IN(8))
+			req->udiag_states = ~0U;
+		break;
+	}
+	case AF_NETLINK: {
+		/* netlink_diag_dump() walks one protocol's table, or every
+		 * table for NDIAG_PROTO_ALL, and finds none past MAX_LINKS. */
+		struct netlink_diag_req *req = (struct netlink_diag_req *) body;
+
+		req->sdiag_protocol = RAND_BOOL() ? NDIAG_PROTO_ALL :
+						    rnd_modulo_u32(MAX_LINKS);
+		break;
+	}
+	case AF_PACKET: {
+		/* packet_diag_handler_dump() refuses any protocol but 0. */
+		struct packet_diag_req *req = (struct packet_diag_req *) body;
+
+		req->sdiag_protocol = 0;
+		break;
+	}
+	case AF_VSOCK: {
+		struct vsock_diag_req *req = (struct vsock_diag_req *) body;
+
+		if (!ONE_IN(8))
+			req->vdiag_states = ~0U;
+		break;
+	}
+	case AF_TIPC: {
+		struct tipc_sock_diag_req *req = (struct tipc_sock_diag_req *) body;
+
+		if (!ONE_IN(8))
+			req->tidiag_states = ~0U;
+		break;
+	}
+	}
+	return len;
+}
+
+/*
+ * Generate body for NETLINK_SOCK_DIAG messages.
+ * - SOCK_DIAG_BY_FAMILY (20): the request of the family's own handler, as
+ *   gen_sockdiag_by_family() builds it.
+ * - SOCK_DESTROY (21): inet_diag_req_v2 with socket identification.
+ * - Legacy types (< 20): inet_diag_req_v2.
+ * *caps gets GENL_CMD_CAP_DUMP for a request whose handler has nothing but
+ * a dump, so the flags carry the dump bits, and stays 0 otherwise.
+ */
+size_t gen_sockdiag_body(unsigned char *body, unsigned short nlmsg_type,
+			 size_t buflen, unsigned char *caps)
+{
+	*caps = 0;
+	switch (nlmsg_type) {
+	case SOCK_DIAG_BY_FAMILY:
+		return gen_sockdiag_by_family(body, buflen, caps);
 	default: {
 		/*
 		 * SOCK_DESTROY and legacy inet_diag types use

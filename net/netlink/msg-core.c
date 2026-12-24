@@ -90,17 +90,17 @@ static unsigned short gen_nlmsg_modifiers(void)
  * draws them that rarely.  That leaves about nine in ten of the rest clear
  * of the check, while the older families, which skip it, and the handlers
  * that read the modifiers (gtp tests EXCL and REPLACE) still get them.  An
- * nldev request and an rtnl GET draw them as rarely: no nldev handler or
- * GET doit reads one, and REPLACE/NONREC and EXCL/BULK are the dump bits,
- * on either of which rdma_nl_rcv_msg() routes a request and
- * rtnetlink_rcv_msg() a GET, so drawing them every time would send more
- * than nine in ten requests for an op or GET with both handlers to its
- * dumpit.
+ * nldev request, a sock_diag request and an rtnl GET draw them as rarely:
+ * no nldev, sock_diag or GET handler reads one, and REPLACE/NONREC and
+ * EXCL/BULK are the dump bits, on either of which rdma_nl_rcv_msg() routes
+ * a request, the sock_diag handlers theirs and rtnetlink_rcv_msg() a GET,
+ * so drawing them every time would send more than nine in ten requests for
+ * an op, family or GET with both handlers to its dumpit.
  *
  * caps is the GENL_CMD_CAP_DO / GENL_CMD_CAP_DUMP shape of the handlers
- * the message's genl cmd, rtnl GET type or nldev op has: one bit pins the
- * dump bits, and both, or 0 for one that is unknown, leave them to the
- * draw.  The genl core routes on (flags & NLM_F_DUMP) == NLM_F_DUMP, and
+ * the message's genl cmd, rtnl GET type, nldev op or sock_diag family has:
+ * one bit pins the dump bits, and both, or 0 for one that is unknown, leave
+ * them to the draw.  The genl core routes on (flags & NLM_F_DUMP) == NLM_F_DUMP, and
  * rtnetlink_rcv_msg() routes a GET, and rdma_nl_rcv_msg() any request, on
  * either dump bit; all turn away a request whose routed handler is missing,
  * so a cmd or type with only a dumpit gets both dump bits and one with only
@@ -249,7 +249,8 @@ static unsigned short pick_nlmsg_type(int protocol)
  * Protocol bodies are generated per-family: rtnetlink uses the correct
  * struct (ifinfomsg, rtmsg, etc.), genl uses genlmsghdr, nfnetlink uses
  * nfgenmsg, xfrm uses per-type structs, audit uses binary structs or
- * text, sock_diag uses inet_diag_req_v2, and RDMA has none. Unknown
+ * text, sock_diag the request of the handler its family reaches, and RDMA
+ * has none. Unknown
  * protocols fall back to random bytes.
  *
  * ~1 in 4 messages are multi-message batches (2-4 nlmsghdr chained
@@ -409,8 +410,11 @@ static size_t build_one_nlmsg(unsigned char *msg, size_t offset, size_t buflen,
 		body_len = gen_audit_body(msg + offset, nlmsg_type,
 					  buflen - offset);
 	} else if (triplet->protocol == NETLINK_SOCK_DIAG) {
+		/* No sock_diag handler reads the NEW/DELETE modifiers, which
+		 * share the dump bits. */
 		body_len = gen_sockdiag_body(msg + offset, nlmsg_type,
-					     buflen - offset);
+					     buflen - offset, &caps);
+		rare_modifiers = true;
 	} else if (triplet->protocol == NETLINK_RDMA) {
 		const struct rdma_nldev_op *op = rdma_nldev_lookup(nlmsg_type);
 

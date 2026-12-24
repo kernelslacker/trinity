@@ -257,9 +257,10 @@ size_t gen_rtnl_body(unsigned char *body, unsigned short nlmsg_type,
  * rtnetlink builders.  The genl builder also reports, in *cmd_caps,
  * the GENL_CMD_CAP_DO / GENL_CMD_CAP_DUMP bits the controller gave the
  * cmd it picked (0 when unknown); build_one_nlmsg sets the dump flags
- * from them.  It leaves the reserved word 0 unless chaos is set.  The nfnl
- * builder takes the nfgen_family a batch pins on its commands, or -1 to
- * draw one.
+ * from them.  It leaves the reserved word 0 unless chaos is set.  The
+ * sock_diag builder reports GENL_CMD_CAP_DUMP in *caps the same way for a
+ * family whose handler serves nothing but a dump.  The nfnl builder takes
+ * the nfgen_family a batch pins on its commands, or -1 to draw one.
  */
 size_t gen_genl_body(unsigned char *body, unsigned short nlmsg_type,
 		     size_t buflen, bool chaos, unsigned char *cmd_caps);
@@ -270,7 +271,7 @@ size_t gen_xfrm_body(unsigned char *body, unsigned short nlmsg_type,
 size_t gen_audit_body(unsigned char *body, unsigned short nlmsg_type,
 		      size_t buflen);
 size_t gen_sockdiag_body(unsigned char *body, unsigned short nlmsg_type,
-			 size_t buflen);
+			 size_t buflen, unsigned char *caps);
 
 /*
  * Legacy random-payload attribute path.  Defined in msg-attr-random.c

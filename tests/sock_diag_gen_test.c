@@ -16,9 +16,18 @@
 #include <linux/netlink.h>
 #include <linux/sock_diag.h>
 #include <linux/inet_diag.h>
+#include <linux/unix_diag.h>
+#include <linux/netlink_diag.h>
+#include <linux/packet_diag.h>
+#include <linux/vm_sockets_diag.h>
+#include <linux/tipc_sockets_diag.h>
+#include <linux/xdp_diag.h>
+#include <linux/smc_diag.h>
 
 #include "debug.h"		/* BUG */
+#include "kernel/socket.h"	/* AF_SMC, AF_XDP */
 #include "socketinfo.h"		/* struct socket_triplet */
+#include "utils-macros.h"	/* ARRAY_SIZE */
 
 void netlink_gen_msg(struct socket_triplet *triplet, void **buf, size_t *len);
 
@@ -122,8 +131,211 @@ static void expect_req_protocol(const struct req_protocol *t)
 			"sock_diag: an INET_DIAG_REQ_PROTOCOL does not name MPTCP a fifth of the time");
 }
 
+/*
+ * Whether the message holds a hdrlen-byte header and then whole attributes
+ * to its end: where a handler that reads that header looks for them.  A
+ * header cut short leaves the attributes at the wrong offset, and makes
+ * the length only by taking attribute bytes for header.
+ */
+static bool attrs_follow(const struct nlmsghdr *nlh, size_t hdrlen)
+{
+	const unsigned char *p;
+	size_t len;
+
+	if (nlh->nlmsg_len < NLMSG_SPACE(hdrlen))
+		return false;
+	p = (const unsigned char *) NLMSG_DATA(nlh) + NLMSG_ALIGN(hdrlen);
+	len = nlh->nlmsg_len - NLMSG_SPACE(hdrlen);
+	while (len >= NLA_HDRLEN) {
+		const struct nlattr *nla = (const struct nlattr *) p;
+		size_t total;
+
+		if (nla->nla_len < NLA_HDRLEN || nla->nla_len > len)
+			return false;
+		total = NLA_ALIGN(nla->nla_len);
+		if (total >= len)
+			return true;
+		p += total;
+		len -= total;
+	}
+	return len == 0;
+}
+
+/*
+ * The protocol inet_diag_cmd_exact() and inet_diag_dump_start() hand an
+ * inet request to: the last INET_DIAG_REQ_PROTOCOL, which
+ * inet_diag_get_protocol() prefers to the header's byte, or -1 when one is
+ * not four bytes, which inet_diag_parse_attrs() refuses.
+ */
+static long inet_protocol(const struct nlmsghdr *nlh)
+{
+	const struct inet_diag_req_v2 *req = NLMSG_DATA(nlh);
+	const unsigned char *p = (const unsigned char *) NLMSG_DATA(nlh) +
+				 NLMSG_ALIGN(sizeof(*req));
+	size_t len = nlh->nlmsg_len - NLMSG_SPACE(sizeof(*req));
+	long protocol = req->sdiag_protocol;
+
+	while (len >= NLA_HDRLEN) {
+		const struct nlattr *nla = (const struct nlattr *) p;
+		size_t total;
+
+		if (nla->nla_len < NLA_HDRLEN || nla->nla_len > len)
+			break;
+		if ((nla->nla_type & NLA_TYPE_MASK) == INET_DIAG_REQ_PROTOCOL) {
+			uint32_t v;
+
+			if (nla->nla_len != NLA_HDRLEN + sizeof(v))
+				return -1;
+			memcpy(&v, p + NLA_HDRLEN, sizeof(v));
+			protocol = v;
+		}
+		total = NLA_ALIGN(nla->nla_len);
+		if (total >= len)
+			break;
+		p += total;
+		len -= total;
+	}
+	return protocol;
+}
+
+/*
+ * The families with a sock_diag handler (sock_diag_register()), the request
+ * each handler_dump() wants whole, and whether it serves a request with
+ * neither dump bit: inet and unix look one socket up, netlink, packet,
+ * vsock, tipc and xdp answer -EOPNOTSUPP, and smc does nothing.
+ */
+static const struct diag_family {
+	unsigned char family;
+	size_t req_len;
+	bool dump_only;
+} diag_families[] = {
+	{ AF_INET,    sizeof(struct inet_diag_req_v2),   false },
+	{ AF_INET6,   sizeof(struct inet_diag_req_v2),   false },
+	{ AF_UNIX,    sizeof(struct unix_diag_req),      false },
+	{ AF_NETLINK, sizeof(struct netlink_diag_req),   true },
+	{ AF_PACKET,  sizeof(struct packet_diag_req),    true },
+	{ AF_VSOCK,   sizeof(struct vsock_diag_req),     true },
+	{ AF_TIPC,    sizeof(struct tipc_sock_diag_req), true },
+	{ AF_XDP,     sizeof(struct xdp_diag_req),       true },
+	{ AF_SMC,     sizeof(struct smc_diag_req),       true },
+};
+
+struct by_family {
+	unsigned int msgs;
+	unsigned int handled;		/* naming a family with a handler */
+	unsigned int whole;		/* ... its request whole, attributes after */
+	unsigned int inet;		/* AF_INET or AF_INET6, whole */
+	unsigned int inet_protocol;	/* ... reaching a protocol's handler */
+	unsigned int inet_mptcp;	/* ... MPTCP's */
+	unsigned int inet_states;	/* ... asking for every state */
+	unsigned int dump_only, dump_only_dumped;	/* with a dump bit */
+	unsigned int both, both_lookups;	/* inet and unix, without one */
+	unsigned int packet, packet_zero;	/* sdiag_protocol 0 */
+	unsigned int netlink, netlink_ok;	/* NDIAG_PROTO_ALL or a link */
+};
+
+static void tally_by_family(struct by_family *t, const struct nlmsghdr *nlh)
+{
+	const struct sock_diag_req *req = NLMSG_DATA(nlh);
+	const struct diag_family *f = NULL;
+	size_t body = nlh->nlmsg_len - NLMSG_HDRLEN;
+	unsigned int i;
+
+	t->msgs++;
+	if (body < sizeof(*req))
+		return;
+	for (i = 0; i < ARRAY_SIZE(diag_families); i++)
+		if (diag_families[i].family == req->sdiag_family)
+			f = &diag_families[i];
+	if (f == NULL)
+		return;
+	t->handled++;
+	if (body < f->req_len || !attrs_follow(nlh, f->req_len))
+		return;
+	t->whole++;
+
+	if (f->dump_only) {
+		t->dump_only++;
+		t->dump_only_dumped += (nlh->nlmsg_flags & NLM_F_DUMP) != 0;
+	} else {
+		t->both++;
+		t->both_lookups += (nlh->nlmsg_flags & NLM_F_DUMP) == 0;
+	}
+
+	switch (f->family) {
+	case AF_INET:
+	case AF_INET6: {
+		const struct inet_diag_req_v2 *inet = NLMSG_DATA(nlh);
+		long protocol = inet_protocol(nlh);
+
+		t->inet++;
+		t->inet_protocol += protocol >= 0 && inet_diag_protocol(protocol);
+		t->inet_mptcp += protocol == IPPROTO_MPTCP;
+		t->inet_states += inet->idiag_states == ~0U;
+		break;
+	}
+	case AF_PACKET:
+		t->packet++;
+		t->packet_zero += req->sdiag_protocol == 0;
+		break;
+	case AF_NETLINK:
+		t->netlink++;
+		t->netlink_ok += req->sdiag_protocol == NDIAG_PROTO_ALL ||
+				 req->sdiag_protocol < MAX_LINKS;
+		break;
+	}
+}
+
+/*
+ * __sock_diag_cmd() answers -ENOENT for a family with no handler, after a
+ * request_module() for it, and each handler_dump() refuses a request
+ * shorter than its own struct, or takes the attributes after a short one
+ * for its fields.  The builder names a family with a handler
+ * fifteen times in sixteen, inet half of those, and builds its request
+ * whole; the sixteenth is a bare sock_diag_req with a random family, which
+ * names one with a handler about once in 28.  The families whose handler
+ * has no single-socket lookup get both dump bits on every request but the
+ * one in ten whose flags are a random word, and those have one three times
+ * in four; inet and unix, whose lookups no modifier reaches, draw the
+ * NEW/DELETE modifiers that share the dump bits one time in eight, which
+ * leaves 0.43 of their requests without a dump bit.  An inet request names
+ * TCP, UDP, RAW or SCTP in its header, or MPTCP one time in five in an
+ * INET_DIAG_REQ_PROTOCOL after it, and asks for every state seven times in
+ * eight; the attribute draws that follow can name another protocol, one
+ * time in eight none with a handler.  packet_diag_handler_dump() refuses a
+ * nonzero sdiag_protocol and netlink's dump finds no table for one that is
+ * neither NDIAG_PROTO_ALL nor below MAX_LINKS; only a bare request whose
+ * attributes make up the length carries either.
+ */
+static void expect_by_family(const struct by_family *t)
+{
+	const char *what = "SOCK_DIAG_BY_FAMILY";
+
+	expect_fraction(t->handled, t->msgs, 0.91, 0.97, what,
+			"sock_diag: a BY_FAMILY request does not name a family with a handler fifteen times in sixteen");
+	expect_fraction(t->whole, t->handled, 0.98, 1.0, what,
+			"sock_diag: a BY_FAMILY request does not carry its handler's request whole");
+	expect_fraction(t->inet, t->whole, 0.44, 0.56, what,
+			"sock_diag: a BY_FAMILY request is not inet half the time");
+	expect_fraction(t->dump_only_dumped, t->dump_only, 0.95, 1.0, what,
+			"sock_diag: a request to a dump-only handler has no dump bit");
+	expect_fraction(t->both_lookups, t->both, 0.36, 0.50, what,
+			"sock_diag: inet and unix requests are not looked up one socket at a time often enough");
+	expect_fraction(t->inet_protocol, t->inet, 0.85, 1.0, what,
+			"sock_diag: an inet request does not reach a protocol's handler");
+	expect_fraction(t->inet_mptcp, t->inet, 0.15, 0.22, what,
+			"sock_diag: an inet request never reaches MPTCP's handler");
+	expect_fraction(t->inet_states, t->inet, 0.80, 0.95, what,
+			"sock_diag: an inet request does not ask for every state seven times in eight");
+	expect_fraction(t->packet_zero, t->packet, 0.99, 1.0, what,
+			"sock_diag: a packet request has a protocol packet_diag_handler_dump() refuses");
+	expect_fraction(t->netlink_ok, t->netlink, 0.99, 1.0, what,
+			"sock_diag: a netlink request names a protocol with no table");
+}
+
 struct tallies {
 	struct req_protocol destroy_protocol;
+	struct by_family by_family;
 };
 
 static void run_rounds(struct tallies *t)
@@ -149,6 +361,8 @@ static void run_rounds(struct tallies *t)
 		if (nlh->nlmsg_type == SOCK_DESTROY)
 			tally_req_protocol(&t->destroy_protocol, nlh,
 					   sizeof(struct inet_diag_req_v2));
+		else if (nlh->nlmsg_type == SOCK_DIAG_BY_FAMILY)
+			tally_by_family(&t->by_family, nlh);
 next:
 		free(buf);
 	}
@@ -161,4 +375,5 @@ void sock_diag_gen_self_check(void)
 
 	run_rounds(&t);
 	expect_req_protocol(&t.destroy_protocol);
+	expect_by_family(&t.by_family);
 }
