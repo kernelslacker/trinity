@@ -116,6 +116,7 @@ extern struct genl_family_grammar fam_net_shaper;
 #define ID_DEVLINK	728
 #define ID_MPTCP_PM	729
 #define ID_L2TP		730
+#define ID_THERMAL	731
 #define ID_UNREGISTERED	900
 
 /* Each family whose flags are tallied wants some 3000 messages, and every
@@ -2394,6 +2395,41 @@ static struct cmd_policy l2tp_cmds[] = {
 };
 #endif
 
+#if __has_include(<linux/thermal.h>)
+#include "kernel/thermal.h"
+extern struct genl_family_grammar fam_thermal;
+
+/*
+ * drivers/thermal/thermal_netlink.c: every op parses thermal_genl_policy
+ * liberally, and the handlers read three of its ids.  TZ_GET_TRIP,
+ * TZ_GET_TEMP, TZ_GET_GOV, THRESHOLD_GET and THRESHOLD_FLUSH look a zone up
+ * by TZ_ID, an ida number from 0 that thermal_zone_get_by_id() answers
+ * -EINVAL for when no zone has it, and THRESHOLD_ADD and THRESHOLD_DELETE
+ * answer -EINVAL without TZ_ID, THRESHOLD_TEMP or THRESHOLD_DIRECTION.  The
+ * dumpits of TZ_GET_ID and CDEV_GET are GENL_DONT_VALIDATE_DUMP and read
+ * no attribute.
+ */
+static struct slot thermal_tz[] = {
+	S_U32_RANGE(THERMAL_GENL_ATTR_TZ_ID, 0, 15),
+};
+static struct slot thermal_threshold[] = {
+	S_U32_RANGE(THERMAL_GENL_ATTR_TZ_ID, 0, 15, .required = true),
+	S_U32(THERMAL_GENL_ATTR_THRESHOLD_TEMP, .required = true),
+	S_U32(THERMAL_GENL_ATTR_THRESHOLD_DIRECTION, .required = true),
+};
+static struct cmd_policy thermal_cmds[] = {
+	P_CMD_NONE(THERMAL_GENL_CMD_TZ_GET_ID),
+	P_CMD(THERMAL_GENL_CMD_TZ_GET_TRIP, thermal_tz),
+	P_CMD(THERMAL_GENL_CMD_TZ_GET_TEMP, thermal_tz),
+	P_CMD(THERMAL_GENL_CMD_TZ_GET_GOV, thermal_tz),
+	P_CMD_NONE(THERMAL_GENL_CMD_CDEV_GET),
+	P_CMD(THERMAL_GENL_CMD_THRESHOLD_GET, thermal_tz),
+	P_CMD(THERMAL_GENL_CMD_THRESHOLD_ADD, thermal_threshold),
+	P_CMD(THERMAL_GENL_CMD_THRESHOLD_DELETE, thermal_threshold),
+	P_CMD(THERMAL_GENL_CMD_THRESHOLD_FLUSH, thermal_tz),
+};
+#endif
+
 static struct policy_family policy_families[] = {
 #if __has_include(<linux/handshake.h>)
 	{ &fam_handshake, ID_HANDSHAKE, handshake_cmds, ARRAY_SIZE(handshake_cmds) },
@@ -2448,6 +2484,9 @@ static struct policy_family policy_families[] = {
 #endif
 #if __has_include(<linux/l2tp.h>)
 	{ &fam_l2tp, ID_L2TP, l2tp_cmds, ARRAY_SIZE(l2tp_cmds) },
+#endif
+#if __has_include(<linux/thermal.h>)
+	{ &fam_thermal, ID_THERMAL, thermal_cmds, ARRAY_SIZE(thermal_cmds) },
 #endif
 };
 

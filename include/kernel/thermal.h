@@ -10,8 +10,8 @@
  * triple) silently miss it from the validator coverage; the fallback
  * values match the upstream uapi enum ordering so the wire-format ids
  * the kernel parses match the ones the generator emits.
- * THERMAL_GENL_CMD_THRESHOLD_GET likewise falls back to the upstream
- * enum value.
+ * The THRESHOLD_GET, _ADD, _DELETE and _FLUSH commands likewise fall back
+ * to the upstream enum values.
  */
 #include <linux/thermal.h>
 
@@ -112,4 +112,13 @@
 #endif
 #ifndef HAVE_THERMAL_GENL_CMD_THRESHOLD_GET
 #define THERMAL_GENL_CMD_THRESHOLD_GET		7
+#endif
+#ifndef HAVE_THERMAL_GENL_CMD_THRESHOLD_ADD
+#define THERMAL_GENL_CMD_THRESHOLD_ADD		8
+#endif
+#ifndef HAVE_THERMAL_GENL_CMD_THRESHOLD_DELETE
+#define THERMAL_GENL_CMD_THRESHOLD_DELETE	9
+#endif
+#ifndef HAVE_THERMAL_GENL_CMD_THRESHOLD_FLUSH
+#define THERMAL_GENL_CMD_THRESHOLD_FLUSH	10
 #endif
