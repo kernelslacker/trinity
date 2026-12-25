@@ -310,6 +310,11 @@ trinity: $(OBJS) $(FLAVOR_STAMP)
 	$(QUIET_CC)$(CC) $(CFLAGS) $(LDFLAGS) -o trinity $(OBJS) $(LDLIBS)
 	@mkdir -p tmp
 
+# The x86-64 compat syscall wrapper needs %rbp for the sixth argument.
+ifneq ($(filter x86_64%,$(MACHINE)),)
+$(OBJDIR)dispatch/syscall-exec.o: private CFLAGS += -fomit-frame-pointer
+endif
+
 # -MP gives each header an empty rule, so a deleted or renamed one does
 # not break the next build.
 $(OBJDIR)%.o : %.c | check-config $(VERSION_H)
